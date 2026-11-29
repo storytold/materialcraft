@@ -168,6 +168,10 @@ fn early_help_query(argv: &[std::ffi::OsString]) -> bool {
 fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
     // The launch profile is decided before logging, updates, fonts or saved state.
     let argv: Vec<_> = std::env::args_os().skip(1).collect();
+    if build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1 && build_flavor::version_query(&argv) {
+        println!("{}", version());
+        return None;
+    }
     if early_help_query(&argv) {
         print_usage();
         return None;
