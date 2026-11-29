@@ -27,7 +27,7 @@ fn spec_with_env(env: &impl Fn(&str) -> Option<OsString>) -> AppProfileSpec {
         profile_root_env: None,
         forbidden_env_vars: &["MATERIALCRAFT_DATA_DIR", "MATERIALCRAFT_CACHE_DIR", "MATERIALCRAFT_NO_PREFS"],
         portable_markers: &["portable.txt"],
-        folder_only_entries: &[RECOVERY, "cache"],
+        folder_only_entries: &[RECOVERY, "cache", "cache/previews"],
         extra_forbidden_roots: extra_forbidden_roots(env),
     }
 }

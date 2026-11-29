@@ -44,7 +44,7 @@ fn materialcraft_profile_spec_preserves_fencing_configuration() {
     assert_eq!(spec.profile_root_env, None);
     assert_eq!(spec.forbidden_env_vars, &["MATERIALCRAFT_DATA_DIR", "MATERIALCRAFT_CACHE_DIR", "MATERIALCRAFT_NO_PREFS"]);
     assert_eq!(spec.portable_markers, &["portable.txt"]);
-    assert_eq!(spec.folder_only_entries, &[RECOVERY, "cache"]);
+    assert_eq!(spec.folder_only_entries, &[RECOVERY, "cache", "cache/previews"]);
 }
 
 #[test]
@@ -104,6 +104,13 @@ fn nightly_profile_creates_reopens_and_enforces_folder_only_entries() {
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
     }
+
+    let previews = private.join("cache/previews");
+    std::fs::create_dir(&previews).unwrap();
+    assert_eq!(validate_and_prepare_root(&private, &spec).unwrap(), private);
+    std::fs::remove_dir(&previews).unwrap();
+    std::fs::write(&previews, b"not a directory").unwrap();
+    assert!(matches!(validate_and_prepare_root(&private, &spec), Err(ProfileError::ExpectedDirectoryEntry(_))));
 }
 
 #[test]
