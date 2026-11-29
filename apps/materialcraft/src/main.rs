@@ -164,6 +164,11 @@ fn early_help_query(argv: &[std::ffi::OsString]) -> bool {
     matches!(argv, [only] if matches!(only.to_str(), Some("--help" | "-h")))
 }
 
+/// Preserves the Launcher's `--` separator when forwarding arguments to `parse_args`.
+fn forwarded_args(launch: &launch_profile::Launch) -> Vec<std::ffi::OsString> {
+    launch.passthrough_args_with_launcher_separator()
+}
+
 /// Select the immutable launch profile before any startup service or side effect.
 fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
     // The launch profile is decided before logging, updates, fonts or saved state.
@@ -197,7 +202,7 @@ fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
         std::process::exit(2);
     }
 
-    Some(early.passthrough_args)
+    Some(forwarded_args(&early))
 }
 
 /// Where this launch keeps its window layout and settings: the private profile for a Nightly,
@@ -338,6 +343,33 @@ mod tests {
         assert_eq!(parsed.file.as_deref(), Some("a.sbs"));
         assert!(parse_args(&args(&["--control", "nonsense"])).is_err());
         assert!(parse_args(&args(&["--unknown"])).is_err());
+    }
+
+    /// Launcher-forwarded files cross `parse_startup` into `parse_args` with their `--`
+    /// boundary intact, so the first file wins and leading-dash names are opened as paths.
+    #[test]
+    fn launcher_forwarded_files_keep_their_separator_into_parse_args() {
+        let args = |values: &[&str]| values.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        let nightly = build_flavor::BuildFlavor::NightlyV1;
+        let root = if cfg!(windows) { r"C:\nightly-data\profiles\materialcraft" } else { "/nightly-data/profiles/materialcraft" };
+
+        let argv = craft_nightly::launch_arguments(std::path::Path::new(root), &args(&["first.sbs", "second.sbs"]));
+        let launch = launch_profile::parse_startup(nightly, argv).expect("launcher startup");
+        let parsed = parse_args(&forwarded_args(&launch)).expect("first file wins").expect("startup");
+        assert_eq!(parsed.file.as_deref(), Some("first.sbs"));
+        assert_eq!(parsed.control, None);
+
+        for leading_dash in ["-graph.sbs", "--unknown"] {
+            let argv = craft_nightly::launch_arguments(std::path::Path::new(root), &args(&[leading_dash]));
+            let launch = launch_profile::parse_startup(nightly, argv).expect("launcher startup");
+            let parsed = parse_args(&forwarded_args(&launch)).expect("leading-dash file path").expect("startup");
+            assert_eq!(parsed.file.as_deref(), Some(leading_dash));
+            assert_eq!(parsed.control, None);
+        }
+
+        // Direct launches without `--` still reject unknown options.
+        let direct = launch_profile::parse_startup(nightly, args(&["--unknown"])).expect("direct startup");
+        assert!(parse_args(&forwarded_args(&direct)).is_err());
     }
 
     /// The one line every packaging script and workflow compares, in both accepted forms.
