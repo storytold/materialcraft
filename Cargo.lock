@@ -3855,6 +3855,7 @@ dependencies = [
  "craft-behavior",
  "craft-control",
  "craft-dialogs",
+ "craft-fonts-build",
  "craft-host",
  "craft-i18n",
  "craft-keymap",
