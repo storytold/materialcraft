@@ -28,7 +28,7 @@ pub fn curve_editor(ui: &mut Ui, id: &str, curve: &Curve) -> Option<Curve> {
     let drag_id = ui.make_persistent_id(id).with("drag");
     let mut dragging: Option<usize> = ui.data(|d| d.get_temp(drag_id));
     let pointer = response.interact_pointer_pos().or(response.hover_pos());
-    let nearest = pointer.and_then(|pointer_position| {
+    let point_near = |pointer_position: Pos2| {
         curve
             .points
             .iter()
@@ -37,7 +37,14 @@ pub fn curve_editor(ui: &mut Ui, id: &str, curve: &Curve) -> Option<Curve> {
             .filter(|(_, d)| *d < 10.0)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
-    });
+    };
+    let nearest = pointer.and_then(point_near);
+    // Capture the point on the press, not when egui reports the drag after its threshold: by then
+    // the pointer may have moved more than the 10-point grab radius and `nearest` is `None`, so
+    // the drag would start with no point (#204).
+    if response.hovered() && ui.input(|input| input.pointer.primary_pressed()) {
+        dragging = nearest;
+    }
     for (i, point) in curve.points.iter().enumerate() {
         let hot = Some(i) == nearest || Some(i) == dragging;
         painter.circle(
@@ -48,8 +55,10 @@ pub fn curve_editor(ui: &mut Ui, id: &str, curve: &Curve) -> Option<Curve> {
         );
     }
     let mut edited_curve: Option<Curve> = None;
-    if response.drag_started() {
-        dragging = nearest;
+    if response.drag_started() && dragging.is_none() {
+        // The press sample can be lost when egui replays a frame (a discarded layout pass). The
+        // drag start is still recoverable from the current pointer and the total drag delta.
+        dragging = pointer.map(|p| p - response.drag_delta()).and_then(point_near);
     }
     if response.dragged()
         && let (Some(i), Some(pointer_position)) = (dragging, pointer)
@@ -67,7 +76,7 @@ pub fn curve_editor(ui: &mut Ui, id: &str, curve: &Curve) -> Option<Curve> {
         updated_curve.points.sort_by(|a, b| a.x.total_cmp(&b.x));
         edited_curve = Some(updated_curve);
     }
-    if response.drag_stopped() {
+    if response.drag_stopped() || ui.input(|input| input.pointer.any_released()) {
         dragging = None;
     }
     ui.data_mut(|d| d.insert_temp(drag_id, dragging));
@@ -90,4 +99,63 @@ pub fn curve_editor(ui: &mut Ui, id: &str, curve: &Curve) -> Option<Curve> {
         edited_curve = Some(updated_curve);
     }
     edited_curve
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use materialcraft_engine::core::CurvePoint;
+
+    struct State {
+        curve: Curve,
+        edited: Option<Curve>,
+    }
+
+    fn harness() -> Harness<'static, State> {
+        let curve = Curve { points: vec![CurvePoint::new(0.0, 0.0), CurvePoint::new(0.5, 0.5), CurvePoint::new(1.0, 1.0)] };
+        Harness::builder().with_size(egui::vec2(320.0, 300.0)).allow_missing_glyphs().build_ui_state(
+            |ui, state: &mut State| {
+                if let Some(edited) = curve_editor(ui, "curve-test", &state.curve) {
+                    state.edited = Some(edited);
+                }
+            },
+            State { curve, edited: None },
+        )
+    }
+
+    fn pointer(h: &mut Harness<'static, State>, pos: Pos2, pressed: bool) {
+        h.event(egui::Event::PointerMoved(pos));
+        h.run_steps(2);
+        h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        h.run_steps(2);
+    }
+
+    /// #204: a press on a curve point starts the drag there. egui reports the drag only after its
+    /// threshold, by which time the pointer has left the 10-point grab radius; the point must not
+    /// be forgotten in between.
+    #[test]
+    fn dragging_a_curve_point_past_the_threshold_moves_it() {
+        let mut h = harness();
+        h.run_steps(2);
+        let rect = h.get_by_label("Curve editor").rect();
+        let point = pos2(rect.left() + rect.width() * 0.5, rect.bottom() - rect.height() * 0.5);
+        pointer(&mut h, point, true);
+        pointer(&mut h, point + egui::vec2(0.0, -20.0), false);
+        let edited = h.state().edited.as_ref().expect("the drag edits the curve");
+        assert!(edited.points[1].y > 0.55, "the middle point moved up: {:?}", edited.points);
+    }
+
+    /// A plain click on a point selects nothing and changes nothing.
+    #[test]
+    fn clicking_a_curve_point_without_dragging_leaves_it_alone() {
+        let mut h = harness();
+        h.run_steps(2);
+        let rect = h.get_by_label("Curve editor").rect();
+        let point = pos2(rect.left() + rect.width() * 0.5, rect.bottom() - rect.height() * 0.5);
+        pointer(&mut h, point, true);
+        pointer(&mut h, point, false);
+        assert!(h.state().edited.is_none(), "a click does not edit the curve");
+    }
 }
