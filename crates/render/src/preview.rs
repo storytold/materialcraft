@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::{Displacement, Light, Look, Relief};
 use craft_texture::{Image, linear_to_srgb};
+use materialcraft_geom::camera::RayCaster;
 use materialcraft_geom::glam::{Vec2, Vec3};
 use materialcraft_geom::view::{Background, ColorSpace, MeshInfo, Shader, View3d, ViewChannels};
 use materialcraft_geom::{Bvh, Mesh, OrbitCamera};
@@ -212,7 +213,8 @@ impl Lighting {
         let l = rough.clamp(0.0, 1.0) * (levels - 1) as f32;
         let i = (l.floor() as usize).min(levels - 1);
         let j = (i + 1).min(levels - 1);
-        let (a, b) = (self.specular[i].sample(r), self.specular[j].sample(r));
+        let uv = ibl::uv_of(r);
+        let (a, b) = (self.specular[i].sample_uv(uv), self.specular[j].sample_uv(uv));
         a.lerp(b, l - i as f32)
     }
 }
@@ -363,17 +365,17 @@ fn env_brdf(roughness: f32, ndv: f32) -> (f32, f32) {
     (a004 * -1.04 + r[2], a004 * 1.04 + r[3])
 }
 
-fn rotate_y(v: Vec3, deg: f32) -> Vec3 {
-    let (s, c) = deg.to_radians().sin_cos();
+/// `v` turned about the vertical axis by the angle whose sine and cosine are `(s, c)`
+fn rotate_y(v: Vec3, (s, c): (f32, f32)) -> Vec3 {
     Vec3::new(v.x * c + v.z * s, v.y, -v.x * s + v.z * c)
 }
 
 /// The material's alpha at `uv`: the opacity output, else the base color's alpha channel, else
-/// the model's uniform opacity.
-fn alpha(maps: &Maps, look: &Look, uv: Vec2) -> f32 {
+/// the model's uniform opacity. `base_sample` is the base color already sampled at `uv`, if any.
+fn alpha(maps: &Maps, look: &Look, uv: Vec2, base_sample: Option<[f32; 4]>) -> f32 {
     let a = match (&maps.opacity, &maps.base_color) {
         (Some(o), _) if look.opacity_map => o.sample_gray(uv.x, uv.y, true),
-        (_, Some(b)) if look.base_color_map && !b.is_gray() => b.sample(uv.x, uv.y, true)[3] * look.opacity,
+        (_, Some(b)) if look.base_color_map && !b.is_gray() => base_sample.unwrap_or_else(|| b.sample(uv.x, uv.y, true))[3] * look.opacity,
         _ => look.opacity,
     };
     if a.is_finite() { a.clamp(0.0, 1.0) } else { 1.0 }
@@ -406,6 +408,8 @@ struct Px {
     footprint: [f32; 2],
     /// Original camera-ray origin before clipping or transparency passes
     ray_start: Vec3,
+    /// Sine and cosine of the angle that turns a scene direction into the environment's frame
+    env_turn: (f32, f32),
 }
 
 /// The fraction of `n`'s hemisphere at `p` that is open within `reach` (cosine-weighted).
@@ -480,9 +484,11 @@ impl Shaded {
     }
 }
 
-/// Light arriving at a surface from the point lights and the key light, as (direction, color) pairs
-fn arriving(scene: &Scene, s: &Settings, px: &Px, surface: &Surface) -> impl Iterator<Item = (Vec3, Vec3)> {
-    let point_lights = s.lights.into_iter().flatten().filter_map(move |light| {
+/// Light arriving at a surface from the two point lights and the key light, as (direction, color)
+/// pairs in that order; `None` where a light is off, faces away or is shadowed
+fn arriving(scene: &Scene, s: &Settings, px: &Px, surface: &Surface) -> [Option<(Vec3, Vec3)>; 3] {
+    let point_light = |light: Option<Light>| {
+        let light = light?;
         let position = scene.center + Vec3::from(light.position) * scene.radius;
         let to_light = position - surface.p;
         let distance = to_light.length();
@@ -490,11 +496,12 @@ fn arriving(scene: &Scene, s: &Settings, px: &Px, surface: &Surface) -> impl Ite
 
         let lit = surface.face.dot(direction) > 0.0 && !(s.shadows && scene.bvh.occluded(surface.p, direction, distance));
         lit.then_some((direction, Vec3::from(light.color)))
-    });
+    };
     let key_light =
         (s.key_light > 0.0 && surface.face.dot(px.key) > 0.0 && !scene.bvh.occluded(surface.p, px.key, f32::MAX)).then_some((px.key, Vec3::splat(s.key_light)));
 
-    point_lights.chain(key_light).collect::<Vec<_>>().into_iter()
+    let [first, second] = s.lights;
+    [point_light(first), point_light(second), key_light]
 }
 
 /// The physically based models: metal and dielectric base, with the coat, fuzz, subsurface,
@@ -504,7 +511,7 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, px: &Px, surface: &Su
     let look = &s.look;
     let Surface { n, v, base, rough, metal, ao, .. } = *surface;
     let ndv = n.dot(v).clamp(1e-4, 1.0);
-    let rotated = |direction: Vec3| rotate_y(direction, -s.env_rotation);
+    let rotated = |direction: Vec3| rotate_y(direction, px.env_turn);
     let environment = if s.env_light { 1.0 } else { 0.0 };
 
     // The glossy models carry their own specular color; the others derive it from the metalness
@@ -546,7 +553,10 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, px: &Px, surface: &Su
         let edge = (1.0 - ndv).powf(1.0 + 4.0 * (1.0 - look.fuzz_roughness));
         color += irradiance * look.fuzz_color * (look.fuzz_weight * edge * environment * ao);
     }
-    for (direction, arriving) in arriving(scene, s, px, surface) {
+
+    // The coat below gets the same light, so its shadow rays are cast once
+    let lights = arriving(scene, s, px, surface);
+    for (direction, arriving) in lights.into_iter().flatten() {
         color += direct(n, v, direction, diffuse, f0, rough) * arriving;
     }
 
@@ -559,7 +569,7 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, px: &Px, surface: &Su
         // Under the coat: tinted by it, darkened by light caught inside it and dimmed by what it reflects
         color *= Vec3::ONE.lerp(look.coat_color, look.coat_weight) * (1.0 - fresnel) * (1.0 - (1.0 - DARKEST_COAT) * look.coat_weight * look.coat_darkening);
         color += light.specular(rotated(mirror), coat_rough) * (fresnel * environment * ao);
-        for (direction, arriving) in arriving(scene, s, px, surface) {
+        for (direction, arriving) in lights.into_iter().flatten() {
             color += direct(surface.face, v, direction, Vec3::ZERO, Vec3::splat(coat_f0), coat_rough) * arriving * look.coat_weight;
         }
     }
@@ -575,12 +585,12 @@ fn classic(scene: &Scene, light: &Lighting, s: &Settings, px: &Px, surface: &Sur
     let environment = if s.env_light { 1.0 } else { 0.0 };
     let shininess = 2.0 + look.glossiness.powi(2) * MAX_SHININESS;
 
-    let mut color = (light.diffuse(rotate_y(n, -s.env_rotation)) * environment + Vec3::from(s.ambient)) * base * ao;
+    let mut color = (light.diffuse(rotate_y(n, px.env_turn)) * environment + Vec3::from(s.ambient)) * base * ao;
     if highlights {
         let reflected = (n * (2.0 * n.dot(v)) - v).normalize_or_zero();
-        color += light.specular(rotate_y(reflected, -s.env_rotation), 1.0 - look.glossiness) * look.glossy_specular * (environment * ao);
+        color += light.specular(rotate_y(reflected, px.env_turn), 1.0 - look.glossiness) * look.glossy_specular * (environment * ao);
     }
-    for (direction, arriving) in arriving(scene, s, px, surface) {
+    for (direction, arriving) in arriving(scene, s, px, surface).into_iter().flatten() {
         let facing = n.dot(direction).max(0.0);
         color += base * arriving * (facing / std::f32::consts::PI);
         if highlights {
@@ -665,9 +675,8 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
         uv = parallax(height, uv, Vec3::new(v.dot(tan), v.dot(bit), v.dot(nrm)), Vec2::from(s.uv_scale) * (s.relief.depth * s.tiling * 0.5), s.relief.level);
     }
 
-    let a = alpha(maps, look, uv);
     if s.alpha_view {
-        return Some(Shaded::solid(Vec3::splat(a), hit.t));
+        return Some(Shaded::solid(Vec3::splat(alpha(maps, look, uv, None)), hit.t));
     }
 
     if look.shader == Shader::MeshInfo {
@@ -686,8 +695,10 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
         return Some(Shaded::solid(info, hit.t));
     }
 
-    let opacity = if s.transparency { a } else { 1.0 };
     let base_map = if look.base_color_map { tex(&maps.base_color, uv) } else { None };
+
+    // Only a surface that lets what lies behind show needs its alpha
+    let opacity = if s.transparency { alpha(maps, look, uv, base_map) } else { 1.0 };
     let base = base_map.map_or(look.base_color, |c| Vec3::new(c[0], c[1], c[2])) * look.base_weight;
     let emissive_map = if look.emission_map { tex(&maps.emissive, uv) } else { None };
     let emission = match emissive_map {
@@ -779,19 +790,19 @@ fn jitter(x: u32, y: u32) -> Vec2 {
 }
 
 /// Where a camera ray starts and how far it reaches: the automatic near plane, or the view's own clip planes
-fn clipped(cam: &OrbitCamera, ray: &materialcraft_geom::Ray, clip: Option<[f32; 2]>) -> (Vec3, f32) {
+fn clipped(rays: &RayCaster, ortho: bool, ray: &materialcraft_geom::Ray, clip: Option<[f32; 2]>) -> (Vec3, f32) {
     let Some([near, far]) = clip else { return (ray.origin, f32::MAX) };
     let near = if near.is_finite() { near.max(0.0) } else { 0.0 };
     let far = if far.is_finite() { far.max(near) } else { f32::MAX };
-    let forward = cam.forward();
+    let forward = rays.forward();
 
-    if cam.ortho {
-        let depth = (ray.origin - cam.eye()).dot(forward);
+    if ortho {
+        let depth = (ray.origin - rays.eye()).dot(forward);
         return (ray.origin + forward * (near - depth), far - near);
     }
 
     let along = ray.dir.dot(forward).max(1e-4);
-    (cam.eye() + ray.dir * (near / along), (far - near) / along)
+    (rays.eye() + ray.dir * (near / along), (far - near) / along)
 }
 
 /// Scene light of the studio backdrop in the middle of the frame and at its corners
@@ -820,6 +831,7 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
     let (w, h) = (w.clamp(1, 4096), h.clamp(1, 4096));
     let cam = camera(scene, s);
     let aspect = w as f32 / h as f32;
+    let rays = cam.rays(aspect);
     let ss = s.supersample.clamp(1, 4);
     let output = Output::of(s);
     let k = if output == Output::Lit { 2f32.powf(s.exposure) } else { 1.0 };
@@ -848,6 +860,7 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
         Output::Data => light.map(|v| linear_to_srgb(tone_map(s.color_space, v))),
     };
     let exposure = 2f32.powf(s.exposure);
+    let env_turn = (-s.env_rotation).to_radians().sin_cos();
 
     let mut out = vec![0u8; (w * h * 4) as usize];
     out.par_chunks_mut(w as usize * 4).enumerate().for_each(|(y, row)| {
@@ -861,13 +874,13 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
                 for sx in 0..ss {
                     let px = (x as f32 + (sx as f32 + 0.5) / ss as f32) / w as f32 * 2.0 - 1.0;
                     let py = 1.0 - (y as f32 + (sy as f32 + 0.5) / ss as f32) / h as f32 * 2.0;
-                    let ray = cam.ray(Vec2::new(px, py), aspect);
-                    let (origin, reach) = clipped(&cam, &ray, s.clip);
-                    let p = Px { key, jitter: jitter(x as u32 * ss + sx, y as u32 * ss + sy), footprint, ray_start: ray.origin };
+                    let ray = rays.ray(Vec2::new(px, py));
+                    let (origin, reach) = clipped(&rays, cam.ortho, &ray, s.clip);
+                    let p = Px { key, jitter: jitter(x as u32 * ss + sx, y as u32 * ss + sy), footprint, ray_start: ray.origin, env_turn };
                     let miss = match (s.background, environment) {
                         (Background::Studio, _) => behind(backdrop(Vec2::new(px, py))),
                         (Background::Color, _) => uniform,
-                        (Background::Environment, Some(e)) if s.env_light => behind(e.sample(rotate_y(ray.dir, -s.env_rotation)) * exposure),
+                        (Background::Environment, Some(e)) if s.env_light => behind(e.sample(rotate_y(ray.dir, env_turn)) * exposure),
                         (Background::Environment, _) => Vec3::ZERO,
                     };
                     acc += trace(scene, maps, light, s, origin, ray.dir, reach, &p, k, miss);
