@@ -1,6 +1,7 @@
-//! The 3D view's frames: a quick one right away while the camera moves (2×2 rays per pixel at
-//! half resolution, less on a slow machine), the full-quality one on a worker thread once the
-//! view's size and the camera have rested for [`SETTLE`]; until it lands the last frame stays up,
+//! The 3D view's frames: a quick one right away while the camera moves or the material or look
+//! changes (2×2 rays per pixel at half resolution, less on a slow machine), the full-quality one
+//! on a worker thread once the view's size, the camera and the material have rested for
+//! [`SETTLE`]; until it lands the last frame stays up,
 //! kept in proportion. A frame that is no longer wanted is cancelled. The browser has no threads
 //! and renders here.
 //!
@@ -154,8 +155,9 @@ fn content_key(app: &MaterialCraftApp, size: (u32, u32), pixels: (u32, u32), rel
     hasher.finish()
 }
 
-/// Keep the 3D view's texture up to date: a quick frame right away while the camera moves, the
-/// full-quality one once the view's size and the camera have rested for [`SETTLE`].
+/// Keep the 3D view's texture up to date: a quick frame right away while the camera moves or the
+/// material or look changes, the full-quality one once the view's size, the camera and the
+/// material have rested for [`SETTLE`].
 pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, moving: bool) {
     let now = ctx.input(|input| input.time);
     let size = view_size(rect);
@@ -171,7 +173,11 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
         return;
     }
 
-    if moving {
+    // A material or look edit at rest is drawn like a camera move, so a slider drag or a run of
+    // cooks shows each step instead of restarting the full frame on every change. A resize
+    // (the frame shown is for another size) keeps waiting with the last frame
+    let edited = !moving && app.view3d.tex_size == Some(size) && app.view3d.key.is_some_and(|(shown, _)| shown != key);
+    if moving || edited {
         // As large as keeps the camera following the pointer, with 2×2 rays so edges are not stair-stepped
         let level = app.view3d.move_level.min(MOVE_LEVELS.len() - 1);
         let (scale, rays) = MOVE_LEVELS[level];
@@ -179,6 +185,7 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
         if let Some(frame) = render_now(app, pixels, rays, false) {
             app.view3d.move_level = next_move_level(level, frame.milliseconds);
             show_frame(app, ctx, frame, key, false, size);
+            app.view3d.changed_at = Some(now);
         }
         ctx.request_repaint_after(Duration::from_secs_f64(SETTLE));
         return;
@@ -618,6 +625,58 @@ mod tests {
         println!(
             "distinct relief scenes: 8; largest old vertex buffer: {largest_old_vertex_buffer} bytes; retained old scene vertex bytes after each new key: 0; peak retained current-scene vertex bytes: {peak_retained_vertex_bytes}"
         );
+    }
+
+    /// One pass of the 3D view at app time `time`, the camera at rest
+    fn rest(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, time: f64) {
+        let input = egui::RawInput { time: Some(time), ..Default::default() };
+        let _ = ctx.run(input, |ctx| render(app, ctx, rect, false));
+    }
+
+    /// Run passes at `time` until the full-quality frame is shown
+    fn finish(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, time: f64) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while !app.view3d.key.is_some_and(|(_, full)| full) {
+            assert!(std::time::Instant::now() < deadline, "the full-quality frame never landed");
+            std::thread::sleep(Duration::from_millis(2));
+            rest(app, ctx, rect, time);
+        }
+    }
+
+    #[test]
+    fn a_material_change_at_rest_shows_a_quick_frame_before_the_full_one() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        app.session.preview_size = Some(16);
+        app.session.view3d.displacement = false;
+        app.session.cook();
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(96.0, 64.0));
+        rest(&mut app, &ctx, rect, 0.0);
+        finish(&mut app, &ctx, rect, 0.0);
+        let full_size = frame_pixels(&app.session.view3d, rect, 1.0);
+        let first_full_frame = app.view3d.shown.clone().unwrap();
+
+        app.session.pkg.graphs[0].seed += 1;
+        app.session.cook();
+        rest(&mut app, &ctx, rect, 1.0);
+
+        let key = content_key(&app, view_size(rect), full_size, None);
+        assert_eq!(app.view3d.key, Some((key, false)), "the edit shows at once as a quick frame");
+        let quick = app.view3d.shown.clone().unwrap();
+        assert!(quick.0 < full_size.0 && quick.1 < full_size.1, "the quick frame is smaller than the full one");
+        assert!(app.view3d.job.is_none(), "no full frame starts while the material may still change");
+
+        rest(&mut app, &ctx, rect, 1.0 + SETTLE / 2.0);
+        assert!(app.view3d.job.is_none(), "the full frame waits for the material to rest");
+        rest(&mut app, &ctx, rect, 1.0 + SETTLE);
+        assert!(app.view3d.job.is_some(), "the full frame starts once the material rests");
+        finish(&mut app, &ctx, rect, 1.0 + SETTLE);
+
+        let shown = app.view3d.shown.clone().unwrap();
+        let direct = render_now(&mut app, full_size, resting_samples(&app.session.view3d), true).unwrap();
+        assert_eq!((shown.0, shown.1), full_size);
+        assert!(*shown.2 == direct.pixels, "the full frame has the same pixels as a direct full-quality render");
+        assert!(shown.2 != first_full_frame.2, "the full frame shows the changed material");
     }
 
     #[test]

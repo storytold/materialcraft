@@ -53,8 +53,9 @@ pub struct View3dState {
 }
 
 impl View3dState {
-    /// A frame or its displaced geometry is still being built in the background
+    /// A frame or its displaced geometry is still being built in the background, or the view
+    /// still shows a quick frame that a full-quality one will replace
     pub fn busy(&self) -> bool {
-        self.job.is_some() || self.relief_job.is_some()
+        self.job.is_some() || self.relief_job.is_some() || self.key.is_some_and(|(_, full)| !full)
     }
 }
