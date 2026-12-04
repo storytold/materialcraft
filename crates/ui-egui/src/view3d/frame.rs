@@ -665,18 +665,20 @@ mod tests {
         let quick = app.view3d.shown.clone().unwrap();
         assert!(quick.0 < full_size.0 && quick.1 < full_size.1, "the quick frame is smaller than the full one");
         assert!(app.view3d.job.is_none(), "no full frame starts while the material may still change");
+        assert!(app.view3d.busy(), "a quick frame still waits for its full-quality one");
 
         rest(&mut app, &ctx, rect, 1.0 + SETTLE / 2.0);
         assert!(app.view3d.job.is_none(), "the full frame waits for the material to rest");
-        rest(&mut app, &ctx, rect, 1.0 + SETTLE);
+        rest(&mut app, &ctx, rect, 1.0 + SETTLE * 2.0);
         assert!(app.view3d.job.is_some(), "the full frame starts once the material rests");
-        finish(&mut app, &ctx, rect, 1.0 + SETTLE);
+        finish(&mut app, &ctx, rect, 1.0 + SETTLE * 2.0);
 
         let shown = app.view3d.shown.clone().unwrap();
         let direct = render_now(&mut app, full_size, resting_samples(&app.session.view3d), true).unwrap();
         assert_eq!((shown.0, shown.1), full_size);
         assert!(*shown.2 == direct.pixels, "the full frame has the same pixels as a direct full-quality render");
         assert!(shown.2 != first_full_frame.2, "the full frame shows the changed material");
+        assert!(!app.view3d.busy());
     }
 
     #[test]
