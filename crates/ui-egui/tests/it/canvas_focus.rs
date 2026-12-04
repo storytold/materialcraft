@@ -18,7 +18,7 @@ fn harness(session: materialcraft_engine::Session) -> AppHarness {
             app.step(&ui.ctx().clone());
             app.draw(ui);
         },
-        MaterialCraftApp::headless(session, UiState::default()),
+        MaterialCraftApp::headless(session, UiState::english()),
     );
     h.run_steps(8);
     h
