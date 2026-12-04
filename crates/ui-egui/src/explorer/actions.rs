@@ -79,7 +79,12 @@ pub(super) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, target: Ex
         crate::menus::EXPLORER_SHOW_IN_FOLDER => show_in_folder(app),
         crate::menus::EXPLORER_OPEN_DEPENDENCIES => open_dependencies(app),
         _ => {
-            app.run(command, target.parameters());
+            if app.run(command, target.parameters()).is_some() && command == "explorer.copy" {
+                // The desktop only emits Paste while the system clipboard is non-empty; a
+                // successful Explorer copy therefore publishes a marker for the next Ctrl+V.
+                let marker = target.name(&app.session.pkg).filter(|name| !name.is_empty()).unwrap_or_else(|| "Explorer item".to_owned());
+                app.system_clipboard = Some(marker);
+            }
         }
     }
 }
