@@ -25,7 +25,7 @@ pub struct View3dState {
     pub(super) tex_size: Option<(u32, u32)>,
     /// The view size on the last frame
     pub(super) size: Option<(u32, u32)>,
-    /// When the view's size or the camera last changed (app seconds)
+    /// When the view's size, the camera or the material last changed (app seconds)
     pub(super) changed_at: Option<f64>,
     /// The full-quality frame rendering on a worker thread
     pub(super) job: Option<FrameJob>,

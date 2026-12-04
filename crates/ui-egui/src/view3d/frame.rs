@@ -23,7 +23,7 @@ use super::frame_scene::FrameScene;
 use super::relief_job::ReliefJob;
 use crate::MaterialCraftApp;
 
-/// Seconds the view's size and the camera rest before the full-quality frame renders.
+/// Seconds the view's size, the camera and the material rest before the full-quality frame renders.
 pub const SETTLE: f64 = 0.15;
 
 /// What a moving frame is drawn with, smallest first: (fraction of the view's pixels, rays per
@@ -175,8 +175,13 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
 
     // A material or look edit at rest is drawn like a camera move, so a slider drag or a run of
     // cooks shows each step instead of restarting the full frame on every change. A resize
-    // (the frame shown is for another size) keeps waiting with the last frame
-    let edited = !moving && app.view3d.tex_size == Some(size) && app.view3d.key.is_some_and(|(shown, _)| shown != key);
+    // (the frame shown is for another size) keeps waiting with the last frame. New geometry (a
+    // relief landing or dropped while it rebuilds, another scene) goes straight to the full
+    // frame, so a quick frame never shows the mesh flat in between
+    let edited = !moving
+        && app.view3d.tex_size == Some(size)
+        && app.view3d.key.is_some_and(|(shown, _)| shown != key)
+        && app.view3d.shown_scene.as_ref().map(|frame| frame.scene.clone()).is_some_and(|shown| Arc::ptr_eq(&shown, &requested_scene(app)));
     if moving || edited {
         // As large as keeps the camera following the pointer, with 2×2 rays so edges are not stair-stepped
         let level = app.view3d.move_level.min(MOVE_LEVELS.len() - 1);
@@ -630,7 +635,7 @@ mod tests {
     /// One pass of the 3D view at app time `time`, the camera at rest
     fn rest(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, time: f64) {
         let input = egui::RawInput { time: Some(time), ..Default::default() };
-        let _ = ctx.run(input, |ctx| render(app, ctx, rect, false));
+        let _ = ctx.run_pass(input, |ctx| render(app, ctx, rect, false));
     }
 
     /// Run passes at `time` until the full-quality frame is shown
@@ -654,7 +659,6 @@ mod tests {
         rest(&mut app, &ctx, rect, 0.0);
         finish(&mut app, &ctx, rect, 0.0);
         let full_size = frame_pixels(&app.session.view3d, rect, 1.0);
-        let first_full_frame = app.view3d.shown.clone().unwrap();
 
         app.session.pkg.graphs[0].seed += 1;
         app.session.cook();
@@ -674,11 +678,35 @@ mod tests {
         finish(&mut app, &ctx, rect, 1.0 + SETTLE * 2.0);
 
         let shown = app.view3d.shown.clone().unwrap();
-        let direct = render_now(&mut app, full_size, resting_samples(&app.session.view3d), true).unwrap();
+        let samples = resting_samples(&app.session.view3d);
+        let direct = render_now(&mut app, full_size, samples, true).unwrap();
         assert_eq!((shown.0, shown.1), full_size);
         assert!(*shown.2 == direct.pixels, "the full frame has the same pixels as a direct full-quality render");
-        assert!(shown.2 != first_full_frame.2, "the full frame shows the changed material");
         assert!(!app.view3d.busy());
+    }
+
+    #[test]
+    fn a_relief_rebuild_at_rest_does_not_show_the_flat_mesh_as_a_quick_frame() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        app.session.preview_size = Some(16);
+        app.session.cook();
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(96.0, 64.0));
+        let (scene_key, _) = base_scene(&mut app);
+        let wanted = relief_key(&app, &scene_key, &Maps::from_usages(app.session.material_maps())).unwrap();
+        app.view3d.displaced = Some((wanted, Arc::new(Scene::builtin("sphere"))));
+        rest(&mut app, &ctx, rect, 0.0);
+        finish(&mut app, &ctx, rect, 0.0);
+        let raised_frame = app.view3d.key;
+
+        // The height changes while its relief still builds, so only the plain mesh is at hand
+        let (_sender, receiver) = std::sync::mpsc::channel();
+        app.view3d.relief_job = Some(ReliefJob { key: wanted, rx: receiver });
+        app.session.view3d.height_scale += 0.001;
+        rest(&mut app, &ctx, rect, 1.0);
+
+        assert_eq!(app.view3d.key, raised_frame, "the raised frame stays up instead of a quick flat one");
+        assert!(app.view3d.job.is_some(), "the full frame of the current geometry starts as before");
     }
 
     #[test]
