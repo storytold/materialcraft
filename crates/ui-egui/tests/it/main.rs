@@ -7,6 +7,7 @@ mod canvas_focus;
 mod clipboard_shortcuts;
 mod dialogs;
 mod export_window;
+mod flatpak_updates;
 mod graph_properties;
 mod interface_scale;
 mod menu_bar;
