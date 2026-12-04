@@ -535,6 +535,10 @@ mod tests {
     fn subdivision_matches_first_use_reference() {
         let mut colored = quad();
         colored.colors = (0..4).map(|i| Vec4::splat(i as f32 / 3.0)).collect();
+        // A mirrored tangent shows which end of an edge the midpoint takes its sign from
+        colored.tangents[2].w = -1.0;
+        // Normals not one per vertex are kept as they are
+        colored.normals.pop();
         colored.indices.extend_from_slice(&[0, 2, 99]);
         let meshes = crate::primitives::BUILTINS.iter().map(|(id, _)| crate::primitives::builtin(id).unwrap()).chain([colored]);
 

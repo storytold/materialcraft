@@ -622,14 +622,86 @@ mod tests {
         }
     }
 
+    /// The tree as one serial loop builds it, growing bounds vertex by vertex on every level:
+    /// the reference for the node numbering, bounds and triangle order.
+    fn serial_reference(mesh: &Mesh) -> (Vec<Node>, Vec<u32>) {
+        let tris: Vec<[Vec3; 3]> = (0..mesh.triangle_count()).map(|t| mesh.tri(t).unwrap().map(|i| mesh.positions[i])).collect();
+        let cent: Vec<Vec3> = tris.iter().map(|t| (t[0] + t[1] + t[2]) / 3.0).collect();
+        let mut order: Vec<u32> = (0..tris.len() as u32).collect();
+        let mut nodes = vec![Node { count: tris.len() as u32, ..Node::default() }];
+        let mut stack = vec![0usize];
+        while let Some(ni) = stack.pop() {
+            let (f, c) = (nodes[ni].first as usize, nodes[ni].count as usize);
+            let empty = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+            let ((mut lo, mut hi), (mut clo, mut chi)) = (empty, empty);
+            for &t in &order[f..f + c] {
+                for p in tris[t as usize] {
+                    grow(&mut lo, &mut hi, p);
+                }
+                grow(&mut clo, &mut chi, cent[t as usize]);
+            }
+            (nodes[ni].lo, nodes[ni].hi) = (lo, hi);
+            let ext = chi - clo;
+            let axis = if ext.x >= ext.y && ext.x >= ext.z {
+                0
+            } else if ext.y >= ext.z {
+                1
+            } else {
+                2
+            };
+            if c <= LEAF || ext[axis] <= 1e-12 {
+                continue;
+            }
+            let bin_of = |t: u32| (((cent[t as usize][axis] - clo[axis]) / ext[axis] * BINS as f32) as usize).min(BINS - 1);
+            let mut bins = [(0u32, empty.0, empty.1); BINS];
+            for &t in &order[f..f + c] {
+                let b = &mut bins[bin_of(t)];
+                b.0 += 1;
+                for p in tris[t as usize] {
+                    grow(&mut b.1, &mut b.2, p);
+                }
+            }
+            let side = |r: std::ops::Range<usize>| bins[r].iter().fold((0u32, empty.0, empty.1), |(n, l, h), b| (n + b.0, l.min(b.1), h.max(b.2)));
+            let (mut best, mut best_cost) = (0usize, f32::MAX);
+            for split in 1..BINS {
+                let ((nl, ll, lh), (nr, rl, rh)) = (side(0..split), side(split..BINS));
+                let cost = nl as f32 * area(ll, lh) + nr as f32 * area(rl, rh);
+                if nl > 0 && nr > 0 && cost < best_cost {
+                    (best, best_cost) = (split, cost);
+                }
+            }
+            if best == 0 || best_cost >= c as f32 * area(lo, hi) {
+                continue;
+            }
+            let slice = &mut order[f..f + c];
+            let mut i = 0;
+            for j in 0..c {
+                if bin_of(slice[j]) < best {
+                    slice.swap(i, j);
+                    i += 1;
+                }
+            }
+            let left = nodes.len();
+            nodes.push(Node { first: f as u32, count: i as u32, ..Node::default() });
+            nodes.push(Node { first: (f + i) as u32, count: (c - i) as u32, ..Node::default() });
+            (nodes[ni].first, nodes[ni].count) = (left as u32, 0);
+            stack.extend([left, left + 1]);
+        }
+        (nodes, order)
+    }
+
     #[test]
     fn parallel_build_gives_the_serial_tree() {
         let m = primitives::material_ball();
-        let (serial, parallel) = (Bvh::build(&m, usize::MAX), Bvh::build(&m, 16));
+        let (nodes, order) = serial_reference(&m);
 
-        assert!(serial.nodes.len() > 1000);
-        assert_eq!(serial.nodes, parallel.nodes);
-        assert_eq!(serial.triangles(), parallel.triangles());
+        assert!(nodes.len() > 1000);
+        for parallel_min in [16, usize::MAX] {
+            let bvh = Bvh::build(&m, parallel_min);
+
+            assert_eq!(bvh.nodes, nodes);
+            assert_eq!(bvh.order, order);
+        }
     }
 
     #[test]
