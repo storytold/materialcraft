@@ -28,6 +28,7 @@ mod optimization_perf;
 mod parameter_functions;
 mod pattern_graph;
 mod perf;
+mod read_only;
 mod reset_drivers;
 mod sbs_functions;
 mod subgraph_seed;

@@ -109,6 +109,8 @@ pub struct Session {
     pub library: Arc<crate::node_library::NodeLibrary>,
     pub(crate) history: crate::document_history::DocumentHistory,
     group: Option<(Snapshot, bool)>,
+    /// Why the open packages are read-only, while they are; see [`Session::set_read_only`].
+    pub(crate) read_only: Option<String>,
     decoded: Arc<Mutex<crate::decoded_images::DecodedImages>>,
 }
 
@@ -172,6 +174,7 @@ impl Session {
             library: Default::default(),
             history: Default::default(),
             group: None,
+            read_only: None,
             decoded: Arc::new(Mutex::new(crate::decoded_images::DecodedImages::default())),
         };
 

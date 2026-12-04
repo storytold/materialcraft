@@ -104,6 +104,9 @@ pub fn find(id: &str) -> Option<&'static CommandSpec> {
 /// Run a command by id with JSON params (empty params = defaults, never a dialog)
 pub fn execute(s: &mut Session, id: &str, params: &J) -> Result<J> {
     let spec = find(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
+    if let Some(why) = crate::read_only::refusal(s, id) {
+        return Err(EngineError::Disabled { cmd: id.to_string(), why: why.to_string() });
+    }
     if let Some(result) = crate::selection_commands::execute(s, id, params) {
         return result;
     }
@@ -128,7 +131,7 @@ pub fn list(s: &Session, filter: Option<&str>) -> J {
                 format!("{}; optional function: FunctionGraphTarget or pattern: owner node id, graph: owning graph index; embedded targets use explicit ids; copy returns clip", c.params)
             } else if c.id.starts_with("graph.annotation.") || c.id.starts_with("graph.frame.") || c.id.starts_with("graph.comment.") {
                 format!("{}; optional function: FunctionGraphTarget or pattern: owner node id", c.params)
-            } else { c.params.to_string() }, "enabled": crate::selection_commands::enabled(s, c.id, &J::Null).unwrap_or_else(|| (c.enabled)(s).is_ok())}))
+            } else { c.params.to_string() }, "enabled": crate::read_only::refusal(s, c.id).is_none() && crate::selection_commands::enabled(s, c.id, &J::Null).unwrap_or_else(|| (c.enabled)(s).is_ok())}))
             .collect(),
     )
 }
