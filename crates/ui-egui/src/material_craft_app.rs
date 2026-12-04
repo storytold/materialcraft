@@ -40,6 +40,8 @@ pub struct MaterialCraftApp {
     pub(crate) inspected_folder: Option<(u64, String)>,
     pub(crate) folder_property_draft: Option<crate::properties::FolderPropertyDraft>,
     pub(crate) expose_parameter_dialog: Option<crate::properties::ExposeParameterDialog>,
+    /// The Find in graphs window (Ctrl+F), when open
+    pub(crate) find: Option<crate::find_window::FindWindow>,
     pub(crate) graph_property_draft: Option<crate::properties::GraphPropertyDraft>,
     pub(crate) graph_parents: Vec<graph::graph_parent::GraphParent>,
     /// Synthetic input from the control channel, fed to egui on the next frames
@@ -154,6 +156,7 @@ impl MaterialCraftApp {
             folder_property_draft: None,
             graph_property_draft: None,
             expose_parameter_dialog: None,
+            find: None,
             graph_parents: Vec::new(),
             pattern_editor: None,
             input_queue: VecDeque::new(),
@@ -295,7 +298,7 @@ impl MaterialCraftApp {
 
         if id.starts_with("file.")
             || id.starts_with("package.")
-            || matches!(id, "graph.open" | "graph.delete" | "graph.duplicate" | "folder.remove" | "explorer.paste" | "edit.undo" | "edit.redo")
+            || matches!(id, "graph.open" | "graph.reveal" | "graph.delete" | "graph.duplicate" | "folder.remove" | "explorer.paste" | "edit.undo" | "edit.redo")
         {
             crate::properties::GraphPropertyDraft::commit(self);
         }
@@ -412,7 +415,10 @@ impl MaterialCraftApp {
     pub(crate) fn close_subgraph_after(&mut self, command: &str) {
         if command.starts_with("file.new")
             || command.starts_with("package.")
-            || matches!(command, "file.open" | "file.reload" | "graph.open" | "graph.delete" | "graph.duplicate" | "folder.remove" | "explorer.paste")
+            || matches!(
+                command,
+                "file.open" | "file.reload" | "graph.open" | "graph.reveal" | "graph.delete" | "graph.duplicate" | "folder.remove" | "explorer.paste"
+            )
         {
             self.graph.inspected_node = None;
             self.inspected_graph = None;

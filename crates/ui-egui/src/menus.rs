@@ -116,6 +116,7 @@ pub const CATALOG: &[MenuItem] = &[
     it("Edit", "Delete", "edit.delete", Some("Delete")),
     it("Edit", "Delete and relink", "edit.deleteRelink", Some("Backspace")),
     it("Edit", "Select all", "edit.selectAll", Some("Ctrl+A")),
+    it("Edit", "Find in graphs...", "ui.find", Some("Ctrl+F")),
     it("Edit", "Edit node graph", "graph.node.edit", Some("Ctrl+E")),
     it("Edit", "Parent graph", "ui.graph.parent", Some("Alt+ArrowLeft")),
     sep("Edit"),
@@ -250,6 +251,7 @@ pub fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str) {
         "ui.export" => crate::export::open(app, crate::export::ExportTab::FromGraph),
         "ui.quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         "ui.preferences" => app.ui.windows.preferences = true,
+        "ui.find" => crate::find_window::open(app),
         "ui.view.graph" => {}
         "ui.resetLayout" => app.ui.dock.reset(),
         "ui.closeAll" => crate::unsaved::guard(app, crate::unsaved::Guarded::Menu { id: id.to_string() }),
@@ -498,7 +500,7 @@ pub fn shortcuts(app: &mut MaterialCraftApp, ctx: &egui::Context) {
 
     // A drag in progress keeps Escape so the gesture can cancel itself
     let gesture_in_progress = ctx.input(|i| i.pointer.any_down());
-    let node_search_open = app.graph.search_is_open() || app.function_editor.as_ref().is_some_and(|editor| editor.search.is_some());
+    let node_search_open = app.graph.search_is_open() || app.function_editor.as_ref().is_some_and(|editor| editor.search.is_some()) || app.find.is_some();
     let hits = ctx.input_mut(|i| {
         app.dispatcher.dispatch_filtered(i, &app.keymap, |hit| {
             let id = hit.command.id.as_str();

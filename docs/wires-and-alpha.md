@@ -31,8 +31,8 @@ named by the input it feeds: the target node and its input port (`to`, `toPort`)
 | Click anywhere else | Drops the wire selection |
 
 A wire is hit within 5 points of its curve. Node cards, ports and comments sit on top of wires, so
-a press there acts on them, not on the wire underneath. Alt+drag and middle-drag still pan the
-canvas.
+a press there acts on them, not on the wire underneath. Alt+drag, middle-drag and a two-finger
+trackpad scroll still pan the canvas; the mouse wheel, a pinch and Ctrl+scroll zoom.
 
 ### Swapping wires
 
