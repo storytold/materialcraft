@@ -8,6 +8,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Test builds start in English whatever the machine's language (see `i18n::os_language`).
+test-support = []
+
 [dependencies]
 materialcraft-engine = { workspace = true }
 materialcraft-render = { workspace = true }
@@ -61,4 +65,6 @@ egui_kittest = { workspace = true, features = ["wgpu", "snapshot", "eframe"] }
 
 [dev-dependencies]
 craft-zip = { workspace = true, features = ["test-support"] }
+# The integration tests build this crate with `test-support`, so they start in English too.
+materialcraft-ui-egui = { path = ".", features = ["test-support"] }
 zip = { workspace = true }
