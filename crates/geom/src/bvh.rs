@@ -162,6 +162,26 @@ impl Builder {
         Bounds { lo, hi, clo: c, chi: c }
     }
 
+    /// The bin bounds give the same extrema, but ties between signed zeros must use the
+    /// last triangle in partition order, as in the serial builder's min/max fold.
+    fn child_bounds(&self, order: &[u32], mut bounds: Bounds) -> Bounds {
+        let mut lo_zero = bounds.lo.cmpeq(Vec3::ZERO);
+        let mut hi_zero = bounds.hi.cmpeq(Vec3::ZERO);
+        for &t in order.iter().rev() {
+            if !(lo_zero | hi_zero).any() {
+                break;
+            }
+            let [lo, hi] = self.bounds[t as usize];
+            let take_lo = lo_zero & lo.cmpeq(Vec3::ZERO);
+            let take_hi = hi_zero & hi.cmpeq(Vec3::ZERO);
+            bounds.lo = Vec3::select(take_lo, lo, bounds.lo);
+            bounds.hi = Vec3::select(take_hi, hi, bounds.hi);
+            lo_zero &= !take_lo;
+            hi_zero &= !take_hi;
+        }
+        bounds
+    }
+
     /// Binned SAH split along the widest centroid axis, partitioning `order` in place: the left
     /// count and the bounds of both sides, or `None` for a leaf.
     fn split(&self, order: &mut [u32], b: &Bounds) -> Option<(usize, Bounds, Bounds)> {
@@ -219,7 +239,7 @@ impl Builder {
             return None;
         }
 
-        Some((i, side(0..best).1, side(best..BINS).1))
+        Some((i, self.child_bounds(&order[..i], side(0..best).1), self.child_bounds(&order[i..], side(best..BINS).1)))
     }
 
     /// [`Below`] for the node over `order`, whose first entry is triangle `first` of the tree.
@@ -271,8 +291,8 @@ impl Bvh {
     /// The tree is the same for every `parallel_min`: only how much of it is built in parallel
     /// changes.
     fn build(mesh: &Mesh, parallel_min: usize) -> Bvh {
-        let p = |i: usize| mesh.positions.get(i).copied().unwrap_or(Vec3::ZERO);
-        let tris: Vec<[Vec3; 3]> = (0..mesh.triangle_count()).into_par_iter().filter_map(|t| mesh.tri(t).map(|[a, b, c]| [p(a), p(b), p(c)])).collect();
+        let p = |i: u32| mesh.positions.get(i as usize).copied().unwrap_or(Vec3::ZERO);
+        let tris: Vec<[Vec3; 3]> = mesh.indices.as_chunks::<3>().0.par_iter().map(|t| t.map(p)).collect();
         let bounds = tris
             .par_iter()
             .map(|t| {
@@ -622,6 +642,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn closest_keeps_the_first_hit_when_overlapping_triangles_tie() {
+        let mesh = Mesh {
+            positions: vec![
+                Vec3::new(-1.0, 0.0, 0.0),
+                Vec3::new(3.0, 0.0, 0.0),
+                Vec3::new(-1.0, 4.0, 0.0),
+                Vec3::new(-3.0, 0.0, 0.0),
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(-3.0, 4.0, 0.0),
+            ],
+            indices: vec![0, 1, 2, 0, 1, 2, 0, 1, 2, 3, 4, 5, 3, 4, 5, 3, 4, 5],
+            ..Mesh::default()
+        };
+        let bvh = Bvh::new(&mesh);
+        let hit = bvh.closest(Vec3::new(-0.5, 0.5, 2.0), Vec3::NEG_Z, 8.0).unwrap();
+
+        // Both children are hit at the same distance. Traversal visits the left child first
+        // in the original tree, whose first triangle has t = 2, u = 5/8 and v = 1/8.
+        assert_eq!((hit.tri, hit.t.to_bits(), hit.u.to_bits(), hit.v.to_bits()), (3, 2.0_f32.to_bits(), 0.625_f32.to_bits(), 0.125_f32.to_bits()));
+    }
+
     /// The tree as one serial loop builds it, growing bounds vertex by vertex on every level:
     /// the reference for the node numbering, bounds and triangle order.
     fn serial_reference(mesh: &Mesh) -> (Vec<Node>, Vec<u32>) {
@@ -701,6 +743,26 @@ mod tests {
 
             assert_eq!(bvh.nodes, nodes);
             assert_eq!(bvh.order, order);
+        }
+    }
+
+    #[test]
+    fn child_bounds_keep_signed_zeros_from_partition_order() {
+        let mut mesh = Mesh::default();
+        for (x, z) in [(20.0, 0.0), (20.0, -0.0), (20.0, 0.0), (2.0, -0.0), (0.0, 0.0)] {
+            let start = mesh.positions.len() as u32;
+            mesh.positions.extend([Vec3::new(x, 0.0, z), Vec3::new(x + 0.5, 0.0, z), Vec3::new(x, 1.0, z)]);
+            mesh.indices.extend(start..start + 3);
+        }
+        let (nodes, order) = serial_reference(&mesh);
+        for parallel_min in [1, usize::MAX] {
+            let bvh = Bvh::build(&mesh, parallel_min);
+            assert_eq!(bvh.order, order);
+            assert_eq!(bvh.nodes.len(), 3);
+            for (actual, expected) in bvh.nodes.iter().zip(&nodes) {
+                assert_eq!(actual.lo.to_array().map(f32::to_bits), expected.lo.to_array().map(f32::to_bits));
+                assert_eq!(actual.hi.to_array().map(f32::to_bits), expected.hi.to_array().map(f32::to_bits));
+            }
         }
     }
 

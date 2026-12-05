@@ -331,12 +331,16 @@ impl Mesh {
             *at += 1;
         }
 
-        // Each slot's midpoint is the one of the first slot naming the same edge
+        // Within each lower-vertex bucket, reuse `fill` to look up the first slot by upper
+        // vertex. Scan in reverse so the first slot wins, then read only entries just filled.
         let mut mid = vec![0u32; slots];
         for range in starts.windows(2) {
             let bucket = &sorted[range[0] as usize..range[1] as usize];
-            for (i, &(hi, slot)) in bucket.iter().enumerate() {
-                mid[slot as usize] = bucket[..i].iter().find(|(other, _)| *other == hi).map_or(slot, |(_, first)| *first);
+            for &(hi, slot) in bucket.iter().rev() {
+                fill[hi as usize] = slot;
+            }
+            for &(hi, slot) in bucket {
+                mid[slot as usize] = fill[hi as usize];
             }
         }
         drop(sorted);
@@ -554,6 +558,20 @@ mod tests {
                 assert_eq!(m, expected);
             }
         }
+    }
+
+    #[test]
+    fn subdivision_keeps_first_use_order_and_orientation_around_a_fan() {
+        let rim = 2048;
+        let mut mesh = Mesh { positions: vec![Vec3::ZERO], tangents: vec![Vec3::X.extend(1.0)], ..Mesh::default() };
+        for i in 0..rim {
+            let (y, x) = (std::f32::consts::TAU * i as f32 / rim as f32).sin_cos();
+            mesh.positions.push(Vec3::new(x, y, 0.0));
+            mesh.tangents.push(Vec3::X.extend(-1.0));
+            mesh.indices.extend([0, i + 1, (i + 1) % rim + 1]);
+        }
+
+        assert_eq!(mesh.subdivided(), subdivided_by_hash_map(&mesh));
     }
 
     #[test]
