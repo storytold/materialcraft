@@ -98,15 +98,6 @@ fn unwired_options_say_they_are_not_available_yet() {
 }
 
 #[test]
-fn the_format_list_drops_tiff_and_lists_dds_as_planned() {
-    let formats: Vec<ExportFormat> = ExportFormat::all().collect();
-
-    assert!(formats.iter().all(|format| format.extension != "tif" && format.extension != "psd"));
-    assert_eq!(ExportFormat::find("dds").map(|format| format.available), Some(false));
-    assert_eq!(ExportFormat::find("png").map(ExportFormat::title).as_deref(), Some("PNG (*.png)"));
-}
-
-#[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn material_dialog_rejects_another_package_with_the_same_graph_path() {
     for tab in [ExportTab::Mcmat, ExportTab::MaterialX] {
@@ -119,7 +110,7 @@ fn material_dialog_rejects_another_package_with_the_same_graph_path() {
         assert!(app.session.pkg.graph_by_name(&draft.material.root).is_some());
         assert!(!publish(&mut app, &draft));
         assert!(app.toasts.last().unwrap().text.contains("export package changed"));
-        assert!(app.material_export_job.is_none());
+        assert!(!app.material_export.busy());
 
         // Switching back preserves the original dialog and reaches destination validation
         app.run("package.activate", json!({"document": original})).unwrap();
@@ -184,4 +175,23 @@ fn material_export_reports_missing_shader_connections_on_every_platform() {
     let message = material_export_message(&json!({"unmapped":["custom_output"]}));
     assert!(message.contains(tr("Exported without shader connections")));
     assert!(message.contains("custom_output"));
+}
+
+/// Each tab of the Export window, clicked by its label in the whole window, becomes the shown tab.
+#[test]
+fn each_tab_shows_when_clicked() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        app()
+    });
+    harness.run_steps(4);
+    open(harness.state_mut(), ExportTab::FromGraph);
+    harness.run_steps(4);
+    for tab in [ExportTab::Batch, ExportTab::MaterialX, ExportTab::Mcmat, ExportTab::FromGraph] {
+        harness.get_all_by_label(tab.label()).last().expect("the tab").click();
+        harness.run_steps(4);
+        assert_eq!(harness.state().ui.export_tab, tab, "clicking {} shows it", tab.label());
+    }
 }

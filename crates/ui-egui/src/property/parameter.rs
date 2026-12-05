@@ -1,145 +1,263 @@
-use super::{curve_editor, gradient_editor};
-use crate::{MaterialCraftApp, i18n::tr, theme::Tokens};
-use egui::{RichText, Ui};
-use egui_phosphor::regular as icon;
-use materialcraft_engine::core::{NodeId, Value};
+//! The literal editor of one node parameter, a framework control per value type. Every edit goes through
+//! `edit_commit::send`, so one gesture is one undo step.
+
+use super::caption::{caption, marked};
+use crate::{MaterialCraftApp, i18n::tr};
+use craft_behavior::IconId;
+use craft_behavior::value::EditEvents;
+use craft_color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, StopRows, StopRules};
+use craft_color_ui::ui::{ColorPopover, PickedColor};
+use craft_imaging::ui::histogram::ChannelColor;
+use craft_imaging::ui::{Curve as CurveShape, CurveChannel, CurveEditor, PointHandles};
+use craft_theme::Srgba;
+use craft_ui::buttons::Button;
+use craft_ui::choice::Checkbox;
+use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::display::Text;
+use craft_ui::form::{Field, SliderField, SliderFieldLayout};
+use craft_ui::pickers::Select;
+use craft_ui::text::TextField;
+use egui::Ui;
+use materialcraft_engine::core::{Curve, CurvePoint, Gradient, GradientKey, NodeId, Value};
+use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
 use materialcraft_engine::nodes::ParameterDefinition;
 use serde_json::{Value as JsonValue, json};
 
-fn set(app: &mut MaterialCraftApp, node: NodeId, parameter: &str, value: JsonValue) {
-    app.run("graph.node.param", json!({"id": node.0, "param": parameter, "value": value}));
+/// The top level of a curve's input and output in the editor: the engine's `0..1` scaled to whole levels.
+const CURVE_LEVELS: u32 = 1000;
+/// The most points a curve holds; the engine has no cap, so this is far above any curve a person draws.
+const CURVE_MAX_POINTS: usize = 4096;
+/// The widest span of a float range that still shows a decimal place per tenth; a wider one shows one decimal, a
+/// narrower one three.
+const COARSE_SPAN: f64 = 20.0;
+
+/// Where a parameter row's edits go: the events, each carrying the parameter's value as `graph.node.param` takes it.
+pub(crate) type Sender<'s> = &'s mut dyn FnMut(&mut MaterialCraftApp, &EditEvents<JsonValue>);
+
+/// Hands `events` to `out`, `value` turning an event's value into the JSON a parameter takes.
+fn send<T: Clone>(app: &mut MaterialCraftApp, out: Sender<'_>, events: &EditEvents<T>, value: impl Fn(&T) -> JsonValue) {
+    if !events.is_empty() {
+        out(app, &events.clone().map(|shown| value(&shown)));
+    }
 }
 
-fn typed(value: &Value) -> JsonValue {
-    serde_json::to_value(value).unwrap_or(JsonValue::Null)
+/// The editor's `shown` points (in `level` units) as an engine curve. The editor moves positions only, so each point
+/// keeps the handles, broken-handle flags and lock of the `saved` point it came from: the saved point at the same
+/// position, or, when the edit kept the count (a drag), the one at its index. An added point gets none.
+fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
+    let same_count = saved.points.len() == shown.len();
+    let points = shown
+        .iter()
+        .enumerate()
+        .map(|(index, &[x, y])| {
+            let source =
+                saved.points.iter().find(|point| point.x * level == x && point.y * level == y).or_else(|| saved.points.get(index).filter(|_| same_count));
+            let (x, y) = (x / level, y / level);
+            source.map_or_else(|| CurvePoint::new(x, y), |point| CurvePoint { x, y, ..*point })
+        })
+        .collect();
+    Curve { points }
 }
 
-/// The literal editor inside a parameter control
-pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parameter: &ParameterDefinition, current: Value) {
-    let tokens = Tokens::get(ui.ctx());
+/// A colour of the engine (linear RGBA) as the picker shows it (encoded sRGB).
+pub(super) fn to_picked(color: [f32; 4]) -> PickedColor {
+    PickedColor::rgb(Srgba::new(linear_to_srgb(color[0]), linear_to_srgb(color[1]), linear_to_srgb(color[2]), color[3]))
+}
+
+/// The linear RGB of a colour the picker made; the alpha is the caller's, since the picker here edits colour only.
+pub(super) fn from_picked(picked: &PickedColor) -> [f32; 3] {
+    [srgb_to_linear(picked.color.r), srgb_to_linear(picked.color.g), srgb_to_linear(picked.color.b)]
+}
+
+/// A slider field over `range` showing `decimals` places: the track, then the number on the same line, under the
+/// row's caption.
+fn slider<'a>(label: &str, value: f64, range: std::ops::RangeInclusive<f64>, decimals: usize) -> SliderField<'a> {
+    SliderField::new(label.to_owned(), Bind::given(value), range)
+        .step(10f64.powi(-(decimals as i32)))
+        .typed_decimals(decimals)
+        .layout(SliderFieldLayout::Inline)
+}
+
+/// The literal editor of a parameter as the parameter's row shows it: its caption above its control, italic with a
+/// trailing " *" while `unsaved`.
+pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parameter: &ParameterDefinition, current: Value, unsaved: bool) {
+    let mut out = |app: &mut MaterialCraftApp, events: &EditEvents<JsonValue>| {
+        let _ = crate::edit_commit::send(app, events, "graph.node.param", |shown| json!({"id": node.0, "param": parameter.id, "value": shown}));
+    };
+    param_row_with(app, ui, node, parameter, current, unsaved, &mut out);
+}
+
+/// `param_row` with the edits handed to `out`: the FX-Map's node parameters share the material node's rows.
+pub(crate) fn param_row_with(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    node: NodeId,
+    parameter: &ParameterDefinition,
+    current: Value,
+    unsaved: bool,
+    out: Sender<'_>,
+) {
+    let label = tr(parameter.label);
+    // A check box names itself beside its box; every other control has the caption over it. The check box's label is
+    // its accessible name too, so it carries no unsaved mark.
+    if !matches!(current, Value::Bool(_) | Value::PatternGraph(_)) {
+        caption(ui, label, unsaved);
+    }
     match current {
-        Value::Float(mut value) => {
-            if parameter.angle {
-                let mut degrees = value * 360.0;
-                let response = crate::widgets::slider(ui, tr(parameter.label), &mut degrees, -360.0..=360.0, 1);
-                if response.changed() {
-                    value = degrees / 360.0;
-                    set(app, node, parameter.id, json!(value));
-                }
-            } else {
-                let (minimum, maximum) = (parameter.min.min(value), parameter.max.max(value));
-                let response = crate::widgets::slider(ui, tr(parameter.label), &mut value, minimum..=maximum, if maximum - minimum > 20.0 { 1 } else { 3 });
-                if response.changed() {
-                    set(app, node, parameter.id, json!(value));
-                }
-            }
+        Value::Float(value) => {
+            // An angle shows degrees and is stored in turns.
+            let per_unit = if parameter.angle { 360.0 } else { 1.0 };
+            let range = if parameter.angle { -360.0..=360.0 } else { f64::from(parameter.min.min(value))..=f64::from(parameter.max.max(value)) };
+            let decimals = if range.end() - range.start() > COARSE_SPAN { 1 } else { 3 };
+            let events = slider(label, f64::from(value) * per_unit, range, decimals).show(ui).edit.events;
+            send(app, out, &events, |shown| json!((shown / per_unit) as f32));
         }
         Value::Int(integer) => {
-            let mut value = integer as f32;
-            let range = parameter.min.min(value)..=parameter.max.max(value);
-            let response = crate::widgets::slider(ui, tr(parameter.label), &mut value, range, 0);
-            if response.changed() && value.round() as i32 != integer {
-                set(app, node, parameter.id, json!(value.round() as i32));
-            }
+            let range = f64::from(parameter.min).min(f64::from(integer))..=f64::from(parameter.max).max(f64::from(integer));
+            let events = slider(label, f64::from(integer), range, 0).show(ui).edit.events;
+            // Every event is sent, `Begin` included, so each gesture closes the previous undo step; an unchanged value is a no-op command.
+            send(app, out, &events, |shown| json!(shown.round() as i32));
         }
         Value::Float2(value) => {
-            ui.label(RichText::new(tr(parameter.label)).color(tokens.text));
-            let mut components = value;
-            for (index, axis) in ["X", "Y"].iter().enumerate() {
-                let range = parameter.min.min(components[index])..=parameter.max.max(components[index]);
-                let response = crate::widgets::slider(ui, axis, &mut components[index], range, 3);
-                if response.changed() {
-                    set(app, node, parameter.id, json!(components));
-                }
+            for (index, axis) in ["X", "Y"].into_iter().enumerate() {
+                let range = f64::from(parameter.min.min(value[index]))..=f64::from(parameter.max.max(value[index]));
+                let events = axis_row(ui, axis, || slider(axis, f64::from(value[index]), range.clone(), 3));
+                send(app, out, &events, |shown| {
+                    let mut components = value;
+                    components[index] = *shown as f32;
+                    json!(components)
+                });
             }
         }
         Value::Int2(value) => {
-            ui.label(RichText::new(tr(parameter.label)).color(tokens.text));
-            for index in 0..2 {
-                let mut number = value[index] as f32;
-                if crate::widgets::slider(ui, ["X", "Y"][index], &mut number, parameter.min..=parameter.max, 0).changed() {
+            for (index, axis) in ["X", "Y"].into_iter().enumerate() {
+                let range = f64::from(parameter.min)..=f64::from(parameter.max);
+                let events = axis_row(ui, axis, || slider(axis, f64::from(value[index]), range.clone(), 0));
+                send(app, out, &events, |shown| {
                     let mut components = value;
-                    components[index] = number.round() as i32;
-                    set(app, node, parameter.id, json!(components));
-                }
+                    components[index] = shown.round() as i32;
+                    json!(components)
+                });
             }
         }
-        Value::Bool(mut value) => {
-            let response = ui.checkbox(&mut value, tr(parameter.label));
-            if response.changed() {
-                set(app, node, parameter.id, json!(value));
-            }
+        Value::Bool(value) => {
+            let events = Checkbox::new(Bind::given(value)).label(label).show(ui).events;
+            send(app, out, &events, |shown| json!(shown));
         }
         Value::Float3(_) | Value::Float4(_) | Value::Int3(_) | Value::Int4(_) => {
-            ui.label(tr(parameter.label));
-            let mut value = current.clone();
-            if crate::value_editor::show(ui, &mut value) {
-                set(app, node, parameter.id, serde_json::to_value(value).unwrap_or_default());
-            }
+            let events = crate::value_editor::show(ui, &current);
+            send(app, out, &events, |shown| serde_json::to_value(shown).unwrap_or_default());
         }
         Value::Color(color) => {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(tr(parameter.label)).color(tokens.text));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut rgb = [color[0], color[1], color[2]];
-                    if crate::widgets::color_swatch(ui, &format!("{}-{}", node.0, parameter.id), &mut rgb, 90.0) {
-                        set(app, node, parameter.id, json!([rgb[0], rgb[1], rgb[2], color[3]]));
-                    }
-                });
+            let events = ColorPopover::new(label, Bind::given(to_picked(color))).wide().show(ui).events;
+            // The picker edits colour only; the parameter keeps its alpha.
+            send(app, out, &events, |picked| {
+                let [r, g, b] = from_picked(picked);
+                json!([r, g, b, color[3]])
             });
         }
         Value::Enum(selected) => {
-            let selected_label = parameter.options.get(selected as usize).copied().unwrap_or("?");
-            crate::widgets::combo(ui, tr(parameter.label), tr(selected_label), |ui| {
-                for (index, option) in parameter.options.iter().enumerate() {
-                    if ui.selectable_label(index as u32 == selected, tr(option)).clicked() {
-                        set(app, node, parameter.id, json!(index));
-                    }
-                }
-            });
+            let entries: Vec<Entry<u32>> = parameter.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, tr(option))).collect();
+            let events = Select::new(label, Bind::given(selected), &entries).placeholder("?").sizing(Sizing::FillWidth).show(ui).events;
+            send(app, out, &events, |shown| json!(shown));
         }
         Value::Text(text) if parameter.resource => {
-            let names: Vec<String> = app.session.pkg.resources.iter().map(|response| response.name.clone()).collect();
-            crate::widgets::combo(ui, tr(parameter.label), if text.is_empty() { tr("(checker)").to_string() } else { text.clone() }, |ui| {
-                for name in &names {
-                    if ui.selectable_label(*name == text, name).clicked() {
-                        set(app, node, parameter.id, json!(name));
-                    }
-                }
-            });
-            if ui.button(format!("{}  {}", icon::IMAGE, tr("Import bitmap..."))).clicked() {
+            let entries: Vec<Entry<String>> =
+                app.session.pkg.resources.iter().map(|resource| Entry::new(resource.name.clone(), resource.name.clone())).collect();
+            let events = Select::new(label, Bind::given(text.clone()), &entries).placeholder(tr("(checker)")).sizing(Sizing::FillWidth).show(ui).events;
+            send(app, out, &events, |shown| json!(shown));
+            if Button::new(tr("Import bitmap...")).icon(IconId::new("image")).show(ui).clicked() {
                 crate::menus::invoke(app, ui.ctx(), "file.importBitmap");
             }
         }
         Value::Text(text) => {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(tr(parameter.label)).color(tokens.text));
-                let mut draft = text.clone();
-                let response = ui.add(egui::TextEdit::singleline(&mut draft).desired_width(ui.available_width()));
-                crate::widgets::name(&response, egui::Role::TextInput, parameter.label);
-                if response.changed() {
-                    set(app, node, parameter.id, json!(draft));
-                }
-            });
+            let events = TextField::new(label, Bind::given(text.clone())).sizing(Sizing::FillWidth).show(ui).events;
+            send(app, out, &events, |shown| json!(shown));
         }
         Value::Curve(curve) => {
-            ui.label(RichText::new(tr(parameter.label)).color(tokens.text));
-            if let Some(edited_curve) = curve_editor(ui, &format!("curve-{}-{}", node.0, parameter.id), &curve) {
-                set(app, node, parameter.id, typed(&Value::Curve(edited_curve)));
-            }
+            let level = CURVE_LEVELS as f32;
+            let shape = CurveShape::smooth(curve.points.iter().map(|point| [point.x * level, point.y * level]).collect());
+            // One value curve: the accent line with round handles, under the row's caption.
+            let channels = [CurveChannel::new(label, ChannelColor::Accent)];
+            let events = CurveEditor::new(label, Bind::given(shape.clone()))
+                .channels(&channels)
+                .handles(PointHandles::Round)
+                .fields(false)
+                .bars(false)
+                .levels(CURVE_LEVELS)
+                .max_points(CURVE_MAX_POINTS)
+                .show(ui)
+                .edit
+                .events;
+            send(app, out, &events, |shown| {
+                serde_json::to_value(Value::Curve(with_saved_handles(&curve, shown.points().unwrap_or_default(), level))).unwrap_or_default()
+            });
         }
         Value::Gradient(gradient) => {
-            ui.label(RichText::new(tr(parameter.label)).color(tokens.text));
-            if let Some(edited_gradient) = gradient_editor(ui, &format!("grad-{}-{}", node.0, parameter.id), &gradient) {
-                set(app, node, parameter.id, typed(&Value::Gradient(edited_gradient)));
-            }
+            let stops = GradientStops::new(
+                gradient
+                    .keys
+                    .iter()
+                    .map(|key| {
+                        let [r, g, b, a] = key.color;
+                        ColorStop::new(key.pos, Srgba::new(linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(b), a)).with_midpoint(key.midpoint)
+                    })
+                    .collect(),
+            );
+            let events = GradientEditor::new(label, Bind::given(stops.clone()))
+                .rules(StopRules::new(StopRows::Combined))
+                .midpoints(false)
+                .opacity_midpoints(false)
+                .show(ui)
+                .edit
+                .events;
+            send(app, out, &events, |shown| {
+                let keys = shown
+                    .color
+                    .iter()
+                    .map(|stop| GradientKey {
+                        pos: stop.location,
+                        color: [srgb_to_linear(stop.color.r), srgb_to_linear(stop.color.g), srgb_to_linear(stop.color.b), stop.color.a],
+                        midpoint: stop.midpoint,
+                    })
+                    .collect();
+                serde_json::to_value(Value::Gradient(Gradient { keys })).unwrap_or_default()
+            });
         }
         Value::PatternGraph(graph) => {
-            ui.label(format!("{}: {} nodes", parameter.label, graph.nodes.len()));
+            let text = Text::new(format!("{}: {} nodes", marked(label, unsaved), graph.nodes.len()));
+            let _ = if unsaved { text.italic() } else { text }.show(ui);
         }
         Value::Function(function) => {
-            ui.label(RichText::new(tr(parameter.label)).color(tokens.text));
-            crate::windows::function_summary(app, ui, node, parameter.id, &function);
+            super::function_card::show(app, ui, node, parameter.id, &function);
         }
+    }
+}
+
+/// A vector component's slider on one line behind its axis letter.
+fn axis_row<'a>(ui: &mut Ui, axis: &'static str, slider: impl Fn() -> SliderField<'a>) -> EditEvents<f64> {
+    Field::new(axis).show(ui, |ui, _| slider().show(ui).edit.events).inner.unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Guards against an edit sending bare positions: the file's handles and broken-handle flags would be lost on
+    /// every point, changing the curve's shape on save.
+    #[test]
+    fn a_curve_edit_keeps_the_saved_handles_of_its_points() {
+        let level = CURVE_LEVELS as f32;
+        let handled = |x: f32, y: f32| CurvePoint { left: Some([x - 0.05, y]), right: Some([x + 0.05, y]), left_broken: true, ..CurvePoint::new(x, y) };
+        let saved = Curve { points: vec![handled(0.0, 0.25), handled(0.5, 0.5), handled(1.0, 0.75)] };
+        let shown = |points: &[[f32; 2]]| points.iter().map(|[x, y]| [x * level, y * level]).collect::<Vec<_>>();
+
+        let dragged = with_saved_handles(&saved, &shown(&[[0.0, 0.25], [0.6, 0.4], [1.0, 0.75]]), level);
+        assert!(dragged.points.iter().zip(&saved.points).all(|(edited, saved)| edited.left == saved.left && edited.left_broken));
+        assert!(dragged.points[1].x > saved.points[1].x);
+
+        let added = with_saved_handles(&saved, &shown(&[[0.0, 0.25], [0.25, 0.3], [0.5, 0.5], [1.0, 0.75]]), level);
+        assert!(added.points[1].left.is_none());
+        assert!([0, 2, 3].iter().all(|&index| added.points[index].right.is_some()));
     }
 }

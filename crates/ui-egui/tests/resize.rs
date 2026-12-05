@@ -16,13 +16,19 @@ fn harness(w: f32, h: f32) -> Harness<'static, MaterialCraftApp> {
     app.session.view3d.viewport_resolution = true;
     app.session.view3d.render_scale = 25;
     app.session.view3d.samples = 1;
-    Harness::builder().with_context_setup(materialcraft_ui_egui::framework::install_headless).with_size(vec2(w, h)).with_pixels_per_point(1.0).build_ui_state(
-        |ui, app: &mut MaterialCraftApp| {
-            app.step(&ui.ctx().clone());
-            app.draw(ui);
-        },
-        app,
-    )
+    Harness::builder()
+        .with_context_setup(|ctx| {
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+        })
+        .with_size(vec2(w, h))
+        .with_pixels_per_point(1.0)
+        .build_ui_state(
+            |ui, app: &mut MaterialCraftApp| {
+                app.step(&ui.ctx().clone());
+                app.draw(ui);
+            },
+            app,
+        )
 }
 
 /// Step until the cook and the 3D view's background render are done (or give up).
