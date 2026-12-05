@@ -634,7 +634,8 @@ mod tests {
     /// One pass of the 3D view at app time `time`, the camera at rest
     fn rest(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, time: f64) {
         let input = egui::RawInput { time: Some(time), ..Default::default() };
-        let _ = ctx.run_pass(input, |ctx| render(app, ctx, rect, false));
+        // The headless tests check frame state without uploading textures to a renderer.
+        ctx.run_pass(input, |ctx| render(app, ctx, rect, false)).textures_delta.clear();
     }
 
     /// Run passes at `time` until the full-quality frame is shown
