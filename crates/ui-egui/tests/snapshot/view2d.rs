@@ -26,7 +26,7 @@ fn save(harness: &mut Harness<'static, MaterialCraftApp>, name: &str) {
 #[test]
 #[ignore = "requires an offscreen GPU; run explicitly with --ignored"]
 fn the_2d_view_displays_stored_graph_colors() {
-    let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::english());
     app.session.preview_size = Some(64);
     let color = app.run("graph.node.add", json!({"def": "uniform", "params": {"color": [0.2, 0.4, 0.8, 1.0]}})).unwrap()["id"].as_u64().unwrap();
     app.run("view.2d", json!({"node": color})).unwrap();
@@ -41,7 +41,7 @@ fn the_2d_view_displays_stored_graph_colors() {
 #[test]
 #[ignore = "requires an offscreen GPU; run explicitly with --ignored"]
 fn the_2d_view_shows_its_settings() {
-    let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::english());
     let blur = app.session.graph().unwrap().nodes.iter().find(|node| node.def == "blur").unwrap().id;
     app.run("view.2d", json!({"node": blur.0})).unwrap();
     app.session.cook();
@@ -72,7 +72,7 @@ fn the_docked_2d_view_fits_its_toolbars_and_panels() {
     let Some(directory) = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from) else { return };
 
     std::fs::create_dir_all(&directory).unwrap();
-    let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::english());
     let mut harness = super::harness(app, 1600.0, 960.0);
     super::settle(&mut harness, 40);
     super::save(&mut harness, &directory, "view2d-docked-plain");

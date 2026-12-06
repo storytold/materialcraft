@@ -4,7 +4,7 @@ use crate::unsaved::Guarded;
 use craft_dialogs::Request;
 
 fn app() -> MaterialCraftApp {
-    MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default())
+    MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::english())
 }
 
 #[test]
@@ -48,9 +48,14 @@ fn package_dialogs_keep_both_project_formats() {
         let asked = answer_all(&mut app, || Answer::Cancelled);
 
         let Some(Request::File(dialog)) = asked.first() else { panic!("{asked:?}") };
-        let expected: Vec<_> =
-            crate::windows::package_filters(open, false).into_iter().map(|(name, extensions)| craft_dialogs::Filter::new(name, extensions)).collect();
+        // The names are shown in the dialog's type menu, so they go through the catalog.
+        let expected: Vec<_> = crate::windows::package_filters(open, false)
+            .into_iter()
+            .map(|(name, extensions)| craft_dialogs::Filter::new(crate::i18n::tr(name), extensions))
+            .collect();
         assert_eq!(dialog.filters, expected, "{command}");
+        // A macOS Save panel labels its type menu with this; Open panels have none.
+        assert_eq!(dialog.format_label.as_deref(), (!open).then(crate::i18n::format_label), "{command}");
     }
 }
 
@@ -397,6 +402,7 @@ fn the_2d_views_image_is_written_to_the_picked_file() {
         let asked = answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
         let Some(Request::File(dialog)) = asked.first() else { panic!("{asked:?}") };
         assert!(dialog.file_name.as_deref().is_some_and(|name| name.ends_with(".png")));
+        assert_eq!(dialog.format_label.as_deref(), Some(crate::i18n::format_label()));
         assert!(materialcraft_engine::formats::decode(&std::fs::read(&path).unwrap(), false).is_ok(), "{ext}");
         std::fs::remove_file(path).ok();
     }

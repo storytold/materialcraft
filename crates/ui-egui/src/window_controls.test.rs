@@ -44,7 +44,7 @@ fn app_frame(layout: craft_window::Layout) -> craft_window::policy::Decision {
 
 #[test]
 fn the_menu_bar_shows_window_buttons_only_when_the_app_draws_the_frame() {
-    let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+    let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::english());
     let mut labels_drawn = |frame: Option<craft_window::policy::Decision>| {
         let ctx = egui::Context::default();
         crate::framework::install_headless(&ctx);

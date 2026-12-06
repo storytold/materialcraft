@@ -408,7 +408,7 @@ mod tests {
 
     #[test]
     fn floating_panels_stop_while_a_dialog_is_open() {
-        let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::english());
         let ctx = egui::Context::default();
         let modal = |app: &mut crate::MaterialCraftApp| app.frame_input(&ctx, Default::default(), 1.0).app_modal;
 
@@ -422,7 +422,7 @@ mod tests {
 
     #[test]
     fn a_focused_panel_is_raised_for_one_frame() {
-        let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::english());
         let ctx = egui::Context::default();
         crate::framework::install_headless(&ctx);
         app.ui.dock.focus(Panel::Properties);

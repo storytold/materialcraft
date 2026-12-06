@@ -7,7 +7,7 @@ use egui_kittest::kittest::{By, Queryable};
 use materialcraft_ui_egui::{MaterialCraftApp, UiState, menus};
 
 fn harness() -> Harness<'static, MaterialCraftApp> {
-    let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::english());
     app.ui.windows.home = false;
     let mut harness = Harness::builder()
         .with_context_setup(materialcraft_ui_egui::framework::install_headless)

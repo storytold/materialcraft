@@ -289,9 +289,9 @@ pub(crate) fn package_filters(open: bool, archive: bool) -> Vec<(&'static str, &
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn package_dialog(open: bool, archive: bool) -> craft_dialogs::FileDialog {
-    let mut dialog = if open { craft_dialogs::FileDialog::open() } else { craft_dialogs::FileDialog::save() };
+    let mut dialog = if open { craft_dialogs::FileDialog::open() } else { craft_dialogs::FileDialog::save().format_label(crate::i18n::format_label()) };
     for (name, extensions) in package_filters(open, archive) {
-        dialog = dialog.filter(name, extensions);
+        dialog = dialog.filter(tr(name), extensions);
     }
 
     dialog

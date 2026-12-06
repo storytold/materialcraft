@@ -7,7 +7,7 @@ use egui_kittest::{
 use materialcraft_ui_egui::{MaterialCraftApp, UiState};
 
 fn harness(scale: f32, render: bool) -> Harness<'static, MaterialCraftApp> {
-    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::english());
     app.ui.windows.preferences = true;
     app.ui.prefs.ui_scale = scale;
     let builder = Harness::builder()
