@@ -87,7 +87,7 @@ pub struct MaterialCraftApp {
     framework_files: Option<craft_dialogs::service::FilePanels>,
     /// What Copy or Cut put on the clipboard this frame, for the system clipboard
     pub(crate) system_clipboard: Option<String>,
-    /// Fallback fonts for Arabic
+    /// System fallback fonts for the UI languages
     pub fonts: fonts::UiFonts,
     /// The icon font is installed (it takes effect on the frame after `set_fonts`)
     fonts_ready: bool,
@@ -107,10 +107,8 @@ pub struct MaterialCraftApp {
 impl MaterialCraftApp {
     pub fn new(cc: &eframe::CreationContext<'_>, session: Session) -> MaterialCraftApp {
         let ui = cc.storage.and_then(|s| eframe::get_value::<UiState>(s, "ui")).unwrap_or_default();
-        theme::install(&cc.egui_ctx);
         let mut app = MaterialCraftApp::headless(session, ui);
-        i18n::set_language(&app.ui.prefs.language);
-        app.fonts_ready = true;
+        app.update_fonts_and_language(&cc.egui_ctx);
         app.ui.windows.home = app.ui.prefs.show_home;
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -193,7 +191,7 @@ impl MaterialCraftApp {
             build_commit: String::new(),
             at_exit: None,
         };
-        i18n::set_language(&app.ui.prefs.language);
+        i18n::set_language(app.display_language());
         app.apply_prefs();
 
         // A session that has not touched its 3D view starts from the saved default
@@ -545,10 +543,23 @@ impl eframe::App for MaterialCraftApp {
 }
 
 impl MaterialCraftApp {
+    fn display_language(&self) -> &str {
+        let requested = self.ui.prefs.language.as_str();
+        if self.fonts.covers_language(requested) { requested } else { "en" }
+    }
+
+    fn update_fonts_and_language(&mut self, ctx: &egui::Context) {
+        let installed_fallback = self.fonts.update(ctx, &self.ui.prefs.language, self.ui.windows.preferences);
+        if !self.fonts_ready && !installed_fallback {
+            theme::install(ctx);
+        }
+        self.fonts_ready = true;
+        i18n::set_language(self.display_language());
+    }
+
     /// Per-frame logic before drawing: styles, the control channel, cooking, shortcuts
     pub fn step(&mut self, ctx: &egui::Context) {
         if !self.fonts_ready {
-            theme::install(ctx);
             ctx.request_repaint();
             return;
         }
@@ -557,8 +568,7 @@ impl MaterialCraftApp {
             return;
         }
 
-        i18n::set_language(&self.ui.prefs.language);
-        self.fonts.update(ctx, &self.ui.prefs.language, self.ui.windows.preferences);
+        self.update_fonts_and_language(ctx);
         let now = ctx.input(|i| i.time);
         let dt = (now - self.last_time) as f32;
         if dt > 0.0 {
@@ -626,7 +636,7 @@ impl MaterialCraftApp {
         crate::annotation::activate(self, crate::annotation::target(self));
         let ctx = ui.ctx().clone();
         if !self.fonts_ready {
-            self.fonts_ready = true;
+            self.update_fonts_and_language(&ctx);
             self.fonts_frame = Some(ctx.cumulative_frame_nr());
             return;
         }
