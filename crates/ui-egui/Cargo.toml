@@ -28,6 +28,7 @@ log = { workspace = true }
 base64 = "0.22"
 image = { workspace = true }
 craft-zip = { workspace = true }
+unicode-normalization = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 eframe = { workspace = true, features = ["default_fonts"] }
