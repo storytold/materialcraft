@@ -9,9 +9,10 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod ar;
+mod it;
 
 pub struct Language {
-    /// BCP 47 code ("en", "ar").
+    /// BCP 47 code ("en", "ar", "it").
     pub code: &'static str,
     /// The language's own name, for the picker.
     pub name: &'static str,
@@ -21,10 +22,13 @@ pub struct Language {
     pub table: &'static [(&'static str, &'static str)],
 }
 
-const COUNT: usize = 2;
+const COUNT: usize = 3;
 
-pub static LANGUAGES: [Language; COUNT] =
-    [Language { code: "en", name: "English", english: "English", table: &[] }, Language { code: "ar", name: "العربية", english: "Arabic", table: ar::TABLE }];
+pub static LANGUAGES: [Language; COUNT] = [
+    Language { code: "en", name: "English", english: "English", table: &[] },
+    Language { code: "ar", name: "العربية", english: "Arabic", table: ar::TABLE },
+    Language { code: "it", name: "Italiano", english: "Italian", table: it::TABLE },
+];
 
 static MAPS: [OnceLock<HashMap<&'static str, &'static str>>; COUNT] = [const { OnceLock::new() }; COUNT];
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
@@ -88,7 +92,7 @@ pub fn trf(template: &str, args: &[(&str, &dyn Display)]) -> String {
     out
 }
 
-/// The supported language for a locale such as "ar-EG", "ar-SA" ("en" when none matches).
+/// The supported language for a locale such as "ar-EG", "it-IT" ("en" when none matches).
 pub fn language_for_locale(locale: &str) -> &'static str {
     let lang = locale.split(['-', '_', '.', '@']).next().unwrap_or("").to_ascii_lowercase();
     match lang.as_str() {
@@ -98,7 +102,14 @@ pub fn language_for_locale(locale: &str) -> &'static str {
 }
 
 /// The operating system's (or browser's) UI language, for the first run.
+///
+/// Test builds (this crate's unit tests, and its integration tests through the `test-support`
+/// feature) start in English, so tests that look for English labels pass on a machine whose
+/// system language has a catalog; a test about a translation picks its language itself.
 pub fn os_language() -> &'static str {
+    if cfg!(any(test, feature = "test-support")) {
+        return "en";
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let locale = sys_locale::get_locale();
     #[cfg(target_arch = "wasm32")]
@@ -116,20 +127,32 @@ mod tests {
         assert_eq!(language_for_locale("ar-EG"), "ar");
         assert_eq!(language_for_locale("ar_SA.UTF-8"), "ar");
         assert_eq!(language_for_locale("en-US"), "en");
+        assert_eq!(language_for_locale("it-IT"), "it");
+        assert_eq!(language_for_locale("it_CH.UTF-8"), "it");
         assert_eq!(language_for_locale("fr-FR"), "en");
     }
 
     #[test]
-    fn arabic_table_has_no_duplicate_keys() {
-        let mut seen = std::collections::HashSet::new();
-        for (k, _) in ar::TABLE {
-            assert!(seen.insert(*k), "duplicate key in ar::TABLE: {k:?}");
+    fn tables_have_no_duplicate_keys() {
+        for language in &LANGUAGES {
+            let mut seen = std::collections::HashSet::new();
+            for (k, _) in language.table {
+                assert!(seen.insert(*k), "duplicate key in the {} table: {k:?}", language.code);
+            }
         }
     }
 
+    /// Italian covers every key the Arabic table translates.
     #[test]
-    fn placeholders_match_between_key_and_arabic_translation() {
-        for (k, v) in ar::TABLE {
+    fn italian_covers_the_arabic_keys() {
+        let italian: std::collections::HashSet<&str> = it::TABLE.iter().map(|(k, _)| *k).collect();
+        let missing: Vec<&str> = ar::TABLE.iter().map(|(k, _)| *k).filter(|k| !italian.contains(k)).collect();
+        assert!(missing.is_empty(), "keys Italian lacks: {missing:?}");
+    }
+
+    #[test]
+    fn placeholders_match_between_key_and_translation() {
+        for (k, v) in LANGUAGES.iter().flat_map(|l| l.table) {
             let mut kp: Vec<&str> = k.split('{').skip(1).filter_map(|s| s.split_once('}').map(|(p, _)| p)).collect();
             let mut vp: Vec<&str> = v.split('{').skip(1).filter_map(|s| s.split_once('}').map(|(p, _)| p)).collect();
             kp.sort();
