@@ -9,9 +9,10 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod ar;
+mod he;
 
 pub struct Language {
-    /// BCP 47 code ("en", "ar").
+    /// BCP 47 code ("en", "ar", "he").
     pub code: &'static str,
     /// The language's own name, for the picker.
     pub name: &'static str,
@@ -21,17 +22,32 @@ pub struct Language {
     pub table: &'static [(&'static str, &'static str)],
 }
 
-const COUNT: usize = 2;
+const COUNT: usize = 3;
 
-pub static LANGUAGES: [Language; COUNT] =
-    [Language { code: "en", name: "English", english: "English", table: &[] }, Language { code: "ar", name: "العربية", english: "Arabic", table: ar::TABLE }];
+pub static LANGUAGES: [Language; COUNT] = [
+    Language { code: "en", name: "English", english: "English", table: &[] },
+    Language { code: "ar", name: "العربية", english: "Arabic", table: ar::TABLE },
+    Language { code: "he", name: "עברית", english: "Hebrew", table: he::TABLE },
+];
 
 static MAPS: [OnceLock<HashMap<&'static str, &'static str>>; COUNT] = [const { OnceLock::new() }; COUNT];
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 
-/// Switch the UI language (unknown codes fall back to English).
+/// Switch the UI language (normalizes tags such as `iw` / `he-IL`; unknown codes fall back to English).
 pub fn set_language(code: &str) {
-    CURRENT.store(LANGUAGES.iter().position(|l| l.code == code).unwrap_or(0), Ordering::Relaxed);
+    let norm = language_for_locale(code);
+    CURRENT.store(LANGUAGES.iter().position(|l| l.code == norm).unwrap_or(0), Ordering::Relaxed);
+}
+
+/// Whether `code` has usable font coverage on the current target.
+///
+/// On `wasm32`, Hebrew is excluded until an approved Hebrew font is bundled with the web build.
+pub fn is_available(code: &str) -> bool {
+    is_available_for_target(code, cfg!(target_arch = "wasm32"))
+}
+
+fn is_available_for_target(code: &str, is_wasm: bool) -> bool {
+    !(is_wasm && code == "he")
 }
 
 /// The current UI language.
@@ -88,13 +104,19 @@ pub fn trf(template: &str, args: &[(&str, &dyn Display)]) -> String {
     out
 }
 
-/// The supported language for a locale such as "ar-EG", "ar-SA" ("en" when none matches).
+/// The supported language for a locale such as "ar-EG", "ar-SA", "he-IL" ("en" when none matches).
 pub fn language_for_locale(locale: &str) -> &'static str {
+    language_for_locale_for_target(locale, cfg!(target_arch = "wasm32"))
+}
+
+fn language_for_locale_for_target(locale: &str, is_wasm: bool) -> &'static str {
     let lang = locale.split(['-', '_', '.', '@']).next().unwrap_or("").to_ascii_lowercase();
-    match lang.as_str() {
+    let code = match lang.as_str() {
         "ar" => "ar",
+        "he" | "iw" => "he",
         l => LANGUAGES.iter().find(|x| x.code == l).map_or("en", |x| x.code),
-    }
+    };
+    if is_available_for_target(code, is_wasm) { code } else { "en" }
 }
 
 /// The operating system's (or browser's) UI language, for the first run.
@@ -115,26 +137,51 @@ mod tests {
         assert_eq!(language_for_locale("ar"), "ar");
         assert_eq!(language_for_locale("ar-EG"), "ar");
         assert_eq!(language_for_locale("ar_SA.UTF-8"), "ar");
+        assert_eq!(language_for_locale("he"), "he");
+        assert_eq!(language_for_locale("he-IL"), "he");
+        assert_eq!(language_for_locale("he_IL.UTF-8"), "he");
+        assert_eq!(language_for_locale("iw"), "he");
         assert_eq!(language_for_locale("en-US"), "en");
         assert_eq!(language_for_locale("fr-FR"), "en");
     }
 
     #[test]
-    fn arabic_table_has_no_duplicate_keys() {
-        let mut seen = std::collections::HashSet::new();
-        for (k, _) in ar::TABLE {
-            assert!(seen.insert(*k), "duplicate key in ar::TABLE: {k:?}");
+    fn hebrew_excluded_on_wasm_without_bundled_font() {
+        assert!(is_available_for_target("he", false));
+        assert!(!is_available_for_target("he", true));
+        assert_eq!(language_for_locale_for_target("he-IL", false), "he");
+        assert_eq!(language_for_locale_for_target("he-IL", true), "en");
+        assert_eq!(language_for_locale_for_target("iw", true), "en");
+        assert_eq!(crate::state::Prefs::default().language, "en");
+    }
+
+    #[test]
+    fn rtl_direction_matches_language_code() {
+        assert!(!is_rtl_code("en"));
+        assert!(is_rtl_code("ar"));
+        assert!(is_rtl_code("he"));
+    }
+
+    #[test]
+    fn tables_have_no_duplicate_keys_and_matching_placeholders() {
+        for (code, table) in [("ar", ar::TABLE), ("he", he::TABLE)] {
+            let mut seen = std::collections::HashSet::new();
+            for (k, v) in table {
+                assert!(seen.insert(*k), "duplicate key in {code}::TABLE: {k:?}");
+                let mut kp: Vec<&str> = k.split('{').skip(1).filter_map(|s| s.split_once('}').map(|(p, _)| p)).collect();
+                let mut vp: Vec<&str> = v.split('{').skip(1).filter_map(|s| s.split_once('}').map(|(p, _)| p)).collect();
+                kp.sort();
+                vp.sort();
+                assert_eq!(kp, vp, "mismatched placeholders in {code} {k:?} vs {v:?}");
+            }
         }
     }
 
     #[test]
-    fn placeholders_match_between_key_and_arabic_translation() {
-        for (k, v) in ar::TABLE {
-            let mut kp: Vec<&str> = k.split('{').skip(1).filter_map(|s| s.split_once('}').map(|(p, _)| p)).collect();
-            let mut vp: Vec<&str> = v.split('{').skip(1).filter_map(|s| s.split_once('}').map(|(p, _)| p)).collect();
-            kp.sort();
-            vp.sort();
-            assert_eq!(kp, vp, "mismatched placeholders in {k:?} vs {v:?}");
+    fn hebrew_table_covers_arabic_table() {
+        let he_keys: std::collections::HashSet<&str> = he::TABLE.iter().map(|(k, _)| *k).collect();
+        for (k, _) in ar::TABLE {
+            assert!(he_keys.contains(*k), "he::TABLE missing ar::TABLE key: {k:?}");
         }
     }
 }

@@ -29,6 +29,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     heading(ui, "Language");
     crate::widgets::combo(ui, tr("Language"), crate::i18n::current().name, |ui| {
         for language in &crate::i18n::LANGUAGES {
+            if !crate::i18n::is_available(language.code) {
+                continue;
+            }
             if ui.selectable_label(prefs.language == language.code, language.name).clicked() {
                 prefs.language = language.code.to_owned();
                 crate::i18n::set_language(&prefs.language);

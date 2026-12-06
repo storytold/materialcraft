@@ -62,7 +62,7 @@ impl Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
-            language: crate::i18n::os_language().into(),
+            language: "en".into(),
             brightness: Brightness::default(),
             accent: Accent::default(),
             ui_scale: 1.0,
