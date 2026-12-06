@@ -180,6 +180,17 @@ mod tests {
     }
 
     #[test]
+    fn russian_translates_every_package_filter_name() {
+        let ru = LANGUAGES.iter().position(|l| l.code == "ru").unwrap();
+        for (open, archive) in [(true, false), (true, true), (false, false), (false, true)] {
+            for (name, _) in crate::windows::package_filters(open, archive) {
+                let Some(text) = lookup_in(ru, name) else { panic!("no Russian row for the file type {name:?}") };
+                assert_ne!(text, name, "{name:?} is not translated");
+            }
+        }
+    }
+
+    #[test]
     fn macos_bundle_declares_every_shipped_language() {
         let plist = include_str!("../../../packaging/macos/Info.plist.in");
         let (_, rest) = plist.split_once("<key>CFBundleLocalizations</key>").expect("Info.plist.in has no CFBundleLocalizations");
