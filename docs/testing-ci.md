@@ -4,7 +4,9 @@ The engine and UI integration tests share one `it` executable per crate. This
 avoids compiling and linking the same crate dependencies into a separate
 executable for every feature. Feature modules keep their own helpers and tests.
 When adding a file under `tests/it/`, register it with `mod name;` in that
-folder's `main.rs` so Cargo runs it.
+folder's `main.rs` so Cargo runs it. The `automation`, `eval`, `formats` and
+`nodes` crates follow the same layout; `render` keeps its single integration
+test file as it is.
 
 Run a feature module with a test-name filter, for example:
 
