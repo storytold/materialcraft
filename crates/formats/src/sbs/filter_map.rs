@@ -21,6 +21,12 @@ pub(super) const FILTERS: &[FilterMap] = &[
         params: &[("channelred", "red"), ("channelgreen", "green"), ("channelblue", "blue"), ("channelalpha", "alpha")],
     },
     FilterMap { sbs: "curve", def: "curve", inputs: &[("input1", "input")], params: &[] },
+    FilterMap {
+        sbs: "motionblur",
+        def: "motion_blur",
+        inputs: &[("input1", "input"), ("inputgradient", "intensity_input")],
+        params: &[("intensity", "intensity"), ("shiftangle", "angle")],
+    },
     FilterMap { sbs: "dirmotionblur", def: "directional_blur", inputs: &[("input1", "input")], params: &[("intensity", "intensity"), ("mblurangle", "angle")] },
     FilterMap {
         sbs: "directionalwarp",

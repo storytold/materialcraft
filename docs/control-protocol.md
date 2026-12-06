@@ -392,6 +392,11 @@ Processors and dynamic parameters use the same function representation. Graph va
 execution use bounded iterative traversal and reject cycles.
 
 `graph.annotation.select {"kind": "frame"|"comment"|"pin", "id": ...}` selects an annotation.
+`graph.find {"query": ..., "limit"?: n}` searches node labels and types, frame titles and
+descriptions, comment text and pin names in every graph of every open package; every word must
+match, ignoring case. Each match carries `document`, `package`, `graph`, `graphName`, `kind`, `id`,
+`label` and `detail`. `graph.reveal {"document"?, "graph", "kind", "id"}` activates that package,
+opens the graph and selects the item; Find in graphs (Ctrl+F) runs both and centres the view.
 `graph.frame.edit` accepts `title`, `titleVisible`, `description`, `color` and `rect`.
 `graph.frame.move {"id": ..., "by": [dx, dy], "snapToGrid": true}` moves enclosed nodes,
 comments, nested frames and pins together. `graph.comment.edit` accepts `text`, `at` and `size`.

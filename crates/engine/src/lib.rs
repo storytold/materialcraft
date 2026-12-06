@@ -12,6 +12,7 @@ mod document_path;
 mod evaluation_environment_commands;
 mod explorer_clipboard;
 mod explorer_clipboard_commands;
+mod find_commands;
 mod folder_commands;
 mod folder_path;
 mod folder_property_commands;
