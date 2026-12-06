@@ -109,6 +109,7 @@ pub fn show(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         crate::plugin_manager::show(app, ctx);
     }
 
+    crate::find_window::show(app, ctx);
     crate::unsaved::show(app, ctx);
     crate::explorer::dialogs(app, ctx);
     crate::properties::ExposeParameterDialog::show(app, ctx);

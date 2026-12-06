@@ -1,6 +1,6 @@
 use super::{NODE_W, node_rect, shows_preview};
 use crate::MaterialCraftApp;
-use egui::{Pos2, Rect, pos2, vec2};
+use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use serde_json::json;
 
 pub(super) fn view_center(app: &MaterialCraftApp) -> Pos2 {
@@ -86,4 +86,47 @@ pub fn import_bitmap_file(app: &mut MaterialCraftApp, path: &str) {
 
 pub fn import_bitmap_bytes(app: &mut MaterialCraftApp, name: &str, bytes: Vec<u8>) {
     import_bitmap(app, |session| materialcraft_engine::file_cmds::add_resource(session, name, bytes, None));
+}
+
+/// Reveal a `graph.find` match: open its package and graph, select it, then centre the graph view on it
+pub(crate) fn reveal(app: &mut MaterialCraftApp, found: &serde_json::Value) -> bool {
+    let parameters = json!({"document": found["document"], "graph": found["graph"], "kind": found["kind"], "id": found["id"]});
+    if app.run("graph.reveal", parameters).is_none() {
+        return false;
+    }
+
+    app.ui.dock.focus(crate::docking::Panel::Graph);
+    let Some(target) = item_rect(app, found["kind"].as_str().unwrap_or_default(), found["id"].as_u64().unwrap_or_default()) else { return true };
+
+    // The canvas frames a graph it has not shown yet; this graph is framed on its match instead
+    app.ui.frame_all = false;
+    app.graph.framed_graph = Some(app.session.graph);
+    let view = app.graph.view;
+    let zoom = app.ui.graph_camera.zoom.max(REVEAL_MIN_ZOOM);
+    let center = target.center();
+    app.ui.graph_camera = crate::state::GraphCamera { pan: [center.x - view.width() * 0.5 / zoom, center.y - view.height() * 0.5 / zoom], zoom };
+    true
+}
+
+/// A revealed item is shown at least this large, so it can be read
+const REVEAL_MIN_ZOOM: f32 = 0.75;
+
+/// The graph-space rectangle of an item of the open graph
+fn item_rect(app: &MaterialCraftApp, kind: &str, id: u64) -> Option<Rect> {
+    let graph = app.session.graph().ok()?;
+    match kind {
+        "node" => {
+            let node = graph.nodes.iter().find(|node| node.id.0 == id)?;
+            let (inputs, outputs) = materialcraft_engine::eval::ports(&app.session.pkg, graph, node);
+            Some(node_rect(node, inputs.len(), outputs.len(), app.ui.prefs.thumbnails && shows_preview(&outputs)))
+        }
+        "frame" => graph
+            .frames
+            .iter()
+            .find(|frame| frame.id == id)
+            .map(|frame| Rect::from_min_size(pos2(frame.rect[0], frame.rect[1]), vec2(frame.rect[2], frame.rect[3]))),
+        "comment" => graph.comments.iter().find(|comment| comment.id == id).map(|comment| Rect::from_min_size(comment.pos.into(), comment.size.into())),
+        "pin" => graph.pins.iter().find(|pin| pin.id == id).map(|pin| Rect::from_center_size(pin.pos.into(), Vec2::ZERO)),
+        _ => None,
+    }
 }

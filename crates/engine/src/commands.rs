@@ -81,6 +81,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(crate::evaluation_environment_commands::specs());
         v.extend(crate::comment_commands::specs());
         v.extend(crate::pin_commands::specs());
+        v.extend(crate::find_commands::specs());
         v.extend(crate::node_cmds::specs());
         v.extend(crate::parameter_function_commands::specs());
         v.extend(crate::node_graph_commands::specs());

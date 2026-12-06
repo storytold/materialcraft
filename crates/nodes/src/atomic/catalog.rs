@@ -10,6 +10,7 @@ pub(crate) fn defs() -> Vec<NodeDefinition> {
         curve::definition(),
         directional_blur::definition(),
         directional_warp::definition(),
+        motion_blur::definition(),
         distance::definition(),
         emboss::definition(),
         pattern_map::definition(),
