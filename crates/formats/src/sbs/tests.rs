@@ -9,6 +9,81 @@ fn no_linked_files(_: &str) -> Option<Vec<u8>> {
 }
 
 #[test]
+fn connectable_function_argument_survives_save_and_reopen() {
+    let xml = br#"<package><content><function><identifier v="ReadAmount"/><uid v="1"/><type v="256"/>
+        <paraminputs><paraminput><identifier v="amount"/><uid v="2"/><isConnectable v="1"/>
+        <type v="256"/><defaultValue><constantValueFloat1 v=".1875"/></defaultValue></paraminput></paraminputs>
+        <paramValue><dynamicValue><rootnode v="3"/><paramNodes><paramNode><uid v="3"/><function v="get_float1"/>
+        <type v="256"/><funcDatas><funcData><name v="get"/><constantValue><constantValueString v="amount"/>
+        </constantValue></funcData></funcDatas></paramNode></paramNodes></dynamicValue></paramValue></function></content></package>"#;
+    let package = read_sbs(xml, "argument.sbs", &no_linked_files).unwrap().pkg;
+    let graph = &package.graphs[0];
+    assert_eq!(graph.input_value("amount"), Some(&Value::Float(0.1875)));
+    let saved = write_sbs(&package).unwrap();
+    let document = roxmltree::Document::parse(std::str::from_utf8(&saved).unwrap()).unwrap();
+    let argument = document.descendants().find(|node| node.has_tag_name("paraminput")).unwrap();
+    assert_eq!(super::xml::child_value(argument, "isConnectable"), Some("1"));
+    let reopened = read_sbs(&saved, "argument.sbs", &no_linked_files).unwrap().pkg;
+    assert_eq!(reopened.graphs[0].exposed, graph.exposed);
+}
+
+#[test]
+fn absolute_graph_output_size_survives_parent_size_changes_and_save() {
+    let xml = br#"<package><content><graph><identifier v="Fixed"/>
+        <baseParameters><parameter><name v="outputsize"/><relativeTo v="0"/>
+        <paramValue><constantValueInt2 v="6 5"/></paramValue></parameter></baseParameters>
+        <options><option><name v="defaultParentSize"/><value v="7x8"/></option></options>
+        </graph></content></package>"#;
+    let mut package = read_sbs(xml, "fixed.sbs", &no_linked_files).unwrap().pkg;
+    assert_eq!(package.graphs[0].size, [7, 8]);
+    assert_eq!(package.graphs[0].size_px(), [64, 32]);
+    package.graphs[0].size = [8, 7];
+    let saved = write_sbs(&package).unwrap();
+    let loaded = read_sbs(&saved, "fixed.sbs", &no_linked_files).unwrap().pkg;
+    assert_eq!(loaded.graphs[0].size, [8, 7]);
+    assert_eq!(loaded.graphs[0].size_px(), [64, 32]);
+}
+
+#[test]
+fn small_default_parent_sizes_round_trip_per_axis() {
+    for (width, height) in [(0, 0), (0, 3), (2, 0), (1, 1), (2, 3), (3, 3), (4, 2), (5, 4)] {
+        let xml = format!(
+            r#"<package><content><graph><identifier v="Small"/>
+            <options><option><name v="defaultParentSize"/><value v="{width}x{height}"/></option></options>
+            </graph></content></package>"#
+        );
+        let package = read_sbs(xml.as_bytes(), "small.sbs", &no_linked_files).unwrap().pkg;
+        assert_eq!(package.graphs[0].size, [width, height]);
+        let saved = write_sbs(&package).unwrap();
+        let loaded = read_sbs(&saved, "small.sbs", &no_linked_files).unwrap().pkg;
+        assert_eq!(loaded.graphs[0].size_px(), [1 << width, 1 << height]);
+    }
+}
+
+#[test]
+fn shuffle_roundtrip_preserves_signed_channel_selectors() {
+    for selector in [-2_i32, -1, 8, 9, 16, 255] {
+        let xml = format!(
+            r#"<package><content><graph><identifier v="Original"/><compNodes>
+          <compNode><uid v="1"/><compImplementation><compFilter><filter v="shuffle"/><parameters>
+            <parameter><name v="channelred"/><paramValue><constantValueInt32 v="{selector}"/></paramValue></parameter>
+          </parameters></compFilter></compImplementation></compNode>
+        </compNodes></graph></content></package>"#
+        );
+
+        let loaded = read_sbs(xml.as_bytes(), "original.sbs", &no_linked_files).unwrap();
+        let node = &loaded.pkg.graphs[0].nodes[0];
+
+        assert_eq!(node.params.get("red"), Some(&Value::Enum(selector as u32)), "selector {selector}");
+
+        let saved = write_sbs(&loaded.pkg).unwrap();
+        let reloaded = read_sbs(&saved, "original.sbs", &no_linked_files).unwrap();
+
+        assert_eq!(reloaded.pkg.graphs[0].nodes[0].params.get("red"), node.params.get("red"), "saved selector {selector}");
+    }
+}
+
+#[test]
 fn saved_dot_outputs_load_as_incomplete_functions() {
     let xml = r#"<package><identifier v="Dots"/><content><function><identifier v="Incomplete"/>
       <paramValue><dynamicValue><rootnode v="2"/><paramNodes>
@@ -59,7 +134,7 @@ fn sample_package() -> Package {
     });
     pkg.graphs.push(graph);
 
-    let orange = materialcraft_image::Image::filled(4, 4, materialcraft_image::Kind::Color, [1.0, 0.5, 0.0, 1.0]);
+    let orange = craft_texture::Image::filled(4, 4, craft_texture::Kind::Color, [1.0, 0.5, 0.0, 1.0]);
     let png = crate::encode(&orange, "png", crate::Depth::U8, true).unwrap();
     pkg.resources.push(Resource::new("tex", "tex.png", ResourceBytes::new(png)));
     pkg
@@ -77,17 +152,64 @@ fn sniffs_sbs() {
 }
 
 #[test]
-fn saving_refreshes_the_writer_version_without_changing_the_schema_version() {
-    let old = br#"<package><identifier v="Older file"/><formatVersion v="1.1.0.202401"/><updaterVersion v="0.0.1"/><content/></package>"#;
-    let reopened = read_sbs(old, "older.sbs", &no_linked_files).unwrap();
-    for package in [Package::new("New file"), reopened.pkg] {
+fn first_sbs_save_declares_the_graph_schema_and_current_updater() {
+    let unversioned = read_sbs(b"<package><content/></package>", "unversioned.sbs", &no_linked_files).unwrap().pkg;
+    for package in [Package::new("New file"), unversioned] {
+        assert!(package.format_version.is_none());
+
         let text = String::from_utf8(write_sbs(&package).unwrap()).unwrap();
         let document = roxmltree::Document::parse(&text).unwrap();
-        let root = document.root_element();
-        assert_eq!(super::xml::child_value(root, "updaterVersion"), Some(env!("CARGO_PKG_VERSION")));
-        assert_eq!(super::xml::child_value(root, "formatVersion"), Some(super::constant::FORMAT_VERSION));
-        assert!(!text.contains("0.0.1"));
+        assert_eq!(super::xml::child_value(document.root_element(), "formatVersion"), Some("1.1.0.202401"));
+        assert_eq!(super::xml::child_value(document.root_element(), "updaterVersion"), Some(env!("CARGO_PKG_VERSION")));
     }
+}
+
+#[test]
+fn later_sbs_saves_upgrade_release_headers_and_keep_existing_schema_revisions() {
+    for (baseline, saved) in [("0.0.7", "1.1.0.202401"), ("0.1.3", "1.1.0.202401"), ("1.1.0.202401", "1.1.0.202401"), ("1.1.0.202502", "1.1.0.202502")] {
+        let old = format!(r#"<package><identifier v="Older file"/><formatVersion v="{baseline}"/><updaterVersion v="0.0.1"/><content/></package>"#);
+        let mut package = read_sbs(old.as_bytes(), "older.sbs", &no_linked_files).unwrap().pkg;
+        assert_eq!(package.format_version.as_deref(), Some(baseline));
+        for _ in 0..3 {
+            // Snapshot/restore and subsequent saves must retain the baseline too
+            package = serde_json::from_slice(&serde_json::to_vec(&package).unwrap()).unwrap();
+            let bytes = write_sbs(&package).unwrap();
+            let document = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+
+            assert_eq!(super::xml::child_value(document.root_element(), "formatVersion"), Some(saved));
+            assert_eq!(super::xml::child_value(document.root_element(), "updaterVersion"), Some(env!("CARGO_PKG_VERSION")));
+
+            package = read_sbs(&bytes, "saved.sbs", &no_linked_files).unwrap().pkg;
+            assert_eq!(package.format_version.as_deref(), Some(saved));
+        }
+    }
+}
+
+#[test]
+fn graph_inputs_write_one_lane_integer_defaults() {
+    let source = br#"<package><content><graph><identifier v="settings"/><paraminputs>
+        <paraminput><identifier v="count"/><uid v="17"/><type v="16"/><defaultValue><constantValueInt32 v="-3"/></defaultValue></paraminput>
+        <paraminput><identifier v="mode"/><uid v="18"/><type v="16"/><defaultValue><constantValueInt1 v="37"/></defaultValue></paraminput>
+        </paraminputs></graph></content></package>"#;
+    let mut pkg = read_sbs(source, "settings.sbs", &no_linked_files).unwrap().pkg;
+    let graph = &mut pkg.graphs[0];
+    let mode = graph.exposed.iter_mut().find(|parameter| parameter.id == "mode").unwrap();
+    mode.default = Value::Enum(37);
+    let input = graph.add_node("input_value", [0.0, 0.0]);
+    let node = graph.node_mut(input).unwrap();
+    node.params.insert("identifier".into(), Value::Text("wire".into()));
+    node.params.insert("default".into(), Value::Int(16_777_217));
+    let bytes = write_sbs(&pkg).unwrap();
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    let defaults: Vec<_> = doc
+        .descendants()
+        .filter(|node| node.has_tag_name("paraminput"))
+        .map(|input| {
+            let default = super::xml::child_element(input, "defaultValue").unwrap().children().find(roxmltree::Node::is_element).unwrap();
+            (super::xml::child_value(input, "identifier").unwrap(), default.tag_name().name(), default.attribute("v").unwrap())
+        })
+        .collect();
+    assert_eq!(defaults, [("wire", "constantValueInt1", "16777217"), ("count", "constantValueInt1", "-3"), ("mode", "constantValueInt1", "37")]);
 }
 
 #[test]
@@ -255,6 +377,19 @@ fn linked_resources_load_through_the_callback() {
 }
 
 #[test]
+fn duplicate_resource_identifiers_get_unique_names() {
+    let resources: String = (0..2_000)
+        .map(|_| "<resource><identifier v=\"img\"/><type v=\"bitmap\"/><format v=\"png\"/><source><binembedded><strdata v=\"AAAA\"/></binembedded></source></resource>")
+        .collect();
+    let xml = format!("<package><content>{resources}</content></package>");
+    let read = read_sbs(xml.as_bytes(), "many.sbs", &no_linked_files).unwrap();
+    let names: std::collections::HashSet<&str> = read.pkg.resources.iter().map(|resource| resource.name.as_str()).collect();
+    assert_eq!(names.len(), read.pkg.resources.len(), "resource names stay unique");
+    assert!(read.pkg.resources[0].name == "img");
+    assert!(read.pkg.resources.iter().skip(1).all(|resource| resource.name.starts_with("img_")));
+}
+
+#[test]
 fn embedded_data_round_trips_and_checks_its_length() {
     let data: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
     let encoded = encode_embedded(&data).unwrap();
@@ -288,6 +423,40 @@ fn native_function_fixture_retains_operation_types_and_ports() {
     assert_eq!(function.nodes[2].op, "add");
     assert_eq!(function.nodes[2].type_code, 16);
     assert_eq!(function.nodes[2].inputs, vec![Some(function.nodes[0].id), Some(function.nodes[1].id)]);
+}
+
+#[test]
+fn distance_metric_survives_a_package_round_trip() {
+    let mut package = Package::new("Distances");
+    let mut graph = Graph::new("Distances");
+    for metric in [1, 2] {
+        let node = graph.add_node("distance", [0.0; 2]);
+        graph.node_mut(node).unwrap().params.insert("metric".into(), Value::Enum(metric));
+    }
+    package.graphs.push(graph);
+    let bytes = write_sbs(&package).unwrap();
+    let document = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    assert_eq!(document.descendants().filter(|n| n.has_tag_name("name") && n.attribute("v") == Some("distancemode")).count(), 2);
+    let read = read_sbs(&bytes, "distances.sbs", &no_linked_files).unwrap();
+    let metrics: Vec<_> = read.pkg.graphs[0].nodes.iter().filter_map(|n| n.params.get("metric").and_then(Value::as_i32)).collect();
+    assert_eq!(metrics, [1, 2]);
+}
+
+#[test]
+fn distance_preserves_declared_grayscale_and_color_outputs_when_the_switch_is_omitted() {
+    let xml = br#"<package><content><graph><identifier v="Distance outputs"/><compNodes>
+        <compNode><uid v="10"/><compOutputs><compOutput><uid v="11"/><comptype v="1"/></compOutput></compOutputs>
+        <compImplementation><compFilter><filter v="distance"/></compFilter></compImplementation></compNode>
+        <compNode><uid v="20"/><compOutputs><compOutput><uid v="21"/><comptype v="2"/></compOutput></compOutputs>
+        <compImplementation><compFilter><filter v="distance"/></compFilter></compImplementation></compNode>
+        </compNodes></graph></content></package>"#;
+    let loaded = read_sbs(xml, "distances.sbs", &no_linked_files).unwrap().pkg;
+    let saved = write_sbs(&loaded).unwrap();
+    let again = read_sbs(&saved, "distances.sbs", &no_linked_files).unwrap().pkg;
+    for package in [&loaded, &again] {
+        let colors: Vec<_> = package.graphs[0].nodes.iter().filter_map(|node| node.params.get("color_mode").and_then(Value::as_bool)).collect();
+        assert_eq!(colors, [true, false]);
+    }
 }
 
 #[test]
@@ -400,4 +569,172 @@ fn input_usage_defaults_and_unknown_metadata_stay_unclassified() {
             assert_eq!(node.params.get("usage"), Some(&Value::Enum(ComponentUsage::ANY_INDEX)));
         }
     }
+}
+
+#[test]
+fn graph_seed_inheritance_survives_sbs_saving() {
+    for mode in [None, Some(0), Some(1), Some(2)] {
+        for seed in [0, 5, -3] {
+            if mode.is_none() && seed != 0 {
+                continue;
+            }
+            let parameter = mode.map_or_else(String::new, |mode| {
+                format!(r#"<parameter><name v="randomseed"/><relativeTo v="{mode}"/><paramValue><constantValueInt32 v="{seed}"/></paramValue></parameter>"#)
+            });
+            let xml = format!(r#"<package><content><graph><identifier v="Field"/><baseParameters>{parameter}</baseParameters></graph></content></package>"#);
+            let package = read_sbs(xml.as_bytes(), "field.sbs", &no_linked_files).unwrap().pkg;
+            let bytes = write_sbs(&package).unwrap();
+            let text = std::str::from_utf8(&bytes).unwrap();
+            let document = roxmltree::Document::parse(text).unwrap();
+            let base = document.descendants().find(|n| n.has_tag_name("baseParameters")).unwrap();
+            let saved = super::base_parameters::read_base_params(Some(base), &mut Default::default());
+            use materialcraft_core::ParameterInheritance::{Absolute, RelativeToInput, RelativeToParent};
+            let expected = match mode {
+                Some(0) => Absolute,
+                Some(1) => RelativeToParent,
+                _ => RelativeToInput,
+            };
+            assert_eq!((saved.seed_mode, saved.seed), (expected, seed), "source {mode:?} {seed}");
+        }
+    }
+}
+
+#[test]
+fn graph_seed_functions_round_trip_with_their_inheritance() {
+    use materialcraft_core::BaseParameter;
+    let xml = r#"<package><content><graph><identifier v="Field"/><baseParameters>
+      <parameter><name v="randomseed"/><relativeTo v="1"/><paramValue><dynamicValue>
+        <rootnode v="21"/><paramNodes><paramNode><uid v="21"/><function v="const_int1"/><type v="16"/>
+        <funcDatas><funcData><name v="const_int1"/><constantValue><constantValueInt1 v="5"/></constantValue></funcData></funcDatas>
+        </paramNode></paramNodes></dynamicValue></paramValue></parameter></baseParameters></graph></content></package>"#;
+    let package = read_sbs(xml.as_bytes(), "seed.sbs", &no_linked_files).unwrap().pkg;
+    let saved = write_sbs(&package).unwrap();
+    let document = roxmltree::Document::parse(std::str::from_utf8(&saved).unwrap()).unwrap();
+    let element = document.descendants().find(|n| n.has_tag_name("baseParameters")).unwrap();
+    let base = super::base_parameters::read_base_params(Some(element), &mut Default::default());
+    assert_eq!(base.seed_mode, materialcraft_core::ParameterInheritance::RelativeToParent);
+    let function = base.functions.get(&BaseParameter::RandomSeed).expect("the saved seed has its authored function");
+    assert_eq!(function.node(function.output.unwrap()).unwrap().value, Some(materialcraft_core::Value::Int(5)));
+    assert_eq!(read_sbs(&saved, "copy.sbs", &no_linked_files).unwrap().pkg.graphs[0].functions().count(), 1);
+}
+
+#[test]
+fn relative_graph_size_offsets_keep_their_axes_and_inheritance_on_save() {
+    for (mode, axes) in [(1, [-1, 1]), (2, [1, -1]), (1, [0, 0]), (2, [-6, 0])] {
+        let [x, y] = axes;
+        let xml = format!(
+            r#"<package><content><graph><identifier v="Field"/><baseParameters><parameter><name v="outputsize"/><relativeTo v="{mode}"/><paramValue><constantValueInt2 v="{x} {y}"/></paramValue></parameter></baseParameters></graph></content></package>"#
+        );
+        let pkg = read_sbs(xml.as_bytes(), "field.sbs", &no_linked_files).unwrap().pkg;
+        let saved = write_sbs(&pkg).unwrap();
+        let doc = roxmltree::Document::parse(std::str::from_utf8(&saved).unwrap()).unwrap();
+        let element = doc.descendants().find(|n| n.has_tag_name("baseParameters")).unwrap();
+        let base = super::base_parameters::read_base_params(Some(element), &mut Default::default());
+        let expected = if mode == 1 { materialcraft_core::SizeMode::RelativeToParent } else { materialcraft_core::SizeMode::RelativeToInput };
+        assert_eq!((base.size_mode, base.size), (expected, axes));
+        assert_eq!(read_sbs(&saved, "copy.sbs", &no_linked_files).unwrap().pkg.graphs[0].size_px(), pkg.graphs[0].size_px());
+    }
+}
+
+#[test]
+fn computed_graph_output_sizes_round_trip_with_their_inheritance() {
+    use materialcraft_core::{BaseParameter, SizeMode, Value};
+    for (raw, expected) in [(0, SizeMode::Absolute), (1, SizeMode::RelativeToParent), (2, SizeMode::RelativeToInput)] {
+        let xml = format!(
+            r#"<package><content><graph><identifier v="Dimensions"/><baseParameters>
+          <parameter><name v="outputsize"/><relativeTo v="{raw}"/><paramValue><dynamicValue>
+            <rootnode v="41"/><paramNodes><paramNode><uid v="41"/><function v="const_int2"/><type v="32"/>
+            <funcDatas><funcData><name v="const_int2"/><constantValue><constantValueInt2 v="-1 1"/></constantValue></funcData></funcDatas>
+            </paramNode></paramNodes></dynamicValue></paramValue></parameter></baseParameters></graph></content></package>"#
+        );
+        let package = read_sbs(xml.as_bytes(), "dimensions.sbs", &no_linked_files).unwrap().pkg;
+        let saved = write_sbs(&package).unwrap();
+        let document = roxmltree::Document::parse(std::str::from_utf8(&saved).unwrap()).unwrap();
+        let element = document.descendants().find(|n| n.has_tag_name("baseParameters")).unwrap();
+        let base = super::base_parameters::read_base_params(Some(element), &mut Default::default());
+        let function = base.functions.get(&BaseParameter::OutputSize).expect("the saved size has its authored function");
+        assert_eq!(base.size_mode, expected);
+        assert_eq!(function.node(function.output.unwrap()).unwrap().value, Some(Value::Int2([-1, 1])));
+        assert_eq!(read_sbs(&saved, "copy.sbs", &no_linked_files).unwrap().pkg.graphs[0].functions().count(), 1);
+    }
+}
+
+#[test]
+fn published_material_preserves_disabled_nodes_and_localized_typed_interfaces() {
+    use crate::material::{read_material, write_material};
+    use materialcraft_core::{GraphInstance, GraphPort, ValueType};
+
+    let mut helper = Graph::new("Helper");
+    let input = helper.add_node("input_grayscale", [0.0; 2]);
+    helper.node_mut(input).unwrap().params.insert("identifier".into(), Value::Text("gray".into()));
+    let out = helper.add_node("output", [0.0; 2]);
+    helper.node_mut(out).unwrap().params.insert("identifier".into(), Value::Text("result".into()));
+    helper.connect(input, "output", out, "input").unwrap();
+    let mut dependency = Package::new("Dependency");
+    dependency.graphs.push(helper);
+
+    let mut graph = Graph::new("Root");
+    let uniform = graph.add_node("uniform", [0.0; 2]);
+    let levels = graph.add_node("levels", [0.0; 2]);
+    graph.node_mut(levels).unwrap().disabled = true;
+    graph.connect(uniform, "output", levels, "input").unwrap();
+    let instance = graph.add_node("graph_instance", [0.0; 2]);
+    let inputs = vec![GraphPort { identifier: "gray".into(), type_code: 2 }, GraphPort { identifier: "unused<&".into(), type_code: ValueType::Float as u32 }];
+    graph.node_mut(instance).unwrap().instance = Some(GraphInstance {
+        package: "dependency.sbs".into(),
+        graph: "Helper".into(),
+        inputs: inputs.clone(),
+        outputs: vec![GraphPort { identifier: "result".into(), type_code: 2 }],
+        defaults: Default::default(),
+        label: String::new(),
+    });
+    graph.connect(levels, "output", instance, "gray").unwrap();
+    let out = graph.add_node("output", [0.0; 2]);
+    graph.connect(instance, "result", out, "input").unwrap();
+    let mut package = Package::new("Package");
+    package.graphs.push(graph);
+    package.dependencies.insert("dependency.sbs".into(), std::sync::Arc::new(dependency));
+
+    let bytes = write_material(&package, 0).unwrap();
+    let (opened, entry) = read_material(&bytes).unwrap();
+    let graph = &opened.graphs[entry];
+    assert!(graph.nodes.iter().find(|node| node.def == "levels").unwrap().disabled);
+    assert!(!graph.nodes.iter().find(|node| node.def == "uniform").unwrap().disabled);
+    let node = graph.nodes.iter().find(|node| node.def == "graph_instance").unwrap();
+    let restored = node.instance.as_ref().expect("localization must retain the typed interface");
+    assert!(restored.package.is_empty());
+    assert_eq!(restored.inputs, inputs);
+    assert_eq!(restored.outputs, vec![GraphPort { identifier: "result".into(), type_code: 2 }]);
+    assert!(opened.graph_by_name(&restored.graph).is_some());
+    assert!(graph.connections.iter().any(|wire| wire.to == node.id && wire.to_port == "gray"));
+
+    // Republish the already-localized graph to exercise local interfaces
+    let bytes = write_material(&opened, entry).unwrap();
+    let (reopened, entry) = read_material(&bytes).unwrap();
+    assert_eq!(reopened.graphs[entry].nodes.iter().find_map(|node| node.instance.as_ref()).unwrap().inputs, inputs);
+    assert!(reopened.graphs[entry].nodes.iter().find(|node| node.def == "levels").unwrap().disabled);
+}
+
+#[test]
+fn inferred_instance_inputs_respect_the_typed_interface_limit() {
+    use materialcraft_core::{GraphInstance, GraphPort};
+
+    let mut package = Package::new("Package");
+    let mut root = Graph::new("Root");
+    let source = root.add_node("uniform", [0.0; 2]);
+    let instance = root.add_node("graph_instance", [0.0; 2]);
+    let inputs = (0..4096).map(|index| GraphPort { identifier: format!("input{index}"), type_code: 1 }).collect();
+    root.node_mut(instance).unwrap().instance =
+        Some(GraphInstance { label: String::new(), package: String::new(), graph: "Helper".into(), inputs, outputs: Vec::new(), defaults: Default::default() });
+    root.connect(source, "output", instance, "input0").unwrap();
+    package.graphs.extend([root, Graph::new("Helper")]);
+    let xml = String::from_utf8(write_sbs(&package).unwrap()).unwrap();
+    let xml = xml.replace("<connection><identifier v=\"input0\"", "<connection><identifier v=\"inferred\"");
+
+    let restored = read_sbs(xml.as_bytes(), "instance.sbs", &no_linked_files).unwrap();
+
+    let root = &restored.pkg.graphs[0];
+    assert_eq!(root.instances().next().unwrap().inputs.len(), 4096);
+    assert!(root.connections.is_empty());
+    assert!(restored.warnings.iter().any(|warning| warning.contains("4096-input")));
 }

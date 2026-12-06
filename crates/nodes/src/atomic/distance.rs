@@ -1,7 +1,9 @@
 use super::ATOMIC;
-use crate::ops;
 use crate::{CookContext, CookResult, NodeDefinition, node};
-use materialcraft_image::Image;
+use craft_texture::{Image, Kind};
+use materialcraft_core::Value;
+
+mod mask_field;
 
 pub(super) fn definition() -> NodeDefinition {
     node("distance", "Distance", ATOMIC)
@@ -9,39 +11,24 @@ pub(super) fn definition() -> NodeDefinition {
         .atomic()
         .gray_in("mask", "Mask input")
         .any_in("source", "Source input")
+        .boolean("color_mode", "Color output", false)
         .float("distance", "Maximum distance", 10.0, 0.0, 256.0)
-        .boolean("combine", "Combine distance with source", false)
+        .choice("metric", "Distance metric", &["Euclidean", "Manhattan", "Chebyshev"], 0)
+        .boolean("combine", "Combine distance with source", true)
         .any_out()
         .cook(distance)
 }
 
 fn distance(context: &CookContext) -> CookResult {
     let mask = context.gray_or(0, 0.0);
-    let maxd = (context.f("distance").max(0.0) * context.w as f32 / 256.0).max(1e-3);
-    let data = mask.data.clone();
-    let inside = |i| data.get(i).copied().unwrap_or(0.0) > 0.5;
-    let Some(src) = context.sized(1) else {
-        let d2 = ops::distance_sq(context.w, context.h, inside, context.tile);
-        return Ok(vec![ops::gray_from(context.w, context.h, d2.iter().map(|d| (1.0 - d.sqrt() / maxd).clamp(0.0, 1.0)).collect())]);
-    };
-    // Propagate the exact nearest site without gaps from gradient-walk stalls
-    let (d2, sites) = ops::distance_sq_with_sites(context.w, context.h, inside, context.tile);
-    let combine = context.b("combine");
-    Ok(vec![Image::generate(context.w, context.h, src.kind, |x, y| {
-        let i = y as usize * context.w as usize + x as usize;
-        let site = sites.get(i).copied().unwrap_or(usize::MAX);
-        let mut c = if site == usize::MAX {
-            [0.0, 0.0, 0.0, if src.is_gray() { 1.0 } else { 0.0 }]
-        } else {
-            src.get((site % context.w as usize) as i64, (site / context.w as usize) as i64, false)
-        };
-        let d = d2.get(i).copied().unwrap_or(f32::INFINITY).sqrt();
-        if d > maxd {
-            c = [0.0, 0.0, 0.0, if src.is_gray() { 1.0 } else { 0.0 }];
-        } else if combine {
-            let f = (1.0 - d / maxd).clamp(0.0, 1.0);
-            c = [c[0] * f, c[1] * f, c[2] * f, c[3]];
-        }
-        c
-    })])
+    let source = context.sized(1);
+    let kind = if context.b("color_mode") { Kind::Color } else { Kind::Gray };
+    // An incompatible source produces zero channels. Only a disconnected source produces a mask ramp.
+    if source.as_ref().is_some_and(|image| image.kind() != kind) {
+        return Ok(vec![Image::filled(mask.width(), mask.height(), kind, [0.0; 4])]);
+    }
+    let radius = (context.f("distance").max(0.0) * (mask.width().min(mask.height()) as f32 / 256.0)).min(f32::MAX);
+    let stretched = context.vars.get("$pixelratio").and_then(Value::as_i32) == Some(0);
+    let image = mask_field::render(&mask, source.as_ref(), radius, context.tiling_axes(), context.i("metric"), context.b("combine"), stretched)?;
+    Ok(vec![if kind == Kind::Color && image.is_gray() { image.to_color() } else { image }])
 }

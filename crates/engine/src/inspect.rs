@@ -19,12 +19,14 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
             "size": graph.size_px(),
             "format": graph.format,
             "seed": graph.seed,
+            "seedMode": graph.seed_mode,
             "attributes": graph.attributes,
             "exposed": graph.exposed,
             "presets": graph.presets,
             "inputs": graph.inputs,
             "inputImages": graph.input_images,
             "inputImagesLinear": graph.input_images_linear,
+            "inputImagesFromFile": graph.input_images_from_file,
             "nodes": graph.nodes.iter().map(|node| {
                 let entry = cooked.and_then(|cooked| cooked.nodes.get(&node.id));
                 let (inputs, outputs) = materialcraft_eval::ports(&session.pkg, graph, node);
@@ -32,7 +34,7 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
                         "error": entry.error, "ms": entry.ms, "cached": entry.cached,
                         "base": entry.base, "baseValues": entry.base_values, "parameters": entry.parameters,
                         "value": entry.outputs.first().and_then(materialcraft_eval::NodeOutput::as_value),
-                        "size": entry.outputs.first().and_then(materialcraft_eval::NodeOutput::as_image).map(|image| [image.w, image.h]),
+                        "size": entry.outputs.first().and_then(materialcraft_eval::NodeOutput::as_image).map(|image| [image.width(), image.height()]),
                         "kind": entry.outputs.first().and_then(materialcraft_eval::NodeOutput::as_image).map(|image| if image.is_gray() { "gray" } else { "color" }),
                         "mean": entry.outputs.first().and_then(materialcraft_eval::NodeOutput::as_image).map(|image| image.mean()),
                     }));
@@ -59,6 +61,21 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
             "pins": graph.pins,
         });
         result["physicalSize"] = json!(graph.physical_size);
+        if let Some(function) = &graph.output_size_function {
+            result["outputSizeFunction"] = json!(function);
+            match materialcraft_eval::graph_output_size(graph, session.environment) {
+                Ok(size) => result["size"] = json!(size),
+                Err(error) => result["sizeError"] = json!(error),
+            }
+        }
+        if graph.absolute_output_size.is_some() || graph.relative_output_size.is_some() || graph.output_size_function.is_some() {
+            let (mode, value) = graph.output_size_setting();
+            result["outputSizeMode"] = json!(mode);
+            result["outputSizeValue"] = json!(value);
+        }
+        if let Some(function) = &graph.seed_function {
+            result["seedFunction"] = json!(function);
+        }
         result["pixelRatio"] = json!(graph.pixel_ratio);
         result["pixelRatioMode"] = json!(graph.pixel_ratio_mode);
         result["tiling"] = json!(graph.tiling);
@@ -81,7 +98,7 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
             "assignments": session.material_preview,
             "channels": session.material_preview.sources(&session.pkg).into_iter().map(|(channel, source)| {
                 let image = session.material_image(&source);
-                json!({"channel": channel, "source": source, "size": image.map(|image| [image.w, image.h]), "mean": image.map(|image| image.mean())})
+                json!({"channel": channel, "source": source, "size": image.map(|image| [image.width(), image.height()]), "mean": image.map(|image| image.mean())})
             }).collect::<Vec<_>>(),
         },
         "previewSize": session.preview_size,
@@ -91,6 +108,7 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
         "dirty": session.dirty,
         "history": session.history(),
         "historyPreferences": session.history_prefs,
+        "libraryCachePreferences": session.library_cache_prefs,
         "canUndo": session.can_undo(),
         "canRedo": session.can_redo(),
         "log": session.log.iter().rev().take(20).collect::<Vec<_>>(),

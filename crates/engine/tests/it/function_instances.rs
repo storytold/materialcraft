@@ -11,6 +11,7 @@ fn source() -> Package {
     let mut package = Package::new("Functions");
     let mut graph = Graph::new("Twice");
     graph.exposed.push(ExposedParameter {
+        connectable: false,
         description: String::new(),
         editor: None,
         clamp: false,
@@ -47,10 +48,68 @@ fn evaluate(graph: &FunctionGraph) -> Value {
     function::compile(graph, 0)
         .unwrap()
         .evaluate(
-            &EvaluationContext { scope: Default::default(), position: [0.5; 2], size: [16.0; 2], images: &[], tile: true, variables: &BTreeMap::new() },
+            &EvaluationContext {
+                image_formats: &[],
+                scope: Default::default(),
+                position: [0.5; 2],
+                size: [16.0; 2],
+                images: &[],
+                tile: true,
+                variables: &BTreeMap::new(),
+            },
             &mut EvaluationState::default(),
         )
         .unwrap()
+}
+
+#[test]
+fn function_expansion_allows_several_bounded_bodies_but_still_caps_total_work() {
+    let mut body = FunctionGraph::constant(Value::Float(1.0));
+    let mut output = body.output.unwrap();
+    for _ in 0..2099 {
+        output = body.add("abs", &[output], None);
+    }
+    body.output = Some(output);
+    let mut source = Graph::new("Body");
+    source.function = Some(body);
+    let mut package = Package::new("Expansion");
+    package.graphs.push(source);
+    let caller = |count: usize| {
+        let mut graph = FunctionGraph::default();
+        let mut output = None;
+        for _ in 0..count {
+            let id = graph.add("instance", &[], None);
+            graph.nodes.iter_mut().find(|node| node.id == id).unwrap().instance = Some(GraphInstance {
+                label: String::new(),
+                package: String::new(),
+                graph: "Body".into(),
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                defaults: BTreeMap::new(),
+            });
+            output = Some(output.map_or(id, |previous| graph.add("add", &[previous, id], None)));
+        }
+        graph.output = output;
+        graph
+    };
+
+    let mut allowed = caller(3);
+    function::resolve_instances(&mut allowed, &package, &BTreeMap::new());
+
+    assert_eq!(evaluate(&allowed), Value::Float(3.0));
+
+    let mut oversized = caller(64);
+    function::resolve_instances(&mut oversized, &package, &BTreeMap::new());
+
+    assert!(function::compile(&oversized, 0).err().unwrap().contains("limit"));
+
+    // Compiling a pre-resolved tree must enforce its own budget too
+    let source = allowed.nodes.iter().find_map(|node| node.source.clone()).unwrap();
+    for node in oversized.nodes.iter_mut().filter(|node| node.instance.is_some()) {
+        node.source = Some(source.clone());
+    }
+
+    assert!(function::compile(&oversized, 0).err().unwrap().contains("limit"));
 }
 
 #[test]
@@ -141,7 +200,9 @@ fn processor_calls_recook_when_source_changes_and_round_trip_without_copying_sou
     let target_path = directory.join("target.sbs");
     execute(&mut session, "file.saveAs", &json!({"path": source_path})).unwrap();
     let mut target_package = Package::new("Processors");
-    target_package.graphs.push(Graph::new("Processors"));
+    let mut processor_graph = Graph::new("Processors");
+    processor_graph.format = materialcraft_engine::core::OutputFormat::F32;
+    target_package.graphs.push(processor_graph);
     file_cmds::open_bytes(&mut session, &formats::sbs::write_sbs(&target_package).unwrap(), Some(target_path.to_string_lossy().into())).unwrap();
     let document = session.document_id;
     let mut processors = Vec::new();
@@ -154,22 +215,28 @@ fn processor_calls_recook_when_source_changes_and_round_trip_without_copying_sou
     }
     session.preview_size = Some(16);
     session.cook();
+
     assert_eq!(session.cooked.image(processors[0], 0).unwrap().get(0, 0, false), [0.2, 0.4, 0.6, 1.0]);
     assert_eq!(session.cooked.value(processors[1], 0), Some(&Value::Float4([0.2, 0.4, 0.6, 1.0])));
+
     execute(&mut session, "package.activate", &json!({"document": 0})).unwrap();
     execute(&mut session, "graph.open", &json!({"graph": 1})).unwrap();
     edit(&mut session, &json!({"kind": "graph"}), json!({"action": "value", "id": 1, "value": Value::Float4([0.7,0.3,0.1,1.0])}));
     execute(&mut session, "file.save", &json!({})).unwrap();
     execute(&mut session, "package.activate", &json!({"document": document})).unwrap();
     session.cook();
+
     assert_eq!(session.cooked.image(processors[0], 0).unwrap().get(0, 0, false), [0.7, 0.3, 0.1, 1.0]);
     assert_eq!(session.cooked.value(processors[1], 0), Some(&Value::Float4([0.7, 0.3, 0.1, 1.0])));
+
     execute(&mut session, "file.saveAs", &json!({"path": target_path})).unwrap();
     let saved = std::fs::read(&target_path).unwrap();
     let xml = String::from_utf8(saved.clone()).unwrap();
+
     assert!(xml.contains("source.sbs") && !xml.contains(source_path.to_str().unwrap()));
     assert!(xml.contains("pkg:///Tint?dependency="));
     assert!(!xml.contains("0.7 0.3 0.1"));
+
     let mut reopened = Session::new(Package::new("Empty"));
     execute(&mut reopened, "file.open", &json!({"path": target_path})).unwrap();
     reopened.preview_size = Some(16);
@@ -177,11 +244,14 @@ fn processor_calls_recook_when_source_changes_and_round_trip_without_copying_sou
     for result in reopened.cooked.nodes.values() {
         assert!(result.error.is_none(), "{:?}", result.error);
     }
+
     std::fs::remove_file(&source_path).unwrap();
     let mut missing = Session::new(Package::new("Empty"));
     file_cmds::open_bytes(&mut missing, &saved, Some(target_path.to_string_lossy().into())).unwrap();
+
     assert!(missing.graph().unwrap().functions().all(|function| function.nodes.iter().any(|node| node.instance.is_some())));
     assert!(missing.graph().unwrap().functions().all(|function| !function::warnings(function).is_empty()));
+
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -207,7 +277,7 @@ fn function_calls_reject_wrong_canvas_cycles_and_outputless_sources() {
 }
 
 #[test]
-fn calls_isolate_variables_and_evaluate_arguments_once() {
+fn calls_evaluate_arguments_once_and_share_the_variables_they_set() {
     let mut package = source();
     let mut source = FunctionGraph::default();
     let input = source.add("get_float1", &[], Some(Value::Text("amount".into())));
@@ -234,7 +304,40 @@ fn calls_isolate_variables_and_evaluate_arguments_once() {
     let total = caller.add("add", &[call, get], None);
     caller.output = Some(caller.add("sequence", &[init, total], None));
     function::resolve_instances(&mut caller, &package, &BTreeMap::new());
-    assert_eq!(evaluate(&caller), Value::Float(6.0));
+
+    // The Get node ran once, before the argument's Set: 1; the call doubles its argument 2
+    assert_eq!(evaluate(&caller), Value::Float(5.0));
+
+    // A Get node that runs after the call reads what the called graph set, as the library's size helpers rely on
+    let after = caller.add("get_float1", &[], Some(Value::Text("private".into())));
+    let read_after = caller.add("sequence", &[call, after], None);
+    caller.output = Some(caller.add("sequence", &[init, read_after], None));
+
+    assert_eq!(evaluate(&caller), Value::Float(99.0));
+
+    // A separate Get after the call sees the assignment while the call result stays cached
+    let total = caller.add("add", &[call, after], None);
+    caller.output = Some(caller.add("sequence", &[init, total], None));
+
+    assert_eq!(evaluate(&caller), Value::Float(103.0));
+}
+
+#[test]
+fn open_connectable_function_arguments_read_zero_and_preserve_the_source_value() {
+    let mut package = source();
+    package.graphs[0].exposed[0].connectable = true;
+    let mut session = Session::new(package);
+    execute(&mut session, "file.new", &json!({"name": "Caller", "kind": "function"})).unwrap();
+    let target = json!({"kind": "graph"});
+    let instance = call(&mut session, 0, "Twice", &target);
+    edit(&mut session, &target, json!({"action": "output", "id": instance}));
+    assert_eq!(evaluate(session.graph().unwrap().function.as_ref().unwrap()), Value::Float(0.0));
+    let constant = edit(&mut session, &target, json!({"action": "add", "operation": "const_float1", "at": [0,0]}))["id"].as_u64().unwrap();
+    edit(&mut session, &target, json!({"action": "value", "id": constant, "value": Value::Float(0.1875)}));
+    edit(&mut session, &target, json!({"action": "connect", "from": constant, "to": instance, "input": 0}));
+    assert_eq!(evaluate(session.graph().unwrap().function.as_ref().unwrap()), Value::Float(0.375));
+    execute(&mut session, "package.activate", &json!({"document": 0})).unwrap();
+    assert_eq!(session.pkg.graphs[0].input_value("amount"), Some(&Value::Float(0.5)));
 }
 
 #[test]

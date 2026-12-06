@@ -5,13 +5,15 @@ use super::constant::NODE_HALF_SIZE;
 use super::filter_map::filter_by_def;
 use super::function_graph;
 use super::node_identifiers::NodeIdentifiers;
-use super::node_parameter::{param_xml, special_filter_params_xml, text_param};
+use super::node_parameter::{param_xml, resource_parameter_xml, special_filter_params_xml, text_param};
 use super::output::output_type;
-use super::sbs_value::{constant_xml, exposed_type_code};
+use super::sbs_value::{constant_xml, exposed_type_code, input_default_xml};
 use super::type_code;
 use super::xml::{format_float, is_parameters_element, xml_escape};
 use crate::{FormatError, Result};
-use materialcraft_core::{ComponentUsage, Connection, Graph, MAX_SIZE_LOG2, MIN_SIZE_LOG2, MISSING_NODE, Node, NodeId, Package, Value, missing_ports};
+use materialcraft_core::{
+    BaseParameter, ComponentUsage, Connection, Graph, MAX_SIZE_LOG2, MIN_SIZE_LOG2, MISSING_NODE, Node, NodeId, Package, Value, missing_ports,
+};
 use materialcraft_nodes::find;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -36,6 +38,7 @@ impl SbsWriter {
         self.external_packages.insert(file.to_string(), uid);
         uid
     }
+
     pub(super) fn output_ports(pkg: &Package, graph: &Graph, node: &Node) -> Vec<(String, u32)> {
         match node.def.as_str() {
             "output" => Vec::new(),
@@ -43,6 +46,7 @@ impl SbsWriter {
                 if let Some(instance) = &node.instance {
                     return instance.outputs.iter().map(|port| (port.identifier.clone(), port.type_code)).collect();
                 }
+
                 let sub_graph = match node.params.get("graph") {
                     Some(Value::Text(name)) => pkg.graph_by_name(name).map(|(_, g)| g),
                     _ => None,
@@ -82,11 +86,16 @@ impl SbsWriter {
         for wire in &graph.connections {
             wires_into.entry(wire.to).or_default().push(wire);
         }
+
         out.push_str("<compNodes>");
         for node in &graph.nodes {
             let uid = node_uids.get(&node.id).copied().unwrap_or(0);
             let (x, y) = (node.pos[0] + NODE_HALF_SIZE[0], node.pos[1] + NODE_HALF_SIZE[1]);
             let _ = write!(out, "<compNode><uid v=\"{uid}\"/><GUILayout><gpos v=\"{} {} 0\"/></GUILayout>", format_float(x), format_float(y));
+
+            if node.disabled {
+                out.push_str("<materialcraftDisabled v=\"1\"/>");
+            }
 
             if !node.input_values.is_empty() {
                 out.push_str("<inputValues>");
@@ -138,19 +147,30 @@ impl SbsWriter {
 
             out.push_str("<compImplementation>");
             let ids = NodeIdentifiers { input_entry: input_entries.get(&node.id).copied(), graph_output: output_uids.get(&node.id).copied(), self_uid };
-            self.write_implementation(out, node, outputs, ids, pkg)?;
+            self.write_implementation(out, node, outputs, ids, graph, pkg)?;
             out.push_str("</compImplementation></compNode>");
         }
+
         out.push_str("</compNodes><baseParameters>");
-        out.push_str(&param_xml("randomseed", &Value::Int(graph.seed)).unwrap_or_default());
+        let (size_mode, size) = graph.output_size_setting();
         let base = materialcraft_core::BaseParameters {
+            size_mode,
+            size,
+            seed: graph.seed,
+            seed_mode: graph.seed_mode,
+            functions: [(BaseParameter::OutputSize, &graph.output_size_function), (BaseParameter::RandomSeed, &graph.seed_function)]
+                .into_iter()
+                .filter_map(|(parameter, function)| function.clone().map(|function| (parameter, function)))
+                .collect(),
+            format: graph.format,
+            format_mode: materialcraft_core::ParameterInheritance::Absolute,
             pixel_ratio: graph.pixel_ratio,
             pixel_ratio_mode: graph.pixel_ratio_mode,
             tiling: graph.tiling,
             tiling_mode: graph.tiling_mode,
             ..Default::default()
         };
-        out.push_str(&super::base_parameters::base_params_xml(&base, self).map_err(FormatError::Io)?);
+        out.push_str(&super::base_parameters::base_params_xml(&base, self, false).map_err(FormatError::Io)?);
         out.push_str("</baseParameters>");
 
         write_canvas_items(out, graph, self);
@@ -164,6 +184,7 @@ impl SbsWriter {
         out.push_str("</rootOutputs></root></graph>");
         Ok(())
     }
+
     pub(super) fn write_graph_inputs(&mut self, out: &mut String, graph: &Graph) -> HashMap<NodeId, u64> {
         let mut entries = HashMap::new();
         out.push_str("<paraminputs>");
@@ -174,7 +195,17 @@ impl SbsWriter {
             let fallback = if node.def == "input_value" { Value::Float(0.0) } else { Value::Color([0.5, 0.5, 0.5, 1.0]) };
 
             let value = node.params.get("default").unwrap_or(&fallback);
-            let default = constant_xml(value).unwrap_or_default();
+
+            // A color constant on a grayscale image input is rejected by native readers
+            // Retain legacy color authoring values by writing their first channel as a scalar
+            let gray_default;
+            let value = if node.def == "input_grayscale" {
+                gray_default = Value::Float(value.as_vec4().map_or(0.0, |color| color[0]));
+                &gray_default
+            } else {
+                value
+            };
+            let default = input_default_xml(value).unwrap_or_default();
             let code = match node.def.as_str() {
                 "input_value" => exposed_type_code(value),
                 "input_grayscale" => type_code::GRAY_IMAGE,
@@ -190,26 +221,41 @@ impl SbsWriter {
             out.push_str("</paraminput>");
         }
 
+        let mut exposed_uids = HashMap::new();
         for exposed in &graph.exposed {
-            let default = constant_xml(graph.inputs.get(&exposed.id).unwrap_or(&exposed.default)).unwrap_or_else(|| "<constantValueFloat1 v=\"0\"/>".into());
+            let uid = self.next_uid();
+            exposed_uids.insert(exposed.id.clone(), uid);
+            let default =
+                input_default_xml(graph.inputs.get(&exposed.id).unwrap_or(&exposed.default)).unwrap_or_else(|| "<constantValueFloat1 v=\"0\"/>".into());
             let group = if exposed.group.is_empty() { String::new() } else { format!("<group v=\"{}\"/>", xml_escape(&exposed.group)) };
+            let connection = if graph.function.is_some() && exposed.connectable { "<isConnectable v=\"1\"/>" } else { "" };
 
             let _ = write!(
                 out,
-                "<paraminput><identifier v=\"{}\"/><uid v=\"{}\"/><attributes><label v=\"{}\"/><description v=\"{}\"/></attributes><type v=\"{}\"/><defaultValue>{default}</defaultValue>",
+                "<paraminput><identifier v=\"{}\"/><uid v=\"{}\"/>{connection}<attributes><label v=\"{}\"/><description v=\"{}\"/></attributes><type v=\"{}\"/><defaultValue>{default}</defaultValue>",
                 xml_escape(&exposed.id),
-                self.next_uid(),
+                uid,
                 xml_escape(&exposed.label),
                 xml_escape(&exposed.description),
                 exposed_type_code(&exposed.default)
             );
+            if let Some(current) = graph.inputs.get(&exposed.id).and_then(constant_xml) {
+                let _ = write!(out, "<materialcraftValue>{current}</materialcraftValue>");
+                // SBS consumers use the current value as the declared default. Retain the
+                // authored reset value separately for our project and portable-material round trip.
+                if let Some(authored) = input_default_xml(&exposed.default) {
+                    let _ = write!(out, "<materialcraftDefault>{authored}</materialcraftDefault>");
+                }
+            }
             super::parameter_widget::write(out, exposed);
             let _ = write!(out, "{group}</paraminput>");
         }
 
         out.push_str("</paraminputs>");
+        super::presets::write(out, graph, &exposed_uids);
         entries
     }
+
     pub(super) fn write_graph_outputs(&mut self, out: &mut String, graph: &Graph) -> HashMap<NodeId, u64> {
         let mut output_uids = HashMap::new();
         out.push_str("<graphOutputs>");
@@ -235,22 +281,32 @@ impl SbsWriter {
         out.push_str("</graphOutputs>");
         output_uids
     }
+
     pub(super) fn write_implementation(
         &mut self,
         out: &mut String,
         node: &Node,
         outputs: &[(String, u32, u64)],
         ids: NodeIdentifiers,
+        graph: &Graph,
         package: &Package,
     ) -> Result<()> {
-        let base = base_params_xml(&node.base, self).map_err(FormatError::Io)?;
+        // The reader assigns a native default when a processor omits format
+        let base = base_params_xml(&node.base, self, node.def == "pixel_processor").map_err(FormatError::Io)?;
 
         match node.def.as_str() {
             "output" => {
                 let _ = write!(out, "<compOutputBridge><output v=\"{}\"/></compOutputBridge>", ids.graph_output.unwrap_or(0));
             }
             "input_color" | "input_grayscale" | "input_value" => {
-                let _ = write!(out, "<compInputBridge><entry v=\"{}\"/><parameters>{base}</parameters></compInputBridge>", ids.input_entry.unwrap_or(0));
+                let _ = write!(out, "<compInputBridge><entry v=\"{}\"/><parameters>{base}", ids.input_entry.unwrap_or(0));
+                if node.def != "input_value"
+                    && let Some(name) = graph.input_images.get(&text_param(node, "identifier", "input"))
+                    && !name.is_empty()
+                {
+                    out.push_str(&resource_parameter_xml("bitmapresourcepath", name, ids.self_uid, package));
+                }
+                out.push_str("</parameters></compInputBridge>");
             }
             "graph_instance" => {
                 let sub_graph = node.instance.as_ref().map(|instance| instance.graph.clone()).unwrap_or_else(|| text_param(node, "graph", ""));
@@ -276,6 +332,9 @@ impl SbsWriter {
                     xml_escape(&sub_graph),
                     dependency
                 );
+                if let Some(instance) = &node.instance {
+                    super::instance_interface::write(out, &instance.inputs).map_err(FormatError::Io)?;
+                }
                 write_bridgings(out, outputs);
                 out.push_str("</compInstance>");
             }
@@ -295,6 +354,7 @@ impl SbsWriter {
                 if package.is_empty() {
                     return Err(FormatError::Io(format!("missing package reference for `{name}`")));
                 }
+
                 let dependency = self.external_package_uid(&package);
                 let path = text_param(node, "sbs_path", &name);
                 let _ = write!(out, "<compInstance><path v=\"pkg:///{}?dependency={dependency}\"/>{raw_params}", xml_escape(&path));
@@ -304,7 +364,10 @@ impl SbsWriter {
             def => match (filter_by_def(def), find(def)) {
                 (Some(filter), Some(catalog_def)) => {
                     let _ = write!(out, "<compFilter><filter v=\"{}\"/><parameters>{base}", filter.sbs);
-                    let value_of = |id: &str| node.params.get(id).or_else(|| catalog_def.param(id).map(|p| &p.default));
+                    let stored = |id: &str| node.params.get(id).or_else(|| catalog_def.param(id).map(|p| &p.default));
+                    let weights = (filter.sbs == "grayscaleconversion")
+                        .then(|| Value::Float4(["red", "green", "blue", "alpha"].map(|id| stored(id).and_then(Value::as_f32).unwrap_or(0.0))));
+                    let value_of = |id: &str| stored(id).or_else(|| if id == "weights" { weights.as_ref() } else { None });
                     for (sbs_name, mc_name) in filter.params {
                         let Some(value) = value_of(mc_name) else { continue };
 
@@ -323,7 +386,22 @@ impl SbsWriter {
                             );
                             continue;
                         }
-                        out.push_str(&param_xml(sbs_name, value).unwrap_or_default());
+
+                        if filter.sbs == "shuffle"
+                            && let Value::Enum(selector) = value
+                        {
+                            // SBS integers are signed; keep every selector bit through a save/load
+                            out.push_str(&param_xml(sbs_name, &Value::Int(*selector as i32)).unwrap_or_default());
+                        } else if filter.sbs == "text"
+                            && *sbs_name == "fontdata"
+                            && let Value::Text(name) = value
+                            && let Some(resource) = package.resource(name)
+                        {
+                            let reference = Value::Text(format!("pkg:///{}?dependency={}", resource.sbs_path(), ids.self_uid));
+                            out.push_str(&param_xml(sbs_name, &reference).unwrap_or_default());
+                        } else {
+                            out.push_str(&param_xml(sbs_name, value).unwrap_or_default());
+                        }
                     }
                     out.push_str(&special_filter_params_xml(filter.sbs, &value_of, ids.self_uid, package));
                     out.push_str("</parameters>");
@@ -340,6 +418,7 @@ impl SbsWriter {
                 _ => return Err(FormatError::Io(format!("`{def}` has no native primitive mapping; its SBS graph is required"))),
             },
         }
+
         Ok(())
     }
 }

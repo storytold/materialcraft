@@ -1,7 +1,7 @@
 //! Original single-stroke font rendered as anti-aliased capsules
 
 use crate::atomic::ATOMIC;
-use crate::raster::{CapsuleRaster, CapsuleSegment, composite};
+use crate::raster::{CapsuleRaster, CapsuleSegment, composite_text};
 use crate::{CookContext, CookResult, NodeDefinition, node};
 
 /// The font: each glyph is strokes separated by spaces, each stroke a polyline of `xy` digit pairs on a grid 4 wide where y = 0 is the cap height, 2 the x-height, 6 the baseline and 8 the descender
@@ -104,23 +104,23 @@ fn glyph(c: char) -> &'static str {
 fn strokes(s: &str) -> impl Iterator<Item = Vec<[f32; 2]>> + '_ {
     s.split(' ')
         .filter(|t| !t.is_empty())
-        .map(|t| t.as_bytes().chunks_exact(2).map(|p| [p[0].saturating_sub(b'0') as f32, p[1].saturating_sub(b'0') as f32]).collect())
+        .map(|t| t.as_bytes().as_chunks::<2>().0.iter().map(|p| [p[0].saturating_sub(b'0') as f32, p[1].saturating_sub(b'0') as f32]).collect())
 }
 
 /// Longest text drawn (an allocation cap)
-const MAX_CHARS: usize = 10_000;
+pub(super) const MAX_CHARS: usize = 10_000;
 
 pub(super) fn definition() -> NodeDefinition {
     node("text", "Text", ATOMIC)
-        .desc("Draws text with a built-in single-stroke font (A–Z, a–z, 0–9, punctuation). \\n starts a new line.")
+        .desc("Draws text with the selected package font or the built-in single-stroke font. \\n starts a new line.")
         .atomic()
         .generator()
         .any_in("background", "Background")
         .boolean("color_mode", "Color output", false)
         .color("background", "Background color", [0.0, 0.0, 0.0, 1.0])
-        .text("text", "Text", "MaterialCraft")
+        .text("text", "Text", "")
         .text("fontdata", "Font reference", "")
-        .float("fontsize", "Font size", 0.09, 0.0, 1.0)
+        .float("fontsize", "Font size", 0.25, 0.0, 1.0)
         .float2("position", "Position", [0.0; 2], -1.0, 1.0)
         .float4("matrix", "Transform matrix", [1.0, 0.0, 0.0, 1.0], -10.0, 10.0)
         .choice("alignment", "Alignment", &["Left", "Center", "Right"], 1)
@@ -136,6 +136,7 @@ fn layout(context: &CookContext, text: &str) -> Vec<CapsuleSegment> {
     let matrix = context.v4("matrix");
     let anchor = [(0.5 + position[0]) * context.w as f32, (0.5 + position[1]) * context.h as f32];
     let lines: Vec<&str> = text.split('\n').collect();
+
     // The block is centered vertically on the anchor (cap height of the first line to baseline of the last)
     let top = -((lines.len().max(1) - 1) as f32 * line_height + 6.0) * 0.5;
     let mut segments = Vec::new();
@@ -166,18 +167,19 @@ fn layout(context: &CookContext, text: &str) -> Vec<CapsuleSegment> {
             }
         }
     }
+
     segments
 }
 
 fn text(context: &CookContext) -> CookResult {
     if !context.text("fontdata").is_empty() {
-        return Err("external fonts are not supported yet; clear Font reference to use the built-in stroke font".into());
+        return Err(format!("font resource `{}` is unavailable", context.text("fontdata")));
     }
 
     let text: String = context.text("text").replace("\\n", "\n").chars().take(MAX_CHARS).collect();
     let radius = 0.7 * context.f("fontsize").max(0.0) * context.h as f32 / 16.0;
     let raster = CapsuleRaster::new(layout(context, &text), radius, context.w, context.h, context.tile);
-    Ok(vec![composite(context, |x, y| [1.0, 1.0, 1.0, raster.coverage(x as f32 + 0.5, y as f32 + 0.5)])])
+    Ok(vec![composite_text(context, |x, y| raster.coverage(x as f32 + 0.5, y as f32 + 0.5))])
 }
 
 #[cfg(test)]
@@ -203,13 +205,27 @@ mod tests {
     #[test]
     fn renders_material_craft() {
         let def = find("text").unwrap();
-        let p = resolve_params(def, &BTreeMap::new());
+        let p = resolve_params(def, &BTreeMap::from([("text".into(), materialcraft_core::Value::Text("MaterialCraft".into()))]));
         let no_res = |_: &str| None;
         let vars = BTreeMap::new();
-        let context = CookContext { w: 256, h: 256, seed: 0, tile: true, inputs: &[], params: &p, resource: &no_res, vars: &vars };
+        let context = CookContext {
+            input_formats: &[],
+            format: materialcraft_core::OutputFormat::F32,
+            w: 256,
+            h: 256,
+            seed: 0,
+            tile: true,
+            inputs: &[],
+            params: &p,
+            resource: &no_res,
+            vars: &vars,
+        };
+
         let img = &text(&context).unwrap()[0];
-        let lit = img.data.iter().filter(|value| **value > 0.5).count();
+        let lit = img.data().iter().filter(|value| **value > 0.5).count();
+
         assert!(lit > 300, "{lit} pixels");
+
         // Centered: nothing in the top and bottom quarters
         assert!((0..256).all(|x| img.get(x, 20, false)[0] == 0.0 && img.get(x, 236, false)[0] == 0.0));
     }

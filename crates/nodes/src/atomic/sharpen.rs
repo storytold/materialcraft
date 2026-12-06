@@ -1,11 +1,11 @@
 use super::ATOMIC;
-use crate::ops;
+use super::input_resize::sampled_input;
 use crate::{CookContext, CookResult, NodeDefinition, node};
-use materialcraft_image::{Image, Kind};
+use craft_texture::Image;
 
 pub(super) fn definition() -> NodeDefinition {
     node("sharpen", "Sharpen", ATOMIC)
-        .desc("Unsharp mask.")
+        .desc("Sharpens local contrast with a four-neighbor Laplacian.")
         .atomic()
         .any_in("input", "Input")
         .float("intensity", "Intensity", 1.0, 0.0, 10.0)
@@ -14,11 +14,42 @@ pub(super) fn definition() -> NodeDefinition {
 }
 
 fn sharpen(context: &CookContext) -> CookResult {
-    let img = context.any_or(0, Kind::Gray, [0.0; 4]);
-    let soft = ops::gaussian(&img, 1.0, context.tile);
-    let k = context.f("intensity");
-    Ok(vec![Image::generate(context.w, context.h, img.kind, |x, y| {
-        let (a, b) = (img.get(x as i64, y as i64, false), soft.get(x as i64, y as i64, false));
-        [a[0] + (a[0] - b[0]) * k, a[1] + (a[1] - b[1]) * k, a[2] + (a[2] - b[2]) * k, a[3]]
+    let (input, format) = sampled_input(context, 0);
+    let (width, height) = craft_texture::clamp_size(context.w, context.h);
+    let same_size = (width, height) == (input.width(), input.height());
+    let intensity = context.f("intensity");
+    let tile = context.tiling_axes();
+    let short_side = context.w.min(context.h) as f32;
+    let horizontal = intensity * short_side / context.w.max(1) as f32;
+    let vertical = intensity * short_side / context.h.max(1) as f32;
+    let center_weight = 1.0 + 2.0 * (horizontal + vertical);
+
+    Ok(vec![Image::generate(context.w, context.h, input.kind(), |x, y| {
+        let offsets = [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)];
+        let [center, left, right, top, bottom] = if same_size {
+            offsets.map(|(dx, dy)| input.get_axes(i64::from(x) + dx, i64::from(y) + dy, tile))
+        } else {
+            let u = (x as f32 + 0.5) / width as f32;
+            let v = (y as f32 + 0.5) / height as f32;
+            offsets.map(|(dx, dy)| {
+                let uv = [u + dx as f32 / input.width() as f32, v + dy as f32 / input.height() as f32];
+                crate::texture_sampler::sample(&input, uv, tile, format, None)
+            })
+        };
+        std::array::from_fn(|channel| {
+            let [center, left, right, top, bottom] = [center[channel], left[channel], right[channel], top[channel], bottom[channel]];
+            let sum = center.mul_add(center_weight, -horizontal * left);
+            let sum = right.mul_add(-horizontal, sum);
+            let sum = top.mul_add(-vertical, sum);
+            let result = bottom.mul_add(-vertical, sum);
+            if result.is_finite() || ![center, left, right, top, bottom].iter().all(|v| v.is_finite()) {
+                return result;
+            }
+            // A finite HDR plateau can overflow the weighted center before its neighbors cancel.
+            let center = f64::from(center);
+            let across = 2.0 * center - (f64::from(left) + f64::from(right));
+            let down = 2.0 * center - (f64::from(top) + f64::from(bottom));
+            (center + across * f64::from(horizontal) + down * f64::from(vertical)) as f32
+        })
     })])
 }
