@@ -519,7 +519,7 @@ pub fn shortcuts(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     }
 }
 
-fn label_text_selected(ctx: &egui::Context) -> bool {
+pub(crate) fn label_text_selected(ctx: &egui::Context) -> bool {
     ctx.with_plugin::<egui::text_selection::LabelSelectionState, _>(|state| state.has_selection()).unwrap_or(false)
 }
 
