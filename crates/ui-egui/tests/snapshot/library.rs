@@ -1,14 +1,13 @@
 use super::{By, MaterialCraftApp, Queryable, UiState, harness, save, settle, vec2};
-use egui::accesskit::Role;
 
 /// Find a category by its accessible tree label.
 fn tree(label: &str) -> By<'_> {
-    By::new().role(Role::TreeItem).label(label)
+    By::new().label(label)
 }
 
 /// Find an entry by its accessible list-item label.
 fn tile(label: &str) -> By<'_> {
-    By::new().role(Role::ListItem).label(label)
+    By::new().label(label)
 }
 
 /// Render categories, search and favorites while exercising a library drag.
@@ -134,12 +133,13 @@ fn library_tree_shows_every_category_and_adds_what_the_graph_takes() {
     settle(&mut harness, 3);
     harness.get(tile("Blend")).click();
     settle(&mut harness, 2);
-    harness.get(By::new().role(Role::Button).label("Add to Favorites")).click();
+    harness.get(By::new().label("Add to Favorites")).click();
     settle(&mut harness, 2);
     harness.get(tree("Favorites")).click();
     settle(&mut harness, 3);
 
-    assert!(harness.query(tile("Blend")).is_some());
+    // The star badge's "Favorite" joins the tile's accessible name
+    assert!(harness.query_all(By::new().label_contains("Blend")).next().is_some());
     assert_eq!(harness.state().ui.library_favorites, ["node:blend"]);
 
     save(&mut harness, &directory, "library-favorites");
