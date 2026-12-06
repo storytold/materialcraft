@@ -1,6 +1,7 @@
-//! The 3D view's frames: a quick one right away while the camera moves (2×2 rays per pixel at
-//! half resolution, less on a slow machine), the full-quality one on a worker thread once the
-//! view's size and the camera have rested for [`SETTLE`]; until it lands the last frame stays up,
+//! The 3D view's frames: a quick one right away while the camera moves or the material or look
+//! changes (2×2 rays per pixel at half resolution, less on a slow machine), the full-quality one
+//! on a worker thread once the view's size, the camera and the material have rested for
+//! [`SETTLE`]; until it lands the last frame stays up,
 //! kept in proportion. A frame that is no longer wanted is cancelled. The browser has no threads
 //! and renders here.
 //!
@@ -22,7 +23,7 @@ use super::frame_scene::FrameScene;
 use super::relief_job::ReliefJob;
 use crate::MaterialCraftApp;
 
-/// Seconds the view's size and the camera rest before the full-quality frame renders.
+/// Seconds the view's size, the camera and the material rest before the full-quality frame renders.
 pub const SETTLE: f64 = 0.15;
 
 /// What a moving frame is drawn with, smallest first: (fraction of the view's pixels, rays per
@@ -154,8 +155,9 @@ fn content_key(app: &MaterialCraftApp, size: (u32, u32), pixels: (u32, u32), rel
     hasher.finish()
 }
 
-/// Keep the 3D view's texture up to date: a quick frame right away while the camera moves, the
-/// full-quality one once the view's size and the camera have rested for [`SETTLE`].
+/// Keep the 3D view's texture up to date: a quick frame right away while the camera moves or the
+/// material or look changes, the full-quality one once the view's size, the camera and the
+/// material have rested for [`SETTLE`].
 pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, moving: bool) {
     let now = ctx.input(|input| input.time);
     let size = view_size(rect);
@@ -164,14 +166,24 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
     }
     app.view3d.size = Some(size);
 
-    let relief_shown = update_relief(app, ctx);
+    let relief_wanted = update_relief(app, ctx);
+    let relief_shown = app.view3d.displaced.as_ref().map(|(key, _)| *key);
     let key = content_key(app, size, frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point()), relief_shown);
     collect(app, ctx, key);
     if app.view3d.key == Some((key, true)) || (moving && app.view3d.key == Some((key, false))) {
         return;
     }
 
-    if moving {
+    // A material or look edit at rest is drawn like a camera move, so a slider drag or a run of
+    // cooks shows each step instead of restarting the full frame on every change. A resize
+    // (the frame shown is for another size) keeps waiting with the last frame. A pending
+    // relief or a change of scene goes straight to the full frame.
+    let edited = !moving
+        && app.view3d.tex_size == Some(size)
+        && app.view3d.key.is_some_and(|(shown, _)| shown != key)
+        && relief_wanted == relief_shown
+        && app.view3d.shown_scene.as_ref().map(|frame| frame.scene.clone()).is_some_and(|shown| Arc::ptr_eq(&shown, &requested_scene(app)));
+    if moving || edited {
         // As large as keeps the camera following the pointer, with 2×2 rays so edges are not stair-stepped
         let level = app.view3d.move_level.min(MOVE_LEVELS.len() - 1);
         let (scale, rays) = MOVE_LEVELS[level];
@@ -179,6 +191,7 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
         if let Some(frame) = render_now(app, pixels, rays, false) {
             app.view3d.move_level = next_move_level(level, frame.milliseconds);
             show_frame(app, ctx, frame, key, false, size);
+            app.view3d.changed_at = Some(now);
         }
         ctx.request_repaint_after(Duration::from_secs_f64(SETTLE));
         return;
@@ -259,7 +272,7 @@ fn relief_key(app: &MaterialCraftApp, scene_key: &str, maps: &Maps) -> Option<u6
     Some(hasher.finish())
 }
 
-/// Collect a finished relief build or start a missing one; returns the key of the displaced scene shown (`None` = plain mesh).
+/// Collect a finished relief build or start a missing one; return the wanted relief key even while it builds.
 fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Option<u64> {
     let (scene_key, base) = base_scene(app);
     let maps = Maps::from_usages(app.session.material_maps());
@@ -279,17 +292,14 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Option<u64>
         }
     }
 
-    let wanted = wanted?;
-
-    if app.view3d.displaced.as_ref().is_some_and(|(key, _)| *key == wanted) {
-        return Some(wanted);
-    }
-
-    if app.view3d.relief_job.is_none() {
+    if let Some(key) = wanted
+        && app.view3d.displaced.is_none()
+        && app.view3d.relief_job.is_none()
+    {
         let view = app.session.rendered_view3d();
-        start_relief(app, ctx, wanted, base, maps, view);
+        start_relief(app, ctx, key, base, maps, view);
     }
-    None
+    wanted
 }
 
 /// Build the displaced scene on a worker thread.
@@ -499,7 +509,7 @@ mod tests {
         let ctx = egui::Context::default();
         for index in 1..=20 {
             app.session.view3d.height_scale = index as f32 * 0.001;
-            assert_eq!(update_relief(&mut app, &ctx), None);
+            assert_ne!(update_relief(&mut app, &ctx).unwrap(), old_key, "the current edit needs a new relief");
             assert_eq!(app.view3d.relief_job.as_ref().unwrap().key, old_key, "a second subdivision worker started");
             assert!(app.view3d.busy(), "geometry work must count as a busy view");
         }
@@ -608,7 +618,8 @@ mod tests {
             senders.push(sender);
             app.view3d.relief_job = Some(ReliefJob { key: old_key, rx: receiver });
             app.session.view3d.height_scale += 0.001;
-            assert_eq!(update_relief(&mut app, &egui::Context::default()), None);
+            update_relief(&mut app, &egui::Context::default());
+            assert!(app.view3d.displaced.is_none());
             assert!(old_scene_weak.upgrade().is_none(), "old relief retained at least {old_vertex_bytes} vertex bytes while the next builds");
             let current_scene = &app.view3d.scene.as_ref().unwrap().1;
             let current_vertex_bytes = current_scene.mesh.positions.capacity() * current_scene.mesh.positions.first().map_or(0, std::mem::size_of_val);
@@ -618,6 +629,107 @@ mod tests {
         println!(
             "distinct relief scenes: 8; largest old vertex buffer: {largest_old_vertex_buffer} bytes; retained old scene vertex bytes after each new key: 0; peak retained current-scene vertex bytes: {peak_retained_vertex_bytes}"
         );
+    }
+
+    /// One pass of the 3D view at app time `time`, the camera at rest
+    fn rest(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, time: f64) {
+        let input = egui::RawInput { time: Some(time), ..Default::default() };
+        // The headless tests check frame state without uploading textures to a renderer.
+        ctx.run_pass(input, |ctx| render(app, ctx, rect, false)).textures_delta.clear();
+    }
+
+    /// Run passes at `time` until the full-quality frame is shown
+    fn finish(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, time: f64) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while !app.view3d.key.is_some_and(|(_, full)| full) {
+            assert!(std::time::Instant::now() < deadline, "the full-quality frame never landed");
+            std::thread::sleep(Duration::from_millis(2));
+            rest(app, ctx, rect, time);
+        }
+    }
+
+    #[test]
+    fn a_material_change_at_rest_shows_a_quick_frame_before_the_full_one() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        app.session.preview_size = Some(16);
+        app.session.view3d.displacement = false;
+        app.session.cook();
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(96.0, 64.0));
+        rest(&mut app, &ctx, rect, 0.0);
+        finish(&mut app, &ctx, rect, 0.0);
+        let full_size = frame_pixels(&app.session.view3d, rect, 1.0);
+
+        app.session.pkg.graphs[0].seed += 1;
+        app.session.cook();
+        rest(&mut app, &ctx, rect, 1.0);
+
+        let key = content_key(&app, view_size(rect), full_size, None);
+        assert_eq!(app.view3d.key, Some((key, false)), "the edit shows at once as a quick frame");
+        let quick = app.view3d.shown.clone().unwrap();
+        assert!(quick.0 < full_size.0 && quick.1 < full_size.1, "the quick frame is smaller than the full one");
+        assert!(app.view3d.job.is_none(), "no full frame starts while the material may still change");
+        assert!(app.view3d.busy(), "a quick frame still waits for its full-quality one");
+
+        rest(&mut app, &ctx, rect, 1.0 + SETTLE / 2.0);
+        assert!(app.view3d.job.is_none(), "the full frame waits for the material to rest");
+        rest(&mut app, &ctx, rect, 1.0 + SETTLE * 2.0);
+        assert!(app.view3d.job.is_some(), "the full frame starts once the material rests");
+        finish(&mut app, &ctx, rect, 1.0 + SETTLE * 2.0);
+
+        let shown = app.view3d.shown.clone().unwrap();
+        let samples = resting_samples(&app.session.view3d);
+        let direct = render_now(&mut app, full_size, samples, true).unwrap();
+        assert_eq!((shown.0, shown.1), full_size);
+        assert!(*shown.2 == direct.pixels, "the full frame has the same pixels as a direct full-quality render");
+        assert!(!app.view3d.busy());
+    }
+
+    #[test]
+    fn a_relief_rebuild_at_rest_does_not_show_the_flat_mesh_as_a_quick_frame() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        app.session.preview_size = Some(16);
+        app.session.cook();
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(96.0, 64.0));
+        let (scene_key, _) = base_scene(&mut app);
+        let wanted = relief_key(&app, &scene_key, &Maps::from_usages(app.session.material_maps())).unwrap();
+        app.view3d.displaced = Some((wanted, Arc::new(Scene::builtin("sphere"))));
+        rest(&mut app, &ctx, rect, 0.0);
+        finish(&mut app, &ctx, rect, 0.0);
+        let raised_frame = app.view3d.key;
+
+        // The height changes while its relief still builds, so only the plain mesh is at hand
+        let (_sender, receiver) = std::sync::mpsc::channel();
+        app.view3d.relief_job = Some(ReliefJob { key: wanted, rx: receiver });
+        app.session.view3d.height_scale += 0.001;
+        rest(&mut app, &ctx, rect, 1.0);
+
+        assert_eq!(app.view3d.key, raised_frame, "the raised frame stays up instead of a quick flat one");
+        assert!(app.view3d.job.is_some(), "the full frame of the current geometry starts as before");
+    }
+
+    #[test]
+    fn a_height_edit_at_rest_skips_the_quick_frame_while_the_base_mesh_is_already_shown() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        app.session.preview_size = Some(16);
+        app.session.cook();
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(96.0, 64.0));
+        let (scene_key, base) = base_scene(&mut app);
+        let wanted = relief_key(&app, &scene_key, &Maps::from_usages(app.session.material_maps())).unwrap();
+        let (_sender, receiver) = std::sync::mpsc::channel();
+        app.view3d.relief_job = Some(ReliefJob { key: wanted, rx: receiver });
+        rest(&mut app, &ctx, rect, 0.0);
+        finish(&mut app, &ctx, rect, 0.0);
+        let base_frame = app.view3d.key;
+        assert!(Arc::ptr_eq(&shown_scene(&mut app), &base));
+
+        app.session.view3d.height_scale += 0.001;
+        rest(&mut app, &ctx, rect, 1.0);
+
+        assert_eq!(app.view3d.key, base_frame, "the full base frame stays visible while relief builds");
+        assert!(app.view3d.job.is_some(), "the full frame starts without an extra settle interval");
     }
 
     #[test]
