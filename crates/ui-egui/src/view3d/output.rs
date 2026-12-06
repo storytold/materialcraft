@@ -21,7 +21,8 @@ pub(super) fn save_render(app: &mut MaterialCraftApp) {
         .file_name(render_file_name(&app.session.pkg.name))
         .filter("PNG", &["png"])
         .filter("OpenEXR", &["exr"])
-        .filter("TGA", &["tga"]);
+        .filter("TGA", &["tga"])
+        .format_label(crate::i18n::format_label());
     crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::SaveRender(Box::new(frame)));
 }
 

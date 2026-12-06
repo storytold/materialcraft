@@ -76,6 +76,21 @@ fn lookup_in(i: usize, text: &str) -> Option<&'static str> {
     map.get_or_init(|| lang.table.iter().copied().collect()).get(text).copied()
 }
 
+/// The labels craft-menu asks for when it builds the macOS app menu, keyed as it passes them:
+/// `{app}` is filled in after translation.
+pub const MAC_APP_MENU_LABELS: [&str; 6] = ["About {app}", "Services", "Hide {app}", "Hide Others", "Show All", "Quit {app}"];
+
+/// The macOS app menu's label for `english` in the current language, for
+/// `craft_menu::LayoutOptions::label`.
+pub fn app_menu_label(english: &'static str) -> String {
+    tr(english).to_owned()
+}
+
+/// The label of the file type menu in a macOS Save panel, in the current language.
+pub fn format_label() -> &'static str {
+    tr("Format:")
+}
+
 /// Marks a static string for translation where it is defined (gettext's `N_`); it is translated
 /// with [`tr`] where it is shown. The key test collects both.
 pub const fn n_(text: &'static str) -> &'static str {
@@ -152,6 +167,26 @@ mod tests {
         assert_eq!(lookup_in(ru, "Mesh info|Tangent"), Some("Касательная"));
         assert_eq!(lookup_in(ru, "Tangent"), Some("Тангенс"));
         assert_eq!(lookup_in(0, "Mesh info|Tangent"), None);
+    }
+
+    #[test]
+    fn russian_translates_every_macos_app_menu_label() {
+        let ru = LANGUAGES.iter().position(|l| l.code == "ru").unwrap();
+        for key in MAC_APP_MENU_LABELS.iter().copied().chain(["Format:"]) {
+            let Some(text) = lookup_in(ru, key) else { panic!("no Russian row for the macOS label {key:?}") };
+            assert_ne!(text, key, "{key:?} is not translated");
+            assert_eq!(text.contains("{app}"), key.contains("{app}"), "{key:?} must keep the app name");
+        }
+    }
+
+    #[test]
+    fn macos_bundle_declares_every_shipped_language() {
+        let plist = include_str!("../../../packaging/macos/Info.plist.in");
+        let (_, rest) = plist.split_once("<key>CFBundleLocalizations</key>").expect("Info.plist.in has no CFBundleLocalizations");
+        let (array, _) = rest.split_once("</array>").expect("CFBundleLocalizations is not an array");
+        for language in &LANGUAGES {
+            assert!(array.contains(&format!("<string>{}</string>", language.code)), "CFBundleLocalizations lacks {:?}", language.code);
+        }
     }
 
     #[test]

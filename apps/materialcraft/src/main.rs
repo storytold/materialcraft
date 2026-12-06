@@ -324,9 +324,13 @@ fn main() {
                 nightly_session::finish_once(&hook_session, hook_notice.load(std::sync::atomic::Ordering::Relaxed));
             }));
             // Called from the creator: winit installs its default menu before this runs. On error winit's menu stays, whose Quit does not ask
+            // Its labels come from the catalog in the language MaterialCraftApp::new has just set.
             #[cfg(target_os = "macos")]
-            if let Err(error) = craft_menu::mac::install_app_menu(&cc.egui_ctx, os_window::name_for(os_window::identity())) {
-                log::warn!("could not install the app menu: {error}");
+            {
+                let options = craft_menu::LayoutOptions::new(os_window::name_for(os_window::identity())).label(&materialcraft_ui_egui::i18n::app_menu_label);
+                if let Err(error) = craft_menu::mac::install_app_menu_with(&cc.egui_ctx, &options) {
+                    log::warn!("could not install the app menu: {error}");
+                }
             }
             app.set_startup_update_check(startup_update_check);
             if let Some(port) = control {
