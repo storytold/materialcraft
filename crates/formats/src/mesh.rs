@@ -23,6 +23,10 @@ fn limits() -> Limits {
     Limits { max_vertices: MAX_VERTICES, max_triangles: MAX_TRIANGLES, ..Limits::default() }
 }
 
+fn preview_limits() -> Limits {
+    Limits { max_morph_targets: 0, ..limits() }
+}
+
 fn check_vertex_bound(current: usize, added: usize) -> Result<()> {
     if current.checked_add(added).is_none_or(|total| total > MAX_VERTICES) {
         return Err(bad("the mesh is too large"));
@@ -62,41 +66,37 @@ fn finish(positions: Vec<Vec3>, normals: Option<Vec<Vec3>>, uvs: Vec<Vec2>, indi
 }
 
 /// `mesh` as Wavefront OBJ text: positions, texture coordinates, normals and triangles
-pub fn obj_text(mesh: &Mesh) -> String {
-    use std::fmt::Write;
-
-    let mut text = String::from("# MaterialCraft mesh\n");
-    for position in &mesh.positions {
-        let _ = writeln!(text, "v {} {} {}", position.x, position.y, position.z);
-    }
-    // OBJ counts V up from the bottom; the mesh counts it down from the top
-    for uv in &mesh.uvs {
-        let _ = writeln!(text, "vt {} {}", uv.x, 1.0 - uv.y);
-    }
-    for normal in &mesh.normals {
-        let _ = writeln!(text, "vn {} {} {}", normal.x, normal.y, normal.z);
-    }
-
+pub fn obj_text(mesh: &Mesh) -> Result<String> {
     let (textured, shaded) = (mesh.uvs.len() == mesh.positions.len(), mesh.normals.len() == mesh.positions.len());
-    let corner = |index: u32| {
-        let number = index + 1;
-        match (textured, shaded) {
-            (true, true) => format!("{number}/{number}/{number}"),
-            (true, false) => format!("{number}/{number}"),
-            (false, true) => format!("{number}//{number}"),
-            (false, false) => number.to_string(),
-        }
+    let corners = mesh
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .flatten()
+        .map(|&index| craft_mesh::Corner {
+            position: index,
+            uv: if textured { index } else { craft_mesh::NONE },
+            normal: if shaded { index } else { craft_mesh::NONE },
+        })
+        .collect();
+    let shared = craft_mesh::Mesh {
+        positions: mesh.positions.iter().map(|p| [f64::from(p.x), f64::from(p.y), f64::from(p.z)]).collect(),
+        normals: if shaded { mesh.normals.iter().map(|n| [f64::from(n.x), f64::from(n.y), f64::from(n.z)]).collect() } else { Vec::new() },
+        uv_sets: if textured { vec![mesh.uvs.iter().map(|u| [u.x, u.y]).collect()] } else { Vec::new() },
+        parts: vec![craft_mesh::Part { corners, ..craft_mesh::Part::default() }],
+        ..craft_mesh::Mesh::default()
     };
-    for triangle in mesh.indices.as_chunks::<3>().0 {
-        let _ = writeln!(text, "f {} {} {}", corner(triangle[0]), corner(triangle[1]), corner(triangle[2]));
-    }
-    text
+    let scene = craft_mesh::Scene::from_meshes(vec![shared], Vec::new());
+    craft_mesh::obj::write(&scene, None, &limits()).map_err(|e| read_error("OBJ", e))
 }
 
 /// Parse a mesh file by extension.
 pub fn load_mesh(name: &str, bytes: &[u8]) -> Result<Mesh> {
     let extension = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-    let limits = limits();
+    // The 3D view uses only the undeformed base mesh. Ask the shared glTF reader to skip
+    // morph offsets before decoding them; it keeps the base geometry when targets exceed zero.
+    let limits = preview_limits();
 
     // The view has no source folder for external file references
     let scene = match extension.as_str() {
@@ -263,7 +263,7 @@ mod tests {
     fn a_mesh_written_as_obj_loads_back_as_it_was() {
         let mesh = materialcraft_geom::primitives::torus(1.0, 0.35, 12, 6);
 
-        let loaded = load_mesh("torus.obj", obj_text(&mesh).as_bytes()).unwrap();
+        let loaded = load_mesh("torus.obj", obj_text(&mesh).unwrap().as_bytes()).unwrap();
 
         assert_eq!((loaded.triangle_count(), loaded.vertex_count()), (mesh.triangle_count(), mesh.vertex_count()));
 
@@ -328,6 +328,24 @@ mod tests {
     }
 
     const QUAD: [[f32; 3]; 4] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
+
+    #[test]
+    fn gltf_preview_skips_morph_targets_and_keeps_base_geometry() {
+        let base = gltf_json(QUAD, None, &[0, 1, 2, 0, 2, 3]);
+        let mut with_target: serde_json::Value = serde_json::from_slice(&base).unwrap();
+        // Reuse the valid position accessor as this generated fixture's displacement offsets.
+        with_target["meshes"][0]["primitives"][0]["targets"] = serde_json::json!([{ "POSITION": 0 }]);
+        let bytes = serde_json::to_vec(&with_target).unwrap();
+        let default_scene = craft_mesh::gltf::read(&bytes, &limits(), &mut craft_mesh::no_external).unwrap();
+        assert_eq!(default_scene.meshes[0].morph_targets.len(), 1, "the fixture contains a readable target");
+        let preview_limits = preview_limits();
+        let preview_scene = craft_mesh::gltf::read(&bytes, &preview_limits, &mut craft_mesh::no_external).unwrap();
+        assert!(preview_scene.meshes[0].morph_targets.is_empty());
+        let normal = load_mesh("base.gltf", &base).unwrap();
+        let morphed = load_mesh("target.gltf", &bytes).unwrap();
+        assert_eq!(morphed.positions, normal.positions);
+        assert_eq!(morphed.indices, normal.indices);
+    }
 
     #[test]
     fn obj_with_excess_vertices_is_rejected() {
@@ -595,5 +613,37 @@ mod tests {
     fn vertex_bound_allows_three_vertices_per_triangle() {
         assert!(check_vertex_bound(0, 3 * MAX_TRIANGLES).is_ok());
         assert!(check_vertex_bound(0, 3 * MAX_TRIANGLES + 1).is_err());
+    }
+
+    #[test]
+    fn obj_text_preserves_material_and_attribute_parity() {
+        let positions = vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)];
+        let normals = vec![Vec3::Z; 3];
+        let uvs = vec![Vec2::new(0.0, 0.25), Vec2::new(1.0, 0.25), Vec2::new(0.0, 0.75)];
+        let mesh = Mesh::from_parts(positions.clone(), Some(normals.clone()), uvs, vec![0, 1, 2], "material").unwrap();
+        let text = obj_text(&mesh).unwrap();
+
+        assert!(!text.contains("mtllib") && !text.contains("usemtl"));
+        assert!(!text.contains("\no ") && !text.contains("\ng ") && !text.contains("\ns "));
+        assert!(text.contains("vt 0 0.75\n"), "OBJ flips v: {text}");
+        assert!(text.contains("f 1/1/1 2/2/2 3/3/3\n"), "{text}");
+
+        let without_uvs = Mesh { positions: positions.clone(), normals, indices: vec![0, 1, 2], ..Mesh::default() };
+        let no_uv_text = obj_text(&without_uvs).unwrap();
+        assert!(!no_uv_text.contains("vt "));
+        assert!(no_uv_text.contains("f 1//1 2//2 3//3\n"), "{no_uv_text}");
+
+        let positions_only = Mesh { positions, indices: vec![0, 1, 2], ..Mesh::default() };
+        let pos_only_text = obj_text(&positions_only).unwrap();
+        assert!(!pos_only_text.contains("vt ") && !pos_only_text.contains("vn "));
+        assert!(pos_only_text.contains("f 1 2 3\n"), "{pos_only_text}");
+    }
+
+    #[test]
+    fn obj_text_propagates_shared_writer_refusals() {
+        assert!(obj_text(&Mesh::default()).is_err());
+
+        let invalid = Mesh { positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y], indices: vec![0, 1, 99], ..Mesh::default() };
+        assert!(obj_text(&invalid).is_err());
     }
 }

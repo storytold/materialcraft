@@ -23,6 +23,161 @@ fn the_resource_decoder_reads_data_maps_as_stored() {
     assert!((data.get(0, 0, false)[2] - 1.0).abs() < 0.01);
 }
 
+fn stamp_package() -> (Package, materialcraft_core::NodeId, [materialcraft_core::NodeId; 2]) {
+    use materialcraft_core::{Graph, OutputFormat, PatternGraph, PatternNodeKind, ResourceBytes, SizeMode, Value};
+
+    let image = Image::gray(128, 128, |x, y| ((13 * x + 7 * y + 3 * x * y) % 253) as f32 / 255.0);
+    let bytes = ResourceBytes::new(encode(&image, "png", Depth::U8, false).unwrap());
+    let mut package = Package::new("Stamp sampling");
+    for name in ["Field", "Copy"] {
+        package.resources.push(Resource::new(name, format!("{name}.png"), bytes.clone()));
+    }
+    let mut graph = Graph::new("Shared image");
+    graph.size = [5; 2];
+    graph.format = OutputFormat::F32;
+    let input = graph.add_node("input_grayscale", [0.0; 2]);
+    let base = &mut graph.node_mut(input).unwrap().base;
+    base.size_mode = SizeMode::Absolute;
+    base.size = [5; 2];
+    base.format = OutputFormat::U8;
+    graph.input_images.insert("input".into(), "Field".into());
+    graph.input_images_linear.insert("input".into());
+    let stamps = [0.0, 80.0].map(|y| {
+        let id = graph.add_node("fx_map", [100.0, y]);
+        let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+        pattern.nodes[0].parameters.insert("patterntype".into(), Value::Int(1));
+        pattern.nodes[0].parameters.insert("patternsize".into(), Value::Float2([0.5; 2]));
+        let node = graph.node_mut(id).unwrap();
+        node.base.format = OutputFormat::F32;
+        node.params.insert("color_mode".into(), Value::Bool(false));
+        node.params.insert("roughness".into(), Value::Float(0.0));
+        node.params.insert("pattern".into(), Value::PatternGraph(Box::new(pattern)));
+        graph.connect(input, "output", id, "pattern0").unwrap();
+        id
+    });
+    package.graphs.push(graph);
+    (package, input, stamps)
+}
+
+#[test]
+fn preview_stamps_reuse_sampling_levels_independently() {
+    let (package, _, stamps) = stamp_package();
+    let mut session = Session::new(package);
+    let base = 0x3f01_4181;
+    let mip = 0x3f01_8182;
+    let pixels = |cook: &materialcraft_eval::Cooked| {
+        stamps.map(|id| {
+            assert_eq!(cook.nodes[&id].error, None);
+            cook.image(id, 0).unwrap().get_gray(9, 8, false).to_bits()
+        })
+    };
+    assert_eq!(pixels(session.cook()), [base; 2]);
+    let change_precision = |session: &mut Session| {
+        for format in ["u16", "f32"] {
+            crate::execute(session, "graph.node.base", &serde_json::json!({"id":stamps[0].0,"format":format})).unwrap();
+            session.cook();
+        }
+    };
+    change_precision(&mut session);
+    assert_eq!(pixels(session.cook()), [mip, base], "only the edited stamp reacquires its input levels");
+    crate::execute(&mut session, "graph.size", &serde_json::json!({"width":32})).unwrap();
+    assert_eq!(pixels(session.cook()), [mip, base]);
+    assert_eq!(pixels(&session.cook_full(0)), [base; 2]);
+    for extent in [64, 32] {
+        crate::execute(&mut session, "graph.size", &serde_json::json!({"width":extent})).unwrap();
+    }
+    assert_eq!(pixels(session.cook()), [base; 2]);
+    change_precision(&mut session);
+    assert_eq!(pixels(session.cook()), [mip, base]);
+    crate::execute(&mut session, "graph.input.bind", &serde_json::json!({"identifier":"input","resource":"Copy","linear":true})).unwrap();
+    assert_eq!(pixels(session.cook()), [base; 2]);
+}
+
+#[test]
+fn changing_one_instances_precision_updates_its_fixed_precision_stamp() {
+    use materialcraft_core::{Graph, OutputFormat, Value};
+
+    let (mut package, source, stamps) = stamp_package();
+    let child = &mut package.graphs[0];
+    let out = child.add_node("output", [200.0, 0.0]);
+    child.connect(stamps[0], "output", out, "input").unwrap();
+    let mut parent = Graph::new("Paired instances");
+    parent.size = [5; 2];
+    parent.format = OutputFormat::F32;
+    parent.input_images = std::mem::take(&mut child.input_images);
+    parent.input_images_linear = std::mem::take(&mut child.input_images_linear);
+    let input = parent.add_node("input_grayscale", [0.0; 2]);
+    parent.node_mut(input).unwrap().base = child.node(source).unwrap().base.clone();
+    let instances = [0.0, 80.0].map(|y| {
+        let instance = parent.add_node("graph_instance", [100.0, y]);
+        let node = parent.node_mut(instance).unwrap();
+        node.params.insert("graph".into(), Value::Text(child.name.clone()));
+        node.base.format = OutputFormat::F32;
+        parent.connect(input, "output", instance, "input").unwrap();
+        instance
+    });
+    package.graphs.insert(0, parent);
+    let mut session = Session::new(package);
+    let pixels = |cooked: &materialcraft_eval::Cooked| {
+        instances.map(|id| {
+            assert_eq!(cooked.nodes[&id].error, None);
+            cooked.image(id, 0).unwrap().get_gray(9, 8, false).to_bits()
+        })
+    };
+    assert_eq!(pixels(session.cook()), [0x3f01_4181; 2]);
+    for format in ["u16", "f32"] {
+        crate::execute(&mut session, "graph.node.base", &serde_json::json!({"id":instances[0].0,"format":format})).unwrap();
+        assert_eq!(pixels(session.cook()), [0x3f01_8182, 0x3f01_4181]);
+    }
+    assert_eq!(pixels(&session.cook_full(0)), [0x3f01_4181; 2]);
+}
+
+#[test]
+fn bitmap_nodes_read_default_colors_from_the_file_and_keep_explicit_data_reads() {
+    use materialcraft_core::{Graph, OutputFormat, ResourceBytes, Value};
+
+    let field = Image::filled(16, 16, Kind::Color, [64.0, 128.0, 192.0, 97.0].map(|v| v / 255.0));
+    let png = encode(&field, "png", Depth::U8, false).unwrap();
+    for (gamma_chunk, expected) in [(false, [64, 128, 192, 97]), (true, [136, 186, 224, 97])] {
+        let mut bytes = png.clone();
+        if gamma_chunk {
+            // Insert a unit gAMA chunk, including its CRC, immediately after IHDR.
+            bytes.splice(33..33, *b"\0\0\0\x04gAMA\0\x01\x86\xa0\x31\xe8\x96\x5f");
+        }
+        let mut package = Package::new("Bitmap file colors");
+        package.resources.push(Resource::new("field", "field.png", ResourceBytes::new(bytes)));
+        let mut graph = Graph::new("File and data reads");
+        graph.size = [4, 4];
+        graph.format = OutputFormat::U8;
+        let bitmap = graph.add_node("bitmap", [0.0; 2]);
+        let data = graph.add_node("bitmap", [0.0, 80.0]);
+        let input = graph.add_node("input_color", [0.0, 160.0]);
+        graph.input_images.insert("input".into(), "field".into());
+        graph.input_images_from_file.insert("input".into());
+        for id in [bitmap, data] {
+            graph.node_mut(id).unwrap().params.insert("resource".into(), Value::Text("field".into()));
+        }
+        graph.node_mut(data).unwrap().params.insert("colour_space".into(), Value::Enum(1));
+        package.graphs.push(graph);
+        let mut session = Session::new(package);
+        let cook = session.cook();
+        let pixel = |id| cook.image(id, 0).unwrap().get(0, 0, false).map(|v| (v * 255.0).round() as u8);
+        assert_eq!(pixel(bitmap), expected);
+        assert_eq!(pixel(data), [64, 128, 192, 97]);
+        assert_eq!(pixel(input), expected);
+        for (linear, levels) in [(Some(true), [64, 128, 192, 97]), (None, expected), (Some(false), [13, 55, 134, 97]), (None, expected)] {
+            let mut params = serde_json::json!({"identifier": "input", "resource": "field"});
+            if let Some(value) = linear {
+                params["linear"] = value.into();
+            }
+            crate::execute(&mut session, "graph.input.bind", &params).unwrap();
+            assert_eq!(session.graph().unwrap().input_images_from_file.contains("input"), linear.is_none());
+            let rebound = session.cook().image(input, 0).unwrap().get(0, 0, false).map(|v| (v * 255.0).round() as u8);
+            assert_eq!(rebound, levels);
+        }
+    }
+}
+
 #[cfg(test)]
 mod merge_tests {
     use crate::Session;
@@ -199,4 +354,44 @@ fn a_failed_group_recooks_if_it_cooked_a_temporary_document() {
     s.cook_if_dirty();
 
     assert_eq!(s.cooked.image(id, 0).unwrap().data(), before.as_slice());
+}
+
+/// Guards the properties' unsaved marks: the saved package is the opened one until a save, keeps the values from
+/// before an edit while the document is modified, and becomes the open package again after a save.
+#[test]
+fn the_saved_package_is_the_one_before_the_unsaved_edits() {
+    let mut s = crate::new_session();
+    let id = crate::execute(&mut s, "graph.node.add", &serde_json::json!({"def": "blur"})).unwrap()["id"].as_u64().unwrap();
+    s.modified = false;
+    let intensity = |pkg: &Package| pkg.graphs[0].node(materialcraft_core::NodeId(id)).unwrap().params.get("intensity").cloned();
+    let saved = intensity(s.saved_package().unwrap());
+    crate::execute(&mut s, "graph.node.param", &serde_json::json!({"id": id, "param": "intensity", "value": 7.0})).unwrap();
+    assert!(s.modified);
+    assert_eq!(intensity(s.saved_package().unwrap()), saved, "the saved package keeps the value from before the edit");
+    assert_ne!(intensity(&s.pkg), saved);
+    s.modified = false;
+    assert_eq!(intensity(s.saved_package().unwrap()), intensity(&s.pkg), "after a save the open package is the saved one");
+}
+
+/// A cancelled drag takes back everything it did (review on #347): dragging the seed clears the seed function, which
+/// setting the old number back cannot restore.
+#[test]
+fn cancel_edit_rolls_back_a_gesture_with_its_modified_flag() {
+    let mut s = crate::new_session();
+    s.pkg.graphs[0].seed = 3;
+    s.pkg.graphs[0].seed_function = Some(materialcraft_core::FunctionGraph::default());
+    s.modified = false;
+    s.finish_edit();
+    let history = s.history();
+    for seed in [5, 9] {
+        crate::execute(&mut s, "graph.seed", &serde_json::json!({"seed": seed})).unwrap();
+    }
+    assert!(s.pkg.graphs[0].seed_function.is_none() && s.modified);
+
+    assert!(s.cancel_edit());
+    assert_eq!(s.pkg.graphs[0].seed, 3);
+    assert!(s.pkg.graphs[0].seed_function.is_some(), "the seed function comes back");
+    assert!(!s.modified);
+    assert_eq!(s.history(), history, "a cancelled gesture leaves no undo step");
+    assert!(!s.cancel_edit(), "nothing is left to cancel");
 }

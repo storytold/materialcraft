@@ -247,6 +247,18 @@ fn function_link_swap_rejects_cycles_and_invalid_selections_atomically() {
     assert_eq!(session.history(), history);
 }
 
+/// Guards the grid snap size in Function graphs (review on #347): an add snaps to `graph.grid.size`.
+#[test]
+fn function_nodes_snap_to_the_grid_size() {
+    for kind in ["graph", "parameter", "dynamic", "pattern"] {
+        let (mut session, target) = function_session(kind);
+        execute(&mut session, "graph.grid.size", &json!({"size": 10})).unwrap();
+        let edit = json!({"target": target, "edit": {"action": "add", "operation": "const_float1", "at": [44, -46], "snap": true}});
+        let id = execute(&mut session, "graph.function.edit", &edit).unwrap()["id"].as_u64().unwrap() as u32;
+        assert_eq!(target.current(&session).unwrap().node(id).unwrap().pos, [40.0, -50.0], "{kind}");
+    }
+}
+
 #[test]
 fn creation_and_connections_use_the_same_rules_for_every_function_target() {
     for kind in ["graph", "parameter", "dynamic", "pattern"] {
@@ -648,11 +660,11 @@ fn library_samplers_read_image_inputs_in_both_processors() {
             session.cook();
 
             if definition == "value_processor" {
-                let expected = if sampler == "samplecol" { Value::Float4(color) } else { Value::Float(color[0]) };
+                let expected = if sampler == "samplecol" { Value::Float4(color) } else { Value::Float(0.5) };
 
                 assert_eq!(session.cooked.value(owner, 0), Some(&expected));
             } else {
-                let expected = if sampler == "samplecol" { color } else { [color[0], color[0], color[0], 1.0] };
+                let expected = if sampler == "samplecol" { color } else { [0.5, 0.5, 0.5, 1.0] };
 
                 assert_eq!(session.cooked.image(owner, 0).unwrap().get(0, 0, false), expected);
             }

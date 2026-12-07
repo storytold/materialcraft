@@ -128,8 +128,9 @@ face for native and web builds. Font binaries stay in craft-fonts. Set `CRAFT_FO
 for releases to fail on an unavailable fallback. Without the optional input, builds still work;
 a missing font produces a repairable resource and a load warning. A checkout with the Latin
 catalog is required (for example craft-fonts revision `c1db6d1a8ed772191241c3d185e2104be84d8691`).
-All bundled `.sbs` packages, including nested materials, are original clean-room recreations
-covered together in [ATTRIBUTION.md](../ATTRIBUTION.md); their other resources retain separate credits.
+The [asset attribution](../ATTRIBUTION.md) credits the bundled `.sbs` packages, including nested
+materials, to the ArtCraft Team and the MaterialCraft contributors. It records the maintainer's
+authorship confirmation for the collection and credits the accompanying resources separately.
 Bitmap/SVG references into another package import only the requested resource declarations,
 resolving asset paths beside that owner. These become local resource snapshots with distinct
 names on collisions; saving retains shared asset links inside the library or carries their bytes
@@ -229,9 +230,10 @@ cannot compile instead of substituting empty graphs. The source graph bodies are
 rewritten metadata does not establish redistribution rights.
 Local tests compare every converted body and evaluate all 171 functions against the supplied
 package with valid inputs and caller context. External runtime import and numerical compatibility
-still require validation. The first SBS save writes the workspace's Cargo version to both
-`formatVersion` and `updaterVersion`. The package model retains the baseline `formatVersion`
-when reopening a document; later saves refresh only `updaterVersion`.
+still require validation. New SBS files use schema revision `1.1.0.202401`. Saving a package
+with a three-part numeric app release in `formatVersion` writes that schema revision too.
+Other imported format headers carry through subsequent saves. `updaterVersion` records the
+workspace release that wrote the file.
 
 Every user-visible action is a `CommandSpec` (`engine/src/*_cmds.rs`): id, label, menu, shortcut,
 params doc, `enabled`, `run`. The UI calls them through `MaterialCraftApp::run`; the CLI, the JSON
@@ -295,9 +297,9 @@ Both processor types accept Sample gray and Sample color to read their image inp
 A breadcrumb and parent action return from nested functions, FX-Maps and local graph instances
 while retaining the parent view and material preview.
 
-`ui-egui/graph/graph_camera.rs` owns framing, pointer-centered scroll/pinch zoom and navigation
-shortcuts. `node_selection.rs` owns click and box selection; `port_hit.rs` owns nearest-port picking;
-`wire_geometry.rs` owns curve construction. Node movement uses the engine's `graph_grid::translate`
+The material canvas (`ui-egui/graph/canvas.rs`, a `Canvas` with `ViewTarget::unbounded`) owns framing,
+pointer-centered scroll/pinch zoom and navigation shortcuts. `node_selection.rs` keeps `inspected`, the
+node the properties show; `port_hit.rs` keeps `PortHit`, the published port record. Node movement uses the engine's `graph_grid::translate`
 for both previews and commits.
 
 `engine/graph_edit/` owns Function/FX-Map selection commands, clipboard remapping, deletion and
@@ -318,9 +320,7 @@ command makes that owner unavailable.
 Common context-menu entries live in `graph/edit_menu.rs`. Pointer gestures finish only when their
 initiating button is released; Escape or focus loss cancels pending canvas movement.
 
-Function and FX-Map rendering borrow the document, prepare screen geometry, and dispatch edits
-after painting. Function wires reuse one node-layout index instead of scanning the graph for each
-endpoint. The engine's `graph.function.edit` and `graph.pattern.edit` commands own creation,
+The Function and FX-Map editors show a `NodeGraph` and dispatch edits from its events. The engine's `graph.function.edit` and `graph.pattern.edit` commands own creation,
 movement, connections, values and result/root changes. Function targets identify standalone,
 parameter, dynamic-parameter or nested FX-Map functions explicitly. Value updates may request
 `merge: true`; `edit.finish` closes that undo group. The UI closes groups at gesture boundaries,

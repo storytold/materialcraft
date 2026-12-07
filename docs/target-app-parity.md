@@ -24,6 +24,8 @@ menus for creation, copying, pasting, renaming, removal and package file actions
 a package and removing folder subtrees support undo; empty folders survive saves.
 
 > **Last reviewed:** 2026-11-02 · **Last updated:** 2026-11-18 · **Change:** minor (UI workflow update: menus, Preferences, New graph and Home) · **Target:** the professional node-based material workflow (desktop app; the web app is assessed later)
+>
+> **2026-11-15 progress (not re-measured):** SBS resources and independent `.mcraft` packages, parameter-owned function graphs, shared UI crates, in-app updates with v0.4.0 and v0.4.1, and Flatpak fixes. Native package and SBS loads read the whole file before their size and parser limits apply; automation reads are bounded at read time. The historical assessment below is unchanged.
 
 **Overall: ≈ 69%** of a material artist's daily workflow works end to end (engine + UI +
 automation + tests), weighted by how much of the day each area carries. **Remaining: ≈ 83 Opus
@@ -43,9 +45,8 @@ automation + tests), weighted by how much of the day each area carries. **Remain
 | Platforms | 4 | 50% | Windows, macOS, Linux, FreeBSD and web builds compile; browser file I/O; packaging scripts and release workflows | First release run |
 | **Total** | **100** | **≈ 69%** | | |
 
-Beyond the reference app: every edit is a command available through MCP, the CLI and the app's
-control channel (including synthetic mouse and keyboard input), the engine runs headless with the
-same results, and everything compiles to WebAssembly.
+MaterialCraft exposes every edit as a command through its MCP server, CLI and control channel,
+including synthetic mouse and keyboard input. The same engine runs headless and compiles to WebAssembly.
 
 ## Method
 
