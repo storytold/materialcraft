@@ -35,7 +35,8 @@ size 4, `OPT=1.0 DP=0`). `materialcraft.svg` is the canonical artwork. Licence: 
 Regenerate everything but the two source traces with `packaging/icons.sh`.
 
 The hicolor scalable icon wraps the 512 px render (same artwork) because QtSvg drops the trace's
-459 KB ink path and draws only the silhouette in Qt-based launchers.
+459 KB ink path and draws only the silhouette in Qt-based launchers. The wrapper carries both
+`href` and `xlink:href` so Qt 5 and Qt 6 renderers load it.
 
 ## Nightly channel
 
