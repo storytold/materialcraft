@@ -26,13 +26,16 @@ size 4, `OPT=1.0 DP=0`). `materialcraft.svg` is the canonical artwork. Licence: 
 | File | What | Used by |
 |---|---|---|
 | `materialcraft.svg` | master vector (traced at 2048 px, about 1.1 MB) | source for everything below |
-| `materialcraft-small.svg` | lighter vector (traced at 1024 px, about 450 KB) | `hicolor/scalable` |
+| `materialcraft-small.svg` | lighter vector (traced at 1024 px, about 450 KB) | source trace; the hicolor icon wraps the 512 px render |
 | `materialcraft-1024.png` | full tile, 1024 px | docs, store listings |
 | `hicolor/<size>/apps/ai.storyteller.materialcraft.png` | 16–512 px PNGs | Linux packages; the 256 px one is the runtime window icon and the README icon |
 | `materialcraft.ico` | Windows icon (16–256 px) | embedded in the `.exe` |
 | `materialcraft.icns` | macOS icon (16–1024 px, Apple grid) | the `.app` bundle |
 
-Regenerate everything but the two SVGs with `packaging/icons.sh`.
+Regenerate everything but the two source traces with `packaging/icons.sh`.
+
+The hicolor scalable icon wraps the 512 px render (same artwork) because QtSvg drops the trace's
+459 KB ink path and draws only the silhouette in Qt-based launchers.
 
 ## Nightly channel
 
