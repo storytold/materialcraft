@@ -107,6 +107,28 @@ impl Drop for TempDir {
     }
 }
 
+/// Outputs that would share a file name all reach the disk: none overwrites another.
+#[test]
+fn outputs_with_the_same_file_name_all_export() {
+    let mut s = sample_session();
+    run(&mut s, "file.new", json!({"template": "empty", "name": "Mine", "size": 64}));
+    let clouds = run(&mut s, "graph.node.add", json!({"def": "clouds_1"}))["id"].as_u64().unwrap();
+    let checker = run(&mut s, "graph.node.add", json!({"def": "checker"}))["id"].as_u64().unwrap();
+    // Two at the default identifier, one differing only by case, one equal to a generated name.
+    for (from, params) in [(clouds, json!({})), (checker, json!({})), (clouds, json!({"identifier": "OUTPUT"})), (checker, json!({"identifier": "output_2"}))] {
+        run(&mut s, "graph.node.add", json!({"def": "output", "connectFrom": {"node": from}, "params": params}));
+    }
+    let tmp = TempDir::new("export-names");
+    let dir = tmp.file("tex");
+    let r = run(&mut s, "file.export", json!({"dir": dir, "format": "png"}));
+    assert_eq!(r["files"].as_array().unwrap().len(), 4);
+    let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    assert_eq!(names, ["Mine_OUTPUT_3.png", "Mine_output.png", "Mine_output_2.png", "Mine_output_2_2.png"]);
+    let read = |name: &str| std::fs::read(std::path::Path::new(&dir).join(name)).unwrap();
+    assert_ne!(read("Mine_output.png"), read("Mine_output_2.png"));
+}
+
 /// A path without a package extension saves as `.sbs` and opens back exactly; `.mcraft` still saves and opens.
 #[test]
 fn sbs_is_the_default_save_format_and_mcraft_still_works() {

@@ -264,18 +264,32 @@ pub struct Exported {
     pub bytes: Vec<u8>,
 }
 
-/// Cook graph `gi` at full size and encode every output (`pattern` names files).
+/// `stem`, or `stem_2`, `stem_3`… when that name is taken. Case is ignored, as on Windows and macOS.
+fn unique_stem(stem: String, taken: &mut std::collections::HashSet<String>) -> String {
+    let mut name = stem.clone();
+    let mut n = 1u32;
+    while !taken.insert(name.to_lowercase()) {
+        n = n.saturating_add(1);
+        name = format!("{stem}_{n}");
+    }
+    name
+}
+
+/// Cook graph `gi` at full size and encode every output (`pattern` names files; outputs that
+/// would share a name get a number, so none overwrites another).
 pub fn export_outputs(s: &Session, gi: usize, ext: &str, pattern: &str, depth: Option<Depth>) -> Result<Vec<Exported>> {
     let g = s.pkg.graph(gi)?;
     let cooked = s.cook_full(gi);
     let mut out = Vec::new();
+    let mut taken = std::collections::HashSet::new();
     for (id, usage, ident, img) in materialcraft_eval::outputs(g, &cooked) {
         let Some(img) = img else { continue };
         let node = g.node(id)?;
         let depth = depth
             .unwrap_or_else(|| Depth::from_format(if node.base.format == materialcraft_core::OutputFormat::Inherit { g.format } else { node.base.format }));
         let bytes = encode(img, ext, depth, materialcraft_formats::material::srgb_usage(usage))?;
-        out.push(Exported { file: format!("{}.{}", output_name(pattern, &g.name, &ident, usage), ext.trim_start_matches('.')), bytes });
+        let stem = unique_stem(output_name(pattern, &g.name, &ident, usage), &mut taken);
+        out.push(Exported { file: format!("{stem}.{}", ext.trim_start_matches('.')), bytes });
     }
     if out.is_empty() {
         return Err(bad("file.export", "the graph has no connected output nodes"));
