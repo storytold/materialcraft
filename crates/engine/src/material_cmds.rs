@@ -155,7 +155,7 @@ fn bind(s: &mut Session, p: &J) -> Result<J> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn read_image_file(cmd: &str, path: &str) -> Result<(String, Vec<u8>)> {
-    let bytes = std::fs::read(path).map_err(|e| bad(cmd, format!("{path}: {e}")))?;
+    let bytes = materialcraft_formats::read_capped(path, materialcraft_formats::MAX_FILE).map_err(|e| bad(cmd, format!("{path}: {e}")))?;
     materialcraft_formats::decode(&bytes, false)?;
     let name = std::path::Path::new(path).file_name().and_then(|f| f.to_str()).unwrap_or("input.png").to_string();
     Ok((name, bytes))

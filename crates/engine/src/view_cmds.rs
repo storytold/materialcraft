@@ -106,12 +106,7 @@ fn view3d(session: &mut Session, parameters: &J) -> Result<J> {
 fn load_mesh(s: &mut Session, p: &J) -> Result<J> {
     let path = strp(p, "path").ok_or_else(|| bad("view.3d.loadMesh", "`path` is required"))?;
 
-    // Opening a named pipe may wait indefinitely for a writer
-    if !std::fs::metadata(path).map_err(|error| bad("view.3d.loadMesh", format!("{path}: {error}")))?.is_file() {
-        return Err(bad("view.3d.loadMesh", format!("{path}: not a regular file")));
-    }
-
-    let bytes = std::fs::read(path).map_err(|e| bad("view.3d.loadMesh", format!("{path}: {e}")))?;
+    let bytes = materialcraft_formats::read_capped(path, materialcraft_formats::MAX_FILE).map_err(|e| bad("view.3d.loadMesh", format!("{path}: {e}")))?;
     let name = std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path).to_string();
     s.load_mesh_bytes(&name, &bytes)?;
     let tris = s.custom_mesh.as_ref().map_or(0, |(_, m)| m.triangle_count());
