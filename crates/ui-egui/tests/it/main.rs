@@ -8,6 +8,7 @@ mod canvas_focus;
 mod clipboard_shortcuts;
 mod color_pickers;
 mod export_window;
+mod flatpak_updates;
 mod graph_properties;
 mod graph_toolbar;
 mod interface_scale;

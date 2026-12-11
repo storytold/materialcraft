@@ -30,8 +30,8 @@ Local tests cover fractional filter footprints, directional extent, sharpen gain
 Float32 cancellation, rectangular images, independent tiling and cache invalidation,
 gray/color channel selection, signed-selector round trips and transparent backgrounds:
 
-- [Filter and channel tests](../crates/nodes/tests/atomic_filter_parity.rs)
-- [Tiling and cache tests](../crates/eval/tests/filter_tiling.rs)
+- [Filter and channel tests](../crates/nodes/tests/it/atomic_filter_parity.rs)
+- [Tiling and cache tests](../crates/eval/tests/it/filter_tiling.rs)
 - [SBS round-trip tests](../crates/formats/src/sbs/tests.rs)
 
 Save/load fixtures use explicit blur strengths and compatible background kinds so their
