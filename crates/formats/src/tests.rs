@@ -113,3 +113,15 @@ fn a_long_name_keeps_its_extension_and_stays_distinct() {
     // a reserved name is still prefixed, and a short name is untouched
     assert_eq!(safe_file_name("ok.png"), "ok.png");
 }
+
+#[test]
+fn shortened_names_fit_the_character_and_utf8_budgets() {
+    let limited = safe_file_name(&format!("{}.png", "界".repeat(120)));
+    assert!(limited.len() <= 220 && limited.chars().count() <= 100);
+    assert!(limited.ends_with(".png"));
+    assert_eq!(safe_file_name("界.png"), "界.png");
+
+    let reserved = safe_file_name(&format!("CON.{}", "a".repeat(96)));
+    assert!(reserved.starts_with("_CON."));
+    assert!(reserved.len() <= 100);
+}

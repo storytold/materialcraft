@@ -4,12 +4,15 @@ use crate::{FormatError, Result};
 /// Longest file name `safe_file_name` returns, in characters
 const MAX_NAME: usize = 100;
 
+/// Leave room under the 255-byte component limit for an added extension and write_atomic's temporary suffix.
+const MAX_NAME_BYTES: usize = 220;
+
 /// Longest extension kept when a long name is cut
 const MAX_EXT: usize = 16;
 
-/// Cut a name over `MAX_NAME` characters in its stem, keeping the last `.ext`; a hash of the full name keeps two long names with one prefix apart
+/// Shorten a name that exceeds either limit, preserving the extension and hashing the full name.
 fn shorten(name: String) -> String {
-    if name.chars().count() <= MAX_NAME {
+    if name.len() <= MAX_NAME_BYTES && name.chars().count() <= MAX_NAME {
         return name;
     }
 
@@ -18,8 +21,10 @@ fn shorten(name: String) -> String {
         Some((stem, ext)) if !stem.is_empty() && ext.chars().count() <= MAX_EXT => (stem, format!(".{ext}")),
         _ => (name.as_str(), String::new()),
     };
-    let keep = MAX_NAME - ext.chars().count() - 9;
-    format!("{}-{:08x}{ext}", stem.chars().take(keep).collect::<String>(), hash as u32)
+    let keep_chars = MAX_NAME - ext.chars().count() - 9;
+    let keep_bytes = MAX_NAME_BYTES - ext.len() - 9;
+    let end = stem.char_indices().take(keep_chars).map(|(i, c)| i + c.len_utf8()).take_while(|&n| n <= keep_bytes).last().unwrap_or(0);
+    format!("{}-{:08x}{ext}", &stem[..end], hash as u32)
 }
 
 pub fn safe_file_name(name: &str) -> String {
@@ -27,7 +32,6 @@ pub fn safe_file_name(name: &str) -> String {
     let cleaned: String = base.chars().map(|c| if c.is_alphanumeric() || "._- ".contains(c) { c } else { '_' }).collect();
     // Windows drops trailing dots and spaces, so `CON.` would still open the device
     let cleaned = cleaned.trim_start_matches('.').trim_end_matches(['.', ' ']).to_string();
-    let cleaned = shorten(cleaned);
     if cleaned.is_empty() {
         return "resource".into();
     }
@@ -40,7 +44,7 @@ pub fn safe_file_name(name: &str) -> String {
         && (stem.starts_with("COM") || stem.starts_with("LPT"))
         && chars.next_back().is_some_and(|c| matches!(c, '1'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'));
     let reserved = device || numbered;
-    if reserved { format!("_{cleaned}") } else { cleaned }
+    shorten(if reserved { format!("_{cleaned}") } else { cleaned })
 }
 
 /// Read a whole regular file of at most `max` bytes: a FIFO, a device or an oversized file is refused before anything is allocated
