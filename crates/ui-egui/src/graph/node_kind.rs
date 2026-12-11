@@ -133,16 +133,13 @@ impl MaterialKind {
             })
             .and_then(|state| state.shown())
             .map(|texture| (texture.id, texture.uv()));
-        let graph = app.session.graph().ok();
-        let bits = result.map_or_else(|| graph.as_ref().map_or("16", |g| g.format.bits()), |r| r.base.format.bits());
-        let footer = result.and_then(|_| {
-            image.map(|image| {
-                if app.session.preview_size.is_some() {
-                    format!("{}x{} {}", image.width(), image.height(), crate::i18n::tr("Preview"))
-                } else {
-                    format!("{}x{} - {}{bits}", image.width(), image.height(), if image.is_gray() { "L" } else { "C" })
-                }
-            })
+        let footer = image.zip(result.and_then(|result| result.output_base(0))).map(|(image, output)| {
+            if app.session.preview_size.is_some() {
+                format!("{}x{} {}", image.width(), image.height(), crate::i18n::tr("Preview"))
+            } else {
+                let bits = output.format.bits();
+                format!("{}x{} - {}{bits}", image.width(), image.height(), if image.is_gray() { "L" } else { "C" })
+            }
         });
         let value = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::as_value).map(super::value_text::value_text);
         let status = result
@@ -171,15 +168,18 @@ pub(crate) fn tooltip(app: &MaterialCraftApp, node: materialcraft_engine::core::
     if let Some(error) = app.session.cooked.nodes.get(&node.id).and_then(|result| result.error.as_ref()) {
         return Some(error.clone());
     }
-    let result = app.session.cooked.nodes.get(&node.id);
-    let image = result.and_then(|result| result.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::as_image);
-    if let (Some(image), Some(limit), Some(result)) = (image, app.session.preview_size, result)
-        && let Some(graph) = app.session.graph().ok()
-        && let [width, height] = graph.size_px()
+    if let Some(limit) = app.session.preview_size
+        && let Some(result) = app.session.cooked.nodes.get(&node.id)
+        && let Some(image) = result.outputs.first().and_then(materialcraft_engine::eval::NodeOutput::as_image)
+        && let Some(output) = result.output_base(0)
     {
-        let bits = result.base.format.bits();
+        let [width, height] = graph.size_px();
+        let [output_width, output_height] = output.size;
+        let bits = output.format.bits();
         return Some(format!(
-            "{} x {} ({bits}bpc)\n{}: {width} x {height}\n{}: {limit} px\n{}",
+            "{}: {output_width} x {output_height}\n{}: {} x {} ({bits}bpc)\n{}: {width} x {height}\n{}: {limit} px\n{}",
+            crate::i18n::tr("Output size"),
+            crate::i18n::tr("Preview size"),
             image.width(),
             image.height(),
             crate::i18n::tr("Parent size"),
