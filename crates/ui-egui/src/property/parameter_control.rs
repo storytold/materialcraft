@@ -154,7 +154,7 @@ pub(super) fn row(
     let mut edit_clicked = false;
     let mut inheritance_picked = None;
     let mut menu_closed = false;
-    let label = tr(&descriptor.label).to_owned();
+    let label = if base.is_none() && node.def == "graph_instance" { descriptor.label.clone() } else { tr(&descriptor.label).to_owned() };
     // The caption this row draws (a base or driven parameter's) is italic with " *" while the value is unsaved.
     let unsaved = super::caption::saved_node(app, node.id).is_some_and(|saved| match base {
         Some(parameter) => parameter.value(&saved.base) != parameter.value(&node.base),

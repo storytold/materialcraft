@@ -12,14 +12,17 @@ include!(concat!(env!("OUT_DIR"), "/craft_i18n.rs"));
 
 /// A language the interface offers.
 pub struct Language {
-    /// BCP 47 code ("en", "ar").
+    /// BCP 47 code ("en", "ar", "zh-Hans").
     pub code: &'static str,
     /// The language's own name, for the picker.
     pub name: &'static str,
 }
 
+const SIMPLIFIED_CHINESE: &str = "zh-Hans";
+
 /// The languages the interface offers; the first is the fallback.
-pub static LANGUAGES: [Language; 2] = [Language { code: "en", name: "English" }, Language { code: "ar", name: "العربية" }];
+pub static LANGUAGES: [Language; 3] =
+    [Language { code: "en", name: "English" }, Language { code: "ar", name: "العربية" }, Language { code: SIMPLIFIED_CHINESE, name: "简体中文" }];
 
 /// The embedded catalogs, offering only [`LANGUAGES`].
 static I18N: LazyLock<Arc<I18n>> = LazyLock::new(|| {
@@ -44,11 +47,21 @@ pub(crate) fn lang() -> Lang {
     *CURRENT.read().unwrap_or_else(PoisonError::into_inner)
 }
 
+// The browser has no system CJK font provider.
+fn platform_offers(code: &str) -> bool {
+    !cfg!(target_arch = "wasm32") || !code.eq_ignore_ascii_case(SIMPLIFIED_CHINESE)
+}
+
 /// The [`LANGUAGES`] the interface fonts, the system's included, can draw; the fallback is always offered.
 pub fn offered() -> &'static [&'static Language] {
     static OFFERED: LazyLock<Vec<&'static Language>> = LazyLock::new(|| {
         let stack = crate::appearance::ui_font_stack();
-        LANGUAGES.iter().enumerate().filter(|(at, language)| *at == 0 || stack.covers_language(language.code, true)).map(|(_, language)| language).collect()
+        LANGUAGES
+            .iter()
+            .enumerate()
+            .filter(|(at, language)| *at == 0 || (platform_offers(language.code) && stack.covers_language(language.code, true)))
+            .map(|(_, language)| language)
+            .collect()
     });
     &OFFERED
 }
@@ -82,7 +95,12 @@ pub fn trf(template: &str, args: &[(&str, &dyn Display)]) -> String {
 /// The operating system's (or browser's) UI language among the offered ones, for the first run; English when none
 /// fits.
 pub fn os_language() -> &'static str {
-    I18N.code(I18N.system_lang())
+    let code = I18N.code(I18N.system_lang());
+    if !platform_offers(code) {
+        "en"
+    } else {
+        LANGUAGES.iter().find(|language| language.code.eq_ignore_ascii_case(code)).map_or("en", |language| language.code)
+    }
 }
 
 #[cfg(test)]
@@ -92,5 +110,24 @@ mod tests {
     fn arabic_is_embedded_without_a_checkout() {
         let arabic = super::I18N.from_code("ar").filter(|lang| super::I18N.code(*lang) == "ar");
         assert!(arabic.is_some_and(|lang| super::I18N.t(lang, "2D View") == "عرض ثنائي الأبعاد"));
+    }
+
+    #[test]
+    fn simplified_chinese_is_embedded_without_a_checkout() {
+        let i18n = &super::I18N;
+        let chinese = i18n.match_tags(["zh-CN"]);
+        assert_eq!(i18n.from_code(super::SIMPLIFIED_CHINESE), Some(chinese));
+        for tag in ["zh", "zh_SG.UTF-8", "zh-Hans", "ZH-hans-HK"] {
+            assert_eq!(i18n.match_tag(tag), Some(chinese));
+        }
+        for tag in ["zh-TW", "zh_HK", "zh-MO", "zh-Hant-CN"] {
+            assert_eq!(i18n.match_tag(tag), None);
+        }
+        for (key, translated) in [("Top", "顶视图"), ("Bottom", "底视图"), ("Key at", "色标位置"), ("Duplicate", "创建副本"), ("Lava rock", "火山岩")]
+        {
+            assert_eq!(i18n.t(chinese, key), translated);
+        }
+        let issues = i18n.check_all();
+        assert!(!issues.iter().any(|issue| issue.starts_with("zh-hans/app:")), "{issues:?}");
     }
 }

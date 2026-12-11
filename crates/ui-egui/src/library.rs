@@ -106,6 +106,14 @@ impl CategoryColors {
     }
 }
 
+/// Translate catalog labels while keeping names from user-authored packages.
+fn display_label(entry: &LibraryEntry) -> &str {
+    match &entry.item {
+        LibraryItem::Instance { .. } | LibraryItem::FunctionInstance { .. } | LibraryItem::Bitmap { .. } => &entry.label,
+        _ => tr(&entry.label),
+    }
+}
+
 /// Choose the icon for a known category or fall back to a folder.
 fn category_icon(category: &str) -> IconId {
     IconId::new(match category {
@@ -431,7 +439,9 @@ pub(crate) fn visible<'a>(app: &MaterialCraftApp, entries: &'a [LibraryEntry], t
         .filter(|entry| app.ui.library_show_other || entry.canvas == LibraryCanvas::Any || entry.canvas == target.canvas)
         .filter(|entry| {
             if !search.is_empty() {
-                return tr(&entry.label).to_lowercase().contains(&search) || entry.id.to_lowercase().contains(&search);
+                return display_label(entry).to_lowercase().contains(&search)
+                    || entry.label.to_lowercase().contains(&search)
+                    || entry.id.to_lowercase().contains(&search);
             }
 
             match category {
@@ -441,7 +451,7 @@ pub(crate) fn visible<'a>(app: &MaterialCraftApp, entries: &'a [LibraryEntry], t
             }
         })
         .collect();
-    visible.sort_by_cached_key(|entry| (tr(&entry.label).to_lowercase(), entry.id.as_str()));
+    visible.sort_by_cached_key(|entry| (display_label(entry).to_lowercase(), entry.id.as_str()));
     visible
 }
 
@@ -530,7 +540,7 @@ impl Pictures<'_> {
 
 /// The tooltip of an entry: its name, category and description, then why the open graph can't take it.
 fn entry_tooltip(target: &LibraryTarget, entry: &LibraryEntry) -> String {
-    let mut tip = format!("{}\n{}", entry.label, tr(&entry.category));
+    let mut tip = format!("{}\n{}", display_label(entry), tr(&entry.category));
     if !entry.description.is_empty() {
         tip.push_str(&format!("\n\n{}", entry.description));
     }
@@ -623,7 +633,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
             .drag_payload(function_drag)
             .show_items(ui, &rows, &mut |id, _| {
                 let Some(entry) = rows.get(id) else { return ListRow::new("") };
-                let mut row = ListRow::new(entry.label.clone()).tooltip(entry_tooltip(target, entry));
+                let mut row = ListRow::new(display_label(entry).to_owned()).tooltip(entry_tooltip(target, entry));
                 row = match pictures.of(entry) {
                     Some(paint) => row.thumb(ThumbSize::Small, paint),
                     None => row.icon(IconSpec::svg(entry_icon(entry))),
@@ -653,7 +663,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
             .drag_payload(function_drag)
             .show_items(ui, &rows, &mut |id, _| {
                 let Some(entry) = rows.get(id) else { return Tile::new("") };
-                let mut tile = Tile::new(entry.label.clone()).tooltip(entry_tooltip(target, entry)).hue(DataColor::new(rgba_color(hue(entry))));
+                let mut tile = Tile::new(display_label(entry).to_owned()).tooltip(entry_tooltip(target, entry)).hue(DataColor::new(rgba_color(hue(entry))));
                 tile = match pictures.of(entry) {
                     Some(paint) => tile.thumb(ThumbAspect::SQUARE, paint),
                     None => tile.icon(entry_icon(entry)),

@@ -75,7 +75,7 @@ pub(super) fn page<'a>(prefs: &'a Prefs, texts: &'a Texts) -> PageSpec<'a> {
             vec![RowSpec::new(RECENT, tr("Recent packages list contains"), RowKind::int(prefs.recent_limit as i64, recent_range()).unit_text(tr("packages")))],
         ),
         GroupSpec::new(Some(tr("History")), vec![RowSpec::new(UNDO, tr("Undo history (steps)"), RowKind::Custom)]),
-        GroupSpec::new(Some(tr("Language")), vec![RowSpec::new(LANGUAGE, tr("Language"), RowKind::choice(prefs.language.as_str(), languages))]),
+        GroupSpec::new(Some(tr("Language")), vec![RowSpec::new(LANGUAGE, tr("Language"), RowKind::choice(crate::i18n::current().code, languages))]),
         GroupSpec::new(
             Some(tr("Appearance")),
             vec![
