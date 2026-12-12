@@ -20,7 +20,7 @@ impl Recovery {
         move |reason, _| {
             // The driver can call us during submission. Never touch the session or disk here.
             if reason != DeviceLostReason::Destroyed && !lost.swap(true, Ordering::Relaxed) {
-                ctx.request_repaint();
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
             }
         }
     }
@@ -65,7 +65,9 @@ impl MaterialCraftApp {
             }
         }
         log::error!("Display device lost. Recovery copies saved {saved}, failed {failed}");
-        if !std::thread::panicking() && let Some(notify) = self.display_loss.notify.take() {
+        if !std::thread::panicking()
+            && let Some(notify) = self.display_loss.notify.take()
+        {
             use crate::i18n::{tr, trf};
             let mut message = tr("MaterialCraft lost its graphics device and will close.").to_owned();
             if saved > 0 {
@@ -121,11 +123,16 @@ mod tests {
         std::fs::write(&original, b"unchanged").unwrap();
         app.session.path = Some(original.to_string_lossy().into_owned());
         let second = open_another(&mut app, "Second");
-        let signal = app.display_loss.listener(egui::Context::default());
+        let ctx = egui::Context::default();
+        let signal = app.display_loss.listener(ctx.clone());
         signal(DeviceLostReason::Destroyed, String::new());
         assert!(!app.recover_display_loss());
         signal(DeviceLostReason::Unknown, String::new());
-        assert!(app.recover_display_loss());
+        let mut raw = egui::RawInput::default();
+        eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
+        assert!(raw.viewport().close_requested());
+        let output = ctx.run_logic(&raw, |ctx| eframe::App::logic(&mut app, ctx, &mut eframe::Frame::_new_kittest()));
+        assert!(output.viewport_commands.values().all(|commands| !commands.contains(&egui::ViewportCommand::CancelClose)));
         assert_eq!(recovered(root.path(), first), "First");
         assert_eq!(recovered(root.path(), second), "Second");
         assert!(!root.path().join(format!("document-{clean}")).exists());
@@ -143,8 +150,13 @@ mod tests {
         app.session.modified = true;
         std::fs::write(root.path().join(format!("document-{}", app.session.document_id)), b"occupied").unwrap();
         let second = open_another(&mut app, "Survivor");
+        let (send, receive) = std::sync::mpsc::channel();
+        app.display_loss.notify = Some(Box::new(move |message| send.send(message).unwrap()));
         app.display_loss.listener(egui::Context::default())(DeviceLostReason::Unknown, String::new());
         drop(app);
         assert_eq!(recovered(root.path(), second), "Survivor");
+        let message = receive.try_recv().unwrap();
+        assert!(message.contains(&root.path().display().to_string()));
+        assert!(message.contains(&crate::i18n::trf("Recovery failed for {count} modified package(s).", &[("count", &1)])));
     }
 }

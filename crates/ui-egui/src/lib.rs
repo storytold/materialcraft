@@ -8,8 +8,6 @@ mod app_icons;
 mod appearance;
 #[cfg(not(target_arch = "wasm32"))]
 mod autosave;
-#[cfg(not(target_arch = "wasm32"))]
-mod display_loss;
 #[cfg(test)]
 #[path = "../build_i18n_dir.rs"]
 mod build_i18n_dir;
@@ -20,6 +18,8 @@ pub mod cook;
 mod cook_progress;
 mod data_colors; // P3(views-w9): vw.A1
 pub mod data_root;
+#[cfg(not(target_arch = "wasm32"))]
+mod display_loss;
 pub mod docking;
 mod edit_commit;
 pub mod explorer;
