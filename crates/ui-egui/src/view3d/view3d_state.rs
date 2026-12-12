@@ -25,7 +25,7 @@ pub struct View3dState {
     pub(super) tex_size: Option<(u32, u32)>,
     /// The view size on the last frame
     pub(super) size: Option<(u32, u32)>,
-    /// When the view's size or the camera last changed (app seconds)
+    /// When the view's size, the camera or the material last changed (app seconds)
     pub(super) changed_at: Option<f64>,
     /// The full-quality frame rendering on a worker thread
     pub(super) job: Option<FrameJob>,
@@ -55,8 +55,9 @@ pub struct View3dState {
 }
 
 impl View3dState {
-    /// A frame or its displaced geometry is still being built in the background
+    /// A frame or its displaced geometry is still being built in the background, or the view
+    /// still shows a quick frame that a full-quality one will replace
     pub fn busy(&self) -> bool {
-        self.job.is_some() || self.relief_job.is_some()
+        self.job.is_some() || self.relief_job.is_some() || self.key.is_some_and(|(_, full)| !full)
     }
 }
