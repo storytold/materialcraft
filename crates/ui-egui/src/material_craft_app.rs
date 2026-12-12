@@ -108,6 +108,8 @@ pub struct MaterialCraftApp {
     /// Autosave of a modified package.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) autosave: crate::autosave::State,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) display_loss: crate::display_loss::Recovery,
     /// Background cooking of the open graph
     pub cooker: cook::Cooker,
     /// Node output thumbnails and library previews
@@ -308,6 +310,8 @@ impl MaterialCraftApp {
             unsaved: None,
             #[cfg(not(target_arch = "wasm32"))]
             autosave: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            display_loss: Default::default(),
             cooker: cook::Cooker::default(),
             thumbs: thumbs::Thumbs::default(),
             library_rows: None,
@@ -613,6 +617,8 @@ impl eframe::App for MaterialCraftApp {
 
     /// The one exit path macOS has: its quit ends the process before `run_native` returns.
     fn on_exit(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.recover_display_loss();
         if let Some(at_exit) = self.at_exit.take() {
             at_exit();
         }
@@ -621,6 +627,13 @@ impl eframe::App for MaterialCraftApp {
     /// Once per frame, before its passes: hands the runtime the app's root env, command states, overrides, catalog
     /// and Host, and takes the commands fired since the last frame for `step` to run.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // eframe checks for a close event directly after this hook, even for an occluded
+        // window. Avoid waiting for a second successful paint on the lost device.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.recover_display_loss() {
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+            return;
+        }
         crate::menus::release_submenu_hover(ctx, raw);
         craft_ui::shell::embed::before_input(ctx, |output| {
             self.fired.extend(output.fired);
@@ -636,11 +649,19 @@ impl eframe::App for MaterialCraftApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.recover_display_loss() {
+            return;
+        }
         self.step(ctx);
         craft_ui::shell::embed::logic(ctx, || crate::unsaved::close_requested(self));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.recover_display_loss() {
+            return;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         craft_ui::shell::embed::before_ui(ui.ctx(), frame);
         self.draw(ui);

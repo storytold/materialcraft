@@ -334,6 +334,9 @@ fn main() {
         options,
         Box::new(move |cc| {
             let mut app = MaterialCraftApp::new(cc, session, start);
+            app.watch_display(cc, |message| {
+                let _ = rfd::MessageDialog::new().set_title("MaterialCraft").set_description(message).set_level(rfd::MessageLevel::Error).show();
+            });
             app.build_version = BUILT_VERSION.to_owned();
             app.build_commit = BUILD_SHA.to_owned();
             // macOS quits inside AppKit's terminate, so the record is finished from the exit hook.
