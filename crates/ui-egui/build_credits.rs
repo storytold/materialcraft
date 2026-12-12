@@ -8,7 +8,10 @@ pub(super) fn write() -> Result<(), Box<dyn std::error::Error>> {
     let preferences = "../../contributors/people.toml";
     println!("cargo::rerun-if-changed={snapshot}");
     println!("cargo::rerun-if-changed={preferences}");
-    let json = serde_json::from_str(&std::fs::read_to_string(snapshot)?)?;
+    let json: Value = serde_json::from_str(&std::fs::read_to_string(snapshot)?)?;
+    if json["repo"] != "storytold/materialcraft" || json["schema"] != 1 || !json["contributors"].as_array().is_some_and(|people| !people.is_empty()) {
+        return Err("expected a MaterialCraft contributor snapshot with at least one contributor".into());
+    }
     let people = std::fs::read_to_string(preferences)?.parse()?;
     std::fs::write(Path::new(&std::env::var("OUT_DIR")?).join("credits.rs"), generate(&json, &people))?;
     Ok(())
@@ -21,23 +24,23 @@ fn name(method: &str, v: Option<&str>) -> String {
     }
 }
 
-fn s(v: &Value, k: &str) -> String {
-    format!("{:?}", v.get(k).and_then(Value::as_str).unwrap_or(""))
+fn string_literal(row: &Value, field: &str) -> String {
+    format!("{:?}", row.get(field).and_then(Value::as_str).unwrap_or(""))
 }
 
-fn n(v: &Value, k: &str) -> u64 {
-    v.get(k).and_then(Value::as_u64).unwrap_or(0)
+fn count(row: &Value, field: &str) -> u64 {
+    row.get(field).and_then(Value::as_u64).unwrap_or(0)
 }
 
-fn rows(json: &Value, k: &str) -> Vec<Value> {
-    json.get(k).and_then(Value::as_array).cloned().unwrap_or_default()
+fn rows<'a>(json: &'a Value, field: &str) -> &'a [Value] {
+    json.get(field).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default()
 }
 
 fn generate(json: &Value, people: &toml::Table) -> String {
-    let mut o = String::new();
-    let _ = writeln!(o, "/// The credits tables baked from contributors/contributors.json.");
-    let _ = writeln!(o, "pub(crate) fn credits() -> Credits {{");
-    let _ = writeln!(o, "    let contributors: Vec<Contributor> = vec![");
+    let mut output = String::new();
+    let _ = writeln!(output, "/// The credits tables baked from contributors/contributors.json.");
+    let _ = writeln!(output, "pub(crate) fn credits() -> Credits {{");
+    let _ = writeln!(output, "    let contributors: Vec<Contributor> = vec![");
     for c in rows(json, "contributors") {
         let login = c.get("login").and_then(Value::as_str).unwrap_or("");
         if login.is_empty() {
@@ -50,37 +53,37 @@ fn generate(json: &Value, people: &toml::Table) -> String {
         let display =
             field("display_name").filter(|s| !s.trim().is_empty()).or_else(|| if synced { c.get("github_name").and_then(Value::as_str) } else { None });
         let _ = writeln!(
-            o,
+            output,
             "        Contributor::new({login:?}){}{}.profile({:?}).counts({}, {}).lines({}, {}).binary({}, {}).active({}, {}),",
             name("display_name", display),
             name("real_name", field("real_name")),
             format!("https://github.com/{login}"),
-            n(&c, "prs"),
-            n(&c, "commits"),
-            n(&c, "lines_added"),
-            n(&c, "lines_deleted"),
-            n(&c, "binary_added"),
-            n(&c, "binary_deleted"),
-            s(&c, "first_commit"),
-            s(&c, "last_commit"),
+            count(c, "prs"),
+            count(c, "commits"),
+            count(c, "lines_added"),
+            count(c, "lines_deleted"),
+            count(c, "binary_added"),
+            count(c, "binary_deleted"),
+            string_literal(c, "first_commit"),
+            string_literal(c, "last_commit"),
         );
     }
-    let _ = writeln!(o, "    ];");
-    let _ = writeln!(o, "    let models: Vec<ModelCredit> = vec![");
+    let _ = writeln!(output, "    ];");
+    let _ = writeln!(output, "    let models: Vec<ModelCredit> = vec![");
     for m in rows(json, "models") {
         let _ = writeln!(
-            o,
+            output,
             "        ModelCredit::new({}, {}, {}).work({}, {}, {}),",
-            s(&m, "company"),
-            s(&m, "model"),
-            s(&m, "version"),
-            n(&m, "commits"),
-            n(&m, "lines_added"),
-            n(&m, "lines_deleted"),
+            string_literal(m, "company"),
+            string_literal(m, "model"),
+            string_literal(m, "version"),
+            count(m, "commits"),
+            count(m, "lines_added"),
+            count(m, "lines_deleted"),
         );
     }
-    let _ = writeln!(o, "    ];");
-    let _ = writeln!(o, "    Credits::new(contributors, models, {})", n(json, "commits"));
-    let _ = writeln!(o, "}}");
-    o
+    let _ = writeln!(output, "    ];");
+    let _ = writeln!(output, "    Credits::new(contributors, models, {})", count(json, "commits"));
+    let _ = writeln!(output, "}}");
+    output
 }
