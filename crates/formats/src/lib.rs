@@ -17,7 +17,7 @@ mod image;
 pub use depth::Depth;
 pub use file::{output_name, safe_file_name};
 #[cfg(not(target_arch = "wasm32"))]
-pub use file::{read_capped, write_atomic};
+pub use file::{StagedFile, read_capped, write_atomic};
 pub use format_error::FormatError;
 pub(crate) use guard::guard;
 pub use image::{decode, decode_with_color_space, encode};
