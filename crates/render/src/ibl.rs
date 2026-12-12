@@ -134,7 +134,11 @@ impl EnvImage {
 
     /// Bilinear lookup by direction.
     pub fn sample(&self, d: Vec3) -> Vec3 {
-        let uv = uv_of(d);
+        self.sample_uv(uv_of(d))
+    }
+
+    /// Bilinear lookup by equirect coordinates ([`uv_of`] a direction once to look it up in several levels).
+    pub fn sample_uv(&self, uv: Vec2) -> Vec3 {
         let (fx, fy) = (uv.x * self.width as f32 - 0.5, uv.y * self.height as f32 - 0.5);
         let (x0, y0) = (fx.floor() as i64, fy.floor() as i64);
         let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
