@@ -516,3 +516,41 @@ fn cancel_edit_rolls_back_a_gesture_with_its_modified_flag() {
     assert_eq!(s.history(), history, "a cancelled gesture leaves no undo step");
     assert!(!s.cancel_edit(), "nothing is left to cancel");
 }
+
+#[test]
+fn undo_and_redo_after_saving_track_the_saved_state() {
+    let mut s = crate::new_session();
+    s.edit("Rename", |s| {
+        s.pkg.name = "renamed".into();
+        Ok(())
+    })
+    .unwrap();
+    // What file.save does after writing
+    s.modified = false;
+    s.undo().unwrap();
+    assert!(s.modified, "undoing past the saved state must leave the document modified");
+    s.redo().unwrap();
+    assert!(!s.modified, "redoing back to the saved state must leave the document clean");
+    s.undo().unwrap();
+    s.modified = false;
+    s.redo().unwrap();
+    assert!(s.modified, "redo after saving the undone state must leave the document modified");
+
+    // A save followed by a further edit: undoing two steps lands before the save
+    let mut s = crate::new_session();
+    s.edit("A", |s| {
+        s.pkg.name = "a".into();
+        Ok(())
+    })
+    .unwrap();
+    s.modified = false;
+    s.edit("B", |s| {
+        s.pkg.name = "b".into();
+        Ok(())
+    })
+    .unwrap();
+    s.undo().unwrap();
+    assert!(!s.modified, "undoing to the saved state must leave the document clean");
+    s.undo().unwrap();
+    assert!(s.modified, "undoing before the saved state must leave the document modified");
+}
