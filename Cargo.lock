@@ -4185,6 +4185,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "toml",
  "wasm-bindgen-futures",
  "web-sys",
  "zip",

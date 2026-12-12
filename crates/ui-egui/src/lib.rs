@@ -56,6 +56,7 @@ pub mod view2d;
 pub mod view3d;
 pub mod web_files;
 // owed by the panels and views sets: shell-w12 deletes this module; its readers move off it in their own sets.
+mod credits_data;
 pub mod widgets;
 pub mod windows;
 

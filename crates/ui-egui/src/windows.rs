@@ -9,7 +9,7 @@ use craft_ui::contract::{Pad, Scroll, ShowContainer as _};
 use craft_ui::display::Text;
 use craft_ui::layout_components::Stack;
 use craft_ui::list::EventLevel;
-use craft_ui::patterns::form_dialogs::{AboutDialog, AboutInfo, AboutLink, Credits};
+use craft_ui::patterns::form_dialogs::{AboutDialog, AboutInfo, AboutLink};
 use craft_ui::patterns::panels::{HistoryEvent, HistoryKey, HistoryPanel, HistoryRow};
 use craft_ui::style::TypeRole;
 use egui::Ui;
@@ -78,7 +78,7 @@ fn about(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let info = AboutInfo::new(crate::os_window::name_for(identity), blurb, version).links(links).built_with("MIT OR Apache-2.0");
 
     let mut open = true;
-    let shown = AboutDialog::new(&info, &Credits::default()).opened(Bind::bound(&mut open)).show(ui);
+    let shown = AboutDialog::new(&info, crate::credits_data::embedded()).opened(Bind::bound(&mut open)).show(ui);
     if let Some(url) = shown.link {
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
     }

@@ -5,7 +5,13 @@
 #[path = "build_i18n_dir.rs"]
 mod i18n_dir;
 
+mod build_credits;
+
 fn main() {
+    println!("cargo::rerun-if-changed=build_credits.rs");
+    if let Err(error) = build_credits::write() {
+        println!("cargo::error=embedding contributor credits: {error}");
+    }
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=build_i18n_dir.rs");
     let mut catalogs = craft_i18n_build::Catalogs::new("materialcraft").app_dir("locales");
