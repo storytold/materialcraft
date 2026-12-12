@@ -43,6 +43,7 @@ craft-quit = { workspace = true, features = ["ui"] }
 
 [build-dependencies]
 craft-i18n-build = { workspace = true }
+craft-fonts-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 eframe = { workspace = true, features = ["default_fonts"] }

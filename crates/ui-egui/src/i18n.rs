@@ -19,7 +19,8 @@ pub struct Language {
 }
 
 /// The languages the interface offers; the first is the fallback.
-pub static LANGUAGES: [Language; 2] = [Language { code: "en", name: "English" }, Language { code: "ar", name: "العربية" }];
+pub static LANGUAGES: [Language; 3] =
+    [Language { code: "en", name: "English" }, Language { code: "ar", name: "العربية" }, Language { code: "ka", name: "ქართული" }];
 
 /// The embedded catalogs, offering only [`LANGUAGES`].
 static I18N: LazyLock<Arc<I18n>> = LazyLock::new(|| {
@@ -44,11 +45,17 @@ pub(crate) fn lang() -> Lang {
     *CURRENT.read().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The [`LANGUAGES`] the interface fonts, the system's included, can draw; the fallback is always offered.
+/// The [`LANGUAGES`] the interface fonts, the system's included, can draw and whose catalog this build embeds (Georgian's
+/// comes from craft-i18n, so a build without it must not offer an all-English "Georgian"); the fallback is always offered.
 pub fn offered() -> &'static [&'static Language] {
     static OFFERED: LazyLock<Vec<&'static Language>> = LazyLock::new(|| {
         let stack = crate::appearance::ui_font_stack();
-        LANGUAGES.iter().enumerate().filter(|(at, language)| *at == 0 || stack.covers_language(language.code, true)).map(|(_, language)| language).collect()
+        LANGUAGES
+            .iter()
+            .enumerate()
+            .filter(|(at, language)| *at == 0 || (I18N.from_code(language.code).is_some() && stack.covers_language(language.code, true)))
+            .map(|(_, language)| language)
+            .collect()
     });
     &OFFERED
 }
