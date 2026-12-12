@@ -1,4 +1,4 @@
-use super::blur_device::BlurDevice;
+use super::blur_device::{BlurDevice, FilterGpu};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, LazyLock, Mutex, PoisonError, Weak},
@@ -45,8 +45,15 @@ impl FilterDeviceState {
         true
     }
 
-    pub fn acquire(&mut self, force: bool, warp: bool) -> Option<(&mut BlurDevice, f64)> {
-        self.acquire_with(force, warp, BlurDevice::open)
+    pub fn acquire(&mut self, force: bool, warp: bool, gpu: Option<&FilterGpu>) -> Option<(&mut BlurDevice, f64)> {
+        if gpu.is_some_and(|gpu| !gpu.health.is_ok()) {
+            return None;
+        }
+
+        self.acquire_with(force, warp && gpu.is_none(), |force| match gpu {
+            Some(gpu) => BlurDevice::from_gpu(gpu.clone(), force),
+            None => BlurDevice::open(force),
+        })
     }
 
     pub(super) fn acquire_with(
@@ -79,7 +86,44 @@ impl FilterDeviceState {
     }
 }
 
-type Slot = Mutex<FilterDeviceState>;
+#[derive(Default)]
+pub(super) struct Slot {
+    pub state: Mutex<FilterDeviceState>,
+    storage_limit: Mutex<Option<u64>>,
+}
+
+impl Slot {
+    pub fn set_storage_limit(&self, bytes: u64) {
+        let mut limit = self.storage_limit.lock().unwrap_or_else(PoisonError::into_inner);
+        *limit = Some(bytes);
+        if let Ok(state) = self.state.try_lock() {
+            drop(limit);
+            self.release(state);
+        }
+    }
+
+    pub fn with_state<T>(&self, mut state: std::sync::MutexGuard<'_, FilterDeviceState>, run: impl FnOnce(&mut FilterDeviceState) -> T) -> T {
+        let result = run(&mut state);
+        self.release(state);
+        result
+    }
+
+    fn release(&self, mut state: std::sync::MutexGuard<'_, FilterDeviceState>) {
+        // Keep the limit lock only for the handoff. Setters never wait for the GPU or eviction
+        let mut limit = self.storage_limit.lock().unwrap_or_else(PoisonError::into_inner);
+        while let (Some(bytes), FilterDeviceState::Ready(device)) = (*limit, &mut *state) {
+            drop(limit);
+            device.trim_storage(bytes);
+            limit = self.storage_limit.lock().unwrap_or_else(PoisonError::into_inner);
+            if *limit == Some(bytes) {
+                break;
+            }
+        }
+
+        // A setter either handed us its change above or can now acquire the idle device
+        drop(state);
+    }
+}
 
 /// Concurrent sessions of the same admission mode share a device. Healthy devices disappear with
 /// their last caller. A stalled queue alone stays owned even if that caller closes its document.

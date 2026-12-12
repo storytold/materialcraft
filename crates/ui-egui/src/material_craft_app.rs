@@ -101,6 +101,9 @@ pub struct MaterialCraftApp {
     pub(crate) hooks: control_hooks::Hooks,
     /// The file picks in flight and what each does.
     pub(crate) picks: std::collections::HashMap<craft_host::PickId, crate::native_dialogs::Then>,
+    /// A snapshot of the displayed GPU frame being copied or saved.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) render_export: Option<view3d::RenderExport>,
     /// The export downloads waiting for the open pick to be answered, each with its bytes.
     pub(crate) downloads: std::collections::VecDeque<(craft_host::PickRequest, Vec<u8>)>,
     /// The unsaved-changes prompt, while it is open.
@@ -216,6 +219,14 @@ impl MaterialCraftApp {
         let (settings, report) = craft_settings::SettingsStore::open_with(craft_settings::OpenOptions::new(options.settings).legacy(legacy));
         log::info!("settings loaded from {:?}", report.source);
         let mut app = MaterialCraftApp::headless(session, settings.get().clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(display) = &cc.wgpu_render_state
+            && let Some(health) = app.view3d.attach_gpu(display)
+        {
+            app.view2d.attach_gpu(display, health.clone());
+            let (device, queue, info) = (display.device.clone(), display.queue.clone(), display.adapter.get_info());
+            app.session.install_blur_factory(move || materialcraft_render::presentation_executor(device.clone(), queue.clone(), info.clone(), health.clone()));
+        }
         app.settings = settings;
         app.frame = options.frame;
         app.ui.windows.home = app.ui.prefs.show_home && app.session.path.is_none();
@@ -254,6 +265,10 @@ impl MaterialCraftApp {
                 menu_or_quit_fallback(craft_menu::mac::install(&cc.egui_ctx, &app.menu), || craft_menu::mac::install_app_menu(&cc.egui_ctx, name));
         }
         app
+    }
+
+    pub(crate) fn viewport_gpu_available(&self) -> bool {
+        self.session.cook_resources.gpu_filters && self.view3d.gpu_available()
     }
 
     /// The Host's services every app shares: the app's identity and icon (the update dialogs show both) and the
@@ -304,6 +319,8 @@ impl MaterialCraftApp {
             fired: Vec::new(),
             hooks: Default::default(),
             picks: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            render_export: None,
             downloads: Default::default(),
             unsaved: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -674,6 +691,7 @@ impl MaterialCraftApp {
         crate::native_dialogs::poll(self);
         #[cfg(not(target_arch = "wasm32"))]
         {
+            view3d::poll_render(self, ctx);
             crate::export::poll(self);
             if self.material_export.waiting() {
                 ctx.request_repaint_after(crate::export::RETRY_AFTER);
@@ -685,6 +703,10 @@ impl MaterialCraftApp {
         }
 
         crate::edit_commit::step_pending_text(self);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.viewport_gpu_available() {
+            self.view3d.release_gpu();
+        }
         cook::drive(self, ctx);
         #[cfg(not(target_arch = "wasm32"))]
         {

@@ -1,39 +1,31 @@
 use super::{
-    EvaluationContext, EvaluationState, evaluation_step::EvaluationStep, function_call::CallBindings, instruction::Instruction, operation, value_type,
+    EvaluationContext, EvaluationState, ProgramCode, evaluation_step::EvaluationStep, function_call::CallBindings, instruction::Instruction, operation,
+    value_type,
 };
 use crate::random::FunctionRandom;
 use materialcraft_core::Value;
+use std::sync::Arc;
 
-/// Validated graph with input ids resolved to instruction indices
+/// A cook's random seed and a shared, immutable instruction stream.
 pub struct Program {
-    pub(super) straight_line_steps: usize,
-    pub(crate) instructions: Vec<Instruction>,
-    pub(crate) output: usize,
-    pub(crate) seed: u32,
-    pub(super) processor_branches: std::collections::BTreeMap<usize, super::branch_inputs::BranchInputs>,
-    pub(super) pattern_branches: std::collections::BTreeMap<usize, super::branch_inputs::BranchInputs>,
-    pub(super) pattern_components: std::collections::BTreeMap<usize, super::vector::PatternComponent>,
-    pub(super) sequence_prefixes: Vec<super::sequence_prefix::Visit>,
-    pub(super) loop_sums: std::collections::BTreeMap<usize, super::loop_sum::LoopSum>,
+    pub(super) code: Arc<ProgramCode>,
+    pub(super) seed: u32,
 }
 
-impl Drop for Program {
-    fn drop(&mut self) {
-        let mut children = Vec::new();
-        for op in &mut self.instructions {
-            if let Some(call) = op.call.take() {
-                children.push(call.program);
-            }
-        }
-        while let Some(mut program) = children.pop() {
-            children.extend(program.instructions.iter_mut().filter_map(|op| Some(op.call.take()?.program)));
-        }
+impl std::ops::Deref for Program {
+    type Target = ProgramCode;
+
+    fn deref(&self) -> &Self::Target {
+        &self.code
     }
 }
 
-const MAX_EVALUATION_STEPS: usize = 100_000;
+/// Fetch a value processor's image sample only when execution reaches the sampler.
+pub type ValueImageSampler<'a> = dyn Fn(usize, [f32; 2], bool, bool) -> Result<Option<([f32; 4], craft_texture::Kind)>, String> + 'a;
 
-impl Program {
+pub(super) const MAX_EVALUATION_STEPS: usize = 100_000;
+
+impl ProgramCode {
     pub fn output_type(&self) -> u32 {
         self.instructions.get(self.output).map_or(0, |instruction| instruction.type_code)
     }
@@ -102,6 +94,20 @@ impl Program {
         })
     }
 
+    /// A straight-line function with one sampler can perform a single device read.
+    pub fn has_single_image_read(&self) -> bool {
+        let mut seen_sampler = false;
+        for op in &self.instructions {
+            if op.call.is_some() || op.definition.id == "while" {
+                return false;
+            }
+            if matches!(op.definition.id, "samplecol" | "samplelum") && std::mem::replace(&mut seen_sampler, true) {
+                return false;
+            }
+        }
+        seen_sampler
+    }
+
     pub fn node_type(&self, id: u32) -> Option<u32> {
         self.instructions.iter().find(|instruction| instruction.id == id).map(|instruction| instruction.type_code)
     }
@@ -113,11 +119,22 @@ impl Program {
     fn input(&self, index: usize, slot: usize) -> Result<usize, String> {
         self.instruction(index)?.inputs.get(slot).copied().ok_or_else(|| "missing function input".into())
     }
+}
 
+impl Program {
     pub fn evaluate(&self, context: &EvaluationContext<'_>, state: &mut EvaluationState) -> Result<Value, String> {
+        self.evaluate_with_image_sampler(context, state, None)
+    }
+
+    pub fn evaluate_with_image_sampler(
+        &self,
+        context: &EvaluationContext<'_>,
+        state: &mut EvaluationState,
+        sample: Option<&ValueImageSampler<'_>>,
+    ) -> Result<Value, String> {
         state.variables.clone_from(context.variables);
         let mut random = self.random_stream(context);
-        self.evaluate_finite(context, state, &mut random)
+        self.evaluate_finite(context, state, &mut random, sample)
     }
 
     /// Pattern expressions borrow inherited variables and export only their explicit assignments.
@@ -128,7 +145,18 @@ impl Program {
         random: &mut FunctionRandom,
     ) -> Result<Value, String> {
         state.variables.clear();
-        self.evaluate_finite(context, state, random)
+        self.evaluate_finite(context, state, random, None)
+    }
+
+    pub(crate) fn evaluate_pattern(
+        &self,
+        context: &EvaluationContext<'_>,
+        state: &mut EvaluationState,
+        random: &mut FunctionRandom,
+        sample: &ValueImageSampler<'_>,
+    ) -> Result<Value, String> {
+        state.variables.clear();
+        self.evaluate_finite(context, state, random, Some(sample))
     }
 
     pub(crate) fn evaluate_pattern_seed<'a>(
@@ -137,12 +165,13 @@ impl Program {
         state: &mut EvaluationState,
         random: &mut FunctionRandom,
         assigned: impl Iterator<Item = (&'a str, i32)>,
+        sample: &ValueImageSampler<'_>,
     ) -> Result<Value, String> {
         state.variables.clear();
         // An integer written by an earlier property occupies a float slot. Published inputs
         // and values assigned within this seed expression use their ordinary integer words.
         state.variables.extend(assigned.map(|(name, value)| (name.to_owned(), Value::Int((value as f32).to_bits() as i32))));
-        self.evaluate_finite(context, state, random)
+        self.evaluate_finite(context, state, random, Some(sample))
     }
 
     /// A quadrant blends its tint components individually, including an undefined channel.
@@ -151,13 +180,20 @@ impl Program {
         context: &EvaluationContext<'_>,
         state: &mut EvaluationState,
         random: &mut FunctionRandom,
+        sample: &ValueImageSampler<'_>,
     ) -> Result<Value, String> {
         state.variables.clear();
-        self.run_with_random(context, state, random)
+        self.run_with_random(context, state, random, Some(sample))
     }
 
-    fn evaluate_finite(&self, context: &EvaluationContext<'_>, state: &mut EvaluationState, random: &mut FunctionRandom) -> Result<Value, String> {
-        let value = self.run_with_random(context, state, random)?;
+    fn evaluate_finite(
+        &self,
+        context: &EvaluationContext<'_>,
+        state: &mut EvaluationState,
+        random: &mut FunctionRandom,
+        sample: Option<&ValueImageSampler<'_>>,
+    ) -> Result<Value, String> {
+        let value = self.run_with_random(context, state, random, sample)?;
         // Callers may clamp undefined intermediates; completed functions must be finite
         if value.as_vec4().is_some_and(|components| components.iter().any(|value| !value.is_finite())) {
             return Err("function produced a non-finite output".into());
@@ -169,7 +205,7 @@ impl Program {
     pub fn evaluate_pattern_opacity(&self, context: &EvaluationContext<'_>, state: &mut EvaluationState) -> Result<f32, String> {
         state.variables.clone_from(context.variables);
         let mut random = self.random_stream(context);
-        match self.run_with_random(context, state, &mut random)? {
+        match self.run_with_random(context, state, &mut random, None)? {
             Value::Float(opacity) => Ok(opacity),
             _ => Err("pattern opacity requires a scalar".into()),
         }
@@ -179,7 +215,7 @@ impl Program {
     pub fn evaluate_normalized_color(&self, context: &EvaluationContext<'_>, state: &mut EvaluationState) -> Result<Value, String> {
         state.variables.clone_from(context.variables);
         let mut random = self.random_stream(context);
-        let channels = match self.run_with_random(context, state, &mut random)? {
+        let channels = match self.run_with_random(context, state, &mut random, None)? {
             Value::Float(v) => [v, v, v, 1.0],
             Value::Float3([r, g, b]) => [r, g, b, 1.0],
             Value::Float4(rgba) | Value::Color(rgba) => rgba,
@@ -188,10 +224,16 @@ impl Program {
         Ok(Value::Float4(channels.map(|v| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) })))
     }
 
-    fn run_with_random(&self, context: &EvaluationContext<'_>, state: &mut EvaluationState, random: &mut FunctionRandom) -> Result<Value, String> {
+    fn run_with_random(
+        &self,
+        context: &EvaluationContext<'_>,
+        state: &mut EvaluationState,
+        random: &mut FunctionRandom,
+        sample: Option<&ValueImageSampler<'_>>,
+    ) -> Result<Value, String> {
         state.random = *random;
         let mut remaining = MAX_EVALUATION_STEPS.max(self.straight_line_steps);
-        let result = self.run(context, state, &mut remaining, None);
+        let result = self.run(context, state, &mut remaining, None, sample);
         *random = state.random;
         result
     }
@@ -211,15 +253,18 @@ impl Program {
         state.variables.clear();
         state.random = self.random_stream(context);
         let mut remaining = MAX_EVALUATION_STEPS.max(self.straight_line_steps);
-        self.run(context, state, &mut remaining, None)
+        self.run(context, state, &mut remaining, None, None)
     }
+}
 
+impl ProgramCode {
     fn run(
         &self,
         context: &EvaluationContext<'_>,
         state: &mut EvaluationState,
         remaining_steps: &mut usize,
         bindings: Option<&CallBindings<'_>>,
+        sample: Option<&ValueImageSampler<'_>>,
     ) -> Result<Value, String> {
         use EvaluationStep::*;
 
@@ -350,7 +395,7 @@ impl Program {
                         storage.random = state.random;
                         let depth = bindings.map_or(1, |scope| scope.depth + 1);
                         let child = CallBindings { call, caller_assignments: &state.assignments, parent: bindings, depth };
-                        let mut run = || call.program.run(context, storage, remaining_steps, Some(&child));
+                        let mut run = || call.program.run(context, storage, remaining_steps, Some(&child), sample);
                         // Keep shallow calls in the per-pixel path allocation-free on WebAssembly.
                         let result = if depth.is_multiple_of(8) { super::with_call_stack(run) } else { run() };
                         if let Some(plan) = reciprocals {
@@ -376,6 +421,7 @@ impl Program {
                             &mut state.random,
                             context,
                             bindings.map(|call| (call, &state.assignments)),
+                            sample,
                         )
                     }
                     .map_err(|error| format!("{} ({}): {error}", instruction.definition.label, instruction.id))?;

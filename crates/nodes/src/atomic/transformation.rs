@@ -18,14 +18,23 @@ pub(super) fn definition() -> NodeDefinition {
         .cook(transformation)
 }
 
+pub(super) fn invertible(matrix: [f32; 4]) -> bool {
+    const MIN_DETERMINANT: f32 = 1e-8;
+    let determinant = matrix[0] * matrix[3] - matrix[1] * matrix[2];
+    determinant.is_finite() && determinant.abs() >= MIN_DETERMINANT
+}
+
+pub(super) fn translation(matrix: [f32; 4], offset: [f32; 2]) -> [f32; 2] {
+    // Fold the pivot into the translation once. SBS stores matrix columns consecutively.
+    [0.5 - (0.5 * matrix[0] + 0.5 * matrix[2]) + offset[0], 0.5 - (0.5 * matrix[1] + 0.5 * matrix[3]) + offset[1]]
+}
+
 fn transformation(context: &CookContext) -> CookResult {
     // Preserve source texels so nearest sampling does not blur the input
     let input = context.input(0).cloned().unwrap_or_else(|| Image::filled(context.w, context.h, Kind::Gray, [0.0; 4]));
     let offset = context.v2("offset");
     let matrix = context.v4("matrix");
-    const MIN_DETERMINANT: f32 = 1e-8;
-    let determinant = matrix[0] * matrix[3] - matrix[1] * matrix[2];
-    if !determinant.is_finite() || determinant.abs() < MIN_DETERMINANT {
+    if !invertible(matrix) {
         return Err("transform matrix is singular".into());
     }
 
@@ -37,15 +46,14 @@ fn transformation(context: &CookContext) -> CookResult {
         let target = if matrix[0] == 0.0 { [context.h, context.w] } else { [context.w, context.h] };
         resize_intermediate_levels(input, target, source_format, context.format, tiling)
     } else {
-        let levels = mip_level(&input, matrix, context);
+        let levels = mip_level([input.width(), input.height()], matrix, context);
         let sample_format = if levels > 0 && (input.width() > 1 || input.height() > 1) { context.format } else { source_format };
         (reduce_mip(input, levels, source_format, context.format), sample_format)
     };
     let matte = crate::output_precision::store_pixel(context.v4("matte"), sample_format);
     // A centered resize extends an untiled edge texel, including after a manually selected mip.
     let border = (!centered).then_some(matte);
-    // Fold the pivot into the translation once. SBS stores matrix columns consecutively.
-    let translation = [0.5 - (0.5 * matrix[0] + 0.5 * matrix[2]) + offset[0], 0.5 - (0.5 * matrix[1] + 0.5 * matrix[3]) + offset[1]];
+    let translation = translation(matrix, offset);
 
     Ok(vec![Image::generate_uv(context.w, context.h, input.kind(), |u, v| {
         let source_u = matrix[2].mul_add(v, matrix[0] * u) + translation[0];
@@ -88,7 +96,7 @@ fn resize_intermediate_levels(
     (input, source_format)
 }
 
-fn mip_level(input: &Image, matrix: [f32; 4], context: &CookContext) -> u32 {
+pub(super) fn mip_level(size: [u32; 2], matrix: [f32; 4], context: &CookContext) -> u32 {
     // Thirteen reductions cover the maximum supported side of 8192 texels.
     if context.i("mip_mode") == 1 {
         return context.i("mip_level").clamp(0, 13) as u32;
@@ -101,8 +109,8 @@ fn mip_level(input: &Image, matrix: [f32; 4], context: &CookContext) -> u32 {
         let y = dy * (size as f32 / height);
         x * x + y * y
     };
-    let u = gradient_squared(matrix[0], matrix[2], input.width());
-    let v = gradient_squared(matrix[1], matrix[3], input.height());
+    let u = gradient_squared(matrix[0], matrix[2], size[0]);
+    let v = gradient_squared(matrix[1], matrix[3], size[1]);
     // Round the natural log of the squared footprint before converting it to a mip level.
     let log_footprint = f64::from(u.max(v).max(1.0)).ln() as f32;
     let level = 0.5 * (log_footprint / std::f32::consts::LN_2);
