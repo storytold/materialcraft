@@ -209,6 +209,13 @@ too_many_arguments = "allow"
 opt-level = 2
 
 [profile.dev]
+opt-level = 0
+
+# Keep hot node/render crates at opt-level = 1 so procedural graph/pixel tests stay fast.
+[profile.dev.package.materialcraft-nodes]
+opt-level = 1
+
+[profile.dev.package.materialcraft-render]
 opt-level = 1
 
 [profile.release]
