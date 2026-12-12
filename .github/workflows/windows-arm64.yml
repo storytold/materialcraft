@@ -31,3 +31,5 @@ jobs:
     with:
       app-name: materialcraft
       app-dir: "MaterialCraft"
+      install-scope: perUser
+      install-relative-path: Programs/ArtCraft/MaterialCraft
