@@ -1,11 +1,11 @@
-use egui::{Event, Key, Modifiers, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::{
     Harness,
     kittest::{By, Queryable},
 };
 use materialcraft_engine::{
     Session,
-    core::{FunctionGraph, Graph, Package},
+    core::{Curve, CurvePoint, FunctionGraph, Graph, NodeId, Package, Value},
 };
 use materialcraft_ui_egui::{MaterialCraftApp, UiState};
 use serde_json::json;
@@ -56,6 +56,43 @@ fn app_harness(app: MaterialCraftApp, render: bool) -> Harness<'static, Material
     });
     harness.run_steps(8);
     harness
+}
+
+#[test]
+fn dragging_a_curve_keeps_the_point_pressed_in_properties() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let id = NodeId(app.run("graph.node.add", json!({"def": "curve"})).unwrap()["id"].as_u64().unwrap());
+    let original = [CurvePoint::new(0.0, 0.0), CurvePoint::new(0.25, 0.50), CurvePoint::new(0.50, 0.40), CurvePoint::new(1.0, 1.0)];
+    let value = Value::Curve(Curve { points: original.to_vec() });
+    app.run("graph.node.param", json!({"id": id.0, "param": "curve", "value": value})).unwrap();
+    let mut h = app_harness(app, false);
+    let point = |h: &Harness<'static, MaterialCraftApp>, index: usize| h.get_by_label(&format!("Point {index} of 4")).rect().center();
+    let start = point(&h, 2);
+    let neighbor = point(&h, 3);
+    let next = neighbor.lerp(point(&h, 4), 0.25);
+    let points = |h: &Harness<'static, MaterialCraftApp>| {
+        let node = h.state().session.graph().unwrap().node(id).unwrap();
+        let Some(Value::Curve(curve)) = node.params.get("curve") else { panic!("Curve parameter is missing") };
+        curve.points.clone()
+    };
+
+    h.event(Event::PointerMoved(start));
+    h.event(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.step();
+    h.event(Event::PointerMoved(neighbor));
+    h.run_steps(2);
+    let first = points(&h);
+    assert!(first[1].x > original[1].x && first[1].x < original[2].x);
+    assert_eq!(first[2], original[2]);
+    h.event(Event::PointerMoved(next));
+    h.run_steps(2);
+    h.event(Event::PointerButton { pos: next, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(2);
+
+    let after = points(&h);
+    assert_eq!(after.len(), original.len());
+    assert!(after[1].y > first[1].y, "the originally pressed point is still held");
+    assert_eq!(after[2], original[2]);
 }
 
 fn select(harness: &mut Harness<'static, MaterialCraftApp>, name: &str) {
