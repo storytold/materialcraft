@@ -8,6 +8,8 @@ mod app_icons;
 mod appearance;
 #[cfg(not(target_arch = "wasm32"))]
 mod autosave;
+#[cfg(not(target_arch = "wasm32"))]
+mod display_loss;
 #[cfg(test)]
 #[path = "../build_i18n_dir.rs"]
 mod build_i18n_dir;
