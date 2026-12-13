@@ -193,6 +193,7 @@ pub(crate) async fn cook_node<'a>(
                 | "blur"
                 | "directional_blur"
                 | "directional_warp"
+                | "motion_blur"
                 | "warp"
                 | "sharpen"
                 | "distance"

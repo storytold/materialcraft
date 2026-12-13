@@ -23,6 +23,7 @@ mod input_grayscale;
 pub(crate) mod input_resize;
 mod input_value;
 mod levels;
+mod motion_blur;
 mod normal;
 mod output;
 mod pattern_map;

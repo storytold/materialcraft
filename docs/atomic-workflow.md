@@ -61,14 +61,17 @@ cargo +1.96.0 run -p materialcraft-engine --release --example atomic_sample -- e
 
 | Context | Entries |
 |---|---:|
-| Main graph | 25 native primitives, including processors and reroute, plus 4 input/output items |
+| Main graph | 26 native primitives, including processors and reroute, plus 4 input/output items |
 | Functions | 85 native operations |
 | FX-Map graph | Quadrant (`paramset`), Switch (`markov2`), Iterate (`addnode`), Dot (`passthrough`) |
 
-The former count of 26 primitives included `motion_blur`, removed in commit `a0032d6`.
-It was a MaterialCraft wrapper around Directional Blur. The count of 25 includes Dot/reroute.
-The [catalog status](node-catalog-parity.md) records the current 25 primitives plus four
-input/output entries.
+Motion blur (`motion_blur`) loads the SBS `motionblur` filter. Its `inputgradient` map
+scales the blur length per pixel and `shiftangle` sets the direction. This is MaterialCraft's
+own design: no public documentation describes that filter, so results can differ from other
+implementations. The `motion_blur` removed in commit `a0032d6` was a plain wrapper around
+Directional Blur without the map.
+The count of 26 includes Dot/reroute. The [catalog status](node-catalog-parity.md) records
+the current 26 primitives plus four input/output entries.
 
 Image primitives have individual files in `crates/nodes/src/atomic/`. Function evaluation and
 pattern traversal have separate modules. Document types each live in their own file under

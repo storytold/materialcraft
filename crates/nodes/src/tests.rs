@@ -241,7 +241,7 @@ fn every_node_cooks() {
         }
     }
 
-    assert_eq!(catalog().len(), 29);
+    assert_eq!(catalog().len(), 30);
 }
 
 /// Every node cooks with each numeric parameter at a hostile value (huge, negative huge, NaN): the hard limits keep the cook bounded, finite and the right size
@@ -649,4 +649,92 @@ fn bitmap_shrinks_large_hdr_values_without_overflow() {
 
     assert!(pixel.iter().all(|value| value.is_finite()), "{pixel:?}");
     assert!((pixel[0] / (0.75 * f32::MAX) - 1.0).abs() < 1e-6, "{pixel:?}");
+}
+
+/// Cook motion blur on 64x64 inputs at full intensity
+fn motion_blur(inputs: &[Option<Image>], angle: f32) -> Image {
+    motion_blur_with(inputs, [64, 64], 64.0, angle, None)
+}
+
+/// Cook motion blur at `size`, with `$pixelratio` set when `pixel_ratio` is given (0 Stretch, 1 Square)
+fn motion_blur_with(inputs: &[Option<Image>], size: [u32; 2], intensity: f32, angle: f32, pixel_ratio: Option<i32>) -> Image {
+    let definition = find("motion_blur").unwrap();
+    let overrides = BTreeMap::from([("intensity".to_string(), Value::Float(intensity)), ("angle".to_string(), Value::Float(angle))]);
+    let params = resolve_params(definition, &overrides);
+    let vars: BTreeMap<String, Value> = pixel_ratio.map(|ratio| ("$pixelratio".to_string(), Value::Int(ratio))).into_iter().collect();
+    let ctx = CookContext {
+        input_formats: &[],
+        format: materialcraft_core::OutputFormat::F32,
+        w: size[0],
+        h: size[1],
+        seed: 7,
+        tile: true,
+        inputs,
+        params: &params,
+        resource: &|_: &str| None,
+        vars: &vars,
+    };
+    (definition.cook)(&ctx).unwrap().remove(0)
+}
+
+/// A one-pixel white column on black at each of `columns`
+fn columns(columns: &[u32]) -> Image {
+    let columns = columns.to_vec();
+    Image::gray(64, 64, move |x, _| if columns.contains(&x) { 1.0 } else { 0.0 })
+}
+
+#[test]
+fn motion_blur_smears_only_along_its_angle() {
+    let across = motion_blur(&[Some(columns(&[16]))], 0.0);
+    assert!(across.get_gray(19, 32, false) > 0.0, "a horizontal blur spreads a column sideways");
+    assert!(across.get_gray(16, 32, false) < 1.0);
+
+    let along = motion_blur(&[Some(columns(&[16]))], 0.25);
+    assert_eq!(along.get_gray(19, 32, false), 0.0, "a vertical blur keeps a column in place");
+    assert!(along.get_gray(16, 32, false) > 0.99);
+}
+
+#[test]
+fn motion_blur_length_follows_the_intensity_map() {
+    let image = columns(&[10, 50]);
+    let right_half = Image::gray(64, 64, |x, _| if x >= 32 { 1.0 } else { 0.0 });
+    let out = motion_blur(&[Some(image.clone()), Some(right_half)], 0.0);
+    assert_eq!(out.get_gray(13, 32, false), 0.0, "black in the map leaves the input sharp");
+    assert_eq!(out.get_gray(10, 32, false), 1.0);
+    assert!(out.get_gray(53, 32, false) > 0.0, "white in the map blurs by the full intensity");
+
+    let unmapped = motion_blur(&[Some(image)], 0.0);
+    assert!(unmapped.get_gray(13, 32, false) > 0.0, "without a map every pixel blurs");
+}
+
+#[test]
+fn motion_blur_of_half_a_pixel_keeps_the_image() {
+    // Intensity 4 on a 64 px side reaches exactly half a pixel each way
+    let gray = Image::gray(64, 64, |_, _| 0.5);
+
+    let out = motion_blur_with(&[Some(gray)], [64, 64], 4.0, 0.0, None);
+
+    assert!((out.get_gray(32, 32, false) - 0.5).abs() < 1e-4, "a half-pixel blur of flat gray stays gray");
+}
+
+#[test]
+fn motion_blur_brightness_changes_smoothly_with_its_length() {
+    // Alternating one-pixel columns; intensity 12 on 64 px is a 1.5 px half-length, where a new pair of pixels enters
+    let stripes = Image::gray(64, 64, |x, _| if x % 2 == 0 { 1.0 } else { 0.0 });
+
+    let below = motion_blur_with(&[Some(stripes.clone())], [64, 64], 11.99, 0.0, None).get_gray(32, 32, false);
+    let above = motion_blur_with(&[Some(stripes)], [64, 64], 12.01, 0.0, None).get_gray(32, 32, false);
+
+    assert!((below - above).abs() < 0.01, "a tiny length change jumped the brightness from {below} to {above}");
+}
+
+#[test]
+fn motion_blur_stretch_reaches_further_than_square_along_the_long_side() {
+    let column = Image::gray(128, 64, |x, _| if x == 64 { 1.0 } else { 0.0 });
+    let spread = |image: &Image| (0..128).filter(|&x| image.get_gray(x, 32, false) > 1e-4).count();
+
+    let stretch = motion_blur_with(&[Some(column.clone())], [128, 64], 32.0, 0.0, Some(0));
+    let square = motion_blur_with(&[Some(column)], [128, 64], 32.0, 0.0, Some(1));
+
+    assert!(spread(&stretch) > spread(&square), "Stretch scales a horizontal blur by the width, Square by the height");
 }

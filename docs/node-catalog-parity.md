@@ -7,14 +7,16 @@ implemented corrections and remaining compatibility work.
 
 | Catalog | Entries |
 |---|---:|
-| Main graph | 29: 25 primitives and four input/output items |
+| Main graph | 30: 26 primitives and four input/output items |
 | Function graph | 85 operations |
 | FX-Map graph | Quadrant, Switch, Iterate and Dot |
 | Loaded package functions | 954, including 689 hidden entries |
 
-The earlier count of 26 primitives included the removed `motion_blur` wrapper around
-Directional Blur. The current count of 25 includes Dot/reroute. These corrections change
-no catalog membership.
+Motion blur (`motion_blur`) loads the SBS `motionblur` filter. Its `inputgradient` map
+scales the blur length per pixel and `shiftangle` sets the direction. This is MaterialCraft's
+own design: no public documentation describes that filter, so results can differ from other
+implementations. The `motion_blur` removed in commit `a0032d6` was a plain wrapper around
+Directional Blur without the map. The count of 26 includes Dot/reroute.
 
 Package counts describe availability. Function-body behavior and redistribution rights
 require separate verification; the 954 loaded package function bodies remain untested.
