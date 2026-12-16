@@ -1,12 +1,43 @@
-use super::{SBS_ENTRY, bad, references, remap};
+use super::{MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_TOTAL_EXPANDED_BYTES, SBS_ENTRY, bad, references, remap};
 use crate::{Result, sbs};
 use materialcraft_core::{Package, ResourceBytes};
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
-use std::io::{Cursor, Seek, Write};
+use std::io::{Cursor, Seek, SeekFrom, Write};
 
 const MAX_RESOURCE_STEM_CHARS: usize = 40;
 const MAX_RESOURCE_EXTENSION_CHARS: usize = 16;
+
+#[derive(Clone, Copy)]
+struct ArchiveLimits {
+    entries: usize,
+    entry_bytes: u64,
+    expanded_bytes: u64,
+    encoded_bytes: u64,
+}
+
+const ARCHIVE_LIMITS: ArchiveLimits =
+    ArchiveLimits { entries: MAX_ENTRIES, entry_bytes: MAX_ENTRY_BYTES, expanded_bytes: MAX_TOTAL_EXPANDED_BYTES, encoded_bytes: crate::MAX_FILE };
+
+impl ArchiveLimits {
+    fn check_members(self, count: usize, sizes: impl IntoIterator<Item = u64>) -> Result<()> {
+        // The writer always adds a resources directory, even when there are no assets.
+        if count >= self.entries {
+            return Err(bad(format!("A MaterialCraft archive cannot contain more than {} entries", self.entries)));
+        }
+        let mut total = 0u64;
+        for size in sizes {
+            if size > self.entry_bytes {
+                return Err(bad(format!("An archive entry exceeds the {}-byte limit", self.entry_bytes)));
+            }
+            total = total
+                .checked_add(size)
+                .filter(|total| *total <= self.expanded_bytes)
+                .ok_or_else(|| bad(format!("Archive entries exceed the {}-byte expanded limit", self.expanded_bytes)))?;
+        }
+        Ok(())
+    }
+}
 
 /// Files relative to the directory containing `entry`. Assets keep their original bytes.
 pub struct ProjectFiles {
@@ -130,32 +161,100 @@ impl ProjectFiles {
     /// Replace a native archive atomically and report its saved byte length.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn write_archive(&self, path: &std::path::Path) -> Result<usize> {
+        self.write_archive_with_limits(path, ARCHIVE_LIMITS)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_archive_with_limits(&self, path: &std::path::Path, limits: ArchiveLimits) -> Result<usize> {
         let mut length = 0;
         craft_atomic::atomic_write_with(path, |file| {
-            self.write_zip(std::io::BufWriter::new(&mut *file)).map_err(std::io::Error::other)?.flush()?;
-            length = usize::try_from(file.metadata()?.len()).map_err(std::io::Error::other)?;
+            let (mut destination, size) = self.write_zip_with_limits(std::io::BufWriter::new(file), limits).map_err(std::io::Error::other)?;
+            destination.flush()?;
+            length = usize::try_from(size).map_err(std::io::Error::other)?;
             Ok(())
         })
         .map_err(|error| crate::FormatError::Io(format!("{}: {error}", path.display())))?;
-
         Ok(length)
     }
 
-    /// Write an archive to a seekable destination without buffering the whole archive
+    /// Write an archive within the opener's bounds to a seekable destination.
     pub fn write_zip<W: Write + Seek>(&self, destination: W) -> Result<W> {
+        Ok(self.write_zip_with_limits(destination, ARCHIVE_LIMITS)?.0)
+    }
+
+    fn write_zip_with_limits<W: Write + Seek>(&self, destination: W, limits: ArchiveLimits) -> Result<(W, u64)> {
+        limits.check_members(self.files.len(), self.files.values().map(|bytes| bytes.as_slice().len() as u64))?;
         let mut writer = craft_zip::Writer::to_writer(destination);
         writer.add_directory("resources/").map_err(|error| bad(error.to_string()))?;
         for (name, bytes) in &self.files {
             let is_text = name.ends_with(".sbs") || name.ends_with(".svg");
             let compression = if is_text { craft_zip::Compression::Deflated } else { craft_zip::Compression::Stored };
-
             writer.add(name, bytes.as_slice(), compression).map_err(|error| bad(error.to_string()))?;
         }
 
-        writer.finish_into().map_err(|error| bad(error.to_string()))
+        let mut destination = writer.finish_into().map_err(|error| bad(error.to_string()))?;
+        let size = destination.seek(SeekFrom::End(0)).map_err(|error| bad(error.to_string()))?;
+        if size > limits.encoded_bytes {
+            return Err(bad(format!("The finished archive exceeds the {}-byte file limit", limits.encoded_bytes)));
+        }
+        Ok((destination, size))
     }
 
     pub fn xml(&self) -> Result<&[u8]> {
         self.files.get(&self.entry).map(ResourceBytes::as_slice).ok_or_else(|| bad("The entry SBS is missing"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn archive() -> ProjectFiles {
+        ProjectFiles {
+            entry: SBS_ENTRY.into(),
+            files: BTreeMap::from([
+                (SBS_ENTRY.into(), ResourceBytes::new(b"root".to_vec())),
+                ("resources/swatches.bin".into(), ResourceBytes::new(b"asset".to_vec())),
+            ]),
+        }
+    }
+
+    #[test]
+    fn archive_writer_obeys_member_and_file_limits() {
+        let project = archive();
+        let limits = ArchiveLimits { entries: 3, entry_bytes: 5, expanded_bytes: 9, encoded_bytes: u64::MAX };
+        let (out, size) = project.write_zip_with_limits(Cursor::new(Vec::new()), limits).unwrap();
+        let bytes = out.into_inner();
+        let mut reopened = craft_zip::Archive::open(&bytes, craft_zip::Limits { max_entries: 3, max_total_bytes: 9 }).unwrap();
+        assert_eq!(reopened.len(), 3, "the resources directory is a member");
+        let index = (0..reopened.len()).find(|&i| reopened.entry_name(i).unwrap().as_deref() == Some("resources/swatches.bin")).unwrap();
+        assert_eq!(reopened.read_index(index, 5).unwrap().unwrap(), b"asset");
+
+        for max in [
+            ArchiveLimits { entries: 2, ..limits },
+            ArchiveLimits { entry_bytes: 4, ..limits },
+            ArchiveLimits { expanded_bytes: 8, ..limits },
+            ArchiveLimits { encoded_bytes: size - 1, ..limits },
+        ] {
+            assert!(project.write_zip_with_limits(Cursor::new(Vec::new()), max).is_err());
+        }
+        assert!(project.write_zip_with_limits(Cursor::new(Vec::new()), ArchiveLimits { encoded_bytes: size, ..limits }).is_ok());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_oversized_save_does_not_replace_the_existing_archive() {
+        let folder = std::env::temp_dir().join(format!("mc-save-limits-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("saved.mcraft");
+        let mut project = archive();
+        project.write_archive(&path).unwrap();
+        let saved = std::fs::read(&path).unwrap();
+        project.files.insert("resources/replacement.bin".into(), ResourceBytes::new(b"replacement".to_vec()));
+        let limits = ArchiveLimits { encoded_bytes: saved.len() as u64, ..ARCHIVE_LIMITS };
+        let error = project.write_archive_with_limits(&path, limits).unwrap_err();
+        assert!(error.to_string().contains("finished archive"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }
