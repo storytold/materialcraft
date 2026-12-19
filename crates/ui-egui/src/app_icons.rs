@@ -59,6 +59,11 @@ pub(crate) static APP_ICONS: AppIcons = AppIcons::new(
             "code",
             "waves",
             "sign-out",
+            "minus-circle",
+            "plus-circle",
+            "person-simple",
+            "arrows-out-cardinal",
+            "intersect-square",
             // The graph toolbar's solid and bold weights
             "checkerboard-fill",
             "wave-sine-bold",

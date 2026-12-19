@@ -58,10 +58,10 @@ fn fit_can_show_an_image_wider_than_the_manual_zoom_limit() {
     assert!(camera.zoom < view2d::ZOOM_SCHEME.rungs[0], "Fit needs to use the whole available width; zoom was {}", camera.zoom);
 }
 
-/// Presses "Copy image to the clipboard", replaces the displayed buffer with `pixels` while the button is held, and
+/// Presses "Copy Image to Clipboard", replaces the displayed buffer with `pixels` while the button is held, and
 /// releases it: the copy reads the buffer at the click
 fn copy_with(harness: &mut Harness<'static, MaterialCraftApp>, pixels: (u32, u32, Vec<u8>)) {
-    let position = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Copy image to the clipboard").rect().center();
+    let position = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Copy Image to Clipboard").rect().center();
     harness.event(Event::PointerMoved(position));
     harness.event(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
     harness.step();
@@ -159,7 +159,7 @@ fn the_zoom_buttons_step_the_zoom_and_fit_fills_the_view_exactly() {
     click(&mut harness, "1:1");
     assert!((harness.state().ui.image_camera.zoom - 1.0).abs() < 1.0e-9, "{:?}", harness.state().ui.image_camera);
 
-    click(&mut harness, "Fit");
+    click(&mut harness, "Make the image fit in the view");
     let refitted = harness.state().ui.image_camera;
     assert!(refitted.fit);
     assert!((refitted.zoom - fitted.zoom).abs() < 1.0e-9, "{fitted:?} then {refitted:?}");
@@ -177,8 +177,8 @@ fn dragging_pans_until_the_information_panel_gives_the_primary_button_to_the_sam
     assert_eq!(harness.state().session.view2d.sampler, None);
 
     // With the panel open a click places the sampler under the pointer and the image stays put
-    click(&mut harness, "Fit");
-    click(&mut harness, "Image information");
+    click(&mut harness, "Make the image fit in the view");
+    click(&mut harness, "Image Information");
     let center = image_area(&harness).center();
     let fitted = harness.state().ui.image_camera.center;
     drag(&mut harness, PointerButton::Primary, center, center);
@@ -284,10 +284,8 @@ fn resizing_from_fit_draws_a_resampled_image_on_the_first_frame_until_exact_pixe
             assert_eq!(pixels[i..i + 4], source[j..j + 4], "each resize samples the original pixels");
         }
         assert!(Arc::ptr_eq(&source, &h.state().view2d.shown.as_ref().unwrap().2));
-        let label = format!("{width} x {height} (");
-        assert_eq!(h.get(By::new().label_contains(&label)).accesskit_node().live(), egui::accesskit::Live::Polite);
-        assert!(h.query(By::new().label_contains("Rendering · resized from")).is_some());
-        assert!(h.get_by_label("Copy image to the clipboard").accesskit_node().is_disabled());
+        assert_eq!(h.get(By::new().label_contains("Rendering · resized from")).accesskit_node().live(), egui::accesskit::Live::Polite);
+        assert!(h.get_by_label("Copy Image to Clipboard").accesskit_node().is_disabled());
         assert_eq!(copy(h.state_mut())["ok"], false);
         h.step();
         assert!(Arc::ptr_eq(&source, &h.state().view2d.shown.as_ref().unwrap().2));
@@ -319,7 +317,7 @@ fn resizing_from_fit_draws_a_resampled_image_on_the_first_frame_until_exact_pixe
     assert_eq!([*width, *height], [GRAPH_SIZE / 2, GRAPH_SIZE * 2]);
     assert!(!Arc::ptr_eq(&source, full));
     assert!(h.query(By::new().label_contains("Rendering · resized from")).is_none());
-    assert!(!h.get_by_label("Copy image to the clipboard").accesskit_node().is_disabled());
+    assert!(!h.get_by_label("Copy Image to Clipboard").accesskit_node().is_disabled());
     assert_eq!(copy(h.state_mut())["ok"], true);
 }
 
@@ -350,19 +348,60 @@ fn select_output_switches_between_the_graph_outputs() {
 fn the_channel_menu_settles_and_accepts_keyboard_selection() {
     let mut harness = harness(app(true));
 
-    click(&mut harness, "RGB");
+    // The button is an icon: it is named for what it does and carries the shown channel as its value
+    assert_eq!(harness.get_by_label("Channels shown").value().as_deref(), Some("RGB"));
+    // Sighted users read the shown channel in the tooltip
+    harness.get_by_label("Channels shown").hover();
+    // The tooltip opens after egui's hover delay, which a fixed number of steps only just covers; wait for it
+    for _ in 0..300 {
+        if harness.query_by_label_contains("Channels shown: RGB").is_some() {
+            break;
+        }
+        harness.step();
+    }
+    assert!(harness.query_by_label_contains("Channels shown: RGB").is_some(), "the tooltip names the shown channel");
+
+    harness.get_by_label("Channels shown").click();
+    harness.run();
     harness.key_press(egui::Key::End);
     harness.run();
     harness.key_press(egui::Key::Enter);
     harness.run();
 
     assert_eq!(harness.state().session.view2d.channel, "a");
+    assert_eq!(harness.get_by_label("Channels shown").value().as_deref(), Some("Alpha"));
+}
+
+/// The bottom bar in reading order as the reference lays it out: tiling, sizing, Fit and 1:1; Zoom out, the zoom field
+/// and Zoom in; the zoom lock. Each group sits apart from the next.
+#[test]
+fn the_zoom_controls_come_in_groups_in_reading_order() {
+    let harness = harness(app(false));
+    let at = |label: &str| harness.get_by_label(label).rect();
+    let controls = [
+        at("Toggle repeated tiling on or off"),
+        at("Use the physical size to display the image"),
+        at("Make the image fit in the view"),
+        at("1:1"),
+        at("Zoom out"),
+        at("Zoom"),
+        at("Zoom in"),
+        at("Maintain zoom"),
+    ];
+    for pair in controls.windows(2) {
+        assert!(pair[0].max.x <= pair[1].min.x, "{pair:?} are out of reading order");
+    }
+
+    let gap = |from: usize| controls[from + 1].min.x - controls[from].max.x;
+    let within = gap(2);
+    assert!(gap(3) > within, "no rule between the sizing buttons and the zoom: {} against {within}", gap(3));
+    assert!(gap(6) > within, "no rule between the zoom and the zoom lock: {} against {within}", gap(6));
 }
 
 #[test]
 fn the_histogram_panel_selects_a_range_and_changes_how_it_counts() {
     let mut harness = harness(app(true));
-    click(&mut harness, "Histogram");
+    click(&mut harness, "Display Histogram");
 
     let plot = harness.get_by_label("Histogram plot").rect();
     drag(&mut harness, PointerButton::Primary, plot.left_center() + vec2(plot.width() * 0.25, 0.0), plot.left_center() + vec2(plot.width() * 0.75, 0.0));
@@ -406,6 +445,43 @@ fn a_gray_image_only_offers_its_luminance() {
     assert!(harness.query_all_by_label("Luminance").count() >= 1);
 }
 
+/// The rect strokes among `shapes`, nested shapes included
+fn rect_strokes(shapes: &[egui::epaint::ClippedShape]) -> Vec<(Rect, egui::Stroke)> {
+    fn walk(shape: &egui::Shape, found: &mut Vec<(Rect, egui::Stroke)>) {
+        match shape {
+            egui::Shape::Vec(inner) => inner.iter().for_each(|shape| walk(shape, found)),
+            egui::Shape::Rect(rect) if rect.stroke.width > 0.0 => found.push((rect.rect, rect.stroke)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    shapes.iter().for_each(|clipped| walk(&clipped.shape, &mut found));
+    found
+}
+
+#[test]
+fn a_thin_dark_frame_marks_the_edge_of_the_image_and_tiling_swaps_it_for_the_tile_edge() {
+    let mut harness = harness(app(false));
+    let frames = |harness: &Harness<'static, MaterialCraftApp>| rect_strokes(&harness.output().shapes);
+    let area = image_area(&harness);
+    let side = harness.state().ui.image_camera.zoom as f32 * GRAPH_SIZE as f32;
+    let is_image =
+        |(rect, _): &(Rect, egui::Stroke)| (rect.width() - side).abs() < 3.0 && (rect.height() - side).abs() < 3.0 && area.contains_rect(rect.shrink(2.0));
+
+    // Dark means darker than the pasteboard the image sits on
+    let pasteboard = craft_ui::canvas::PasteboardColor::DarkGray.fill().expect("a fixed pasteboard").0;
+    let darker = |color: egui::Color32| color.r() < pasteboard.r() && color.g() < pasteboard.g() && color.b() < pasteboard.b();
+
+    let plain = frames(&harness);
+    let frame = plain.iter().find(|stroke| is_image(stroke)).expect("a stroke around the image");
+    assert!(darker(frame.1.color), "the frame is darker than the pasteboard {pasteboard:?}: {frame:?}");
+
+    harness.state_mut().run("view.2d", json!({"tiled": true})).unwrap();
+    harness.run();
+    let tiled = frames(&harness);
+    assert!(!tiled.iter().any(|(rect, stroke)| is_image(&(*rect, *stroke)) && darker(stroke.color)), "{tiled:?}");
+}
+
 #[test]
 fn the_checkerboard_toolbar_floats_and_redocks_above_the_image() {
     use egui::accesskit::Role;
@@ -418,7 +494,7 @@ fn the_checkerboard_toolbar_floats_and_redocks_above_the_image() {
     let floated = grip(&harness);
     let canvas = image(&harness);
     assert!(canvas.contains(floated) && canvas.bottom() > before.bottom(), "grip {from:?} -> {floated:?}, canvas {before:?} -> {canvas:?}");
-    let checker = harness.get_by_label("Show a checkerboard behind transparent pixels").rect();
+    let checker = harness.get_by_label("Show Checkerboard").rect();
     assert!(checker.y_range().contains(floated.y), "the checkerboard moved with the grip");
     super::view3d::drag(&mut harness, PointerButton::Primary, Modifiers::NONE, floated, canvas.center_top() + vec2(0.0, 3.0));
     assert!(grip(&harness).y < image(&harness).top());

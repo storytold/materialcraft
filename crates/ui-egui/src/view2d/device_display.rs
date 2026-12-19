@@ -208,14 +208,15 @@ mod tests {
                         srgb: view.srgb,
                         premultiplied: view.premultiplied,
                         black_backdrop,
+                        background_mix: 500,
                         factor,
                     };
-                    let drawn = display.draw(image, settings, black_backdrop.then_some(&background)).unwrap();
+                    let drawn = display.draw(image, settings, Some(&background)).unwrap();
                     assert_eq!(drawn.factor, factor);
                     let (texels, size) = display.read_rgba8().unwrap();
 
-                    let backdrop = if black_backdrop { Backdrop::Black(Some(&background)) } else { Backdrop::Clear };
-                    let source = ImageSource::new(image.size, &pixels, view.premultiplied, backdrop, Revision::new(1));
+                    let backdrop = if black_backdrop { Backdrop::Black } else { Backdrop::Clear };
+                    let source = ImageSource::new(image.size, &pixels, view.premultiplied, backdrop, Revision::new(1)).mixed_with(Some(&background), 500);
                     let mut expected = ColorImage::filled([size[0] as usize, size[1] as usize], Color32::TRANSPARENT);
                     source.read(PixelRect::of_size(source.size()), factor, &mut expected);
                     let worst = expected.pixels.iter().flat_map(|pixel| pixel.to_array()).zip(&texels).map(|(host, device)| host.abs_diff(*device)).max();
@@ -275,7 +276,7 @@ mod tests {
         let Some(([_, color], _, window)) = resident() else { return };
         let mut app = showing(&color, window);
         let shown = Shown::current(&app).unwrap();
-        let revision = crate::view2d::viewport::revision(&shown, &app.session.view2d);
+        let revision = crate::view2d::viewport::revision(&shown, &app.session.view2d, app.view2d.background_generation);
         assert!(crate::view2d::viewport::display_source(&mut app, &shown, revision).is_none(), "the device draws the image");
         let expected = crate::view2d::display::display_pixels(&color.plane.download().unwrap(), &app.session.view2d);
 
@@ -296,14 +297,14 @@ mod tests {
 
         let _adapter_test = NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(([gray, _], _, mut window)) = resident() else { return };
-        let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, factor: 1 };
+        let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, background_mix: 0, factor: 1 };
         window.picture(&gray, gray.size, settings, None, [512.0, 512.0], false).unwrap();
         let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
         app.view2d.gpu = Some(window);
 
         let host = Image::filled(2, 2, Kind::Color, [0.5; 4]);
         let shown = Shown { node: NodeId(0), image: ShownImage::Host(host), size: [2; 2], key: 1, levels: None, bits: "32", refining_to: None, draft: false };
-        let revision = crate::view2d::viewport::revision(&shown, &app.session.view2d);
+        let revision = crate::view2d::viewport::revision(&shown, &app.session.view2d, app.view2d.background_generation);
         assert!(crate::view2d::viewport::display_source(&mut app, &shown, revision).is_some());
 
         assert!(app.view2d.gpu.as_ref().is_some_and(|gpu| !gpu.holds_picture()), "the device picture outlived the image it showed");
@@ -355,7 +356,7 @@ mod tests {
     fn the_window_samples_the_same_texture_until_the_picture_changes() {
         let _adapter_test = NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(([gray, color], _, mut window)) = resident() else { return };
-        let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, factor: 1 };
+        let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, background_mix: 0, factor: 1 };
         assert!(window.shows(&gray));
 
         let first = window.picture(&gray, gray.size, settings, None, [512.0, 512.0], false).unwrap();

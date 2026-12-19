@@ -63,8 +63,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let mut camera = zoom_lock(app, size, parent_changed);
     let all_channels = !shown.image.is_gray() && settings.channel == "rgba";
     let original_size = shown.image.size();
-    let background = if all_channels && !settings.checkerboard { background(app) } else { None };
-    let revision = revision(shown, &settings);
+    // The background image cross-fades with the picture whenever the colors show, as a share in thousandths
+    let background = if settings.channel == "rgba" { background(app) } else { None };
+    let share = background_share(&settings);
+    let mixing = background.is_some() && share > 0;
+    let revision = revision(shown, &settings, app.view2d.background_generation);
     let pixels = display_source(app, shown, revision);
     let premultiplied = app.view2d.shown_premultiplied;
 
@@ -72,10 +75,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let compact = pixels.is_some()
         && app.view2d.viewport_side.is_some_and(|screen| original_size[0].max(original_size[1]) < screen && size[0].max(size[1]) > screen)
         && (0..2).all(|axis| size[axis].is_multiple_of(original_size[axis]))
-        && (!all_channels || settings.checkerboard || settings.background.is_none());
+        && !mixing;
     let raster_size = if compact { original_size } else { size };
-    let backdrop = if all_channels && !settings.checkerboard { Backdrop::Black(background.as_deref()) } else { Backdrop::Clear };
-    let host_source = pixels.as_deref().map(|pixels| ImageSource::new(original_size, pixels, premultiplied, backdrop, revision).resized(raster_size));
+    let backdrop = if all_channels && !settings.checkerboard { Backdrop::Black } else { Backdrop::Clear };
+    let host_source = pixels
+        .as_deref()
+        .map(|pixels| ImageSource::new(original_size, pixels, premultiplied, backdrop, revision).resized(raster_size).mixed_with(background.as_deref(), share));
     let edges = settings.uv.then(|| super::uv_overlay::edges(app));
     let sampler_mark = settings.sampler.filter(|_| settings.information);
 
@@ -101,7 +106,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let mut sampler = SamplerTool { size, tiled: settings.tiled, picked: None, hover: None };
     app.view2d.hand.options = navigation;
     #[cfg(not(target_arch = "wasm32"))]
-    let mut device = device_picture(ui.ctx(), app.view2d.gpu.as_mut(), shown, &settings, all_channels, background.as_deref());
+    let mut device = device_picture(ui.ctx(), app.view2d.gpu.as_mut(), shown, &settings, all_channels, background.as_deref().filter(|_| mixing));
     #[cfg(target_arch = "wasm32")]
     let mut device: Option<()> = None;
     let hand = &mut app.view2d.hand;
@@ -182,7 +187,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     if let Some(fraction) = sampler.hover {
         app.view2d.hover = Some(super::pixel_readout::PixelReadout::position(size, fraction));
     }
-    size_line(ui, output.response.rect, shown, crate::cook::held_preview_status(app));
+    size_line(ui, output.response.rect, shown, crate::cook::held_preview_status(app), settings.information);
 }
 
 /// The view with no image: the dark surround and the hint, and nothing kept of the last image
@@ -242,10 +247,11 @@ fn zoom_lock(app: &MaterialCraftApp, size: [u32; 2], parent_changed: bool) -> Im
     camera.sanitized_for(image)
 }
 
-/// The revision of the picture: the cooked image and every setting that changes its texels.
-pub(super) fn revision(shown: &Shown, view: &View2d) -> Revision {
+/// The revision of the picture: the cooked image and every setting that changes its texels. `generation` counts the
+/// background files loaded, so loading the same path again, after the file changed, draws it again.
+pub(super) fn revision(shown: &Shown, view: &View2d, generation: u64) -> Revision {
     let mut hasher = DefaultHasher::new();
-    (shown.key, &view.channel, view.srgb, view.premultiplied, view.checkerboard, &view.background).hash(&mut hasher);
+    (shown.key, &view.channel, view.srgb, view.premultiplied, view.checkerboard, &view.background, background_share(view), generation).hash(&mut hasher);
     Revision::new(hasher.finish())
 }
 
@@ -305,15 +311,16 @@ fn device_picture<'a>(
         srgb: settings.srgb,
         premultiplied: settings.premultiplied,
         black_backdrop,
+        background_mix: background.map_or(0, |_| background_share(settings)),
         factor: 1,
     };
     Some(super::device_picture::DevicePicture {
-        extent: if background.is_some() && black_backdrop { shown.size } else { image.size },
+        extent: if background.is_some() { shown.size } else { image.size },
         ctx: ctx.clone(),
         gpu,
         image: Arc::clone(image),
         settings,
-        background: background.filter(|_| black_backdrop),
+        background,
     })
 }
 
@@ -500,6 +507,8 @@ fn paint_overlays(painter: &ContentPainterCx<'_>, view: &CanvasView, size: [u32;
     let tile = tile(view, size);
     if tiled {
         painter.data_shapes([Shape::rect_stroke(tile, 0.0, Stroke::new(1.0, rgba_color(ink.accent)), StrokeKind::Outside)]);
+    } else {
+        painter.data_shapes([Shape::rect_stroke(tile, 0.0, Stroke::new(1.0, rgba_color(ink.frame)), StrokeKind::Outside)]);
     }
     if let Some(edges) = edges {
         super::uv_overlay::paint(painter, view, edges, size, ink.accent);
@@ -524,14 +533,17 @@ fn sampler_mark(painter: &ContentPainterCx<'_>, center: Pos2) {
 }
 
 /// The size, kind and bit depth of the image at the bottom-left corner of `rect`, on a dark backing so it reads over
-/// any image. It senses nothing, so every press stays the canvas's.
-fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, held: Option<&str>) {
+/// any image, while Image Information is on; the rendering status shows either way. It senses nothing, so every press
+/// stays the canvas's.
+fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, held: Option<&str>, information: bool) {
     let kind = if shown.image.is_gray() { tr("Grayscale") } else { "RGBA" };
     let [image_width, image_height] = shown.image.size();
     let [width, height] = shown.size;
-    let mut line = format!("{width} x {height} ({kind}, {}bpc)", shown.bits);
+    let mut line = if information { format!("{width} x {height} ({kind}, {}bpc)", shown.bits) } else { String::new() };
     if let Some([width, height]) = shown.refining_to {
-        line.push_str(" · ");
+        if !line.is_empty() {
+            line.push_str(" · ");
+        }
         if let Some(status) = held {
             line.push_str(status);
             if shown.draft {
@@ -545,6 +557,9 @@ fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, held: Option<&str>) {
         } else {
             line.push_str(&crate::i18n::trf("Rendering · resized from {width} × {height}", &[("width", &image_width), ("height", &image_height)]));
         }
+    }
+    if line.is_empty() {
+        return;
     }
     let env = Env::of(ui);
     let cx = StyleCx::of_env(ui.ctx(), &env);
@@ -571,6 +586,26 @@ fn fraction_under(pointer: Pos2, tile: Rect, tiled: bool) -> Option<[f32; 2]> {
         Some(fraction.map(|coordinate| coordinate.rem_euclid(1.0)))
     } else {
         fraction.iter().all(|coordinate| (0.0..1.0).contains(coordinate)).then_some(fraction)
+    }
+}
+
+/// The share of the background image in what shows, in thousandths
+pub(super) fn background_share(view: &View2d) -> u32 {
+    (view.background_mix.clamp(0.0, 1.0) * 1000.0).round() as u32
+}
+
+/// Decodes the file the user picked as the background image and, only when it decodes, makes it the background. A
+/// file that cannot be read leaves the current background in place and says why. Picking the path already shown
+/// reads the file again.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn pick_background(app: &mut MaterialCraftApp, path: &str) {
+    match load_background(path) {
+        Ok(image) => {
+            app.view2d.background = Some((path.to_owned(), Some(Arc::new(image))));
+            app.view2d.background_generation += 1;
+            app.run("view.2d", json!({"background": path}));
+        }
+        Err(error) => app.toast(format!("{}: {error}", tr("The background image could not be shown")), true),
     }
 }
 
@@ -633,7 +668,7 @@ mod tests {
         let image = Image::filled(2, 2, materialcraft_engine::image::Kind::Color, [0.5; 4]);
         let mut shown =
             Shown { node: NodeId(0), image: ShownImage::Host(image), size: [2; 2], key: 1, levels: None, bits: "32", refining_to: None, draft: false };
-        let revision = revision(&shown, &app.session.view2d);
+        let revision = revision(&shown, &app.session.view2d, app.view2d.background_generation);
         let original = display_source(&mut app, &shown, revision).unwrap();
 
         shown.size = [8192; 2];
@@ -660,7 +695,7 @@ mod tests {
                 refining_to: None,
                 draft: false,
             };
-            let revision = revision(&shown, &app.session.view2d);
+            let revision = revision(&shown, &app.session.view2d, app.view2d.background_generation);
             display_source(&mut app, &shown, revision);
             let retained = app.view2d.shown.as_ref().map_or(0, |(_, _, pixels)| pixels.capacity());
             assert!(retained <= bytes, "the screenshot buffer holds no more than the image: {retained} bytes");
