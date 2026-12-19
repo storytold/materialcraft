@@ -69,3 +69,17 @@ fn svg_resource_picker_opens_an_svg_file_dialog() {
 fn bitmap_resource_picker_opens_a_bitmap_file_dialog() {
     verify_resource_picker("bitmap", "Import bitmap...", "Import SVG...", "png", "svg");
 }
+
+/// The Properties panel for a node of `def` in a material graph.
+fn node_of(def: &str) -> Harness<'static, MaterialCraftApp> {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let id = app.run("graph.node.add", json!({"def": def})).unwrap()["id"].as_u64().unwrap();
+    app.run("graph.select", json!({"ids": [id]})).unwrap();
+    panel(app, def)
+}
+
+#[test]
+fn a_dot_shows_no_image_base_parameters() {
+    assert!(node_of("transformation").query_all_by_label("Base parameters").count() > 0, "an image node shows its base parameters");
+    assert!(node_of("dot").query_all_by_label("Base parameters").count() == 0, "a reroute makes no image of its own");
+}
