@@ -224,7 +224,12 @@ fn auto_levels(s: &mut Session, p: &J) -> Result<J> {
     let port =
         s.output_ports(connection.from).iter().position(|port| *port == connection.from_port).ok_or_else(|| bad(NAME, "the input port was not found"))?;
     // Cook here: a background cook may have cleared `dirty` before it published the current image
-    let image = s.cook().image(connection.from, port).ok_or_else(|| bad(NAME, "the input has no cooked image"))?;
+    let cooked = s.cook();
+    if let Some(error) = cooked.nodes.get(&connection.from).and_then(|result| result.error.as_deref()) {
+        return Err(bad(NAME, format!("the input failed to cook: {error}")));
+    }
+
+    let image = cooked.image(connection.from, port).ok_or_else(|| bad(NAME, "the input has no cooked image"))?;
     let (darkest, brightest) = luminance_range(image).ok_or_else(|| bad(NAME, "the input image has no finite pixel"))?;
     // Red, green and blue take the luminance range; alpha keeps its own ends.
     let low = Value::Float4([darkest, darkest, darkest, low[3]]);
@@ -457,5 +462,27 @@ mod levels_invert_tests {
         assert!(low[0] <= high[0], "the low end stays below the high end");
         assert!(low[0] == low[1] && low[1] == low[2], "red, green and blue share the luminance range");
         assert!(low[3] == 0.0 && high[3] == 1.0, "alpha keeps its range");
+    }
+
+    #[test]
+    fn auto_level_rejects_a_failed_input_without_editing_levels() {
+        let mut session = crate::new_session();
+        let source = crate::commands::execute(&mut session, "graph.node.add", &json!({"def": "bitmap"})).unwrap()["id"].as_u64().unwrap();
+        crate::commands::execute(&mut session, "graph.node.param", &json!({"id": source, "param": "resource", "value": {"t": "text", "v": "missing-bitmap"}}))
+            .unwrap();
+        let levels = crate::commands::execute(&mut session, "graph.node.add", &json!({"def": "levels"})).unwrap()["id"].as_u64().unwrap();
+        crate::commands::execute(&mut session, "graph.connect", &json!({"from": source, "to": levels, "toPort": "input"})).unwrap();
+        let source = materialcraft_core::NodeId(source);
+        let id = materialcraft_core::NodeId(levels);
+        let previous = session.graph().unwrap().node(id).unwrap().params.clone();
+        session.reset_history();
+
+        let result = crate::commands::execute(&mut session, "graph.node.levels.auto", &json!({"id": levels}));
+
+        assert!(session.cooked.nodes[&source].error.is_some());
+        assert!(session.cooked.image(source, 0).is_some(), "the failed bitmap emits a diagnostic image");
+        assert!(result.unwrap_err().to_string().contains("the input failed to cook"));
+        assert_eq!(session.graph().unwrap().node(id).unwrap().params, previous);
+        assert!(!session.can_undo());
     }
 }
