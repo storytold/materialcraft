@@ -10,6 +10,10 @@ pub(crate) struct CapsuleRaster {
     tile: bool,
 }
 
+/// Most bin entries kept across all bins (bounds memory when long strokes span the whole grid);
+/// the GPU path's 512 per bin over the largest 128² grid, so its results are unchanged
+const MAX_ENTRIES: usize = 512 * 128 * 128;
+
 impl CapsuleRaster {
     pub fn try_new(segments: Vec<CapsuleSegment>, radius: f32, w: u32, h: u32, tile: bool, max_bin: usize) -> Option<Self> {
         let radius = if radius.is_finite() { radius.max(0.0) } else { 0.0 };
@@ -17,6 +21,7 @@ impl CapsuleRaster {
         let grid_side = ((w.max(h) as f32 / (reach * 4.0).max(8.0)) as usize).clamp(1, 128);
         let cell_size = [w as f32 / grid_side as f32, h as f32 / grid_side as f32];
         let mut bins: Vec<Vec<u32>> = vec![Vec::new(); grid_side * grid_side];
+        let mut entries = 0usize;
         for (index, segment) in segments.iter().enumerate() {
             if !segment.start.iter().chain(&segment.end).all(|v| v.is_finite()) {
                 continue;
@@ -34,6 +39,11 @@ impl CapsuleRaster {
                     }
                     if let Some(b) = bins.get_mut(gy.rem_euclid(grid_side as i64) as usize * grid_side + gx.rem_euclid(grid_side as i64) as usize) {
                         if b.len() >= max_bin {
+                            return None;
+                        }
+
+                        entries += 1;
+                        if entries > MAX_ENTRIES {
                             return None;
                         }
 
@@ -93,5 +103,18 @@ impl CapsuleRaster {
             best = best.max((self.radius - d + 0.5).clamp(0.0, 1.0) * segment.weight);
         }
         best
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn total_bin_entries_are_bounded() {
+        let long = |n: usize| vec![CapsuleSegment { start: [0.0, 0.0], end: [1023.0, 1023.0], weight: 1.0 }; n];
+        assert!(CapsuleRaster::try_new(long(10), 0.0, 1024, 1024, false, usize::MAX).is_some());
+        // Each segment lands in all 128x128 bins, so 1000 of them exceed the budget
+        assert!(CapsuleRaster::try_new(long(1000), 0.0, 1024, 1024, false, usize::MAX).is_none());
     }
 }
