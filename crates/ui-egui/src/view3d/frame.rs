@@ -730,11 +730,14 @@ mod tests {
         app.session.view3d.path_tracer = true;
         app.session.view3d.displacement = false;
         app.session.view3d.samples = 1;
+        // Render the test viewport instead of the default 1920 × 1080 export size.
+        app.session.view3d.renderer_resolution.viewport = true;
         let ctx = egui::Context::default();
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 16.0));
         render(&mut app, &ctx, rect, false);
         let job = app.view3d.job.take().unwrap();
         let frame = job.rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        assert_eq!((frame.width, frame.height), (16, 16));
         show_frame(&mut app, &ctx, frame, job.key, true, job.size);
 
         render(&mut app, &ctx, rect, false);
