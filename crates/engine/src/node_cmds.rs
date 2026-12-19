@@ -206,6 +206,35 @@ fn luminance_range(image: &craft_texture::Image) -> Option<(f32, f32)> {
     range
 }
 
+/// A disabled node forwards only the bypass input, or its first connected port in definition order.
+/// Follow the same wires as the evaluator so unrelated diagnostic images cannot block Auto Levels.
+fn levels_sources(session: &Session, source: NodeId) -> Result<Vec<NodeId>> {
+    let graph = session.graph()?;
+    let index = materialcraft_core::GraphIndex::new(graph);
+    let mut pending = vec![source];
+    let mut seen = std::collections::HashSet::new();
+    let mut sources = Vec::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        sources.push(id);
+        let Some(node) = index.node(id) else { continue };
+        if !node.disabled {
+            pending.extend(index.incoming(id).iter().map(|edge| edge.from));
+            continue;
+        }
+        let input = match materialcraft_nodes::find(&node.def).and_then(|definition| definition.bypass_input) {
+            Some(port) => index.input_of(id, port),
+            None => session.input_ports(id).iter().find_map(|port| index.input_of(id, port)),
+        };
+        if let Some(edge) = input {
+            pending.push(edge.from);
+        }
+    }
+    Ok(sources)
+}
+
 fn auto_levels(s: &mut Session, p: &J) -> Result<J> {
     const NAME: &str = "graph.node.levels.auto";
     let id = levels_node(s, NAME, p)?;
@@ -224,10 +253,10 @@ fn auto_levels(s: &mut Session, p: &J) -> Result<J> {
     let port =
         s.output_ports(connection.from).iter().position(|port| *port == connection.from_port).ok_or_else(|| bad(NAME, "the input port was not found"))?;
     // Cook here: a background cook may have cleared `dirty` before it published the current image
-    let inputs = std::iter::once(connection.from).chain(s.graph()?.upstream(connection.from));
+    let inputs = levels_sources(s, connection.from)?;
     let cooked = s.cook();
     // A passthrough can successfully forward a failed node's diagnostic image
-    if let Some(error) = inputs.filter_map(|input| cooked.nodes.get(&input)).find_map(|result| result.error.as_deref()) {
+    if let Some(error) = inputs.into_iter().filter_map(|input| cooked.nodes.get(&input)).find_map(|result| result.error.as_deref()) {
         return Err(bad(NAME, format!("the input failed to cook: {error}")));
     }
 
@@ -474,6 +503,25 @@ mod levels_invert_tests {
     #[test]
     fn auto_level_follows_errors_through_a_dot_but_ignores_disconnected_errors() {
         check_failed_bitmap(true);
+    }
+
+    #[test]
+    fn auto_level_follows_only_the_bypassed_blend_background() {
+        use crate::commands::execute;
+        let mut session = crate::new_session();
+        let mut add = |def: &str| execute(&mut session, "graph.node.add", &json!({"def": def})).unwrap()["id"].as_u64().unwrap();
+        let (bitmap, uniform, blend, levels) = (add("bitmap"), add("uniform"), add("blend"), add("levels"));
+        execute(&mut session, "graph.node.param", &json!({"id": bitmap, "param": "resource", "value": {"t":"text", "v":"missing-bitmap"}})).unwrap();
+        execute(&mut session, "graph.node.disable", &json!({"ids":[blend], "disabled":true})).unwrap();
+        for (from, to, port) in [(bitmap, blend, "foreground"), (uniform, blend, "background"), (blend, levels, "input")] {
+            execute(&mut session, "graph.connect", &json!({"from":from,"to":to,"toPort":port})).unwrap();
+        }
+        execute(&mut session, "graph.node.levels.auto", &json!({"id":levels})).unwrap();
+        assert!(session.cooked.nodes[&materialcraft_core::NodeId(bitmap)].error.is_some());
+
+        execute(&mut session, "graph.connect", &json!({"from":bitmap,"to":blend,"toPort":"background"})).unwrap();
+        let error = execute(&mut session, "graph.node.levels.auto", &json!({"id":levels})).unwrap_err();
+        assert!(error.to_string().contains("the input failed to cook"));
     }
 
     fn check_failed_bitmap(through_dot: bool) {
