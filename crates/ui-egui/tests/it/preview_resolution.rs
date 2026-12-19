@@ -4,7 +4,7 @@ use egui_kittest::{
     Harness,
     kittest::{By, NodeT, Queryable},
 };
-use materialcraft_engine::core::NodeId;
+use materialcraft_engine::core::{Graph, NodeId, OutputFormat, SizeMode, Value};
 use materialcraft_ui_egui::{MaterialCraftApp, UiState};
 use serde_json::json;
 
@@ -51,4 +51,44 @@ fn an_old_preview_preference_cannot_override_the_authored_parent() {
     let footer = footer(&h);
     assert!(footer.contains("1024x512") && footer.contains(h.state().session.graph().unwrap().format.bits()), "{footer}");
     assert!(!footer.contains("Preview"), "{footer}");
+}
+
+#[test]
+fn a_graph_instance_describes_the_first_output_on_its_node_card() {
+    let (mut h, _) = harness([1024, 512], UiState::default());
+    let session = &mut h.state_mut().session;
+    let mut child = Graph::new("Child");
+    for (name, size, format) in [("output", [6, 5], OutputFormat::F32), ("small", [2, 3], OutputFormat::U8)] {
+        let source = child.add_node("uniform", [0.0; 2]);
+        let base = &mut child.node_mut(source).unwrap().base;
+        base.size_mode = SizeMode::Absolute;
+        base.size = size;
+        base.format = format;
+        let output = child.add_node("output", [150.0, 0.0]);
+        child.node_mut(output).unwrap().params.insert("identifier".into(), Value::Text(name.into()));
+        child.connect(source, "output", output, "input").unwrap();
+    }
+    session.pkg.graphs.push(child);
+    let parent = session.graph_mut().unwrap();
+    let id = parent.add_node("graph_instance", [150.0, 0.0]);
+    let instance = parent.node_mut(id).unwrap();
+    instance.params.insert("graph".into(), Value::Text("Child".into()));
+    instance.base.format = OutputFormat::U8;
+    session.cook();
+    h.run_steps(10);
+
+    let result = &h.state().session.cooked.nodes[&id];
+    let output = result.output_base(0).unwrap();
+    let other_output = result.output_base(1).unwrap();
+    assert_eq!(output.size, [64, 32]);
+    assert_eq!(output.format, OutputFormat::F32);
+    assert_eq!(other_output.size, [4, 8]);
+    assert_eq!(other_output.format, OutputFormat::U8);
+    let parent = h.state().session.graph().unwrap();
+    assert_ne!(parent.size_px(), output.size);
+    assert_ne!(parent.format, output.format);
+
+    let node = h.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Child"));
+    let description = node.accesskit_node().description().expect("the node exposes its footer without hover");
+    assert!(description.contains("64x32") && description.contains(output.format.bits()), "{description}");
 }
