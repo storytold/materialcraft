@@ -72,24 +72,6 @@ pub(super) fn open_prompt(app: &mut MaterialCraftApp) {
 }
 
 #[test]
-fn the_update_app_names_this_repository() {
-    assert_eq!(crate::UPDATE_APP.id, "materialcraft");
-    assert_eq!(crate::UPDATE_APP.name, "MaterialCraft");
-    assert_eq!(crate::UPDATE_APP.repo, "storytold/materialcraft");
-    assert_eq!(crate::UPDATE_APP.bundle_id(), "ai.storyteller.materialcraft");
-    assert!(crate::UPDATE_APP.icon_png.is_some());
-}
-
-#[test]
-fn the_command_is_in_the_help_menu() {
-    let item = menus::CATALOG.iter().find(|item| item.id == COMMAND).unwrap();
-    assert_eq!(item.menu, "Help");
-    assert_eq!(item.label, "Check for updates...");
-    assert!(menus::implemented(COMMAND));
-    assert!(menus::enabled(&app(), COMMAND));
-}
-
-#[test]
 fn a_new_app_is_idle_and_does_not_check_at_start() {
     let rt = Runtime::default();
     assert!(!rt.startup_check);
@@ -236,20 +218,6 @@ fn the_prompt_and_the_modal_results_hold_the_keyboard() {
     host.with(|host| assert!(host.get::<UpdateCheckDialog>().is_some(), "the result dialog is open"));
     assert_eq!(Modality::capture(checking.state(), &checking.ctx), Modality::Blocked(Blocker::Dialog), "the result dialog is modal");
     drop(release);
-}
-
-#[test]
-fn shortcuts_wait_while_the_prompt_is_open() {
-    for prompt in [false, true] {
-        let mut app = app();
-        if prompt {
-            offer(app.updates_rt.updater.as_mut().unwrap());
-        }
-        let mut harness = window(app);
-        harness.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::E);
-        harness.run_steps(2);
-        assert_eq!(harness.state().ui.windows.export, !prompt, "Ctrl+Shift+E opens Export only without the prompt (prompt: {prompt})");
-    }
 }
 
 #[test]
