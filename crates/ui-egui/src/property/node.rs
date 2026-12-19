@@ -224,23 +224,21 @@ fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     }
 
     let saved = super::caption::saved_node(app, node.id).map(|saved| saved.params.clone());
-    // Ungrouped inputs stay in place; each named group becomes a section at its first input
-    let mut groups: Vec<&str> = Vec::new();
+    let mut groups = std::collections::BTreeMap::<&str, Vec<&ExposedParameter>>::new();
     for entry in &exposed {
-        if !groups.contains(&entry.group.as_str()) {
-            groups.push(&entry.group);
+        if !entry.group.is_empty() {
+            groups.entry(entry.group.as_str()).or_default().push(entry);
         }
     }
-    for group in groups {
-        let entries = exposed.iter().filter(|entry| entry.group == group);
+
+    // Render each named section at its first visible input and leave ungrouped rows in place.
+    for entry in &exposed {
+        let group = entry.group.as_str();
         if group.is_empty() {
-            for entry in entries {
-                instance_param(app, ui, node, entry, saved.as_ref());
-            }
-        } else {
-            let entries: Vec<_> = entries.collect();
+            instance_param(app, ui, node, entry, saved.as_ref());
+        } else if let Some(entries) = groups.remove(group) {
             section(ui, &format!("instance-group-{group}"), group, |ui| {
-                for entry in &entries {
+                for &entry in &entries {
                     instance_param(app, ui, node, entry, saved.as_ref());
                 }
             });
@@ -416,6 +414,52 @@ mod tests {
         assert!(top("Mix") < diffuse, "the ungrouped input comes before the groups");
         assert!(fields.iter().any(|&y| y > diffuse && y < height), "one Contrast sits in Diffuse");
         assert!(fields.iter().any(|&y| y > height), "the other sits in Height");
+    }
+
+    #[test]
+    fn conditional_group_keeps_ungrouped_inputs_in_source_order() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        let fields = [("a", "Leading input", ""), ("b", "Grouped input", "Tune"), ("hidden", "Always hidden", "Tune"), ("c", "Trailing input", "")];
+        for (id, label, group) in fields {
+            app.run("graph.exposed.add", json!({"id": id, "label": label, "group": group, "default": 0})).unwrap();
+        }
+        let graph = app.session.graph_mut().unwrap();
+        graph.exposed.iter_mut().find(|input| input.id == "b").unwrap().visible_if = "input.a == 1".into();
+        graph.exposed.iter_mut().find(|input| input.id == "hidden").unwrap().visible_if = "false".into();
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 650.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node);
+                },
+                app,
+            );
+        let top = |harness: &Harness<'_, MaterialCraftApp>, label: &str| {
+            harness.query_all(By::new().role(egui::accesskit::Role::SpinButton).label(label)).next().map(|node| node.rect().min.y)
+        };
+
+        harness.run();
+        let a = top(&harness, "Leading input").unwrap();
+        let c = top(&harness, "Trailing input").unwrap();
+        assert!(a < c);
+        assert!(top(&harness, "Grouped input").is_none() && top(&harness, "Always hidden").is_none());
+        assert!(harness.query_all(By::new().label("Tune")).next().is_none(), "an all-hidden group has no heading");
+
+        harness.state_mut().run("graph.node.param", json!({"id": instance, "param": "a", "value": 1})).unwrap();
+        harness.run();
+        let a = top(&harness, "Leading input").unwrap();
+        let b = top(&harness, "Grouped input").unwrap();
+        let c = top(&harness, "Trailing input").unwrap();
+        assert!(a < b && b < c, "the visible group should appear between the two ungrouped controls");
+        assert!(top(&harness, "Always hidden").is_none());
     }
 
     /// Guards #453: an instance hides an input while its visibility condition is false and shows it once the
