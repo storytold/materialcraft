@@ -36,6 +36,7 @@ mod pattern_graph;
 mod pattern_node;
 mod pattern_node_kind;
 mod pin;
+pub mod visibility;
 pub use canvas_annotations::CanvasAnnotations;
 mod parent_extent;
 mod preset;
@@ -45,7 +46,7 @@ mod size_mode;
 mod value;
 mod value_type;
 
-pub use attributes::Attributes;
+pub use attributes::{Attributes, GRAPH_TYPES};
 pub use base_parameter::BaseParameter;
 pub use base_parameters::BaseParameters;
 pub use color::{linear_to_srgb, parse_color, srgb_to_linear};

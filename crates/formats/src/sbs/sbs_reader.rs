@@ -205,7 +205,8 @@ impl<'text> SbsReader<'text, '_> {
 
     pub(super) fn read_graph(&mut self, element: XmlNode<'_, 'text>, name: String) -> Graph {
         let mut graph = Graph::new(&name);
-        // Older SBS files without a defaultParentSize option were opened at 1024 pixels.
+
+        // Older SBS files without a defaultParentSize option were opened at 1024 pixels
         graph.size = [10; 2];
         let mut base = read_base_params(child_element(element, "baseParameters"), self.warnings);
         use materialcraft_core::{GraphSizeOffset, SizeMode};
@@ -249,6 +250,8 @@ impl<'text> SbsReader<'text, '_> {
                 }
             }
         }
+
+        graph.attributes.graph_type = child_value(element, "graphtype").map(graph_type).unwrap_or_default().to_string();
 
         if element.has_tag_name("function") {
             graph.function_type = child_value(element, "type").and_then(|code| code.parse().ok()).unwrap_or(0);
@@ -320,7 +323,7 @@ impl<'text> SbsReader<'text, '_> {
                     .unwrap_or(Value::Color([0.5, 0.5, 0.5, 1.0]));
                 image_inputs.insert(
                     child_value(input, "uid").unwrap_or("").to_string(),
-                    InputBridge { identifier: id, type_code: code as u32, usage: component_usage::read(input), default },
+                    InputBridge { identifier: id, type_code: code as u32, usage: component_usage::read(input), default, texts: input_texts(input) },
                 );
                 continue;
             }
@@ -337,7 +340,7 @@ impl<'text> SbsReader<'text, '_> {
             if connectable && !element.has_tag_name("function") {
                 image_inputs.insert(
                     child_value(input, "uid").unwrap_or("").to_string(),
-                    InputBridge { identifier: id, type_code: code as u32, usage: component_usage::read(input), default },
+                    InputBridge { identifier: id, type_code: code as u32, usage: component_usage::read(input), default, texts: input_texts(input) },
                 );
                 continue;
             }
@@ -357,6 +360,8 @@ impl<'text> SbsReader<'text, '_> {
 
             let group = child_value(input, "group").unwrap_or("").to_string();
             let mut exposed = ExposedParameter {
+                visible_if: String::new(),
+                option_values: Vec::new(),
                 id,
                 label,
                 group,
@@ -371,6 +376,7 @@ impl<'text> SbsReader<'text, '_> {
                 step: None,
             };
             super::parameter_widget::read(input, &mut exposed);
+            exposed.visible_if = child_value(input, "visibleIf").unwrap_or_default().to_string();
             if let Some(current) =
                 child_element(input, "materialcraftValue").and_then(sbs_constant).and_then(|raw| to_param_value(&exposed.default, &raw, exposed.options.len()))
             {
@@ -453,7 +459,7 @@ impl<'text> SbsReader<'text, '_> {
         graph: &mut Graph,
         comp_node: XmlNode<'_, 'text>,
         image_inputs: &HashMap<String, InputBridge>,
-        outputs: &HashMap<String, (String, u32, u32)>,
+        outputs: &HashMap<String, (String, u32, u32, OutputTexts, OutputExport)>,
     ) -> ReadNode {
         let gpos = child_element(comp_node, "GUILayout").and_then(|l| child_value(l, "gpos")).map(parse_floats).unwrap_or_default();
         let pos = [gpos.first().copied().unwrap_or(0.0) - NODE_HALF_SIZE[0], gpos.get(1).copied().unwrap_or(0.0) - NODE_HALF_SIZE[1]];
@@ -499,6 +505,15 @@ impl<'text> SbsReader<'text, '_> {
                     node.params.insert("usage".into(), Value::Enum(input.map_or(ComponentUsage::ANY_INDEX, |input| input.usage)));
                     if let Some(input) = input {
                         node.params.insert("default".into(), input.default.clone());
+                        let [label, description, group, user_data] = input.texts.clone();
+                        if matches!(code, 1 | 2) {
+                            node.label = label;
+                            for (name, text) in [("description", description), ("group", group), ("user_data", user_data)] {
+                                if !text.is_empty() {
+                                    node.params.insert(name.into(), Value::Text(text));
+                                }
+                            }
+                        }
                     }
 
                     node.base = read_base_params(params, self.warnings);
@@ -508,10 +523,23 @@ impl<'text> SbsReader<'text, '_> {
             }
             "compOutputBridge" => {
                 let output = child_value(implementation, "output").unwrap_or("");
-                let (identifier, usage, channels) = outputs.get(output).cloned().unwrap_or_else(|| ("output".into(), ComponentUsage::ANY_INDEX, 1));
+                let (identifier, usage, channels, texts, (format, mipmaps)) =
+                    outputs.get(output).cloned().unwrap_or_else(|| ("output".into(), ComponentUsage::ANY_INDEX, 1, Default::default(), (0, 0)));
                 let (id, index, node) = push_node(graph, "output", pos);
                 if let Some(node) = node {
                     node.params.insert("identifier".into(), Value::Text(identifier));
+                    for (name, position) in [("export_format", format), ("mipmaps", mipmaps)] {
+                        if position != 0 {
+                            node.params.insert(name.into(), Value::Enum(position));
+                        }
+                    }
+                    let [label, description, group, user_data, space] = texts;
+                    node.label = label;
+                    for (name, text) in [("description", description), ("group", group), ("user_data", user_data), ("usage_color_space", space)] {
+                        if !text.is_empty() {
+                            node.params.insert(name.into(), Value::Text(text));
+                        }
+                    }
                     node.params.insert("usage".into(), Value::Enum(usage));
                     if matches!(channels, 1 | 2) {
                         node.params.insert("color_mode".into(), Value::Bool(channels == 1));
@@ -529,6 +557,9 @@ impl<'text> SbsReader<'text, '_> {
                         let (id, index, node) = push_node(graph, filter.def, pos);
                         if let Some(node) = node {
                             self.read_filter_params(node, filter, params, &graph_name);
+                            if filter.def == "text" && child_value(implementation, "materialcraftBuiltinFont") == Some("1") {
+                                node.params.insert("fontdata".into(), Value::Text(materialcraft_nodes::atomic::BUILTIN_STROKE_FONT.into()));
+                            }
 
                             // Preserve a declared color output even when the color switch is omitted
                             if let [(_, gray)] = output_uids.as_slice()
@@ -815,14 +846,51 @@ pub(super) fn push_node<'g>(graph: &'g mut Graph, def: &str, pos: [f32; 2]) -> (
     (id, index, graph.nodes.last_mut())
 }
 
-pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, (String, u32, u32)> {
+/// The descriptive texts of a graph output: description, group and user data.
+pub(super) type OutputTexts = [String; 5];
+
+/// An output's export format and mipmap levels as menu positions.
+pub(super) type OutputExport = (u32, u32);
+
+pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, (String, u32, u32, OutputTexts, OutputExport)> {
+    // User data, export format and mipmaps live with the output's root entry, matched by the output's uid
+    let entries: HashMap<&str, XmlNode> = child_element(element, "root")
+        .and_then(|root| child_element(root, "rootOutputs"))
+        .into_iter()
+        .flat_map(|outputs| children_named(outputs, "rootOutput"))
+        .filter_map(|entry| Some((child_value(entry, "output")?, entry)))
+        .collect();
     let mut outputs = HashMap::new();
     for output in child_element(element, "graphOutputs").into_iter().flat_map(|o| children_named(o, "graphoutput")) {
         let identifier = child_value(output, "identifier").unwrap_or("output").to_string();
         let usage = component_usage::read(output);
         let channels = child_value(output, "channels").and_then(|value| value.parse().ok()).unwrap_or(1);
-        outputs.insert(child_value(output, "uid").unwrap_or("").to_string(), (identifier, usage, channels));
+        let uid = child_value(output, "uid").unwrap_or("");
+        let description = child_element(output, "attributes").and_then(|attributes| child_value(attributes, "description")).unwrap_or("");
+        let group = child_value(output, "group").unwrap_or("");
+        let entry = entries.get(uid);
+        let user_data = entry.and_then(|entry| child_value(*entry, "usertag")).unwrap_or("");
+        let number = |name| entry.and_then(|entry| child_value(*entry, name)).and_then(|value| value.parse::<u32>().ok()).unwrap_or(0);
+        let format_code = number("format");
+        let format = materialcraft_nodes::atomic::EXPORT_FORMAT_CODES.iter().position(|code| *code == format_code).unwrap_or(0) as u32;
+        let mipmaps = number("mipmaps").min(15);
+        let label = child_element(output, "attributes").and_then(|attributes| child_value(attributes, "label")).unwrap_or("");
+        let space =
+            child_element(output, "usages").and_then(|usages| child_element(usages, "usage")).and_then(|usage| child_value(usage, "colorspace")).unwrap_or("");
+        let texts = [label, description, group, user_data, space].map(str::to_owned);
+        outputs.insert(uid.to_string(), (identifier, usage, channels, texts, (format, mipmaps)));
     }
 
     outputs
+}
+
+/// Read both bare identifiers and the expression spelling emitted by older MaterialCraft saves.
+fn graph_type(value: &str) -> &str {
+    value.strip_prefix("string(\"").and_then(|inner| inner.strip_suffix("\")")).unwrap_or(value)
+}
+
+/// An image input's label, description, group and user data (`usertags`).
+fn input_texts(input: XmlNode) -> [String; 4] {
+    let attribute = |name| child_element(input, "attributes").and_then(|attributes| child_value(attributes, name)).unwrap_or("").to_string();
+    [attribute("label"), attribute("description"), child_value(input, "group").unwrap_or("").to_string(), attribute("usertags")]
 }

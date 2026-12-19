@@ -6,16 +6,25 @@ use materialcraft_core::{Curve, OutputFormat};
 const TABLE_WIDTH: usize = 1024;
 
 pub(super) fn definition() -> NodeDefinition {
-    node("curve", "Curve", ATOMIC).desc("Remaps values through a tone curve.").atomic().any_in("input", "Input").curve("curve", "Curve").any_out().cook(curve)
+    node("curve", "Curve", ATOMIC)
+        .desc("Remaps values through a tone curve.")
+        .atomic()
+        .any_in("input", "Input")
+        .curve("curve", "Curve")
+        .boolean("repeat", "Repeat outside 0 to 1", false)
+        .any_out()
+        .cook(curve)
 }
 
 fn curve(context: &CookContext) -> CookResult {
     let image = context.any_or(0, Kind::Gray, [0.0; 4]);
     let table = lookup_table(&context.curve("curve"))?;
+    let repeat = context.b("repeat");
     let lookup = |value: f32| {
-        let u = (value.clamp(0.0, 1.0) * (TABLE_WIDTH - 1) as f32 + 0.5) / TABLE_WIDTH as f32;
-        texture_sampler::sample(&table, [u, 0.5], [false; 2], OutputFormat::F32, None)[0]
+        let u = super::lookup_coordinate(value, TABLE_WIDTH as f32, repeat);
+        texture_sampler::sample(&table, [u, 0.5], [repeat, false], OutputFormat::F32, None)[0]
     };
+
     Ok(vec![image.map(image.kind(), |p| if image.is_gray() { [lookup(p[0]); 4] } else { [lookup(p[0]), lookup(p[1]), lookup(p[2]), p[3]] })])
 }
 
@@ -57,4 +66,19 @@ pub(super) fn lookup_table(curve: &Curve) -> Result<Image, String> {
         entries.extend((0..TABLE_WIDTH).map(position));
     }
     Image::from_data(TABLE_WIDTH as u32, 1, Kind::Gray, entries, &Limits::default()).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::lookup_coordinate;
+
+    #[test]
+    fn repeat_wraps_texels_after_mapping_the_lookup_endpoints() {
+        let width = 8.0;
+        let texel = |driver, repeat| (lookup_coordinate(driver, width, repeat) * width - 0.5).rem_euclid(width);
+        for (driver, repeated, clamped) in [(-0.5, 4.5, 0.0), (0.5, 3.5, 3.5), (1.5, 2.5, 7.0), (1.0, 7.0, 7.0)] {
+            assert_eq!(texel(driver, true), repeated);
+            assert_eq!(texel(driver, false), clamped);
+        }
+    }
 }

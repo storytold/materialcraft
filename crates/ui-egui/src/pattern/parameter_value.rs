@@ -45,18 +45,18 @@ pub(super) fn show(
             (14, "Crescent"),
             (15, "Capsule"),
             (16, "Cone"),
-            (17, "Hemisphere"),
-            (18, "Offset gradation"),
+            (17, "Offset gradation"),
+            (18, "Hemisphere"),
         ],
-        "blendingmode" => &[(0, "Add"), (1, "Blend"), (2, "Max")],
+        "blendingmode" => &[(0, "Add"), (1, "Max"), (2, "Alpha blend")],
         "imagefiltering" => &[(0, "Bilinear with mipmaps"), (1, "Bilinear"), (2, "Nearest")],
         _ => {
-            // The rows the material panel draws, the edits sent as pattern edits of the value's own type.
+            // The rows the material panel draws, the edits sent as pattern edits of the value's own type
             let current = value.clone();
             let mut out = |app: &mut MaterialCraftApp, events: &EditEvents<serde_json::Value>| {
                 send(app, &events.clone().map(|shown| current.coerce_json(&shown).unwrap_or_else(|| current.clone())));
             };
-            crate::properties::parameter::param_row_with(app, ui, owner, definition, value.clone(), unsaved, &mut out, actions);
+            crate::properties::parameter::param_row_with(app, ui, owner, definition, value.clone(), unsaved, definition.hard_limits(), &mut out, actions);
             return;
         }
     };

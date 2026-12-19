@@ -67,6 +67,19 @@ fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label)
         });
     }
 
+    // A list whose stored values are not 0, 1, 2, … keeps an integer value and shows its option names
+    if let Value::Int(selected) = current
+        && exposed.has_integer_list()
+        && exposed.editor() == ParameterEditor::Dropdown
+    {
+        let mut entries: Vec<Entry<i32>> =
+            exposed.option_values.iter().zip(&exposed.options).map(|(value, option)| Entry::new(*value, option.clone())).collect();
+        if !exposed.option_values.contains(selected) {
+            entries.push(Entry::new(*selected, selected.to_string()));
+        }
+        return Select::new(label.clone(), Bind::given(*selected), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Int);
+    }
+
     match current {
         Value::Float(value) => {
             slider(exposed, label.as_str(), f64::from(*value)).layout(SliderFieldLayout::Inline).show(ui).edit.events.map(|shown| Value::Float(shown as f32))
@@ -79,7 +92,7 @@ fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label)
             .map(|shown| Value::Int(shown.round() as i32)),
         Value::Bool(value) => Checkbox::new(Bind::given(*value)).label(label.clone()).show(ui).events.map(Value::Bool),
         Value::Enum(selected) => {
-            // The options are the input author's words, shown as they are.
+            // The options are the input author's words, shown as they are
             let entries: Vec<Entry<u32>> = exposed.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, option.clone())).collect();
             Select::new(label.clone(), Bind::given(*selected), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Enum)
         }

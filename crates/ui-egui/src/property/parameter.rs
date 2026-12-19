@@ -16,7 +16,9 @@ use craft_ui::contract::{Bind, Entry, Props as _, Show as _, Sizing};
 use craft_ui::display::Text;
 use craft_ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
 use craft_ui::pickers::Select;
+use craft_ui::runtime::env::UnitKind;
 use craft_ui::text::TextField;
+use craft_ui::value_drag::{AngleDial, AngleOrientation};
 use egui::Ui;
 use materialcraft_engine::core::{Curve, CurvePoint, Gradient, GradientKey, NodeId, Value};
 use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
@@ -101,6 +103,76 @@ fn gesture_start(ctx: &egui::Context, key: egui::Id, current: &Curve, events: &E
     start
 }
 
+/// Recover a whole-degree dial stop after the engine stores turns as f32.
+fn dial_reading(degrees: f64) -> f64 {
+    let reading = degrees.rem_euclid(360.0);
+    let reading = if reading > 180.0 { reading - 360.0 } else { reading };
+
+    // Only snap if the rounded direction encodes the exact stored turns
+    let turns = degrees / 360.0;
+    if turns_after_dial(turns, reading.round()) as f32 == turns as f32 { reading.round() } else { reading }
+}
+
+/// The angle in turns after the dial was pointed at `reading`: the direction the dial shows, reached from `turns` by
+/// the shorter way, so the whole turns already stored stay.
+fn turns_after_dial(turns: f64, reading: f64) -> f64 {
+    let degrees = turns * 360.0;
+    let change = (reading - degrees + 180.0).rem_euclid(360.0) - 180.0;
+    (degrees + change) / 360.0
+}
+
+/// An angle row: a dial for its direction (0 left, clockwise) above two sliders, turns and degrees, of the same value. The value is
+/// stored in turns and never wrapped, so more than one turn stays as it was typed, up to the parameter's hard limits.
+fn angle_row(app: &mut MaterialCraftApp, ui: &mut Ui, out: Sender<'_>, label: &str, turns: f64, (lowest, highest): (f32, f32)) {
+    let degrees = turns * 360.0;
+    let dial = AngleDial::new(Bind::given(dial_reading(degrees - 90.0)))
+        .label(format!("{label} {}", tr("direction")))
+        .range(-180.0..=180.0)
+        .orientation(AngleOrientation::Clockwise)
+        .value_text(craft_ui::runtime::env::Env::of(ui).units().text(UnitKind::Degrees, degrees, 0..=3))
+        .show(ui);
+
+    let (low, high) = (f64::from(lowest), f64::from(highest));
+    let id = dial.response.id;
+    ui.ctx().accesskit_node_builder(id, |node| {
+        node.set_numeric_value(degrees);
+        node.set_min_numeric_value(low * 360.0);
+        node.set_max_numeric_value(high * 360.0);
+    });
+    // Assistive SetValue is absolute in the document's coordinate system
+    let absolute = ui.input(|input| {
+        input.raw.events.iter().rev().find_map(|event| {
+            let egui::Event::AccessKitActionRequest(request) = event else { return None };
+            if request.target_node == id.accesskit_id()
+                && request.action == egui::accesskit::Action::SetValue
+                && let Some(egui::accesskit::ActionData::NumericValue(value)) = request.data
+                && value.is_finite()
+            {
+                Some(value)
+            } else {
+                None
+            }
+        })
+    });
+    if let Some(value) = absolute {
+        let mut events = EditEvents::new();
+        events.push(EditEvent::set(craft_behavior::value::Mixed::Same(turns), (value / 360.0).clamp(low, high), label.into(), None));
+        send(app, &mut *out, &events, |turns| json!(*turns as f32));
+    } else {
+        send(app, &mut *out, &dial.events, |reading| json!(turns_after_dial(turns, *reading + 90.0).clamp(low, high) as f32));
+    }
+
+    // Typing can extend either track up to the engine limits
+    let typed = f64::from(lowest)..=f64::from(highest);
+    let turns_label = format!("{label} {}", tr("in turns"));
+    let range = turns.min(-1.0)..=turns.max(1.0);
+    let events = slider(&turns_label, turns, range, 3).typed_range(typed.clone()).unit(tr("turns")).show(ui).edit.events;
+    send(app, &mut *out, &events, |shown| json!(*shown as f32));
+    let range = degrees.min(-360.0)..=degrees.max(360.0);
+    let events = slider(label, degrees, range, 1).typed_range(typed.start() * 360.0..=typed.end() * 360.0).unit_kind(UnitKind::Degrees).show(ui).edit.events;
+    send(app, &mut *out, &events, |shown| json!((shown / 360.0) as f32));
+}
+
 /// A colour of the engine (linear RGBA) as the picker shows it (encoded sRGB).
 pub(super) fn to_picked(color: [f32; 4]) -> PickedColor {
     PickedColor::rgb(Srgba::new(linear_to_srgb(color[0]), linear_to_srgb(color[1]), linear_to_srgb(color[2]), color[3]))
@@ -138,6 +210,7 @@ pub(super) fn param_row(
     app: &mut MaterialCraftApp,
     ui: &mut Ui,
     node: NodeId,
+    definition: &str,
     parameter: &ParameterDefinition,
     current: Value,
     unsaved: bool,
@@ -146,7 +219,8 @@ pub(super) fn param_row(
     let mut out = |app: &mut MaterialCraftApp, events: &EditEvents<JsonValue>| {
         let _ = crate::edit_commit::send(app, events, "graph.node.param", |shown| json!({"id": node.0, "param": parameter.id, "value": shown}));
     };
-    param_row_with(app, ui, node, parameter, current, unsaved, &mut out, actions);
+    let angle_limits = materialcraft_engine::nodes::numeric_limits(definition, parameter).unwrap_or((f32::MIN, f32::MAX));
+    param_row_with(app, ui, node, parameter, current, unsaved, angle_limits, &mut out, actions);
 }
 
 /// `param_row` with the edits handed to `out`: the FX-Map's node parameters share the material node's rows.
@@ -157,6 +231,7 @@ pub(crate) fn param_row_with(
     parameter: &ParameterDefinition,
     current: Value,
     unsaved: bool,
+    angle_limits: (f32, f32),
     out: Sender<'_>,
     actions: Actions<'_>,
 ) {
@@ -169,6 +244,7 @@ pub(crate) fn param_row_with(
             send(app, out, &events, |shown| json!(shown));
             return;
         }
+
         Value::PatternGraph(graph) => {
             let count = graph.nodes.len();
             line(
@@ -181,25 +257,19 @@ pub(crate) fn param_row_with(
             );
             return;
         }
+
         _ => {
             line(ui, |ui| caption(ui, label, unsaved), &mut *actions);
         }
     }
 
     match current {
+        Value::Float(value) if parameter.angle => angle_row(app, ui, out, label, f64::from(value), angle_limits),
         Value::Float(value) => {
-            const DEGREES_PER_TURN: f64 = 360.0;
-
-            // Display angles in degrees and store them in turns
-            let (display_scale, range) = if parameter.angle {
-                (DEGREES_PER_TURN, -DEGREES_PER_TURN..=DEGREES_PER_TURN)
-            } else {
-                (1.0, f64::from(parameter.min.min(value))..=f64::from(parameter.max.max(value)))
-            };
+            let range = f64::from(parameter.min.min(value))..=f64::from(parameter.max.max(value));
             let decimals = if range.end() - range.start() > COARSE_SPAN { 1 } else { 3 };
-
-            let events = slider(label, f64::from(value) * display_scale, range, decimals).show(ui).edit.events;
-            send(app, out, &events, |shown| json!((shown / display_scale) as f32));
+            let events = slider(label, f64::from(value), range, decimals).show(ui).edit.events;
+            send(app, out, &events, |shown| json!(*shown as f32));
         }
         Value::Int(integer) => {
             let range = f64::from(parameter.min).min(f64::from(integer))..=f64::from(parameter.max).max(f64::from(integer));
@@ -261,6 +331,27 @@ pub(crate) fn param_row_with(
             if Button::new(import_label).icon(IconId::new("image")).show(ui).clicked() {
                 crate::menus::invoke(app, ui.ctx(), import_command);
             }
+        }
+        Value::Text(mut text) if parameter.id == "fontdata" => {
+            let mut entries = vec![
+                Entry::new(String::new(), tr("None").to_string()),
+                Entry::new(materialcraft_engine::nodes::atomic::BUILTIN_STROKE_FONT.to_owned(), tr("Built-in stroke font (MaterialCraft only)").to_string()),
+            ];
+            entries.extend(
+                app.session
+                    .pkg
+                    .resources
+                    .iter()
+                    .filter(|resource| {
+                        resource
+                            .file
+                            .rsplit_once('.')
+                            .is_some_and(|(_, extension)| ["ttf", "otf", "ttc", "otc"].iter().any(|known| extension.eq_ignore_ascii_case(known)))
+                    })
+                    .map(|resource| Entry::new(resource.name.clone(), resource.name.clone())),
+            );
+            let events = craft_ui::pickers::ComboBox::new(label, Bind::bound(&mut text), &entries).sizing(Sizing::FillWidth).show(ui).edit.events;
+            send(app, out, &events, |shown| json!(shown));
         }
         Value::Text(text) => {
             let events = TextField::new(label, Bind::given(text)).sizing(Sizing::FillWidth).show(ui).events;
@@ -329,6 +420,86 @@ pub(crate) fn param_row_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_multi_turn_dial_drag_crosses_the_seam_in_one_edit() {
+        drag_angle_across_seam("directional_warp", "Warp angle direction", 10.0);
+    }
+
+    #[test]
+    fn a_directional_blur_dial_keeps_angles_above_the_slider_limits() {
+        drag_angle_across_seam("directional_blur", "Angle direction", 40.0);
+    }
+
+    fn drag_angle_across_seam(definition: &'static str, label: &str, initial: f32) {
+        use egui::{Event, Modifiers, PointerButton, accesskit::Role};
+        use egui_kittest::{
+            Harness,
+            kittest::{By, Queryable},
+        };
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let added = app.run("graph.node.add", json!({"def": definition, "params": {"angle": initial}})).unwrap();
+        let node = NodeId(added["id"].as_u64().unwrap());
+        app.session.reset_history();
+        let parameter = materialcraft_engine::nodes::find(definition).unwrap().param("angle").unwrap();
+        let angle = move |app: &MaterialCraftApp| app.session.graph().unwrap().node(node).unwrap().params["angle"].as_f32().unwrap();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    param_row(app, ui, node, definition, parameter, Value::Float(angle(app)), false, &mut |_| {});
+                },
+                app,
+            );
+
+        harness.run();
+        let face = harness.get(By::new().role(Role::Slider).label(label)).rect();
+        let point = |degrees| face.center() + AngleOrientation::Clockwise.direction(degrees) * (face.height() * 0.4);
+        let button = |degrees, pressed| Event::PointerButton { pos: point(degrees), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+
+        harness.event(Event::PointerMoved(point(-45.0)));
+        harness.step();
+        harness.event(button(-45.0, true));
+        harness.step();
+        for degrees in [1.0, 90.0, 170.0, -170.0] {
+            harness.event(Event::PointerMoved(point(degrees)));
+            harness.step();
+        }
+        harness.event(button(-170.0, false));
+        harness.run();
+
+        assert!(angle(harness.state()) > initial + 0.5, "the drag continues past the half turn");
+        harness.state_mut().run("edit.undo", json!({})).unwrap();
+
+        assert_eq!(angle(harness.state()), initial);
+        assert!(!harness.state().session.can_undo());
+    }
+
+    /// Guards the dial against losing whole turns or turning the wrong way: pointing it where it already points keeps
+    /// the stored value, and pointing it a quarter turn clockwise adds a quarter turn.
+    #[test]
+    fn the_dial_keeps_whole_turns_and_turns_clockwise() {
+        for turns in [0.0, 0.4, 1.5, -0.25, 400.0] {
+            let kept = turns_after_dial(turns, dial_reading(turns * 360.0));
+
+            assert!((kept - turns).abs() < 1e-6, "{turns} turns became {kept}");
+        }
+        let right = turns_after_dial(0.0, 90.0);
+
+        assert!(right > 0.0 && right < 0.5, "a quarter turn clockwise is positive, not {right}");
+        assert!(turns_after_dial(0.0, -90.0) < 0.0, "counter-clockwise is negative");
+
+        // A dragged reading written back as f32 turns reads as the same reading
+        for turns in [0.0, -10.0, 10.0, 32.0] {
+            let stored = turns_after_dial(turns, 1.0) as f32;
+
+            assert_eq!(dial_reading(f64::from(stored) * 360.0), 1.0);
+        }
+    }
 
     /// Guards against an edit sending bare positions: the file's handles and broken-handle flags would be lost on
     /// every point, changing the curve's shape on save.

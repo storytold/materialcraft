@@ -28,8 +28,7 @@ use std::sync::Arc;
 /// The graph panel: active path, toolbar rows and canvas
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if ui.rect_contains_pointer(ui.available_rect_before_wrap()) && ui.input(|input| input.pointer.primary_pressed() || input.pointer.secondary_pressed()) {
-        app.inspected_graph = None;
-        app.inspected_folder = None;
+        app.clear_inspection();
     }
 
     let platform = craft_ui::runtime::windows::os_of(ui.ctx());
@@ -347,6 +346,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
 
         app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);
+        mark_inspected(app, ui, canvas_rect, app.session.selection.len(), app.graph.inspected_node.map(crate::properties::OwnerProperties::Material));
     }
 
     super::view_export::start_pending(app);
@@ -354,6 +354,43 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if !exporting {
         footer(app, ui, canvas_rect);
     }
+}
+
+/// With several nodes selected, a small ringed dot on the top-right corner marks the node the Properties panel edits.
+pub(crate) fn mark_inspected(app: &MaterialCraftApp, ui: &Ui, canvas_rect: Rect, count: usize, inspected: Option<crate::properties::OwnerProperties>) {
+    if count < 2 {
+        return;
+    }
+
+    let Some(owner) = inspected.filter(|owner| crate::properties::marks_owner(app, owner)) else { return };
+    let id = match owner {
+        crate::properties::OwnerProperties::Material(id) => id,
+        crate::properties::OwnerProperties::Pattern { node, .. } | crate::properties::OwnerProperties::Function { node, .. } => {
+            materialcraft_engine::core::NodeId(u64::from(node))
+        }
+    };
+
+    let Some((_, rect)) = app.graph.rects.iter().find(|(node, _)| *node == id) else { return };
+    let tokens = crate::theme::Tokens::get(ui.ctx());
+
+    const MAX_RADIUS_PT: f32 = 7.0;
+    const MAX_OUTLINE_PT: f32 = 1.5;
+
+    // Keep the marker inside the card, omitting it on very small nodes
+    let radius = (rect.width().min(rect.height()) * 0.25).min(MAX_RADIUS_PT);
+    if radius < 1.0 {
+        return;
+    }
+
+    // The outline is drawn outside the radius, so the inset holds it too
+    let stroke = (radius * 0.3).min(MAX_OUTLINE_PT);
+    let center = rect.right_top() + vec2(-(radius + stroke), radius + stroke);
+
+    // A sublayer of the canvas registered after the node cards' body: above the cards, below popovers
+    let layer = egui::LayerId::new(ui.layer_id().order, ui.scope_id().with("inspected-marker"));
+    ui.ctx().set_sublayer(ui.layer_id(), layer);
+    let painter = ui.ctx().layer_painter(layer).with_clip_rect(canvas_rect);
+    painter.circle(center, radius, tokens.accent, egui::Stroke::new(stroke, tokens.text_strong));
 }
 
 /// Stores what the canvas showed this pass in screen points, for `ui.inspect`, scripted input and the event mapping:

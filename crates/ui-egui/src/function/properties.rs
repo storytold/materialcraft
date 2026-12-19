@@ -72,12 +72,27 @@ pub(crate) fn show_at(
 
         let getter = (op.starts_with("get_") || op == "isdefined") && matches!(value, Value::Text(_));
 
-        // Check boxes carry their own labels
-        if !matches!(value, Value::Bool(_)) {
-            crate::properties::caption::caption(ui, if getter { tr("Variable name") } else { tr("Value") }, false);
-        }
-
-        let events = if getter && let Value::Text(name) = value {
+        // A standalone function can run inside a processor, so its samplers keep their addressing choice
+        let scope = match (&target, target.scope(&app.session)) {
+            (materialcraft_engine::FunctionGraphTarget::Graph, materialcraft_engine::nodes::function::FunctionScope::Node) => {
+                materialcraft_engine::nodes::function::FunctionScope::PixelProcessor
+            }
+            (_, scope) => scope,
+        };
+        let images = if matches!(op.as_str(), "samplecol" | "samplelum") {
+            target.owner().and_then(|id| {
+                let graph = document_graph.get(&app.session).ok()?;
+                let owner = graph.node(id).ok()?;
+                let package = document_graph.package(&app.session).ok()?;
+                Some(sampler_images(package, graph, owner, matches!(target, materialcraft_engine::FunctionGraphTarget::Pattern { .. })))
+            })
+        } else {
+            None
+        };
+        let events = if let Some(events) = super::node_setting::show(ui, &op, value, scope, images.as_deref()) {
+            events
+        } else if getter && let Value::Text(name) = value {
+            crate::properties::caption::caption(ui, tr("Variable name"), false);
             let entries: Vec<_> = target
                 .variables(&app.session, id)
                 .ok()
@@ -92,6 +107,9 @@ pub(crate) fn show_at(
                 .show(ui);
             output.edit.events.map(Value::Text)
         } else {
+            if !matches!(value, Value::Bool(_)) {
+                crate::properties::caption::caption(ui, tr("Value"), false);
+            }
             crate::value_editor::show(ui, value)
         };
 
@@ -103,4 +121,118 @@ pub(crate) fn show_at(
         );
     });
     true
+}
+
+fn sampler_images(
+    package: &materialcraft_engine::core::Package,
+    graph: &materialcraft_engine::core::Graph,
+    owner: &materialcraft_engine::core::Node,
+    pattern: bool,
+) -> Vec<i32> {
+    // The evaluator removes value ports before indexing images. Pattern functions also omit the FX-Map background
+    let ports = materialcraft_engine::eval::ports(package, graph, owner).0;
+    ports.iter().filter(|port| port.value_type.is_none()).skip(usize::from(pattern)).enumerate().filter_map(|(index, _)| i32::try_from(index).ok()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::function::{FunctionEditor, FunctionTarget};
+    use crate::{MaterialCraftApp, UiState};
+    use egui::accesskit::Role;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{By, Queryable};
+    use materialcraft_engine::core::{FunctionGraph, NodeId, Value};
+    use serde_json::json;
+
+    fn inspect_selection(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(320.0, 600.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                |ui, app: &mut MaterialCraftApp| {
+                    super::show(app, ui);
+                },
+                app,
+            );
+        harness.run();
+
+        harness
+    }
+
+    fn standalone(op: &str, value: Value) -> Harness<'static, MaterialCraftApp> {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.run("file.new", json!({"kind": "function"})).unwrap();
+        let mut graph = FunctionGraph::default();
+        let id = graph.add(op, &[], Some(value));
+        app.run("graph.function.set", json!({"function": graph})).unwrap();
+        let mut editor = FunctionEditor::standalone(app.session.graph);
+        editor.selection = vec![id];
+        app.function_editor = Some(editor);
+
+        inspect_selection(app)
+    }
+
+    /// Guards the labelled controls of the encoded-setting nodes: the panel names a swizzle's components, a sampler's
+    /// filtering and addressing and a loop's limit instead of showing the raw numbers.
+    #[test]
+    fn encoded_settings_show_their_names() {
+        let cases: [(&str, Value, &[&str]); 3] = [
+            ("iswizzle2", Value::Int2([0, 1]), &["X", "Y"]),
+            ("samplecol", Value::Int2([0, 0]), &["Image input", "Filtering", "Addressing"]),
+            ("while", Value::Int(32), &["Maximum iterations"]),
+        ];
+        for (op, value, names) in cases {
+            let harness = standalone(op, value);
+            for name in names {
+                assert!(harness.get_all(By::new().label(name)).next().is_some(), "{op} shows {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn unsupported_setting_shapes_keep_the_caption_and_number_field() {
+        for (op, value) in [("swizzle2", Value::Float(1.0)), ("samplecol", Value::Int(0))] {
+            let harness = standalone(op, value);
+
+            for role in [Role::Label, Role::SpinButton] {
+                assert!(harness.query_all(By::new().role(role).label("Value")).next().is_some(), "{op} shows {role:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn sampler_choices_use_image_indices_with_value_inputs_and_sparse_connections() {
+        use materialcraft_engine::core::{Graph, Package, ValueType};
+        let mut graph = Graph::new("Sampler");
+        let package = Package::new("Inputs");
+        let source = graph.add_node("uniform", [0.0; 2]);
+        for (def, prefix, pattern) in [("pixel_processor", "input", false), ("fx_map", "pattern", true)] {
+            let owner = graph.add_node(def, [0.0; 2]);
+            graph.node_mut(owner).unwrap().input_values.insert("exposure".to_owned(), ValueType::Float);
+            let indices = |g: &Graph| super::sampler_images(&package, g, g.node(owner).unwrap(), pattern);
+
+            assert_eq!(indices(&graph), [0]);
+            graph.connect(source, "output", owner, &format!("{prefix}2")).unwrap();
+            assert_eq!(indices(&graph), [0, 1, 2, 3]);
+        }
+    }
+
+    #[test]
+    fn a_parameter_sampler_inherits_addressing_from_its_node() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let owner = NodeId(app.run("graph.node.add", json!({"def": "blur"})).unwrap()["id"].as_u64().unwrap());
+        let mut graph = FunctionGraph::default();
+        let id = graph.add("samplelum", &[], Some(Value::Int2([0, 0])));
+        app.session.graph_mut().unwrap().node_mut(owner).unwrap().functions.insert("intensity".into(), graph);
+        let mut editor = FunctionEditor::new(app.session.graph, owner, FunctionTarget::Dynamic("intensity".into()));
+        editor.selection = vec![id];
+        app.function_editor = Some(editor);
+
+        let harness = inspect_selection(app);
+
+        assert!(harness.query_all(By::new().label("Filtering")).next().is_some());
+        assert!(harness.query_all(By::new().label("Addressing")).next().is_none());
+    }
 }

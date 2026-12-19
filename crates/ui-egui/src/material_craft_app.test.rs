@@ -107,6 +107,101 @@ mod lib_tests {
         assert!(app.session.embedded_clipboard.is_some());
     }
 
+    /// Guards the review of #443: a keyboard selection in an embedded editor does not reach `session.selection`, yet it
+    /// ends a package inspection as a canvas press does.
+    #[test]
+    fn a_selection_in_an_embedded_editor_ends_the_package_inspection() {
+        use crate::function::{FunctionEditor, FunctionTarget};
+        use materialcraft_engine::core::{FunctionGraph, NodeId, Value};
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let owner = NodeId(app.run("graph.node.add", json!({"def": "pixel_processor"})).unwrap()["id"].as_u64().unwrap());
+        let target = materialcraft_engine::FunctionGraphTarget::Parameter { node: owner, parameter: "function".into() };
+        app.run("graph.function.set", json!({"target": target, "function": FunctionGraph::constant(Value::Float(0.5))})).unwrap();
+        let context = egui::Context::default();
+        MaterialCraftApp::install_headless_runtime(&context, None).unwrap();
+        app.session.selection.clear();
+        app.function_editor = Some(FunctionEditor::new(app.session.graph, owner, FunctionTarget::Parameter("function".into())));
+
+        let document = app.session.document_id;
+        crate::explorer::select(&mut app, crate::explorer::ExplorerTarget::Package { document });
+        app.end_inspection_on_selection();
+
+        assert!(app.inspected_package.is_some(), "an unchanged selection keeps the inspection");
+
+        crate::menus::invoke(&mut app, &context, "edit.selectAll");
+
+        assert!(app.session.selection.is_empty(), "the editor's selection is its own");
+        app.end_inspection_on_selection();
+
+        assert!(app.inspected_package.is_none(), "the editor's selection ends the inspection");
+    }
+
+    #[test]
+    fn explicit_reselection_ends_package_inspection() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let node = app.run("graph.node.add", json!({"def": "uniform"})).unwrap()["id"].clone();
+        let selection = json!({"ids": [node]});
+        app.run("graph.select", selection.clone()).unwrap();
+        let document = app.session.document_id;
+        crate::explorer::select(&mut app, crate::explorer::ExplorerTarget::Package { document });
+        app.end_inspection_on_selection();
+
+        assert_eq!(app.inspected_package, Some(document));
+
+        app.run("graph.select", selection).unwrap();
+
+        assert!(app.inspected_package.is_none());
+    }
+
+    #[test]
+    fn explicit_pattern_reselection_ends_package_inspection() {
+        use materialcraft_engine::core::{NodeId, PatternGraph, PatternNodeKind};
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let owner = NodeId(app.run("graph.node.add", json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap());
+        let pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+        let id = pattern.nodes[0].id;
+        app.run("graph.pattern.set", json!({"id": owner, "pattern": pattern})).unwrap();
+        app.pattern_editor = Some(crate::pattern::PatternEditor::new(app.session.graph, owner));
+        let selection = json!({"pattern": owner, "ids": [id]});
+        app.run("graph.select", selection.clone()).unwrap();
+        let document = app.session.document_id;
+        crate::explorer::select(&mut app, crate::explorer::ExplorerTarget::Package { document });
+        app.end_inspection_on_selection();
+
+        assert_eq!(app.inspected_package, Some(document));
+
+        app.run("graph.select", selection).unwrap();
+
+        assert!(app.inspected_package.is_none());
+    }
+
+    #[test]
+    fn explicit_function_reselection_ends_package_inspection() {
+        use crate::function::{FunctionEditor, FunctionTarget};
+        use materialcraft_engine::core::{FunctionGraph, NodeId, Value};
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let owner = NodeId(app.run("graph.node.add", json!({"def": "pixel_processor"})).unwrap()["id"].as_u64().unwrap());
+        let target = materialcraft_engine::FunctionGraphTarget::Parameter { node: owner, parameter: "function".into() };
+        let function = FunctionGraph::constant(Value::Float(0.5));
+        let id = function.nodes[0].id;
+        app.run("graph.function.set", json!({"target": target, "function": function})).unwrap();
+        let mut editor = FunctionEditor::new(app.session.graph, owner, FunctionTarget::Parameter("function".into()));
+        editor.selection = vec![id];
+        app.function_editor = Some(editor);
+        let document = app.session.document_id;
+        crate::explorer::select(&mut app, crate::explorer::ExplorerTarget::Package { document });
+        app.end_inspection_on_selection();
+
+        assert_eq!(app.inspected_package, Some(document));
+
+        app.run("graph.select", json!({"function": target, "ids": [id]})).unwrap();
+
+        assert!(app.inspected_package.is_none());
+    }
+
     #[test]
     fn run_reports_errors_as_toasts_and_keeps_the_session() {
         let mut app = MaterialCraftApp::headless(sample_session(), UiState::default());

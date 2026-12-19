@@ -68,7 +68,12 @@ impl SbsWriter {
     }
 
     pub(super) fn write_graph(&mut self, out: &mut String, pkg: &Package, graph: &Graph, self_uid: u64) -> Result<()> {
-        let _ = write!(out, "<graph><identifier v=\"{}\"/><uid v=\"{}\"/><graphtype v=\"material\"/>", xml_escape(&graph.name), self.next_uid());
+        let _ = write!(out, "<graph><identifier v=\"{}\"/><uid v=\"{}\"/>", xml_escape(&graph.name), self.next_uid());
+
+        // A graph without a declared type writes no type line
+        if !graph.attributes.graph_type.is_empty() {
+            let _ = write!(out, "<graphtype v=\"{}\"/>", xml_escape(&graph.attributes.graph_type));
+        }
         super::graph_attributes::write(out, graph);
 
         let mut node_uids: HashMap<NodeId, u64> = HashMap::new();
@@ -178,10 +183,20 @@ impl SbsWriter {
         let _ = write!(out, "<options><option><name v=\"defaultParentSize\"/><value v=\"{width}x{height}\"/></option>");
         super::preview_binding::write(out, graph);
         out.push_str("</options><root><rootOutputs>");
-        for uid in graph.nodes.iter().filter_map(|n| output_uids.get(&n.id)) {
-            let _ = write!(out, "<rootOutput><output v=\"{uid}\"/><format v=\"0\"/><usertag v=\"\"/></rootOutput>");
+        for (node, uid) in graph.nodes.iter().filter_map(|n| Some((n, output_uids.get(&n.id)?))) {
+            let tag = xml_escape(&text_param(node, "user_data", ""));
+            let position = |name| node.params.get(name).and_then(Value::as_i32).and_then(|value| usize::try_from(value).ok()).unwrap_or(0);
+            let format = materialcraft_nodes::atomic::EXPORT_FORMAT_CODES.get(position("export_format")).copied().unwrap_or(0);
+
+            // The full mip chain is the default and writes no element
+            let mipmaps = match position("mipmaps") {
+                0 => String::new(),
+                levels => format!("<mipmaps v=\"{}\"/>", levels.min(15)),
+            };
+            let _ = write!(out, "<rootOutput><output v=\"{uid}\"/><format v=\"{format}\"/>{mipmaps}<usertag v=\"{tag}\"/></rootOutput>");
         }
         out.push_str("</rootOutputs></root></graph>");
+
         Ok(())
     }
 
@@ -212,12 +227,28 @@ impl SbsWriter {
                 _ => type_code::COLOR_IMAGE,
             };
 
+            // An image input's label, description and user data go in its attributes, its group after its usage
+            let mut attributes = String::new();
+            if node.def != "input_value" {
+                for (tag, value) in
+                    [("label", node.label.clone()), ("description", text_param(node, "description", "")), ("usertags", text_param(node, "user_data", ""))]
+                {
+                    if !value.is_empty() {
+                        let _ = write!(attributes, "<{tag} v=\"{}\"/>", xml_escape(&value));
+                    }
+                }
+            }
+            let attributes = if attributes.is_empty() { attributes } else { format!("<attributes>{attributes}</attributes>") };
             let _ = write!(
                 out,
-                "<paraminput><identifier v=\"{}\"/><uid v=\"{uid}\"/><isConnectable v=\"1\"/><type v=\"{code}\"/><defaultValue>{default}</defaultValue><defaultWidget><name v=\"\"/><options/></defaultWidget>",
+                "<paraminput><identifier v=\"{}\"/><uid v=\"{uid}\"/>{attributes}<isConnectable v=\"1\"/><type v=\"{code}\"/><defaultValue>{default}</defaultValue><defaultWidget><name v=\"\"/><options/></defaultWidget>",
                 xml_escape(&text_param(node, "identifier", "input"))
             );
             component_usage::write(out, node, ComponentUsage::ANY_INDEX);
+            let group = if node.def == "input_value" { String::new() } else { text_param(node, "group", "") };
+            if !group.is_empty() {
+                let _ = write!(out, "<group v=\"{}\"/>", xml_escape(&group));
+            }
             out.push_str("</paraminput>");
         }
 
@@ -241,13 +272,17 @@ impl SbsWriter {
             );
             if let Some(current) = graph.inputs.get(&exposed.id).and_then(constant_xml) {
                 let _ = write!(out, "<materialcraftValue>{current}</materialcraftValue>");
-                // SBS consumers use the current value as the declared default. Retain the
-                // authored reset value separately for our project and portable-material round trip.
+
+                // SBS exposes the current value as its default
+                // Keep the authored reset value for project and portable material round trips
                 if let Some(authored) = input_default_xml(&exposed.default) {
                     let _ = write!(out, "<materialcraftDefault>{authored}</materialcraftDefault>");
                 }
             }
-            super::parameter_widget::write(out, exposed);
+            super::parameter_widget::write(out, exposed, graph.inputs.get(&exposed.id).unwrap_or(&exposed.default));
+            if !exposed.visible_if.is_empty() {
+                let _ = write!(out, "<visibleIf v=\"{}\"/>", xml_escape(&exposed.visible_if));
+            }
             let _ = write!(out, "{group}</paraminput>");
         }
 
@@ -268,14 +303,18 @@ impl SbsWriter {
             let identifier = text_param(node, "identifier", "output");
             let label = if node.label.is_empty() { identifier.clone() } else { node.label.clone() };
 
+            let description = text_param(node, "description", "");
+            let description = if description.is_empty() { String::new() } else { format!("<description v=\"{}\"/>", xml_escape(&description)) };
             let _ = write!(
                 out,
-                "<graphoutput><identifier v=\"{}\"/><uid v=\"{uid}\"/><attributes><label v=\"{}\"/></attributes>",
+                "<graphoutput><identifier v=\"{}\"/><uid v=\"{uid}\"/><attributes><label v=\"{}\"/>{description}</attributes>",
                 xml_escape(&identifier),
                 xml_escape(&label)
             );
             component_usage::write(out, node, 0);
-            let _ = write!(out, "<group v=\"Material\"/>{channels}</graphoutput>");
+            let group = text_param(node, "group", "");
+            let group = if group.is_empty() { String::new() } else { format!("<group v=\"{}\"/>", xml_escape(&group)) };
+            let _ = write!(out, "{group}{channels}</graphoutput>");
         }
 
         out.push_str("</graphOutputs>");
@@ -392,6 +431,8 @@ impl SbsWriter {
                         {
                             // SBS integers are signed; keep every selector bit through a save/load
                             out.push_str(&param_xml(sbs_name, &Value::Int(*selector as i32)).unwrap_or_default());
+                        } else if *sbs_name == "fontdata" && materialcraft_nodes::atomic::uses_builtin_font(node) {
+                            continue;
                         } else if filter.sbs == "text"
                             && *sbs_name == "fontdata"
                             && let Value::Text(name) = value
@@ -412,6 +453,9 @@ impl SbsWriter {
                     }
                     if let Some(Value::PatternGraph(graph)) = value_of("pattern") {
                         out.push_str(&super::pattern_graph::write(graph, self).map_err(FormatError::Io)?);
+                    }
+                    if materialcraft_nodes::atomic::uses_builtin_font(node) {
+                        out.push_str("<materialcraftBuiltinFont v=\"1\"/>");
                     }
                     out.push_str("</compFilter>");
                 }
