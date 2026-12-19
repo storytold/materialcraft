@@ -204,6 +204,34 @@ fn selecting_a_node_ends_the_graph_inspection_started_in_the_explorer() {
 }
 
 #[test]
+fn explicitly_reselecting_the_same_active_node_ends_explorer_inspection() {
+    let (mut f, [noise, ..]) = three_nodes();
+    let source = f.app.session.document_id;
+    f.app.run("graph.select", json!({"ids": [noise.0]})).unwrap();
+    f.run(Vec::new(), egui::Modifiers::NONE);
+    f.app.run("file.newPackage", json!({"name": "Other"})).unwrap();
+    let other = f.app.session.document_id;
+    assert_ne!(other, source);
+    f.app.run("package.activate", json!({"document": source})).unwrap();
+    let index = f.app.session.graph;
+    let target = materialcraft_engine::GraphTarget::active(&f.app.session);
+    crate::explorer::select(&mut f.app, crate::explorer::ExplorerTarget::Graph { document: source, index });
+    assert_eq!(f.app.session.selection, vec![noise]);
+    assert_eq!(f.app.inspected_graph, Some(target));
+
+    f.app.run("graph.select", json!({"ids": [], "add": true})).unwrap();
+    assert_eq!(f.app.inspected_graph, Some(target), "an empty additive selection is a no-op");
+
+    // The post-success hook must not mistake a selection addressed to another owner for a reselect here.
+    f.app.sync_after_command("graph.select", &json!({"document": other, "ids": [noise.0]}), Some(source));
+    assert_eq!(f.app.inspected_graph, Some(target));
+
+    f.app.run("graph.select", json!({"document": source, "graph": index, "ids": [noise.0]})).unwrap();
+    assert_eq!(f.app.session.selection, vec![noise]);
+    assert!(f.app.inspected_graph.is_none(), "an explicit reselect shows the active node despite identical ids");
+}
+
+#[test]
 fn an_inspection_an_explorer_action_requests_after_activating_a_package_is_kept() {
     let (mut f, [noise, ..]) = three_nodes();
     let source = f.app.session.document_id;
