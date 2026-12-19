@@ -15,6 +15,7 @@ pub use path_pass::PathPass;
 
 use crate::{Displacement, Light, Look, Relief};
 use craft_texture::{Image, linear_to_srgb};
+use materialcraft_geom::camera::RayCaster;
 use materialcraft_geom::glam::{Vec2, Vec3};
 use materialcraft_geom::view::{Background, ColorSpace, DiagnosticMode, MeshInfo, Shader, View3d, ViewChannels};
 use materialcraft_geom::{Bvh, Mesh, OrbitCamera};
@@ -243,7 +244,8 @@ impl Lighting {
         let l = rough.clamp(0.0, 1.0) * (levels - 1) as f32;
         let i = (l.floor() as usize).min(levels - 1);
         let j = (i + 1).min(levels - 1);
-        let (a, b) = (self.specular[i].sample(r), self.specular[j].sample(r));
+        let uv = ibl::uv_of(r);
+        let (a, b) = (self.specular[i].sample_uv(uv), self.specular[j].sample_uv(uv));
         a.lerp(b, l - i as f32)
     }
 }
@@ -466,17 +468,17 @@ fn env_brdf(roughness: f32, ndv: f32) -> (f32, f32) {
     (a004 * -1.04 + r[2], a004 * 1.04 + r[3])
 }
 
-fn rotate_y(v: Vec3, deg: f32) -> Vec3 {
-    let (s, c) = deg.to_radians().sin_cos();
+/// `v` turned about the vertical axis by the angle whose sine and cosine are `(s, c)`
+fn rotate_y(v: Vec3, (s, c): (f32, f32)) -> Vec3 {
     Vec3::new(v.x * c + v.z * s, v.y, -v.x * s + v.z * c)
 }
 
 /// The material's alpha at `uv`: the opacity output, else the base color's alpha channel, else
-/// the model's uniform opacity.
-fn alpha(maps: &Maps, look: &Look, uv: Vec2) -> f32 {
+/// the model's uniform opacity. `base_sample` is the base color already sampled at `uv`, if any.
+fn alpha(maps: &Maps, look: &Look, uv: Vec2, base_sample: Option<[f32; 4]>) -> f32 {
     let a = match (&maps.opacity, &maps.base_color) {
         (Some(o), _) if look.opacity_map => o.sample_gray(uv.x, uv.y, true),
-        (_, Some(b)) if look.base_color_map && !b.is_gray() => b.sample(uv.x, uv.y, true)[3] * look.opacity,
+        (_, Some(b)) if look.base_color_map && !b.is_gray() => base_sample.unwrap_or_else(|| b.sample(uv.x, uv.y, true))[3] * look.opacity,
         _ => look.opacity,
     };
     if a.is_finite() { a.clamp(0.0, 1.0) } else { 1.0 }
@@ -515,6 +517,8 @@ struct Px {
     footprint: [f32; 2],
     /// Original camera-ray origin before clipping or transparency passes
     ray_start: Vec3,
+    /// Sine and cosine of the angle that turns a scene direction into the environment's frame
+    env_turn: (f32, f32),
 }
 
 /// The fraction of `n`'s hemisphere at `p` that is open within `reach` (cosine-weighted).
@@ -617,7 +621,7 @@ fn arriving(scene: &Scene, s: &Settings, px: &Px, surface: &Surface) -> impl Ite
 fn physical(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px, surface: &Surface) -> (Vec3, Vec3) {
     let Surface { n, v, base, rough, metal, ao, .. } = *surface;
     let ndv = n.dot(v).clamp(1e-4, 1.0);
-    let rotated = |direction: Vec3| rotate_y(direction, -s.env_rotation);
+    let rotated = |direction: Vec3| rotate_y(direction, px.env_turn);
     let environment = if s.env_light { 1.0 } else { 0.0 };
 
     // The glossy models carry their own specular color; the others derive it from the metalness
@@ -690,10 +694,10 @@ fn classic(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px, 
     let environment = if s.env_light { 1.0 } else { 0.0 };
     let shininess = 2.0 + look.glossiness.powi(2) * MAX_SHININESS;
 
-    let mut color = (light.diffuse(rotate_y(n, -s.env_rotation)) * environment + Vec3::from(s.ambient)) * base * ao;
+    let mut color = (light.diffuse(rotate_y(n, px.env_turn)) * environment + Vec3::from(s.ambient)) * base * ao;
     if highlights {
         let reflected = (n * (2.0 * n.dot(v)) - v).normalize_or_zero();
-        color += light.specular(rotate_y(reflected, -s.env_rotation), 1.0 - look.glossiness) * look.glossy_specular * (environment * ao);
+        color += light.specular(rotate_y(reflected, px.env_turn), 1.0 - look.glossiness) * look.glossy_specular * (environment * ao);
     }
     for (direction, arriving) in arriving(scene, s, px, surface) {
         let facing = n.dot(direction).max(0.0);
@@ -816,9 +820,8 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
         uv = parallax(height, uv, Vec3::new(v.dot(tan), v.dot(bit), v.dot(nrm)), Vec2::from(s.uv_scale) * (s.relief.depth * s.tiling * 0.5), s.relief.level);
     }
 
-    let a = alpha(maps, look, uv);
     if s.alpha_view {
-        return Some(Shaded::solid(Vec3::splat(a), hit.t));
+        return Some(Shaded::solid(Vec3::splat(alpha(maps, look, uv, None)), hit.t));
     }
 
     let emission = || {
@@ -866,8 +869,10 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
         return Some(Shaded::solid(color, hit.t));
     }
 
-    let opacity = if s.transparency { a } else { 1.0 };
     let base_map = if look.base_color_map { tex(&maps.base_color, uv) } else { None };
+
+    // Only a surface that lets what lies behind show needs its alpha
+    let opacity = if s.transparency { alpha(maps, look, uv, base_map) } else { 1.0 };
     let base = base_map.map_or(look.base_color, |c| Vec3::new(c[0], c[1], c[2])) * look.base_weight;
     let emission = emission();
     if look.shader == Shader::Unlit {
@@ -981,7 +986,7 @@ fn ground_color(scene: &Scene, light: &Lighting, s: &Settings, point: Vec3, px: 
         })
         .count() as f32
         / GROUND_RAYS as f32;
-    let sky = if s.env_light { light.diffuse(rotate_y(Vec3::Y, -s.env_rotation)) } else { Vec3::ZERO } + Vec3::from(s.ambient);
+    let sky = if s.env_light { light.diffuse(rotate_y(Vec3::Y, px.env_turn)) } else { Vec3::ZERO } + Vec3::from(s.ambient);
     let mut lit = sky * (1.0 - ground.shadow_intensity * (1.0 - open));
 
     for point_light in s.lights.into_iter().flatten() {
@@ -1020,19 +1025,19 @@ fn jitter(x: u32, y: u32) -> Vec2 {
 }
 
 /// Where a camera ray starts and how far it reaches: the automatic near plane, or the view's own clip planes
-fn clipped(cam: &OrbitCamera, ray: &materialcraft_geom::Ray, clip: Option<[f32; 2]>) -> (Vec3, f32) {
+fn clipped(rays: &RayCaster, ortho: bool, ray: &materialcraft_geom::Ray, clip: Option<[f32; 2]>) -> (Vec3, f32) {
     let Some([near, far]) = clip else { return (ray.origin, f32::MAX) };
     let near = if near.is_finite() { near.max(0.0) } else { 0.0 };
     let far = if far.is_finite() { far.max(near) } else { f32::MAX };
-    let forward = cam.forward();
+    let forward = rays.forward();
 
-    if cam.ortho {
-        let depth = (ray.origin - cam.eye()).dot(forward);
+    if ortho {
+        let depth = (ray.origin - rays.eye()).dot(forward);
         return (ray.origin + forward * (near - depth), far - near);
     }
 
     let along = ray.dir.dot(forward).max(1e-4);
-    (cam.eye() + ray.dir * (near / along), (far - near) / along)
+    (rays.eye() + ray.dir * (near / along), (far - near) / along)
 }
 
 /// Linear display values for the neutral studio backdrop, from its center to its corners.
@@ -1060,6 +1065,8 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
     let (w, h) = (w.clamp(1, 4096), h.clamp(1, 4096));
     let cam = camera(scene, s);
     let aspect = w as f32 / h as f32;
+    let rays = cam.rays(aspect);
+    let env_turn = (-s.env_rotation).to_radians().sin_cos();
     let samples = s.supersample.clamp(1, MAX_SUPERSAMPLE);
     let side = (samples as f32).sqrt().round() as u32;
     let grid = side * side == samples;
@@ -1113,14 +1120,23 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
                 let (offset, seed) = sample_offset(sample, samples, side, grid, x as u32, y as u32);
                 let px = (x as f32 + offset.x) / w as f32 * 2.0 - 1.0;
                 let py = 1.0 - (y as f32 + offset.y) / h as f32 * 2.0;
-                let ray = cam.ray(Vec2::new(px, py), aspect);
-                let (origin, reach) = clipped(&cam, &ray, s.clip);
-                let p =
-                    Px { mixed_exposure, draw_ground, has_assignments, ordered_parts, key, jitter: jitter(seed.0, seed.1), footprint, ray_start: ray.origin };
+                let ray = rays.ray(Vec2::new(px, py));
+                let (origin, reach) = clipped(&rays, cam.ortho, &ray, s.clip);
+                let p = Px {
+                    env_turn,
+                    mixed_exposure,
+                    draw_ground,
+                    has_assignments,
+                    ordered_parts,
+                    key,
+                    jitter: jitter(seed.0, seed.1),
+                    footprint,
+                    ray_start: ray.origin,
+                };
                 let miss = match (s.background, environment) {
                     (Background::Studio, _) => behind(backdrop(Vec2::new(px, py), studio)),
                     (Background::Color, _) => uniform,
-                    (Background::Environment, Some(e)) => behind(e.sample(rotate_y(ray.dir, -s.env_rotation)) * exposure),
+                    (Background::Environment, Some(e)) => behind(e.sample(rotate_y(ray.dir, env_turn)) * exposure),
                     (Background::Environment, _) => Vec3::ZERO,
                 };
                 acc += trace(scene, maps, light, s, origin, ray.dir, reach, &p, k, miss);
@@ -1167,7 +1183,7 @@ mod tests {
         let frame = render(&scene, &maps, &light, &settings, 64, 48);
         let ray = camera(&scene, &settings).ray(Vec2::new(1.0 / 64.0 - 1.0, 1.0 - 1.0 / 48.0), 64.0 / 48.0);
         let expected = photo
-            .sample(rotate_y(ray.dir, -settings.env_rotation))
+            .sample(rotate_y(ray.dir, (-settings.env_rotation).to_radians().sin_cos()))
             .to_array()
             .map(|v| quantized(linear_to_srgb(tone_map(settings.color_space, v * 2f32.powf(settings.exposure)))));
         assert_eq!(&frame[..3], &expected);
@@ -1231,6 +1247,41 @@ mod tests {
         let px = render(&scene, &red(1.0), &light, &Settings { alpha_view: true, ..s }, 64, 48);
 
         assert_eq!(&px[c..c + 3], &[255, 255, 255]);
+    }
+
+    /// The alpha read from the base color sample gives the same picture as the same alpha given as
+    /// an opacity output, with a coat, point and key light shadows, a turned environment and clip planes
+    #[test]
+    fn base_color_alpha_matches_the_same_opacity_output_through_coat_lights_and_clipping() {
+        let (scene, light) = (Scene::builtin("rounded_cube"), Lighting::new("studio"));
+        let alpha = |x: u32, y: u32| 0.2 + 0.1 * ((x + 2 * y) % 8) as f32;
+        let color = |x: u32, y: u32, a: f32| [0.2 + 0.05 * (x % 16) as f32, 0.6, 0.3 + 0.04 * (y % 16) as f32, a];
+        let in_base = Maps { base_color: Some(Image::generate(16, 16, Kind::Color, |x, y| color(x, y, alpha(x, y)))), ..Maps::default() };
+        let in_output = Maps {
+            base_color: Some(Image::generate(16, 16, Kind::Color, |x, y| color(x, y, 1.0))),
+            opacity: Some(Image::gray(16, 16, alpha)),
+            ..Maps::default()
+        };
+
+        let mut s = Settings {
+            transparency: true,
+            env_rotation: 137.0,
+            background: Background::Environment,
+            key_light: 1.0,
+            lights: [Some(Light { position: [1.5, 1.5, 1.5], color: [2.0; 3] }), None],
+            shadows: true,
+            ..Settings::default()
+        };
+        s.look.coat_weight = 1.0;
+        let eye = s.distance * scene.radius;
+        s.clip = Some([eye - 0.45 * scene.radius, eye + 3.0 * scene.radius]);
+
+        let px = render(&scene, &in_base, &light, &s, 64, 48);
+        assert_eq!(px, render(&scene, &in_output, &light, &s, 64, 48));
+
+        // The alpha is used and the near plane cuts the mesh
+        assert_ne!(px, render(&scene, &in_base, &light, &Settings { transparency: false, ..s }, 64, 48));
+        assert_ne!(px, render(&scene, &in_base, &light, &Settings { clip: None, ..s }, 64, 48));
     }
 
     #[test]
