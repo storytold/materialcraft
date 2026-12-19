@@ -6,6 +6,10 @@ use materialcraft_engine::core::NodeId;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub struct GraphView {
+    /// The displayed breadcrumb can extend beyond the editor currently shown.
+    pub(super) header_path: Vec<super::graph_header_segment::GraphHeaderSegment>,
+    pub(super) visited_paths: Vec<Vec<super::graph_header_segment::GraphHeaderSegment>>,
+    pub(super) header_revision: Option<(u64, u64)>,
     pub(super) material_topology: Option<std::sync::Arc<super::canvas_topology::CanvasTopology>>,
     pub(super) material_view: Option<craft_behavior::CanvasView>,
     pub(super) material_positions: Vec<Rect>,
@@ -44,6 +48,11 @@ pub struct GraphView {
     /// The node-move preview offset, in graph units: set while the selected nodes are dragged, cleared on commit or
     /// cancel
     pub(crate) node_move: Option<Vec2>,
+    /// Remember the drag modifiers until the framework delivers its drop on the next pass
+    pub(crate) free_move: bool,
+    pub(crate) branch: bool,
+    pub(crate) frame_only: bool,
+    pub(crate) subtract: bool,
     primary_origin: Option<Pos2>,
     marquee_seed: Option<(Vec<NodeId>, Selection<u64>)>,
     /// Ignore framework sweeps from a cancelled overview press until the button is released.
@@ -54,6 +63,33 @@ pub struct GraphView {
     pub(crate) center_output: Option<(materialcraft_engine::GraphTarget, NodeId)>,
     /// View commands for the canvas's next pass
     pub(super) pending_views: Vec<ViewRequest>,
+    /// The Bitmap (false) or SVG (true) quick button's menu is open: a file or a new resource gives the node its image
+    pub(crate) import_menu: Option<bool>,
+    /// Row 1's search field and Node type filter, and the nodes they match
+    pub(crate) filter: super::graph_filter::GraphFilter,
+    /// Find nodes asked for the search field's focus
+    pub(crate) focus_search: bool,
+    /// Row 2's group widths, as they last showed
+    pub(super) strip: super::quick_strip_widths::QuickStripWidths,
+    /// Row 2's parent size popover, open from its group's "more" button
+    pub(super) parent_size_open: bool,
+    /// Row 2's alignment panel, open from its group's "more" button, and the search field's variable list
+    pub(super) alignment_open: bool,
+    pub(super) variables_open: bool,
+    /// The first variable takes keyboard focus once its popup has registered the row.
+    pub(super) focus_first_variable: bool,
+    /// The graph's extent the canvas framed last pass, in graph units, and the graph view export under way
+    pub(crate) extent: craft_behavior::kurbo::Rect,
+    pub(crate) view_export: Option<super::view_export::ViewExport>,
+    /// The package and graph open after the last command, which tells a tab command that switched graphs from one that
+    /// closed a background tab
+    pub(crate) shown_graph: Option<(u64, usize)>,
+    /// The package and graph `extent` belongs to, and a view export waiting for the canvas to frame the open graph,
+    /// with its path
+    pub(crate) extent_graph: Option<(materialcraft_engine::GraphTarget, u64)>,
+    pub(crate) export_pending: Option<((materialcraft_engine::GraphTarget, u64), Option<String>)>,
+    /// Tools > Export layered PSD...'s panel, while it is open
+    pub(crate) psd_export: Option<super::psd_exporter::PsdExporter>,
 }
 
 /// The frames', comments' and pins' ids and rects on screen, in that order.
@@ -68,7 +104,7 @@ pub fn wire_id(wire: &WireRef) -> u64 {
     hasher.finish()
 }
 
-fn crosses(curve: [Pos2; 4], rect: Rect) -> bool {
+pub(super) fn crosses(curve: [Pos2; 4], rect: Rect) -> bool {
     use craft_behavior::kurbo::{CubicBez, Line, PathSeg, Point};
     if rect.contains(curve[0]) || rect.contains(curve[3]) {
         return true;
@@ -134,6 +170,11 @@ impl GraphView {
         });
     }
 
+    pub(super) fn hits_port(&self, pos: Pos2) -> bool {
+        const PORT_RADIUS: f32 = 6.0;
+        self.ports.iter().any(|port| port.pos.distance_sq(pos) <= PORT_RADIUS * PORT_RADIUS)
+    }
+
     /// Older NodeGraph releases use epsilon for the marquee inverse. At those scales pick the
     /// published screen geometry directly so the marquee and the drawn nodes share coordinates.
     pub(crate) fn screen_marquee(
@@ -144,27 +185,41 @@ impl GraphView {
         wires: Option<&Selection<u64>>,
     ) -> Option<(Vec<NodeId>, Selection<u64>)> {
         self.remember_primary(ctx);
-        if self.marquee_cancelled && zoom < f64::from(f32::EPSILON) {
+        let subtract = self.subtract;
+        let custom = subtract || zoom < f64::from(f32::EPSILON);
+        if self.marquee_cancelled && custom {
             return Some((nodes.collect(), wires.unwrap_or(&self.selected_wires).clone()));
         }
-        let Some(origin) = self.primary_origin.filter(|_| zoom < f64::from(f32::EPSILON)) else {
+        let Some(origin) = self.primary_origin.filter(|_| custom) else {
             self.marquee_seed = None;
             return None;
         };
-        let (pressed, dragging, current, keep) =
-            ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.is_decidedly_dragging(), i.pointer.interact_pos(), i.modifiers.shift || i.modifiers.command));
+        let (pressed, dragging, current) = ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.is_decidedly_dragging(), i.pointer.interact_pos()));
         if pressed {
+            let mods = craft_ui::runtime::pointer::mods(ctx);
+            let keep = mods.shift || mods.cmd;
             let blank = self.view.contains(origin)
                 && !self.rects.iter().any(|(_, r)| r.contains(origin))
+                && !self.hits_port(origin)
                 && !self.frames.iter().chain(&self.comments).chain(&self.pins).any(|(_, r)| r.contains(origin))
                 && !self.wires.iter().any(|(_, curve)| crosses(*curve, Rect::from_center_size(origin, Vec2::splat(2.0))));
-            self.marquee_seed = blank.then(|| if keep { (nodes.collect(), wires.unwrap_or(&self.selected_wires).clone()) } else { Default::default() });
+            self.marquee_seed =
+                blank.then(|| if keep || subtract { (nodes.collect(), wires.unwrap_or(&self.selected_wires).clone()) } else { Default::default() });
         }
         if !dragging {
             return None;
         }
         let (mut selected, mut edges) = self.marquee_seed.clone()?;
         let rect = Rect::from_two_pos(origin, current?);
+        if subtract {
+            let removed: std::collections::HashSet<_> = self.rects.iter().filter(|(_, bounds)| rect.intersects(*bounds)).map(|(id, _)| *id).collect();
+            selected.retain(|id| !removed.contains(id));
+            let removed: std::collections::HashSet<_> = self.wires.iter().filter(|(_, curve)| crosses(*curve, rect)).map(|(wire, _)| wire_id(wire)).collect();
+            edges.items.retain(|id| !removed.contains(id));
+            let lead = edges.items.last().copied();
+            let anchor = edges.items.first().copied();
+            return Some((selected, Selection::new(edges.items, lead, anchor)));
+        }
         let mut node_ids: std::collections::HashSet<_> = selected.iter().copied().collect();
         let mut wire_ids: std::collections::HashSet<_> = edges.items.iter().copied().collect();
         for &(id, bounds) in &self.rects {
@@ -244,6 +299,9 @@ impl GraphView {
 impl Default for GraphView {
     fn default() -> Self {
         GraphView {
+            header_path: Vec::new(),
+            visited_paths: Vec::new(),
+            header_revision: None,
             material_topology: None,
             material_view: None,
             material_positions: Vec::new(),
@@ -266,12 +324,30 @@ impl Default for GraphView {
             wires: Vec::new(),
             moving: None,
             node_move: None,
+            free_move: false,
+            branch: false,
+            frame_only: false,
+            subtract: false,
             primary_origin: None,
             marquee_seed: None,
             marquee_cancelled: false,
             resizing: None,
             center_output: None,
             pending_views: Vec::new(),
+            import_menu: None,
+            filter: Default::default(),
+            focus_search: false,
+            strip: Default::default(),
+            parent_size_open: false,
+            alignment_open: false,
+            variables_open: false,
+            focus_first_variable: false,
+            extent: craft_behavior::kurbo::Rect::ZERO,
+            view_export: None,
+            shown_graph: None,
+            extent_graph: None,
+            export_pending: None,
+            psd_export: None,
         }
     }
 }
