@@ -136,7 +136,20 @@ mod tests {
         let inspected = crate::control::handle(&mut app, &ctx, "ui.inspect", &json!({}));
         assert_eq!(inspected["result"]["subgraph"]["selection"], json!([root]));
 
-        app.run("edit.selectNone", json!({"pattern": owner.0})).unwrap();
+        for command in ["edit.selectAll", "edit.selectNone"] {
+            app.pattern_editor.as_mut().unwrap().selected_wires.items.push(1);
+            app.run(command, json!({"pattern": owner.0})).unwrap();
+            assert!(app.pattern_editor.as_ref().unwrap().selected_wires.items.is_empty());
+        }
         assert!(app.pattern_editor.as_ref().is_some_and(|editor| editor.selection.is_empty()));
+
+        // The parent editor stays open behind a pattern parameter's function
+        let target = crate::function::FunctionTarget::Pattern { node: root, parameter: "size".into() };
+        app.function_editor = Some(crate::function::FunctionEditor::new(app.session.graph, owner, target));
+        app.session.annotation_selection = Some(materialcraft_engine::AnnotationSelection::Comment(0));
+        app.run("graph.select", json!({"pattern": owner.0, "ids": [root]})).unwrap();
+
+        assert!(app.session.annotation_selection.is_some());
+        assert_eq!(app.pattern_editor.as_ref().unwrap().selection, [root]);
     }
 }

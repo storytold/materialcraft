@@ -643,11 +643,15 @@ impl MaterialCraftApp {
         if target != materialcraft_engine::GraphTarget::active(&self.session) {
             return;
         }
+        let owns_annotation = matches!(crate::annotation::target(self), materialcraft_engine::AnnotationTarget::Pattern { owner: node } if node.0 == owner);
         let Some(editor) = self.pattern_editor.as_mut().filter(|editor| editor.node.0 == owner && editor.graph == target.graph) else { return };
         if let Some(ids) = result.get("ids").and_then(|ids| serde_json::from_value::<Vec<u32>>(ids.clone()).ok()) {
             // A selected node replaces the selected annotation, just as it does on the canvas.
-            if !ids.is_empty() {
+            if owns_annotation && !ids.is_empty() {
                 self.session.annotation_selection = None;
+            }
+            if matches!(command, "edit.selectAll" | "edit.selectNone") {
+                editor.selected_wires = Default::default();
             }
             editor.selection = ids;
         }
