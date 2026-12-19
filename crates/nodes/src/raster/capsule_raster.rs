@@ -7,8 +7,6 @@ pub(crate) struct CapsuleRaster {
     grid_side: usize,
     cell_size: [f32; 2],
     bins: Vec<Vec<u32>>,
-    image_size: [f32; 2],
-    tile: bool,
 }
 
 impl CapsuleRaster {
@@ -29,35 +27,64 @@ impl CapsuleRaster {
         let [a, b, c, d] = pixels(drawing);
 
         // A transformed round cap extends by the length of each row of the drawing matrix
-        let reach = (radius + 0.5) * a.hypot(c).max(b.hypot(d));
-        let grid_side = ((w.max(h) as f32 / (reach * 4.0).max(8.0)) as usize).clamp(1, 128);
-        let cell_size = [w as f32 / grid_side as f32, h as f32 / grid_side as f32];
-        let mut bins: Vec<Vec<u32>> = vec![Vec::new(); grid_side * grid_side];
-        for (index, segment) in segments.iter().enumerate() {
+        let reach = [radius * a.hypot(c) + 0.5, radius * b.hypot(d) + 0.5];
+        let grid_side = ((w.max(h) as f32 / (reach[0].max(reach[1]) * 4.0).max(8.0)) as usize).clamp(1, 128);
+        let size = [w.max(1) as f32, h.max(1) as f32];
+        let cell_size = size.map(|side| side / grid_side as f32);
+        let mut raster = CapsuleRaster { segments: Vec::new(), radius, sampling, grid_side, cell_size, bins: vec![Vec::new(); grid_side * grid_side] };
+        for segment in segments {
             if !segment.start.iter().chain(&segment.end).all(|v| v.is_finite()) {
                 continue;
             }
-            let span = |start: f32, end: f32, cell: f32| {
-                let first = ((start.min(end) - reach) / cell).floor() as i64;
-                let last = ((start.max(end) + reach) / cell).floor() as i64;
-                let limit = grid_side as i64 - 1;
-                if tile { (first, last.min(first.saturating_add(limit))) } else { (first.max(0), last.min(limit)) }
+
+            // Bin every periodic copy intersecting the canvas. A long stroke can cover
+            // the same pixel in several periods, including one far from its start.
+            let periods = |axis: usize| {
+                if !tile {
+                    return 0..=0;
+                }
+                let (start, end) = (segment.start[axis], segment.end[axis]);
+                let first = ((start.min(end) - reach[axis]) / size[axis]).floor() as i64;
+                let last = ((start.max(end) + reach[axis]) / size[axis]).floor() as i64;
+                first..=last
             };
-
-            let ((x0, x1), (y0, y1)) = (span(segment.start[0], segment.end[0], cell_size[0]), span(segment.start[1], segment.end[1], cell_size[1]));
-            for gy in y0..=y1 {
-                for gx in x0..=x1 {
-                    if let Some(b) = bins.get_mut(gy.rem_euclid(grid_side as i64) as usize * grid_side + gx.rem_euclid(grid_side as i64) as usize) {
-                        if b.len() >= max_bin {
-                            return None;
-                        }
-
-                        b.push(index as u32);
-                    }
+            for y in periods(1) {
+                for x in periods(0) {
+                    let shift = |[px, py]: [f32; 2]| [px - x as f32 * size[0], py - y as f32 * size[1]];
+                    let copy = CapsuleSegment { start: shift(segment.start), end: shift(segment.end), weight: segment.weight };
+                    raster.insert(copy, reach, max_bin)?;
                 }
             }
         }
-        Some(CapsuleRaster { segments, radius, sampling, grid_side, cell_size, bins, image_size: [w as f32, h as f32], tile })
+        Some(raster)
+    }
+
+    fn insert(&mut self, segment: CapsuleSegment, reach: [f32; 2], max_bin: usize) -> Option<()> {
+        // Bound the allocation even for huge tiled transforms on the CPU path.
+        const MAX_COPIES: usize = 1 << 20;
+        if self.segments.len() == MAX_COPIES {
+            return None;
+        }
+        let span = |axis: usize| {
+            let (start, end) = (segment.start[axis], segment.end[axis]);
+            let first = ((start.min(end) - reach[axis]) / self.cell_size[axis]).floor() as i64;
+            let last = ((start.max(end) + reach[axis]) / self.cell_size[axis]).floor() as i64;
+            first.max(0)..=last.min(self.grid_side as i64 - 1)
+        };
+        let xs = span(0);
+        let ys = span(1);
+        let index = self.segments.len() as u32;
+        self.segments.push(segment);
+        for gy in ys {
+            for gx in xs.clone() {
+                let bin = &mut self.bins[gy as usize * self.grid_side + gx as usize];
+                if bin.len() >= max_bin {
+                    return None;
+                }
+                bin.push(index);
+            }
+        }
+        Some(())
     }
 
     /// Compare distances in the original glyph space, where the pen has a circular tip
@@ -104,17 +131,53 @@ impl CapsuleRaster {
         let mut best = 0.0f32;
         for &index in self.bins.get(gy * self.grid_side + gx).into_iter().flatten() {
             let Some(segment) = self.segments.get(index as usize) else { continue };
-            let (mut px, mut py) = (x - segment.start[0], y - segment.start[1]);
-            if self.tile {
-                px -= (px / self.image_size[0]).round() * self.image_size[0];
-                py -= (py / self.image_size[1]).round() * self.image_size[1];
-            }
-            let [px, py] = self.glyph_vector(px, py);
+            let [px, py] = self.glyph_vector(x - segment.start[0], y - segment.start[1]);
             let [dx, dy] = self.glyph_vector(segment.end[0] - segment.start[0], segment.end[1] - segment.start[1]);
             let t = ((px * dx + py * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
-            let d = ((px - dx * t).powi(2) + (py - dy * t).powi(2)).sqrt();
-            best = best.max((self.radius - d + 0.5).clamp(0.0, 1.0) * segment.weight);
+            let (ex, ey) = (px - dx * t, py - dy * t);
+            let distance = (ex * ex + ey * ey).sqrt();
+            // The gradient of glyph distance is the transposed sampling matrix
+            // times the unit normal. Divide by its length for a one-pixel fringe.
+            let [a, b, c, d] = self.sampling;
+            let (nx, ny) = if distance > 0.0 {
+                (ex, ey)
+            } else if dx != 0.0 || dy != 0.0 {
+                (-dy, dx)
+            } else {
+                (1.0, 0.0)
+            };
+            let (gx, gy) = (a * nx + b * ny, c * nx + d * ny);
+            let scale = ((nx * nx + ny * ny) / (gx * gx + gy * gy).max(1e-30)).sqrt();
+            best = best.max(((self.radius - distance) * scale + 0.5).clamp(0.0, 1.0) * segment.weight);
         }
         best
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiled_coverage_includes_long_strokes_and_distant_periods() {
+        let identity = [1.0, 0.0, 0.0, 1.0];
+        let raster =
+            |start, end| CapsuleRaster::try_new(vec![CapsuleSegment { start, end, weight: 1.0 }], 5.0, [100, 100], true, 512, identity, identity).unwrap();
+        let horizontal = raster([0.0, 50.0], [150.0, 50.0]);
+        assert_eq!(horizontal.coverage(60.0, 50.0), 1.0);
+        assert_eq!(horizontal.coverage(60.0, 56.0), 0.0);
+        let diagonal = raster([0.0, 0.0], [350.0, 70.0]);
+        assert_eq!(diagonal.coverage(40.0, 68.0), 1.0);
+        assert!(diagonal.text_geometry().is_some());
+    }
+
+    #[test]
+    fn a_subpixel_stroke_retains_a_one_pixel_fringe() {
+        let segment = CapsuleSegment { start: [120.0, 128.0], end: [136.0, 128.0], weight: 1.0 };
+        let raster = CapsuleRaster::try_new(vec![segment], 2.8, [256, 256], false, 512, [0.1, 0.0, 0.0, 0.1], [10.0, 0.0, 0.0, 10.0]).unwrap();
+        for y in [127.5, 128.5] {
+            assert!((raster.coverage(128.5, y) - 0.28).abs() < 1e-5);
+        }
+        assert_eq!(raster.coverage(128.5, 129.5), 0.0);
     }
 }
