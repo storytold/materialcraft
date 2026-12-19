@@ -12,14 +12,15 @@ include!(concat!(env!("OUT_DIR"), "/craft_i18n.rs"));
 
 /// A language the interface offers.
 pub struct Language {
-    /// BCP 47 code ("en", "ar").
+    /// BCP 47 code ("en", "ar", "he").
     pub code: &'static str,
     /// The language's own name, for the picker.
     pub name: &'static str,
 }
 
 /// The languages the interface offers; the first is the fallback.
-pub static LANGUAGES: [Language; 2] = [Language { code: "en", name: "English" }, Language { code: "ar", name: "العربية" }];
+pub static LANGUAGES: [Language; 3] =
+    [Language { code: "en", name: "English" }, Language { code: "ar", name: "العربية" }, Language { code: "he", name: "עברית" }];
 
 /// The embedded catalogs, offering only [`LANGUAGES`].
 static I18N: LazyLock<Arc<I18n>> = LazyLock::new(|| {
@@ -87,10 +88,17 @@ pub fn os_language() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    /// A plain source build, with no craft-i18n checkout, still carries the Arabic catalog.
+    /// A plain source build, with no craft-i18n checkout, still carries the Arabic and Hebrew catalogs.
     #[test]
     fn arabic_is_embedded_without_a_checkout() {
         let arabic = super::I18N.from_code("ar").filter(|lang| super::I18N.code(*lang) == "ar");
         assert!(arabic.is_some_and(|lang| super::I18N.t(lang, "2D View") == "عرض ثنائي الأبعاد"));
+    }
+
+    /// A plain source build, with no craft-i18n checkout, still carries the Hebrew catalog.
+    #[test]
+    fn hebrew_is_embedded_without_a_checkout() {
+        let hebrew = super::I18N.from_code("he").filter(|lang| super::I18N.code(*lang) == "he");
+        assert!(hebrew.is_some_and(|lang| super::I18N.t(lang, "2D View") == "תצוגה דו-ממדית"));
     }
 }
