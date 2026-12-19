@@ -706,7 +706,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                 Ok(materialcraft_engine::commands::execute_request(&mut app.session, id, &params).map_err(|error| error.to_string()))
             }) {
                 Ok(Ok(v)) => {
-                    app.after_command(id, &params, previous_document, view_before_edit);
+                    app.after_command(id, &params, &v, previous_document, view_before_edit);
                     ok(v)
                 }
                 Ok(Err(e)) => err(e),

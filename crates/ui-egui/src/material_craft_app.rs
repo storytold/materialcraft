@@ -557,7 +557,7 @@ impl MaterialCraftApp {
                     self.ui.dock.focus(docking::Panel::Properties);
                 }
 
-                self.after_command(id, &params, previous_document, view_before_edit);
+                self.after_command(id, &params, &v, previous_document, view_before_edit);
                 if id == "graph.node.function.edit"
                     && let Ok(target) = serde_json::from_value::<materialcraft_engine::FunctionGraphTarget>(v["target"].clone())
                 {
@@ -610,6 +610,7 @@ impl MaterialCraftApp {
         &mut self,
         command: &str,
         params: &Value,
+        result: &Value,
         previous_document: Option<u64>,
         before: Option<graph::graph_view_before_edit::GraphViewBeforeEdit>,
     ) {
@@ -617,6 +618,7 @@ impl MaterialCraftApp {
         graph::psd_exporter::after_history(self, command, params);
         self.close_subgraph_after(command);
         graph::view_tabs::after_edit(self, command, before);
+        self.show_pattern_selection(command, params, result);
 
         // Embedded searches return matches without changing the parent selection
         if command == "graph.find" && params.get("pattern").is_none() && params.get("function").is_none_or(|target| target["kind"] == "graph") {
@@ -628,6 +630,30 @@ impl MaterialCraftApp {
                 editor.selection = self.session.selection.iter().filter_map(|id| u32::try_from(id.0).ok()).collect();
                 editor.selected_wires = Default::default();
             }
+        }
+    }
+
+    /// Mirror successful node selection into the open FX-Map editor without touching other graph owners.
+    fn show_pattern_selection(&mut self, command: &str, params: &Value, result: &Value) {
+        if !matches!(command, "graph.select" | "edit.selectAll" | "edit.selectNone" | "graph.selectUpstream" | "graph.selectDownstream") {
+            return;
+        }
+        let Some(owner) = params.get("pattern").and_then(Value::as_u64) else { return };
+        let Ok(target) = materialcraft_engine::GraphTarget::resolve(&self.session, params) else { return };
+        if target != materialcraft_engine::GraphTarget::active(&self.session) {
+            return;
+        }
+        let owns_annotation = matches!(crate::annotation::target(self), materialcraft_engine::AnnotationTarget::Pattern { owner: node } if node.0 == owner);
+        let Some(editor) = self.pattern_editor.as_mut().filter(|editor| editor.node.0 == owner && editor.graph == target.graph) else { return };
+        if let Some(ids) = result.get("ids").and_then(|ids| serde_json::from_value::<Vec<u32>>(ids.clone()).ok()) {
+            // A selected node replaces the selected annotation, just as it does on the canvas.
+            if owns_annotation && !ids.is_empty() {
+                self.session.annotation_selection = None;
+            }
+            if matches!(command, "edit.selectAll" | "edit.selectNone") {
+                editor.selected_wires = Default::default();
+            }
+            editor.selection = ids;
         }
     }
 

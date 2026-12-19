@@ -110,3 +110,48 @@ pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: materialc
         crate::graph::subgraph_navigation::open_function(app, owner, target);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{MaterialCraftApp, UiState};
+    use materialcraft_engine::core::{FunctionGraph, NodeId, PatternGraph, PatternNodeKind, Value};
+    use serde_json::json;
+
+    #[test]
+    fn an_automation_selection_reaches_the_open_fx_map_editor() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let owner = NodeId(app.run("graph.node.add", json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap());
+        let mut graph = PatternGraph::with_root(PatternNodeKind::Quadrant);
+        let root = graph.nodes[0].id;
+        graph.nodes[0].parameters.insert("patternrotation".into(), Value::Function(Box::new(FunctionGraph::constant(Value::Float(0.0)))));
+        app.run("graph.pattern.set", json!({"id": owner.0, "pattern": graph})).unwrap();
+        app.pattern_editor = Some(crate::pattern::PatternEditor::new(app.session.graph, owner));
+        assert!(app.pattern_editor.as_ref().is_some_and(|editor| editor.selection.is_empty()));
+
+        app.run("graph.comment.add", json!({"pattern": owner.0})).unwrap();
+        assert!(app.session.annotation_selection.is_some());
+        let ctx = egui::Context::default();
+        let response = crate::control::handle(&mut app, &ctx, "command.run", &json!({"id": "graph.select", "params": {"ids": [root], "pattern": owner.0}}));
+        assert_eq!(response["result"]["ids"], json!([root]));
+        assert!(app.session.annotation_selection.is_none(), "a selected node replaces the selected annotation");
+        let inspected = crate::control::handle(&mut app, &ctx, "ui.inspect", &json!({}));
+        assert_eq!(inspected["result"]["subgraph"]["selection"], json!([root]));
+
+        for command in ["edit.selectAll", "edit.selectNone"] {
+            app.pattern_editor.as_mut().unwrap().selected_wires.items.push(1);
+            app.run(command, json!({"pattern": owner.0})).unwrap();
+            assert!(app.pattern_editor.as_ref().unwrap().selected_wires.items.is_empty());
+        }
+        assert!(app.pattern_editor.as_ref().is_some_and(|editor| editor.selection.is_empty()));
+
+        // The parent editor stays open behind a pattern parameter's function
+        let target = crate::function::FunctionTarget::Pattern { node: root, parameter: "patternrotation".into() };
+        app.function_editor = Some(crate::function::FunctionEditor::new(app.session.graph, owner, target));
+        app.session.annotation_selection = Some(materialcraft_engine::AnnotationSelection::Comment(0));
+        app.run("graph.select", json!({"pattern": owner.0, "ids": [root]})).unwrap();
+
+        assert!(app.function_editor.is_some());
+        assert!(app.session.annotation_selection.is_some());
+        assert_eq!(app.pattern_editor.as_ref().unwrap().selection, [root]);
+    }
+}
