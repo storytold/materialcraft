@@ -275,3 +275,34 @@ fn an_empty_function_selection_keeps_the_folder_inspected() {
     assert!(f.app.session.selection.is_empty());
     assert_eq!(f.app.inspected_folder, Some(folder));
 }
+
+#[test]
+fn scalar_function_selection_keeps_inspection_but_explicit_ids_reselect() {
+    let (mut f, _) = three_nodes();
+    f.app.run("file.new", json!({"kind":"function"})).unwrap();
+    let added = f.app.run("graph.function.edit", json!({"edit":{"action":"add", "operation":"const_float1", "at":[0,0]}})).unwrap();
+    let id = added["id"].as_u64().unwrap();
+    f.app.run("graph.select", json!({"ids":[id]})).unwrap();
+    let document = f.app.session.document_id;
+    crate::explorer::invoke(&mut f.app, &f.ctx, crate::explorer::ExplorerTarget::Package { document }, "folder.create").unwrap();
+    let folder = f.app.inspected_folder.clone().unwrap();
+    f.app.run("graph.select", json!({"id":999})).unwrap();
+    assert_eq!(f.app.session.selection, vec![NodeId(id)]);
+    assert_eq!(f.app.inspected_folder, Some(folder));
+    f.app.run("graph.select", json!({"ids":[id]})).unwrap();
+    assert!(f.app.inspected_folder.is_none());
+}
+
+#[test]
+fn selecting_then_clearing_in_one_frame_ends_graph_inspection() {
+    let (mut f, [noise, ..]) = three_nodes();
+    let document = f.app.session.document_id;
+    let index = f.app.session.graph;
+    crate::explorer::select(&mut f.app, crate::explorer::ExplorerTarget::Graph { document, index });
+    assert!(f.app.inspected_graph.is_some());
+    f.app.run("graph.select", json!({"ids":[noise.0]})).unwrap();
+    f.app.run("graph.select", json!({"ids":[]})).unwrap();
+    f.run(Vec::new(), egui::Modifiers::NONE);
+    assert!(f.app.session.selection.is_empty());
+    assert!(f.app.inspected_graph.is_none());
+}

@@ -594,17 +594,23 @@ impl MaterialCraftApp {
             return;
         }
 
-        // The frame observer notices changes, but an explicit reselect of the current owner can keep the same ids.
+        // A second command can clear a selection before the next frame observes it.
+        if id == "graph.select" {
+            self.end_inspection_on_selection();
+        }
+
+        // An explicit reselect of the current owner can keep the same ids.
         if id == "graph.select"
             && !self.session.selection.is_empty()
-            && self.session.selection == self.seen_selection
             && params.get("pattern").is_none()
             && params.get("function").is_none_or(|target| target["kind"] == "graph")
             && materialcraft_engine::GraphTarget::resolve(&self.session, params)
                 .is_ok_and(|target| target == materialcraft_engine::GraphTarget::active(&self.session))
             && match params.get("ids").and_then(Value::as_array) {
                 Some(ids) => ids.iter().any(|id| id.as_u64().is_some()),
-                None => params.get("id").and_then(Value::as_f64).is_some_and(|id| id >= 0.0),
+                None => {
+                    self.session.graph().is_ok_and(|graph| graph.function.is_none()) && params.get("id").and_then(Value::as_f64).is_some_and(|id| id >= 0.0)
+                }
             }
         {
             self.clear_inspection();
