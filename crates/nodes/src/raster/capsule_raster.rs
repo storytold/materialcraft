@@ -32,6 +32,8 @@ impl CapsuleRaster {
         let size = [w.max(1) as f32, h.max(1) as f32];
         let cell_size = size.map(|side| side / grid_side as f32);
         let mut raster = CapsuleRaster { segments: Vec::new(), radius, sampling, grid_side, cell_size, bins: vec![Vec::new(); grid_side * grid_side] };
+        // Cap all bin indices together at 64 MiB. A long diagonal can touch every cell.
+        let mut remaining_entries = 1_usize << 24;
         for segment in segments {
             if !segment.start.iter().chain(&segment.end).all(|v| v.is_finite()) {
                 continue;
@@ -52,14 +54,14 @@ impl CapsuleRaster {
                 for x in periods(0) {
                     let shift = |[px, py]: [f32; 2]| [px - x as f32 * size[0], py - y as f32 * size[1]];
                     let copy = CapsuleSegment { start: shift(segment.start), end: shift(segment.end), weight: segment.weight };
-                    raster.insert(copy, reach, max_bin)?;
+                    raster.insert(copy, reach, max_bin, &mut remaining_entries)?;
                 }
             }
         }
         Some(raster)
     }
 
-    fn insert(&mut self, segment: CapsuleSegment, reach: [f32; 2], max_bin: usize) -> Option<()> {
+    fn insert(&mut self, segment: CapsuleSegment, reach: [f32; 2], max_bin: usize, remaining_entries: &mut usize) -> Option<()> {
         // Bound the allocation even for huge tiled transforms on the CPU path.
         const MAX_COPIES: usize = 1 << 20;
         if self.segments.len() == MAX_COPIES {
@@ -73,6 +75,8 @@ impl CapsuleRaster {
         };
         let xs = span(0);
         let ys = span(1);
+        let entries = xs.clone().count() * ys.clone().count();
+        *remaining_entries = remaining_entries.checked_sub(entries)?;
         let index = self.segments.len() as u32;
         self.segments.push(segment);
         for gy in ys {
