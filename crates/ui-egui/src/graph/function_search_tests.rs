@@ -258,3 +258,23 @@ fn another_function_in_the_editor_drops_the_open_search() {
     frames.run(Vec::new(), Modifiers::NONE);
     assert!(search(&frames).is_none(), "the search, whose wire names the first function's node, is gone");
 }
+
+#[test]
+fn fuzzy_subsequence_query_matches_and_ranks_material_and_function_candidates() {
+    let material = Frames::new(new_session());
+    let dblur = candidates(&material.app, None, "dblur");
+    assert!(
+        dblur.iter().any(|candidate| matches!(candidate.pick, SearchPick::Definition("directional_blur"))),
+        "material fuzzy search should find directional_blur for 'dblur': {dblur:?}"
+    );
+    let blur = candidates(&material.app, None, "blur");
+    assert_eq!(blur.first().map(|c| c.label.as_str()), Some("Blur"), "exact match should rank first: {blur:?}");
+
+    let (frames, _) = function_canvas();
+    let editor = frames.app.function_editor.as_ref().unwrap();
+    let func_hits = candidates(&frames.app, Some(editor), "cflt");
+    assert!(
+        func_hits.iter().any(|candidate| matches!(&candidate.pick, SearchPick::Function(crate::function::library::FunctionLibraryDrag::Operation(id)) if id.contains("const_float"))),
+        "function fuzzy search should match const_float ops for 'cflt': {func_hits:?}"
+    );
+}

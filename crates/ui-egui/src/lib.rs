@@ -29,6 +29,7 @@ mod edit_commit;
 pub mod explorer;
 pub mod export;
 pub mod function;
+pub mod fuzzy;
 mod gesture;
 pub mod graph;
 mod graph_drag_payload;
