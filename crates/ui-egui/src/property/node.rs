@@ -99,7 +99,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
                     param_row(app, ui, node.id, parameter, current.clone(), changed, actions)
                 });
             } else {
-                param_row(app, ui, node.id, parameter, current, changed, &mut |_| {});
+                param_row(app, ui, node.id, parameter, current.clone(), changed, &mut |_| {});
+            }
+            if parameter.id == "matrix" && node.def == "transformation" {
+                super::transform_actions::show(app, ui, node.id, &parameter.default);
             }
         }
     });
@@ -341,10 +344,54 @@ mod tests {
         assert!((shown_amount(&harness).unwrap() - 0.5).abs() < DISPLAY_TOLERANCE);
     }
 
-    /// The node properties of a fresh Blur in a harness.
+    #[test]
+    fn size_actions_are_only_offered_for_transformation_2d() {
+        let button = By::new().role(egui::accesskit::Role::Button).label("Twice the size");
+        let mut text = node_harness("text");
+        text.run();
+        assert!(text.query(button.clone()).is_none());
+
+        let mut transform = node_harness("transformation");
+        transform.run();
+        transform.get(button).click();
+        transform.run();
+
+        let graph = transform.state().session.graph().unwrap();
+        let node = graph.nodes.iter().find(|node| node.def == "transformation").unwrap();
+        let matrix = node.params["matrix"].as_vec4().unwrap();
+        assert!(matrix[0] < 1.0 && matrix[3] < 1.0);
+    }
+
+    #[test]
+    fn size_actions_stop_at_the_last_sampleable_matrix() {
+        let mut h = node_harness("transformation");
+        h.run();
+        let twice = By::new().role(egui::accesskit::Role::Button).label("Twice the size");
+        for _ in 0..13 {
+            h.get(twice.clone()).click();
+            h.run();
+        }
+        let matrix = |h: &Harness<'_, MaterialCraftApp>| {
+            let node = h.state().session.graph().unwrap().nodes.iter().find(|node| node.def == "transformation").unwrap();
+            node.params["matrix"].as_vec4().unwrap()
+        };
+        let last = matrix(&h);
+        assert_eq!(last[0], 1.0 / 8192.0);
+        h.get(twice).click();
+        h.run();
+        assert_eq!(matrix(&h), last);
+        h.get(By::new().role(egui::accesskit::Role::Button).label("Half the size")).click();
+        h.run();
+        assert_eq!(matrix(&h)[0], 1.0 / 4096.0);
+    }
+
     fn blur_harness() -> Harness<'static, MaterialCraftApp> {
+        node_harness("blur")
+    }
+
+    fn node_harness(definition: &str) -> Harness<'static, MaterialCraftApp> {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
-        let id = NodeId(app.run("graph.node.add", json!({"def": "blur"})).unwrap()["id"].as_u64().unwrap());
+        let id = NodeId(app.run("graph.node.add", json!({"def": definition})).unwrap()["id"].as_u64().unwrap());
         app.session.modified = false;
 
         Harness::builder().with_size(egui::vec2(320.0, 1200.0)).with_context_setup(install_decimal_point_runtime).build_ui_state(

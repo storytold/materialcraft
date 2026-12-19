@@ -43,6 +43,7 @@ mod direction;
 
 pub(crate) use catalog::defs;
 use direction::direction;
+pub use transformation::supports_matrix as supports_transform_matrix;
 
 pub const ATOMIC: &str = "Atomic nodes";
 pub const GRAPH_ITEMS: &str = "Graph items";
