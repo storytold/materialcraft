@@ -6,7 +6,6 @@ use super::node_kind::MaterialKind;
 use super::search::SearchEditor;
 use super::{LibraryDrag, PortHit};
 use crate::MaterialCraftApp;
-use crate::commands::GRAPH_SCOPE;
 use crate::explorer::ExplorerTarget;
 use crate::graph_drag_payload::GraphDragPayload;
 use crate::i18n::tr;
@@ -14,7 +13,7 @@ use crate::state::{GraphCamera, graph_zoom};
 use craft_behavior::kurbo::{Point, Rect as DocRect, Vec2 as DocVec};
 use craft_behavior::{CanvasView, Selection};
 use craft_theme::variant::Tone;
-use craft_ui::canvas::{Canvas, NavigationOptions, ViewCommands, ViewRequest, ViewTarget, WheelScheme, canvas_space};
+use craft_ui::canvas::{Canvas, ViewCommands, ViewRequest, ViewTarget, canvas_space};
 use craft_ui::canvas_controls::CanvasGrid;
 use craft_ui::contract::{Bind, DropKind, DropPlace, Props as _, Show as _, ShowCollection as _, ShowContainer as _, SpaceAction};
 use craft_ui::display::Text;
@@ -26,13 +25,26 @@ use egui_phosphor::regular as icon;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// The graph panel: toolbar row and canvas
+/// The graph panel: active path, toolbar rows and canvas
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if ui.rect_contains_pointer(ui.available_rect_before_wrap()) && ui.input(|input| input.pointer.primary_pressed() || input.pointer.secondary_pressed()) {
         app.inspected_graph = None;
         app.inspected_folder = None;
     }
 
+    let platform = craft_ui::runtime::windows::os_of(ui.ctx());
+    ui.input(|input| {
+        if input.pointer.primary_pressed() || input.pointer.primary_down() {
+            use crate::gesture::Gesture;
+            let mods = craft_keymap::Mods::from_egui(&input.modifiers, platform);
+            let press = app.pointer_press.graph_input(mods);
+            let active = |action: Gesture| action.matches(&app.ui.prefs, platform, press);
+            app.graph.free_move = active(Gesture::FreeMove);
+            app.graph.branch = active(Gesture::Branch) || press.mods == craft_keymap::Mods::SHIFT && !active(Gesture::MoveLink);
+            app.graph.frame_only = active(Gesture::FrameOnly);
+            app.graph.subtract = active(Gesture::Subtract);
+        }
+    });
     app.reconcile_editors();
     if !crate::pattern::active(app) {
         app.pattern_editor = None;
@@ -46,8 +58,11 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
     }
 
+    super::graph_header::show(app, ui);
     crate::annotation::activate(app, crate::annotation::target(app));
     super::toolbar::show(app, ui);
+    super::graph_filter::update(app);
+
     if app.function_editor.is_some() {
         crate::function::show_graph(app, ui);
         return;
@@ -119,7 +134,7 @@ fn node_list(app: &mut MaterialCraftApp, layers: &AnnotationLayers, moving: Opti
         let kind = MaterialKind::new(app, node, ins.clone(), outs.clone());
         let mut pos = node.pos;
         if let Some(by) = moving.filter(|_| selected.contains(&node.id)) {
-            pos = materialcraft_engine::graph_grid::translate(pos, by.into(), app.session.snap_grid(app.ui.prefs.snap_to_grid));
+            pos = materialcraft_engine::graph_grid::translate(pos, by.into(), app.session.snap_grid(app.ui.prefs.snap_to_grid && !app.graph.free_move));
         }
         let mut rect = kind.rect(pos);
         if let Some((_, by)) = carried.as_ref().filter(|(nodes, _)| nodes.contains(&node.id)) {
@@ -170,11 +185,13 @@ fn to_screen(view: &CanvasView, at: Pos2) -> Pos2 {
 /// body runs twice when the canvas measures first; only the run with a canvas space (the real one) returns the
 /// graph's response, so the events, the publish and the queue drop happen once per pass.
 fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    super::view_export::step(app, ui.ctx());
     if app.ui.frame_all || app.graph.framed_graph != Some(app.session.graph) {
         app.ui.frame_all = false;
         app.graph.framed_graph = Some(app.session.graph);
         app.graph.selected_wires = Selection::default();
-        // An empty graph has nothing to fit: it opens at the default view, with the graph origin near the top left.
+
+        // Empty graphs open with the graph origin near the top left
         if app.session.graph().is_ok_and(|graph| graph.nodes.is_empty() && graph.frames.is_empty()) {
             app.ui.graph_camera = GraphCamera::default();
         } else {
@@ -186,37 +203,51 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let viewport = ui.available_rect_before_wrap();
     let pixels_per_point = ctx.pixels_per_point();
     let layers = annotations::layers(app);
-    let given = app.ui.graph_camera.view(ui.available_rect_before_wrap());
+    let mut given = app.ui.graph_camera.view(viewport);
     let moving = app.graph.drag_offset(&ctx, &given);
     let Some(mut list) = node_list(app, &layers, moving) else { return };
+
+    // Prioritize the Explorer jump and keep the current zoom
+    if let Some((target, node)) = app.graph.center_output.take()
+        && target == materialcraft_engine::GraphTarget::active(&app.session)
+        && let Some(card) = list.topology.rows.get(&node).and_then(|row| list.positions.get(*row))
+    {
+        given.center = doc_rect(*card).center();
+        app.graph.pending_views.clear();
+    }
+
     let (backdrops, notes, markers) = (layers.backdrops(), layers.notes(), layers.markers());
     let kinds: Vec<&dyn NodeKind<()>> = list.kinds.iter().map(|kind| kind as &dyn NodeKind<()>).collect();
     let source = super::CanvasNodes(list.topology.ids.len());
     let selection = canvas_events::given_selection(&app.session.selection, &list.topology.rows);
     let mut wire_selection = app.graph.selected_wires.clone();
     let queued = app.graph.pending_views.clone();
-    // The camera holds the graph point at the canvas's top left, so the view is built in the room the canvas fills this
-    // pass: a resize or a newly placed camera keeps the top left, as the canvas would keep the centre of a stale rect.
-    // Fitting frames the nodes with 40 graph units around them and no screen margin, as 0.4.1's camera fit did
+
+    // Keep the top-left point on resize and apply fit padding in graph units
     let framed = if list.extent.area() > 0.0 { list.extent.inflate(FIT_PAD, FIT_PAD) } else { list.extent };
+
+    // Include the laid-out comments and pins in the export extent
+    app.graph.extent = framed;
+    app.graph.extent_graph = Some(super::view_export::scene(app));
     let target = ViewTarget::unbounded(framed).fit_ceiling(FIT_CAP * f64::from(pixels_per_point)).fit_margin(0.0);
-    // Fit Layers (F) shows the selected nodes, else the whole graph.
+
+    // Fit Layers uses the whole graph when the selection is empty
     let picked = selection.items.iter().filter_map(|id| list.positions.get(id.0 as usize)).copied().fold(Rect::NOTHING, Rect::union);
     let room = given.rect.size();
     let layer_bounds = || Some(layers_frame(if picked.is_positive() { doc_rect(picked) } else { list.extent }, room));
-    let mut navigation = NavigationOptions::default();
-    navigation.wheel = WheelScheme::Zoom;
-    navigation.pinch_zooms = true;
-    navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
-    // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
+    let navigation = crate::canvas_navigation::graph_navigation(ui.ctx(), app.ui.prefs.invert_zoom);
+
+    // Respect the Tab-to-search preference only while the pointer is over the canvas
     let tab_search = app.ui.prefs.tab_opens_node_search && crate::graph::pointer_over_canvas(app, ui.ctx());
     let shown_key = super::shown_key(app, &ui.ctx().clone());
+
+    let exporting = app.graph.view_export.is_some();
 
     let grid_step = f64::from(app.session.grid_size) * f64::from(GRID_SUBDIVISIONS);
 
     let mut shown = None;
-    // The editor is an instance of the graph scope around its canvas, as the 2D view is of its own: the graph keys
-    // reach the canvas when it has the keyboard, as an opened graph does, and the node graph inside it.
+
+    // Scope graph shortcuts to the focused canvas and its node graph
     let _ = craft_ui::layout_components::Stack::new().fill().command_scope(crate::commands::GRAPH_SCOPE).show(ui, |ui, _| {
         shown = Some(with_env(
             ui,
@@ -231,25 +262,30 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                     .navigation(navigation)
                     .focus_on_show(shown_key)
                     .keeps_tab(tab_search)
-                    .ground(crate::graph::canvas::ground(ui))
+                    .ground(super::view_export::ground(app).map_or_else(|| ground(ui), DataColor::new))
                     .view(Bind::given(given))
                     .show(ui, |ui, body| {
                         let space = canvas_space(&body.env)?;
-                        let _ = CanvasGrid::new(tr("Grid"))
-                            .spacing(DocVec::new(grid_step, grid_step))
-                            .subdivisions(GRID_SUBDIVISIONS)
-                            .color(grid_ink(ui))
-                            .picture()
-                            .show_at(ui, body.rect);
+
+                        // An export of the view draws the nodes alone, over its plain grounds
+                        if !exporting {
+                            let _ = CanvasGrid::new(tr("Grid"))
+                                .spacing(DocVec::new(grid_step, grid_step))
+                                .subdivisions(GRID_SUBDIVISIONS)
+                                .color(grid_ink(ui))
+                                .picture()
+                                .show_at(ui, body.rect);
+                        }
+
                         let mut graph = NodeGraph::new(&list.positions, &kinds, &list.topology.wires)
                             .label(tr("Node graph"))
-                            .command_scope(GRAPH_SCOPE)
+                            .command_scope(crate::graph::editor_target::EditorTarget::Material.node_scope())
                             .space(SpaceAction::None)
                             .keeps_tab(tab_search)
                             .allow_empty(true)
                             .selection(Bind::given(selection.clone()))
                             .wire_selection(Bind::bound(&mut wire_selection))
-                            .port_labels(PortLabels::Outside)
+                            .port_labels(if app.ui.prefs.display_connector_names { PortLabels::Outside } else { PortLabels::Hidden })
                             .backdrops(&backdrops)
                             .notes(&notes)
                             .markers(&markers)
@@ -266,6 +302,20 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             let node = Node::new(*id, kinds[at]);
                             node.failed(list.failed.get(at).copied().unwrap_or(false)).bypassed(list.bypassed.get(at).copied().unwrap_or(false))
                         });
+
+                        // Exports show all nodes at full opacity
+                        if !exporting {
+                            super::node_fade::fade_unmatched(
+                                ui,
+                                response.collection.response.rect.min.to_vec2(),
+                                app.graph.filter.matches(),
+                                list.topology.ids.iter().copied(),
+                                &list.positions,
+                                &kinds,
+                                &list.topology.wires,
+                            );
+                        }
+
                         Some((response, space.view))
                     })
             },
@@ -277,6 +327,13 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     app.ui.graph_camera = GraphCamera::from_view(&shown.output.view.unwrap_or(given));
     app.graph.camera_rect = shown.output.view.map_or(given.rect, |view| view.rect);
     if let Some((response, view)) = shown.inner.flatten() {
+        // Notes grow to their text and markers carry their names, so their measured parts bound the export
+        let annotations = response.annotation_rects.iter().fold(Rect::NOTHING, |all, part| all.union(part.graph));
+        if annotations.is_positive() {
+            let annotations = doc_rect(annotations).inflate(FIT_PAD, FIT_PAD);
+            app.graph.extent = if app.graph.extent.area() > 0.0 { app.graph.extent.union(annotations) } else { annotations };
+        }
+
         app.graph.pending_views.clear();
         let swept = app.graph.screen_marquee(&ctx, view.zoom, app.session.selection.iter().copied(), None);
         app.graph.selected_wires = wire_selection;
@@ -288,11 +345,15 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
         } else {
             canvas_events::apply(app, ui, &response, &list.topology.ids, &list.topology.rows);
         }
+
         app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);
     }
 
+    super::view_export::start_pending(app);
     super::search::show(app, ui, SearchEditor::Material);
-    footer(app, ui, canvas_rect);
+    if !exporting {
+        footer(app, ui, canvas_rect);
+    }
 }
 
 /// Stores what the canvas showed this pass in screen points, for `ui.inspect`, scripted input and the event mapping:
