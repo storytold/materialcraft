@@ -495,7 +495,15 @@ fn dropping_a_library_environment_changes_the_3d_view_and_its_image_properties()
         })
     };
 
-    // HDR decoding runs on a worker, so wait for its result rather than a fixed number of paints
+    // The app holds thumbnail work until the foreground cook settles. Only time the
+    // panorama once the worker can take its request.
+    let cook_deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    while harness.state().cooker.busy() || harness.state().session.dirty {
+        assert!(std::time::Instant::now() < cook_deadline, "the initial cook must release the panorama thumbnail queue");
+        harness.step();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let texture = loop {
         harness.step();
