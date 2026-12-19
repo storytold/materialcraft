@@ -224,8 +224,10 @@ fn auto_levels(s: &mut Session, p: &J) -> Result<J> {
     let port =
         s.output_ports(connection.from).iter().position(|port| *port == connection.from_port).ok_or_else(|| bad(NAME, "the input port was not found"))?;
     // Cook here: a background cook may have cleared `dirty` before it published the current image
+    let inputs = std::iter::once(connection.from).chain(s.graph()?.upstream(connection.from));
     let cooked = s.cook();
-    if let Some(error) = cooked.nodes.get(&connection.from).and_then(|result| result.error.as_deref()) {
+    // A passthrough can successfully forward a failed node's diagnostic image
+    if let Some(error) = inputs.filter_map(|input| cooked.nodes.get(&input)).find_map(|result| result.error.as_deref()) {
         return Err(bad(NAME, format!("the input failed to cook: {error}")));
     }
 
@@ -466,12 +468,28 @@ mod levels_invert_tests {
 
     #[test]
     fn auto_level_rejects_a_failed_input_without_editing_levels() {
+        check_failed_bitmap(false);
+    }
+
+    #[test]
+    fn auto_level_follows_errors_through_a_dot_but_ignores_disconnected_errors() {
+        check_failed_bitmap(true);
+    }
+
+    fn check_failed_bitmap(through_dot: bool) {
         let mut session = crate::new_session();
         let source = crate::commands::execute(&mut session, "graph.node.add", &json!({"def": "bitmap"})).unwrap()["id"].as_u64().unwrap();
         crate::commands::execute(&mut session, "graph.node.param", &json!({"id": source, "param": "resource", "value": {"t": "text", "v": "missing-bitmap"}}))
             .unwrap();
         let levels = crate::commands::execute(&mut session, "graph.node.add", &json!({"def": "levels"})).unwrap()["id"].as_u64().unwrap();
-        crate::commands::execute(&mut session, "graph.connect", &json!({"from": source, "to": levels, "toPort": "input"})).unwrap();
+        let input = if through_dot {
+            let dot = crate::commands::execute(&mut session, "graph.node.add", &json!({"def": "dot"})).unwrap()["id"].as_u64().unwrap();
+            crate::commands::execute(&mut session, "graph.connect", &json!({"from": source, "to": dot, "toPort": "input"})).unwrap();
+            dot
+        } else {
+            source
+        };
+        crate::commands::execute(&mut session, "graph.connect", &json!({"from": input, "to": levels, "toPort": "input"})).unwrap();
         let source = materialcraft_core::NodeId(source);
         let id = materialcraft_core::NodeId(levels);
         let previous = session.graph().unwrap().node(id).unwrap().params.clone();
@@ -484,5 +502,11 @@ mod levels_invert_tests {
         assert!(result.unwrap_err().to_string().contains("the input failed to cook"));
         assert_eq!(session.graph().unwrap().node(id).unwrap().params, previous);
         assert!(!session.can_undo());
+
+        if through_dot {
+            let uniform = crate::commands::execute(&mut session, "graph.node.add", &json!({"def": "uniform"})).unwrap();
+            crate::commands::execute(&mut session, "graph.connect", &json!({"from": uniform["id"], "to": levels, "toPort": "input"})).unwrap();
+            crate::commands::execute(&mut session, "graph.node.levels.auto", &json!({"id": levels})).unwrap();
+        }
     }
 }
