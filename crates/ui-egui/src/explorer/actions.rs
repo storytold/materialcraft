@@ -50,9 +50,7 @@ pub(super) fn invoke(app: &mut MaterialCraftApp, target: ExplorerTarget, command
                 .run(command, json!({"parent": folder, "name": "Untitled_Folder_1"}))
                 .and_then(|result| result.get("folder").and_then(|path| path.as_str()).map(str::to_string))
             {
-                app.inspected_folder = Some((target.document(), path.clone()));
-                app.inspected_graph = None;
-                app.ui.explorer.selected = Some(ExplorerTarget::Folder { document: target.document(), path });
+                super::select(app, ExplorerTarget::Folder { document: target.document(), path });
             }
         }
         "explorer.paste" => {

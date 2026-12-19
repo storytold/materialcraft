@@ -601,9 +601,10 @@ impl MaterialCraftApp {
             && params.get("function").is_none_or(|target| target["kind"] == "graph")
             && materialcraft_engine::GraphTarget::resolve(&self.session, params)
                 .is_ok_and(|target| target == materialcraft_engine::GraphTarget::active(&self.session))
-            && params.get("ids").and_then(Value::as_array).is_some_and(|ids| {
-                ids.iter().filter_map(Value::as_u64).any(|id| self.session.selection.iter().any(|selected| selected.0 == id))
-            })
+            && match params.get("ids").and_then(Value::as_array) {
+                Some(ids) => ids.iter().any(|id| id.as_u64().is_some()),
+                None => params.get("id").and_then(Value::as_f64).is_some_and(|id| id >= 0.0),
+            }
         {
             self.clear_inspection();
         }

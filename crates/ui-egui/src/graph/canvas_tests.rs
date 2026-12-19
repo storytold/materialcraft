@@ -229,6 +229,21 @@ fn explicitly_reselecting_the_same_active_node_ends_explorer_inspection() {
     f.app.run("graph.select", json!({"document": source, "graph": index, "ids": [noise.0]})).unwrap();
     assert_eq!(f.app.session.selection, vec![noise]);
     assert!(f.app.inspected_graph.is_none(), "an explicit reselect shows the active node despite identical ids");
+
+    crate::explorer::select(&mut f.app, crate::explorer::ExplorerTarget::Graph { document: source, index });
+    f.app.run("graph.select", json!({"id": noise.0})).unwrap();
+    assert!(f.app.inspected_graph.is_none());
+}
+
+#[test]
+fn creating_a_folder_after_a_selection_in_the_same_frame_keeps_the_folder_inspected() {
+    let (mut f, [noise, ..]) = three_nodes();
+    let document = f.app.session.document_id;
+    f.app.run("graph.select", json!({"ids": [noise.0]})).unwrap();
+    crate::explorer::invoke(&mut f.app, &f.ctx, crate::explorer::ExplorerTarget::Package { document }, "folder.create").unwrap();
+    f.run(Vec::new(), egui::Modifiers::NONE);
+
+    assert!(f.app.inspected_folder.is_some());
 }
 
 #[test]
@@ -242,7 +257,7 @@ fn an_inspection_an_explorer_action_requests_after_activating_a_package_is_kept(
     f.run(Vec::new(), egui::Modifiers::NONE);
     assert!(f.app.session.document_id != source && f.app.session.selection.is_empty());
 
-    crate::explorer::invoke(&mut f.app, crate::explorer::ExplorerTarget::Package { document: source }, "folder.create").unwrap();
+    crate::explorer::invoke(&mut f.app, &f.ctx, crate::explorer::ExplorerTarget::Package { document: source }, "folder.create").unwrap();
     f.run(Vec::new(), egui::Modifiers::NONE);
 
     assert!(!f.app.session.selection.is_empty(), "the activated package keeps its selection");
