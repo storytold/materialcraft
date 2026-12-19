@@ -596,6 +596,7 @@ impl MaterialCraftApp {
 
         // The frame observer notices changes, but an explicit reselect of the current owner can keep the same ids.
         if id == "graph.select"
+            && !self.session.selection.is_empty()
             && self.session.selection == self.seen_selection
             && params.get("pattern").is_none()
             && params.get("function").is_none_or(|target| target["kind"] == "graph")

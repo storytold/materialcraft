@@ -263,3 +263,15 @@ fn an_inspection_an_explorer_action_requests_after_activating_a_package_is_kept(
     assert!(!f.app.session.selection.is_empty(), "the activated package keeps its selection");
     assert!(f.app.inspected_folder.is_some(), "the new folder stays inspected");
 }
+
+#[test]
+fn an_empty_function_selection_keeps_the_folder_inspected() {
+    let (mut f, _) = three_nodes();
+    f.app.run("file.new", json!({"kind":"function"})).unwrap();
+    let document = f.app.session.document_id;
+    crate::explorer::invoke(&mut f.app, &f.ctx, crate::explorer::ExplorerTarget::Package { document }, "folder.create").unwrap();
+    let folder = f.app.inspected_folder.clone().unwrap();
+    f.app.run("graph.select", json!({"id": 0})).unwrap();
+    assert!(f.app.session.selection.is_empty());
+    assert_eq!(f.app.inspected_folder, Some(folder));
+}
