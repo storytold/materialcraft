@@ -24,7 +24,14 @@ fn text_draws_capsules_over_constant_and_resident_backgrounds() {
             ("A?", false, false, Some(field(Kind::Gray))),
             ("", false, true, Some(field(Kind::Gray))),
             (".", true, true, None),
+            ("-", false, false, None),
+            ("-", true, false, None),
         ] {
+            let matrix = match (text, tile) {
+                ("-", false) => [10.0, 0.0, 0.0, 10.0],
+                ("-", true) => [0.03125, 0.0, 0.0, 1.0],
+                _ => [0.875, 0.25, -0.375, 1.0],
+            };
             let params = resolve_params(
                 definition,
                 &BTreeMap::from([
@@ -32,7 +39,7 @@ fn text_draws_capsules_over_constant_and_resident_backgrounds() {
                     ("color_mode".into(), Value::Bool(color)),
                     ("background".into(), Value::Color([0.25, 0.5, 0.75, 0.375])),
                     ("position".into(), Value::Float2(if tile { [0.49, -0.46] } else { [0.0; 2] })),
-                    ("matrix".into(), Value::Float4([0.875, 0.25, -0.375, 1.0])),
+                    ("matrix".into(), Value::Float4(matrix)),
                 ]),
             );
             let inputs = [source];
