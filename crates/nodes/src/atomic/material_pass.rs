@@ -129,7 +129,11 @@ impl MaterialPass {
     ) -> Option<(Kind, Arc<dyn MaterialPlane>, BlurExecution)> {
         let size = [context.w, context.h];
         let source = |i: usize| inputs.get(i).copied().flatten();
-        if !normalized(context.format) || definition == "directional_warp" && (context.b("nearest") || context.f("map_offset") != 0.0) {
+        // A cropped Blend and offset or nearest directional warp need their host sampling paths
+        if !normalized(context.format)
+            || definition == "blend" && super::blend_crop(context.params).is_some()
+            || definition == "directional_warp" && (context.b("nearest") || context.f("map_offset") != 0.0)
+        {
             return None;
         }
 
@@ -411,7 +415,12 @@ impl MaterialPass {
                 let mode = context.i("mode");
                 let color_blending = context.i("color_blending");
                 let opacity = context.f("opacity");
-                if !(0..crate::ops::BLEND_MODES.len() as i32).contains(&mode) || !matches!(color_blending, 0..=3) || !opacity.is_finite() {
+                // The device blend covers the whole image, with or without function-driven parameters
+                if !(0..crate::ops::BLEND_MODES.len() as i32).contains(&mode)
+                    || !matches!(color_blending, 0..=3)
+                    || !opacity.is_finite()
+                    || super::blend_crop(context.params).is_some()
+                {
                     return None;
                 }
 

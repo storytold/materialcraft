@@ -83,7 +83,9 @@ impl GrayFilterGraph {
                     }
                 }
                 "blend"
-                    if properties.parameters.get("mode").and_then(Value::as_i32) == Some(SWITCH_BLEND_MODE) && graph.index.input_of(id, "mask").is_none() =>
+                    if properties.parameters.get("mode").and_then(Value::as_i32) == Some(SWITCH_BLEND_MODE)
+                        && graph.index.input_of(id, "mask").is_none()
+                        && materialcraft_nodes::atomic::blend_crop(&properties.parameters).is_none() =>
                 {
                     let opacity = scalar("opacity")?.clamp(0.0, 1.0);
                     let fg = input("foreground");
