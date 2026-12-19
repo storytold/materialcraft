@@ -18,7 +18,8 @@ pub(super) fn definition() -> NodeDefinition {
         .cook(transformation)
 }
 
-pub(super) fn supports_matrix(matrix: [f32; 4]) -> bool {
+/// Whether the CPU and GPU Transformation 2D samplers accept this matrix.
+pub fn supports_matrix(matrix: [f32; 4]) -> bool {
     // Keep the existing cutoff for nearly dependent rows
     const MIN_DETERMINANT: f32 = 1e-8;
     let determinant = matrix[0] * matrix[3] - matrix[1] * matrix[2];

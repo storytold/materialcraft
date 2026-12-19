@@ -350,6 +350,29 @@ mod tests {
         assert!(matrix[0] < 1.0 && matrix[3] < 1.0);
     }
 
+    #[test]
+    fn size_actions_stop_at_the_last_sampleable_matrix() {
+        let mut h = node_harness("transformation");
+        h.run();
+        let twice = By::new().role(egui::accesskit::Role::Button).label("Twice the size");
+        for _ in 0..13 {
+            h.get(twice.clone()).click();
+            h.run();
+        }
+        let matrix = |h: &Harness<'_, MaterialCraftApp>| {
+            let node = h.state().session.graph().unwrap().nodes.iter().find(|node| node.def == "transformation").unwrap();
+            node.params["matrix"].as_vec4().unwrap()
+        };
+        let last = matrix(&h);
+        assert_eq!(last[0], 1.0 / 8192.0);
+        h.get(twice).click();
+        h.run();
+        assert_eq!(matrix(&h), last);
+        h.get(By::new().role(egui::accesskit::Role::Button).label("Half the size")).click();
+        h.run();
+        assert_eq!(matrix(&h)[0], 1.0 / 4096.0);
+    }
+
     fn blur_harness() -> Harness<'static, MaterialCraftApp> {
         node_harness("blur")
     }

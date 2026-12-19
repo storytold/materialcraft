@@ -75,6 +75,10 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, defaul
     buttons(ui, &[("Twice the size", Action::Stretch(2.0, 2.0)), ("Half the size", Action::Stretch(0.5, 0.5))]);
     if let Some(action) = picked {
         let [a, b, c, d] = apply(action, matrix);
+        if !materialcraft_engine::nodes::atomic::supports_transform_matrix([a, b, c, d]) {
+            app.toast(tr("This transformation exceeds the supported size range."), true);
+            return;
+        }
         // Each click is its own undo step, even on the same matrix
         let _ = crate::edit_commit::run_alone(app, "graph.node.param", json!({"id": node.0, "param": "matrix", "value": {"t": "float4", "v": [a, b, c, d]}}));
     }
