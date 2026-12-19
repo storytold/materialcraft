@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 const AFTER_HELP: &str = concat!(
     "Library graphs (`sbs://` links) load from MATERIALCRAFT_SBS_DIR=<dir> if set, else assets/sbs beside\n",
     "the executable if it exists, else the build's source checkout. The built-in copy is used when the\n",
-    "default folder is missing. A missing graph or explicitly configured directory is an error.\n\n",
+    "default folder is missing. Opening a library package directly fails if it cannot be found.\n",
+    "Projects with missing links still open with warnings, including when a configured folder is missing.\n\n",
     "Single commands cook on the CPU by default. Batches and servers select eligible GPU filters automatically.\n",
     "Set MATERIALCRAFT_COMPUTE=auto to enable automatic selection for one command, gpu to prefer eligible GPU\n",
     "filters even on smaller jobs, or cpu to force CPU cooking.\n\n",
