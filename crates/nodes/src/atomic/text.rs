@@ -151,11 +151,10 @@ fn drawing_matrix(matrix: [f32; 4]) -> Result<[f32; 4], String> {
 }
 
 /// The capsule segments of `text` in pixel space
-fn layout(context: &CookContext, text: &str) -> Result<Vec<CapsuleSegment>, String> {
+fn layout(context: &CookContext, text: &str, matrix: [f32; 4]) -> Vec<CapsuleSegment> {
     let unit = context.f("fontsize").max(0.0) * context.h as f32 / 8.0;
     let (advance, line_height) = (6.0, 10.0);
     let (alignment, position) = (context.i("alignment"), context.v2("position"));
-    let matrix = drawing_matrix(context.v4("matrix"))?;
     let (width_px, height_px) = (context.w.max(1) as f32, context.h.max(1) as f32);
     let anchor = [(0.5 + position[0]) * width_px, (0.5 + position[1]) * height_px];
     let lines: Vec<&str> = text.split('\n').collect();
@@ -194,7 +193,7 @@ fn layout(context: &CookContext, text: &str) -> Result<Vec<CapsuleSegment>, Stri
         }
     }
 
-    Ok(segments)
+    segments
 }
 
 fn raster(context: &CookContext, max_bin: usize) -> Result<CapsuleRaster, String> {
@@ -204,7 +203,13 @@ fn raster(context: &CookContext, max_bin: usize) -> Result<CapsuleRaster, String
 
     let text: String = context.text("text").replace("\\n", "\n").chars().take(MAX_CHARS).collect();
     let radius = 0.7 * context.f("fontsize").max(0.0) * context.h as f32 / 16.0;
-    CapsuleRaster::try_new(layout(context, &text)?, radius, context.w, context.h, context.tile, max_bin)
+    let sampling = context.v4("matrix");
+    let drawing = drawing_matrix(sampling)?;
+    let identity = [1.0, 0.0, 0.0, 1.0];
+    // A singular matrix falls back to identity for both geometry and coverage
+    let sampling = if drawing == identity { identity } else { sampling };
+    let segments = layout(context, &text, drawing);
+    CapsuleRaster::try_new(segments, radius, [context.w, context.h], context.tile, max_bin, drawing, sampling)
         .ok_or_else(|| "too many overlapping text strokes".into())
 }
 
@@ -246,12 +251,61 @@ mod tests {
                 resource: &|_| None,
                 vars: &vars,
             };
-            let xs: Vec<f32> = layout(&context, "AB").unwrap().iter().flat_map(|segment| [segment.start[0], segment.end[0]]).collect();
+            let xs: Vec<f32> = layout(&context, "AB", drawing_matrix(matrix).unwrap()).iter().flat_map(|segment| [segment.start[0], segment.end[0]]).collect();
             xs.iter().copied().fold(f32::MIN, f32::max) - xs.iter().copied().fold(f32::MAX, f32::min)
         };
         assert!(extent([0.5, 0.0, 0.0, 0.5]) > extent([1.0, 0.0, 0.0, 1.0]), "half the stored scale is twice the drawn size");
         // The stored order: b couples y to x in Transformation 2D, so it leaves the drawn width alone
         assert!((extent([1.0, 0.5, 0.0, 1.0]) - extent([1.0, 0.0, 0.0, 1.0])).abs() < 0.5, "b shears y by x, leaving the x extent");
+    }
+
+    #[test]
+    fn rasterized_dots_and_lines_transform_with_their_stroke_width() {
+        use materialcraft_core::Value;
+
+        let definition = find("text").unwrap();
+        let bounds = |glyph: &str, matrix| {
+            let controls = BTreeMap::from([("text".into(), Value::Text(glyph.into())), ("matrix".into(), Value::Float4(matrix))]);
+            let params = resolve_params(definition, &controls);
+            let context = CookContext {
+                w: 256,
+                h: 256,
+                seed: 0,
+                format: materialcraft_core::OutputFormat::U16,
+                tile: false,
+                inputs: &[],
+                input_formats: &[],
+                params: &params,
+                resource: &|_| None,
+                vars: &BTreeMap::new(),
+            };
+            let image = (definition.cook)(&context).unwrap().remove(0);
+            let (mut left, mut right, mut top, mut bottom) = (256, 0, 256, 0);
+            for y in 0..256 {
+                for x in 0..256 {
+                    if image.get_gray(x, y, false) > 0.5 {
+                        left = left.min(x);
+                        right = right.max(x);
+                        top = top.min(y);
+                        bottom = bottom.max(y);
+                    }
+                }
+            }
+
+            assert!(left < right && top < bottom);
+            (right - left, bottom - top)
+        };
+        for glyph in [".", "-"] {
+            let original = bounds(glyph, [1.0, 0.0, 0.0, 1.0]);
+            let doubled = bounds(glyph, [0.5, 0.0, 0.0, 0.5]);
+            let taller = bounds(glyph, [1.0, 0.0, 0.0, 0.5]);
+
+            assert!(doubled.0 > original.0 && doubled.1 > original.1);
+            assert_eq!(taller, (original.0, doubled.1));
+        }
+
+        let sheared = bounds(".", [1.0, 0.0, 1.0, 1.0]);
+        assert!(sheared.0 > sheared.1);
     }
 
     /// Guards the cook against nearly singular matrices: their huge inverse is refused, not drawn for minutes or

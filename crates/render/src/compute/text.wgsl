@@ -5,7 +5,8 @@ fn text_coverage(position: vec2f, tile: bool) -> f32 {
     let radius = bitcast<f32>(b[2]);
     let side = b[3];
     let cell = min(vec2u(position / cell_size), vec2u(side - 1u));
-    let bin = 4u + cell.y * side + cell.x;
+    let sampling = bitcast<vec4f>(vec4u(b[4], b[5], b[6], b[7]));
+    let bin = 8u + cell.y * side + cell.x;
     let size = vec2f(settings.size.xy);
     var best = 0.0;
     let end = min(b[bin + 1u], arrayLength(&b));
@@ -21,6 +22,10 @@ fn text_coverage(position: vec2f, tile: bool) -> f32 {
             let nearest = whole + select(vec2f(0.0), vec2f(1.0), periods - whole >= vec2f(0.5));
             p -= sign(p) * nearest * size;
         }
+        // Wrap in output pixels, then measure against the glyph-space segment and pen
+        let transformed_x = fma(sampling.xy, vec2f(p.x), vec2f(0.0));
+        let transformed_y = fma(sampling.zw, vec2f(p.y), vec2f(0.0));
+        p = transformed_x + transformed_y;
         let length_squared = bitcast<f32>(b[index + 4u]);
         let inverse = bitcast<f32>(b[index + 5u]);
         let products = fma(p, delta, vec2f(0.0));
