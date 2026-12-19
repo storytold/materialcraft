@@ -18,9 +18,8 @@ use crate::MaterialCraftApp;
 use crate::i18n::tr;
 use crate::state::ImageCamera;
 
-/// The channels the view can show: the `view.2d` id, the label and the key that picks it over the view
-pub(crate) const CHANNELS: [(&str, &str, egui::Key); 5] =
-    [("rgba", "RGB", egui::Key::C), ("r", "Red", egui::Key::R), ("g", "Green", egui::Key::G), ("b", "Blue", egui::Key::B), ("a", "Alpha", egui::Key::A)];
+/// The channels the view can show: the `view.2d` id and label.
+pub(crate) const CHANNELS: [(&str, &str); 5] = [("rgba", "RGB"), ("r", "Red"), ("g", "Green"), ("b", "Blue"), ("a", "Alpha")];
 
 /// What a control of the bar asked for this pass, applied after the bar: the bar's body and its trailing group are
 /// two closures, so neither holds the app.
@@ -48,10 +47,12 @@ fn setting(ui: &mut Ui, acts: &mut Vec<Act>, glyph: &'static str, name: &'static
     }
 }
 
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown>) {
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown>) -> bool {
+    let mut moving = false;
     let settings = app.session.view2d.clone();
     let channel = settings.channel.clone();
-    // Zoom In, Zoom Out and 1:1 keep the view's centre, so any rect with area places it; the canvas puts it in its own.
+
+    // Centered zoom preserves the anchor regardless of the canvas extent
     let unit = Rect::from_min_size(egui::Pos2::ZERO, vec2(1.0, 1.0));
     let image = shown.map(|shown| (super::viewport::image_view(app, unit, shown.size), Size::new(f64::from(shown.size[0]), f64::from(shown.size[1]))));
     let fit = app.ui.image_camera.fit;
@@ -61,6 +62,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     Bar::new(tr("2D view display"), BarKind::Options).compact().trailing(|ui, _| zoom_controls(ui, &mut trailing_acts, &settings, image, fit)).show(
         ui,
         |ui, _| {
+            moving = crate::viewport_toolbar::Toolbar::Image.grip(ui, &mut app.ui.view_toolbars);
             channel_menu(ui, &mut body_acts, &channel);
 
             // The backdrop and alpha handling only act with all channels; the bar keeps its members either way
@@ -87,11 +89,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
             }
         }
     }
+    moving
 }
 
-/// The channel button and its menu of radio rows, each with the key that picks it over the view
+/// The channel button and its menu of radio rows
 fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
-    let label = CHANNELS.iter().find(|(id, ..)| *id == current).map_or("RGB", |(_, label, _)| label);
+    let label = CHANNELS.iter().find(|(id, ..)| *id == current).map_or("RGB", |(_, label)| label);
     let opener = Button::new(tr(label))
         .trailing_icon(craft_ui::controls::disclosure::DisclosureGlyph::menu_button())
         .popup(PopupKind::Menu)
@@ -107,8 +110,8 @@ fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
 
     let mut picked = None;
     Menu::new(tr("Channels shown")).values().opened_by(&opener.response, Trigger::Press).show(ui, |ui, _| {
-        for (id, label, key) in CHANNELS {
-            if MenuItem::new(tr(label)).radio_mark(current == id).shortcut(key.name()).show(ui).ran {
+        for (id, label) in CHANNELS {
+            if MenuItem::new(tr(label)).radio_mark(current == id).show(ui).ran {
                 picked = Some(id);
             }
         }
