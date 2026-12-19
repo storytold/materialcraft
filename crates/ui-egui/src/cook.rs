@@ -70,6 +70,8 @@ pub struct Cooker {
     pub started: Option<f64>,
     /// `Session::cook_epoch` when the running cook started
     epoch: u64,
+    /// `Session::document_id` when the running cook started
+    document: u64,
     /// Tools ▸ Suspend engine: nothing cooks until it is resumed
     pub suspended: bool,
     /// `busy` reports true while this is set (`ui.set {cookHold}`), so thumbnails hold too.
@@ -110,7 +112,12 @@ impl Cooker {
 
 /// Completed nodes may supply display pixels only while the worker still owns this document revision.
 pub(crate) fn progress(app: &MaterialCraftApp) -> Option<&crate::cook_progress::CookProgress> {
-    if app.session.dirty || app.cooker.suspended || app.cooker.stopped_by_user || app.cooker.epoch != app.session.cook_epoch {
+    if app.session.dirty
+        || app.cooker.suspended
+        || app.cooker.stopped_by_user
+        || app.cooker.epoch != app.session.cook_epoch
+        || app.cooker.document != app.session.document_id
+    {
         return None;
     }
     app.cooker.progress.as_ref().filter(|p| p.document == app.session.document_id && p.graph == app.session.graph)
@@ -122,6 +129,7 @@ pub(crate) fn held_picture(app: &MaterialCraftApp, id: materialcraft_engine::cor
         || app.cooker.stopped_by_user
         || (app.cooker.cancelled_preview_epoch == Some(app.session.cook_epoch) && !app.cooker.running())
         || app.cooker.epoch != app.session.cook_epoch
+        || app.cooker.document != app.session.document_id
     {
         return None;
     }
@@ -203,12 +211,17 @@ pub(crate) fn release_unused_previews(app: &mut MaterialCraftApp) {
 
 /// Collect a finished cook and start the next one if the graph changed
 pub fn drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-    let obsolete = app.session.dirty || app.cooker.suspended || app.cooker.stopped_by_user || app.session.cook_epoch != app.cooker.epoch;
+    let obsolete = app.session.dirty
+        || app.cooker.suspended
+        || app.cooker.stopped_by_user
+        || app.session.cook_epoch != app.cooker.epoch
+        || app.session.document_id != app.cooker.document;
     if app.cooker.running() && obsolete {
         app.cooker.stop();
         if let Some(progress) = app.cooker.progress.take()
             && app.session.dirty
             && app.cooker.epoch == app.session.cook_epoch
+            && app.cooker.document == app.session.document_id
             && !app.cooker.stopped_by_user
             && !app.cooker.suspended
         {
@@ -262,13 +275,18 @@ pub fn drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
 
                     // Partial results are discarded so the previous preview stays visible
                     Ok(c) if c.cancelled() => {
-                        if app.cooker.epoch == app.session.cook_epoch {
+                        if app.cooker.epoch == app.session.cook_epoch && app.cooker.document == app.session.document_id {
                             app.session.dirty = true;
                         }
                     }
 
                     Ok(mut result) => {
-                        if !app.cooker.suspended && !app.session.dirty && app.cooker.epoch == app.session.cook_epoch && result.graph == app.session.graph {
+                        if !app.cooker.suspended
+                            && !app.session.dirty
+                            && app.cooker.epoch == app.session.cook_epoch
+                            && app.cooker.document == app.session.document_id
+                            && result.graph == app.session.graph
+                        {
                             // The user can unpin a panel while its worker is running
                             if !result.materials.is_empty() {
                                 let needed = preview_graphs(app);
@@ -280,7 +298,14 @@ pub fn drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
                             app.cooker.cancelled_preview_epoch = None;
                         }
                     }
-                    Err(msg) if !app.cooker.suspended && !app.session.dirty && app.cooker.epoch == app.session.cook_epoch => report_failure(app, msg),
+                    Err(msg)
+                        if !app.cooker.suspended
+                            && !app.session.dirty
+                            && app.cooker.epoch == app.session.cook_epoch
+                            && app.cooker.document == app.session.document_id =>
+                    {
+                        report_failure(app, msg)
+                    }
                     Err(_) => {}
                 }
 
@@ -292,7 +317,12 @@ pub fn drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
                 app.cooker.rx = None;
                 app.cooker.progress = None;
                 app.cooker.started = None;
-                if !stopped_by_user && !app.cooker.suspended && !app.session.dirty && app.cooker.epoch == app.session.cook_epoch {
+                if !stopped_by_user
+                    && !app.cooker.suspended
+                    && !app.session.dirty
+                    && app.cooker.epoch == app.session.cook_epoch
+                    && app.cooker.document == app.session.document_id
+                {
                     report_failure(app, "the cook worker stopped unexpectedly".into());
                 }
                 #[cfg(not(target_arch = "wasm32"))]
@@ -473,6 +503,7 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
             });
             app.cooker.rx = Some(rx);
             app.cooker.epoch = epoch;
+            app.cooker.document = session.document_id;
             app.cooker.cancel = Some(flag);
             app.cooker.started = Some(now);
         }
@@ -518,6 +549,7 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         let _ = send.send(Ok(result));
     }));
     app.cooker.epoch = session.cook_epoch;
+    app.cooker.document = session.document_id;
     app.cooker.started = Some(ctx.input(|i| i.time));
     app.cooker.rx = Some(receive);
     session.dirty = false;

@@ -14,6 +14,7 @@ fn waiting() -> (MaterialCraftApp, mpsc::Sender<Result<PreviewCook, String>>, Ar
     let flag = Arc::new(AtomicBool::new(false));
     app.cooker.rx = Some(rx);
     app.cooker.epoch = app.session.cook_epoch;
+    app.cooker.document = app.session.document_id;
     app.cooker.cancel = Some(flag.clone());
     (app, tx, flag)
 }
@@ -42,6 +43,75 @@ fn ready_results_are_discarded_when_an_edit_is_pending() {
     drive(&mut app, &egui::Context::default());
     assert_eq!(app.session.cooked.ms, 123.0);
     assert!(!app.session.dirty);
+}
+
+/// Defensive invariant, not the package-switch regression: every real switch goes through `OpenDocument::exchange`,
+/// which also raises `cook_epoch` and sets `dirty`, so the app never reaches this state. Changing only `document_id`
+/// leaves the cooker's document check as the one guard that discards the result. The normal switch through
+/// `package.activate` is `a_cook_started_before_package_activate_never_publishes_into_the_new_document`.
+#[test]
+fn stale_cook_from_previous_document_is_discarded() {
+    let (mut app, tx, _) = waiting();
+    app.session.document_id += 1;
+    let graph = app.session.graph;
+    tx.send(Ok(PreviewCook { graph, cooked: Cooked { ms: 7.0, ..Default::default() }, ..Default::default() })).unwrap();
+    drive(&mut app, &egui::Context::default());
+    assert_eq!(app.session.cooked.ms, 123.0, "a cook from the previous document replaced the current preview");
+}
+
+/// The normal app path: a cook starts, the user switches packages with `package.activate`, and the old worker's
+/// completed result arrives afterwards. The switch's epoch bump and `dirty` flag already discard it, with or without
+/// the document check, so this guards the switch as a whole rather than that check.
+#[test]
+fn a_cook_started_before_package_activate_never_publishes_into_the_new_document() {
+    use materialcraft_engine::core::NodeId;
+    use serde_json::json;
+
+    let ctx = egui::Context::default();
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+    let first = app.session.document_id;
+    let graph = app.session.graph_mut().unwrap();
+    graph.size = [8; 2];
+    let old: Vec<NodeId> = (0..3).map(|i| graph.add_node("uniform", [100.0 * i as f32, 0.0])).collect();
+    app.session.selection = old.clone();
+
+    app.run("file.new", json!({"newPackage": true, "name": "Second", "template": "empty"})).unwrap();
+    let second = app.session.document_id;
+    assert_ne!(first, second);
+    let graph = app.session.graph_mut().unwrap();
+    graph.size = [8; 2];
+    let new = graph.add_node("uniform", [0.0; 2]);
+    let new_ids: Vec<NodeId> = graph.nodes.iter().map(|node| node.id).collect();
+    app.session.selection = vec![new];
+    let old_only: Vec<NodeId> = old.iter().copied().filter(|id| !new_ids.contains(id)).collect();
+    assert!(!old_only.is_empty(), "the old document needs nodes the new one lacks");
+
+    app.run("package.activate", json!({"document": first})).unwrap();
+    start(&mut app, &ctx);
+    assert!(app.cooker.running());
+
+    // Let the old worker finish its whole cook, then hand its result back as still undelivered
+    let finished = app.cooker.rx.take().unwrap().recv_timeout(std::time::Duration::from_secs(60)).expect("the old cook did not finish").unwrap();
+    assert!(!finished.cancelled());
+    assert!(old_only.iter().all(|id| finished.cooked.nodes.contains_key(id)), "the old cook holds the old document's nodes");
+    let worker = app.cooker.hold_worker();
+
+    app.run("package.activate", json!({"document": second})).unwrap();
+    assert_eq!(app.session.document_id, second);
+    worker.send(Ok(finished)).unwrap();
+    drive(&mut app, &ctx);
+    assert!(old_only.iter().all(|id| !app.session.cooked.nodes.contains_key(id)), "the old document's cook was published into the new one");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while app.session.dirty || app.cooker.busy() {
+        assert!(std::time::Instant::now() < deadline, "the new document's cook did not finish within 60 s");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        drive(&mut app, &ctx);
+    }
+
+    assert!(preview_ready(&app));
+    assert!(app.session.cooked.nodes.contains_key(&new), "the new document's cook was not published");
+    assert!(old_only.iter().all(|id| !app.session.cooked.nodes.contains_key(id)));
 }
 
 #[test]
@@ -92,6 +162,7 @@ fn cancelled_preview_is_unavailable_for_parameter_capture_until_recooked() {
     let (sender, receiver) = mpsc::channel();
     app.cooker.rx = Some(receiver);
     app.cooker.epoch = app.session.cook_epoch;
+    app.cooker.document = app.session.document_id;
     app.session.dirty = false;
     cancel(&mut app);
     drop(sender);
@@ -160,6 +231,7 @@ fn finished_pictures_show_before_siblings_and_stale_pictures_never_replace_the_p
     let mut app = MaterialCraftApp::headless(session, crate::UiState::default());
     let _worker = app.cooker.hold_worker();
     app.cooker.epoch = app.session.cook_epoch;
+    app.cooker.document = app.session.document_id;
     app.session.dirty = false;
     let (send, incoming) = mpsc::channel();
     app.cooker.progress = Some(crate::cook_progress::CookProgress {

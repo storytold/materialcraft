@@ -35,6 +35,7 @@ mod cook_tests {
         app.session.cache.lock().unwrap().clear();
         app.session.dirty = false;
         app.cooker.epoch = app.session.cook_epoch;
+        app.cooker.document = app.session.document_id;
         let worker = app.cooker.hold_worker();
 
         if before_delivery {
@@ -274,6 +275,7 @@ mod worker_failure_tests {
         let (tx, rx) = std::sync::mpsc::channel::<Result<PreviewCook, String>>();
         app.cooker.rx = Some(rx);
         app.cooker.epoch = app.session.cook_epoch;
+        app.cooker.document = app.session.document_id;
         tx.send(Err("boom".into())).unwrap();
         app.session.dirty = false;
         drive(&mut app, &egui::Context::default());
@@ -290,6 +292,7 @@ mod worker_failure_tests {
         let (tx, rx) = std::sync::mpsc::channel::<Result<PreviewCook, String>>();
         app.cooker.rx = Some(rx);
         app.cooker.epoch = app.session.cook_epoch;
+        app.cooker.document = app.session.document_id;
         drop(tx);
         app.session.dirty = false;
         drive(&mut app, &egui::Context::default());
@@ -308,6 +311,7 @@ fn stale_worker_failure_does_not_replace_a_newer_sync_cook() {
     let (tx, rx) = std::sync::mpsc::channel();
     app.cooker.rx = Some(rx);
     app.cooker.epoch = app.session.cook_epoch.wrapping_sub(1);
+    app.cooker.document = app.session.document_id;
     tx.send(Err("stale failure".into())).unwrap();
     let count = app.session.cooked.nodes.len();
     crate::cook::drive(&mut app, &egui::Context::default());
