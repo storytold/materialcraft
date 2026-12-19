@@ -129,6 +129,8 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
 
                 let value = if descriptor.options.is_empty() { value } else { Value::Enum(value.as_i32().unwrap_or(0).max(0) as u32) };
                 let input = ExposedParameter {
+                    visible_if: String::new(),
+                    option_values: Vec::new(),
                     connectable: false,
                     description: String::new(),
                     editor: None,
@@ -194,13 +196,35 @@ fn size_control(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_en
     }
 }
 
+/// An input's value as a visibility condition reads it: integers exactly, and a float as its shortest decimal, which is
+/// how the condition's own literals are read, so `input.amount == 0.1` holds for a stored 0.1.
+fn condition_number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Int(value) => Some(f64::from(*value)),
+        Value::Enum(value) => Some(f64::from(*value)),
+        other => other.as_f32()?.to_string().parse().ok(),
+    }
+}
+
 fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
     let Some((_, subgraph)) = materialcraft_engine::eval::instance_graph(&app.session.pkg, node) else {
         let _ = Text::new(tr("The instanced graph is missing")).tone(Tone::Bad).show(ui);
         return;
     };
 
-    let exposed = subgraph.exposed.clone();
+    let exposes_inputs = !subgraph.exposed.is_empty();
+    // An input whose visibility condition is false for the current values is not drawn
+    let value = |id: &str| {
+        let entry = subgraph.exposed.iter().find(|entry| entry.id == id)?;
+        // A driven input holds a stale literal: it reads its cooked value, and none while that is not current
+        if node.functions.contains_key(id) || node.bindings.contains_key(id) {
+            return super::parameter_control::evaluated(app, node.id, id, None).as_ref().and_then(condition_number);
+        }
+        let current = node.params.get(id).or_else(|| subgraph.input_value(id)).unwrap_or(&entry.default);
+        condition_number(current)
+    };
+    let exposed: Vec<ExposedParameter> =
+        subgraph.exposed.iter().filter(|entry| materialcraft_engine::core::visibility::visible(&entry.visible_if, value)).cloned().collect();
     if Button::new(tr("Open graph")).icon(IconSpec::svg(IconId::new("open"))).show(ui).clicked() {
         app.run("graph.select", json!({"ids": [node.id.0]}));
         let ctx = ui.ctx().clone();
@@ -208,27 +232,55 @@ fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         return;
     }
 
-    if exposed.is_empty() {
+    if !exposes_inputs {
         let _ = Text::new(tr("This graph exposes no inputs")).shade(Shade::Muted).show(ui);
     }
 
     let saved = super::caption::saved_node(app, node.id).map(|saved| saved.params.clone());
-    for entry in exposed {
-        let unsaved = saved.as_ref().is_some_and(|saved| saved.get(&entry.id) != node.params.get(&entry.id));
-        let descriptor = ParameterDescriptor::for_node(&app.session.pkg, node, &entry.id);
-        let current = node.params.get(&entry.id).unwrap_or_else(|| descriptor.as_ref().map_or(&entry.default, |descriptor| &descriptor.default)).clone();
-        let literal = |app: &mut MaterialCraftApp, ui: &mut Ui, actions: super::parameter::Actions<'_>| {
-            input_editor(app, ui, &entry, &current, unsaved, actions, |app, events| {
-                let _ = edit_commit::send(app, events, "graph.node.param", |value| json!({"id": node.id.0, "param": entry.id, "value": value}));
-            });
-        };
-        if let Some(descriptor) = descriptor
-            && descriptor.supports_function
-        {
-            super::parameter_control::row(app, ui, node, &descriptor, None, literal);
-        } else {
-            literal(app, ui, &mut |_| {});
+    let mut groups = std::collections::BTreeMap::<&str, Vec<&ExposedParameter>>::new();
+    for entry in &exposed {
+        if !entry.group.is_empty() {
+            groups.entry(entry.group.as_str()).or_default().push(entry);
         }
+    }
+
+    // Render each named section at its first visible input and leave ungrouped rows in place.
+    for entry in &exposed {
+        let group = entry.group.as_str();
+        if group.is_empty() {
+            instance_param(app, ui, node, entry, saved.as_ref());
+        } else if let Some(entries) = groups.remove(group) {
+            section(ui, &format!("instance-group-{group}"), group, |ui| {
+                for &entry in &entries {
+                    instance_param(app, ui, node, entry, saved.as_ref());
+                }
+            });
+        }
+    }
+}
+
+/// One exposed input of an instance, with its function actions when the input accepts a function.
+fn instance_param(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    node: &materialcraft_engine::core::Node,
+    entry: &ExposedParameter,
+    saved: Option<&std::collections::BTreeMap<String, Value>>,
+) {
+    let unsaved = saved.is_some_and(|saved| saved.get(&entry.id) != node.params.get(&entry.id));
+    let descriptor = ParameterDescriptor::for_node(&app.session.pkg, node, &entry.id);
+    let current = node.params.get(&entry.id).unwrap_or_else(|| descriptor.as_ref().map_or(&entry.default, |descriptor| &descriptor.default)).clone();
+    let literal = |app: &mut MaterialCraftApp, ui: &mut Ui, actions: super::parameter::Actions<'_>| {
+        input_editor(app, ui, entry, &current, unsaved, actions, |app, events| {
+            let _ = edit_commit::send(app, events, "graph.node.param", |value| json!({"id": node.id.0, "param": entry.id, "value": value}));
+        });
+    };
+    if let Some(descriptor) = descriptor
+        && descriptor.supports_function
+    {
+        super::parameter_control::row(app, ui, node, &descriptor, None, literal);
+    } else {
+        literal(app, ui, &mut |_| {});
     }
 }
 
@@ -339,6 +391,206 @@ mod tests {
         harness.run();
 
         assert!((shown_amount(&harness).unwrap() - 0.5).abs() < DISPLAY_TOLERANCE);
+    }
+
+    /// Guards #452: inputs the instanced graph groups appear under their group's heading, so equal labels in
+    /// different groups stay apart, and ungrouped inputs stay outside any group.
+    #[test]
+    fn instance_inputs_appear_under_their_graph_groups() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "mix", "label": "Mix", "default": 0.5})).unwrap();
+        for (id, group) in [("diffuse_contrast", "Diffuse"), ("height_contrast", "Height")] {
+            app.run("graph.exposed.add", json!({"id": id, "label": "Contrast", "group": group, "default": 0.25})).unwrap();
+        }
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 900.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node);
+                },
+                app,
+            );
+        harness.run();
+        let top = |label: &str| harness.get_all(By::new().label(label)).map(|node| node.rect().min.y).fold(f32::INFINITY, f32::min);
+        let fields: Vec<f32> = harness.get_all(By::new().role(egui::accesskit::Role::SpinButton).label("Contrast")).map(|node| node.rect().min.y).collect();
+        let (diffuse, height) = (top("Diffuse"), top("Height"));
+
+        assert_eq!(fields.len(), 2);
+        assert!(top("Mix") < diffuse, "the ungrouped input comes before the groups");
+        assert!(fields.iter().any(|&y| y > diffuse && y < height), "one Contrast sits in Diffuse");
+        assert!(fields.iter().any(|&y| y > height), "the other sits in Height");
+    }
+
+    #[test]
+    fn conditional_group_keeps_ungrouped_inputs_in_source_order() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        let fields = [("a", "Leading input", ""), ("b", "Grouped input", "Tune"), ("hidden", "Always hidden", "Tune"), ("c", "Trailing input", "")];
+        for (id, label, group) in fields {
+            app.run("graph.exposed.add", json!({"id": id, "label": label, "group": group, "default": 0})).unwrap();
+        }
+        let graph = app.session.graph_mut().unwrap();
+        graph.exposed.iter_mut().find(|input| input.id == "b").unwrap().visible_if = "input.a == 1".into();
+        graph.exposed.iter_mut().find(|input| input.id == "hidden").unwrap().visible_if = "false".into();
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 650.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node);
+                },
+                app,
+            );
+        let top = |harness: &Harness<'_, MaterialCraftApp>, label: &str| {
+            harness.query_all(By::new().role(egui::accesskit::Role::SpinButton).label(label)).next().map(|node| node.rect().min.y)
+        };
+
+        harness.run();
+        let a = top(&harness, "Leading input").unwrap();
+        let c = top(&harness, "Trailing input").unwrap();
+        assert!(a < c);
+        assert!(top(&harness, "Grouped input").is_none() && top(&harness, "Always hidden").is_none());
+        assert!(harness.query_all(By::new().label("Tune")).next().is_none(), "an all-hidden group has no heading");
+
+        harness.state_mut().run("graph.node.param", json!({"id": instance, "param": "a", "value": 1})).unwrap();
+        harness.run();
+        let a = top(&harness, "Leading input").unwrap();
+        let b = top(&harness, "Grouped input").unwrap();
+        let c = top(&harness, "Trailing input").unwrap();
+        assert!(a < b && b < c, "the visible group should appear between the two ungrouped controls");
+        assert!(top(&harness, "Always hidden").is_none());
+    }
+
+    /// Guards #453: an instance hides an input while its visibility condition is false and shows it once the
+    /// controlling input changes.
+    #[test]
+    fn instance_inputs_follow_their_visibility_conditions() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "mode", "label": "Mode", "default": 0})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "amount", "label": "Amount", "default": 0.5})).unwrap();
+        let graph = app.session.graph_mut().unwrap();
+        if let Some(amount) = graph.exposed.iter_mut().find(|entry| entry.id == "amount") {
+            amount.visible_if = "input[\"mode\"] == 1".into();
+        }
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node);
+                },
+                app,
+            );
+        harness.run();
+        let shown = |harness: &Harness<'_, MaterialCraftApp>| harness.query_all(By::new().label("Amount")).count() > 0;
+
+        assert!(!shown(&harness), "hidden while mode is 0");
+
+        harness.state_mut().run("graph.node.param", json!({"id": instance, "param": "mode", "value": 1})).unwrap();
+        harness.run();
+
+        assert!(shown(&harness), "shown once mode is 1");
+    }
+
+    /// Guards the review of #453: a condition reads an integer exactly and a float as the decimal it was typed as.
+    #[test]
+    fn visibility_conditions_compare_stored_numbers_exactly() {
+        let shown = |condition: &str, value: Value| materialcraft_engine::core::visibility::visible(condition, |_| condition_number(&value));
+
+        assert!(shown("input.x == 16777217", Value::Int(16777217)));
+        assert!(shown("input.x == 0.1", Value::Float(0.1)));
+        assert!(!shown("input.x == 0.1", Value::Float(0.2)));
+    }
+
+    /// Guards the review of #453: an input a function drives is not judged by its stale literal, so it stays shown while
+    /// no cooked value is current.
+    #[test]
+    fn a_driven_input_stays_shown_while_it_has_no_cooked_value() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "mode", "label": "Mode", "default": 0})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "amount", "label": "Amount", "default": 0.5})).unwrap();
+        let graph = app.session.graph_mut().unwrap();
+        if let Some(amount) = graph.exposed.iter_mut().find(|entry| entry.id == "amount") {
+            amount.visible_if = "input[\"mode\"] == 1".into();
+        }
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        if let Some(node) = app.session.graph_mut().unwrap().nodes.iter_mut().find(|node| node.id == instance) {
+            node.functions.insert("mode".into(), Default::default());
+        }
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node);
+                },
+                app,
+            );
+        harness.run();
+
+        assert!(harness.query_all(By::new().label("Amount")).count() > 0);
+    }
+
+    /// Guards #454: an integer list whose stored values skip numbers shows its option names, not a number slider.
+    #[test]
+    fn an_instance_list_with_its_own_values_shows_the_option_names() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "startup", "label": "Startup", "default": {"t": "int", "v": 10}})).unwrap();
+        let graph = app.session.graph_mut().unwrap();
+        if let Some(startup) = graph.exposed.iter_mut().find(|entry| entry.id == "startup") {
+            startup.options = vec!["First".into(), "Tenth".into(), "Custom".into()];
+            startup.option_values = vec![0, 10, 1000];
+        }
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 300.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node);
+                },
+                app,
+            );
+        harness.run();
+
+        assert!(
+            harness.query_all(By::new().value("Tenth")).count() + harness.query_all(By::new().label("Tenth")).count() > 0,
+            "the stored 10 shows as its name"
+        );
+        assert_eq!(harness.query_all(By::new().role(egui::accesskit::Role::SpinButton).label("Startup")).count(), 0, "no number field");
     }
 
     /// The node properties of a fresh Blur in a harness.
