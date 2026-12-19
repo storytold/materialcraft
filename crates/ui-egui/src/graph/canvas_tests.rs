@@ -179,3 +179,130 @@ fn fit_layers_leaves_what_fit_on_screen_leaves() {
     assert!((zoom_of_frame - zoom_of_padded).abs() < 1e-9, "{zoom_of_frame} against {zoom_of_padded}");
     assert!(frame.width() > layers.width(), "the frame has room around the nodes");
 }
+
+#[test]
+fn selecting_a_node_ends_the_graph_inspection_started_in_the_explorer() {
+    let (mut f, [noise, checker, _]) = three_nodes();
+    let inspect_graph = |f: &mut Frames| {
+        f.app.inspected_graph = Some(materialcraft_engine::GraphTarget::active(&f.app.session));
+        f.run(Vec::new(), egui::Modifiers::NONE);
+        assert!(f.app.inspected_graph.is_some(), "an inspection stands while the selection is unchanged");
+    };
+
+    inspect_graph(&mut f);
+    f.app.run("graph.select", json!({"ids": [noise.0]}));
+    f.run(Vec::new(), egui::Modifiers::NONE);
+    assert_eq!(f.app.session.selection, vec![noise]);
+    assert!(f.app.inspected_graph.is_none());
+
+    inspect_graph(&mut f);
+    f.app.inspected_folder = Some((f.app.session.document_id, "Folder".into()));
+    let at = f.center(checker);
+    f.click(at, egui::Modifiers::NONE);
+    assert_eq!(f.app.session.selection, vec![checker]);
+    assert!(f.app.inspected_graph.is_none() && f.app.inspected_folder.is_none());
+}
+
+#[test]
+fn explicitly_reselecting_the_same_active_node_ends_explorer_inspection() {
+    let (mut f, [noise, ..]) = three_nodes();
+    let source = f.app.session.document_id;
+    f.app.run("graph.select", json!({"ids": [noise.0]})).unwrap();
+    f.run(Vec::new(), egui::Modifiers::NONE);
+    f.app.run("file.newPackage", json!({"name": "Other"})).unwrap();
+    let other = f.app.session.document_id;
+    assert_ne!(other, source);
+    f.app.run("package.activate", json!({"document": source})).unwrap();
+    let index = f.app.session.graph;
+    let target = materialcraft_engine::GraphTarget::active(&f.app.session);
+    crate::explorer::select(&mut f.app, crate::explorer::ExplorerTarget::Graph { document: source, index });
+    assert_eq!(f.app.session.selection, vec![noise]);
+    assert_eq!(f.app.inspected_graph, Some(target));
+
+    f.app.run("graph.select", json!({"ids": [], "add": true})).unwrap();
+    assert_eq!(f.app.inspected_graph, Some(target), "an empty additive selection is a no-op");
+
+    // The post-success hook must not mistake a selection addressed to another owner for a reselect here.
+    f.app.sync_after_command("graph.select", &json!({"document": other, "ids": [noise.0]}), Some(source));
+    assert_eq!(f.app.inspected_graph, Some(target));
+
+    f.app.run("graph.select", json!({"document": source, "graph": index, "ids": [noise.0]})).unwrap();
+    assert_eq!(f.app.session.selection, vec![noise]);
+    assert!(f.app.inspected_graph.is_none(), "an explicit reselect shows the active node despite identical ids");
+
+    crate::explorer::select(&mut f.app, crate::explorer::ExplorerTarget::Graph { document: source, index });
+    f.app.run("graph.select", json!({"id": noise.0})).unwrap();
+    assert!(f.app.inspected_graph.is_none());
+}
+
+#[test]
+fn creating_a_folder_after_a_selection_in_the_same_frame_keeps_the_folder_inspected() {
+    let (mut f, [noise, ..]) = three_nodes();
+    let document = f.app.session.document_id;
+    f.app.run("graph.select", json!({"ids": [noise.0]})).unwrap();
+    crate::explorer::invoke(&mut f.app, &f.ctx, crate::explorer::ExplorerTarget::Package { document }, "folder.create").unwrap();
+    f.run(Vec::new(), egui::Modifiers::NONE);
+
+    assert!(f.app.inspected_folder.is_some());
+}
+
+#[test]
+fn an_inspection_an_explorer_action_requests_after_activating_a_package_is_kept() {
+    let (mut f, [noise, ..]) = three_nodes();
+    let source = f.app.session.document_id;
+    f.app.run("graph.select", json!({"ids": [noise.0]}));
+    f.run(Vec::new(), egui::Modifiers::NONE);
+    // The other package, with no selection, is the active one; the source keeps its selected node
+    f.app.run("file.newPackage", json!({"name": "Other"}));
+    f.run(Vec::new(), egui::Modifiers::NONE);
+    assert!(f.app.session.document_id != source && f.app.session.selection.is_empty());
+
+    crate::explorer::invoke(&mut f.app, &f.ctx, crate::explorer::ExplorerTarget::Package { document: source }, "folder.create").unwrap();
+    f.run(Vec::new(), egui::Modifiers::NONE);
+
+    assert!(!f.app.session.selection.is_empty(), "the activated package keeps its selection");
+    assert!(f.app.inspected_folder.is_some(), "the new folder stays inspected");
+}
+
+#[test]
+fn an_empty_function_selection_keeps_the_folder_inspected() {
+    let (mut f, _) = three_nodes();
+    f.app.run("file.new", json!({"kind":"function"})).unwrap();
+    let document = f.app.session.document_id;
+    crate::explorer::invoke(&mut f.app, &f.ctx, crate::explorer::ExplorerTarget::Package { document }, "folder.create").unwrap();
+    let folder = f.app.inspected_folder.clone().unwrap();
+    f.app.run("graph.select", json!({"id": 0})).unwrap();
+    assert!(f.app.session.selection.is_empty());
+    assert_eq!(f.app.inspected_folder, Some(folder));
+}
+
+#[test]
+fn scalar_function_selection_keeps_inspection_but_explicit_ids_reselect() {
+    let (mut f, _) = three_nodes();
+    f.app.run("file.new", json!({"kind":"function"})).unwrap();
+    let added = f.app.run("graph.function.edit", json!({"edit":{"action":"add", "operation":"const_float1", "at":[0,0]}})).unwrap();
+    let id = added["id"].as_u64().unwrap();
+    f.app.run("graph.select", json!({"ids":[id]})).unwrap();
+    let document = f.app.session.document_id;
+    crate::explorer::invoke(&mut f.app, &f.ctx, crate::explorer::ExplorerTarget::Package { document }, "folder.create").unwrap();
+    let folder = f.app.inspected_folder.clone().unwrap();
+    f.app.run("graph.select", json!({"id":999})).unwrap();
+    assert_eq!(f.app.session.selection, vec![NodeId(id)]);
+    assert_eq!(f.app.inspected_folder, Some(folder));
+    f.app.run("graph.select", json!({"ids":[id]})).unwrap();
+    assert!(f.app.inspected_folder.is_none());
+}
+
+#[test]
+fn selecting_then_clearing_in_one_frame_ends_graph_inspection() {
+    let (mut f, [noise, ..]) = three_nodes();
+    let document = f.app.session.document_id;
+    let index = f.app.session.graph;
+    crate::explorer::select(&mut f.app, crate::explorer::ExplorerTarget::Graph { document, index });
+    assert!(f.app.inspected_graph.is_some());
+    f.app.run("graph.select", json!({"ids":[noise.0]})).unwrap();
+    f.app.run("graph.select", json!({"ids":[]})).unwrap();
+    f.run(Vec::new(), egui::Modifiers::NONE);
+    assert!(f.app.session.selection.is_empty());
+    assert!(f.app.inspected_graph.is_none());
+}

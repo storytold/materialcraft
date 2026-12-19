@@ -132,6 +132,8 @@ pub struct MaterialCraftApp {
     pub(crate) breadcrumb_properties: Option<crate::properties::BreadcrumbProperties>,
     pub(crate) pinned_properties: Option<crate::properties::PinnedProperties>,
     pub(crate) inspected_folder: Option<(u64, String)>,
+    /// The selection the last frame saw, so a change to it can end an Explorer inspection
+    pub(crate) seen_selection: Vec<materialcraft_engine::core::NodeId>,
     pub(crate) expose_parameter_dialog: Option<crate::properties::ExposeParameterDialog>,
     pub(crate) graph_parents: Vec<graph::graph_parent::GraphParent>,
     pub(crate) view_tabs: graph::view_tabs::ViewTabs,
@@ -364,6 +366,7 @@ impl MaterialCraftApp {
             breadcrumb_properties: None,
             pinned_properties: None,
             inspected_folder: None,
+            seen_selection: Vec::new(),
             expose_parameter_dialog: None,
             graph_parents: Vec::new(),
             view_tabs: Default::default(),
@@ -552,8 +555,7 @@ impl MaterialCraftApp {
                     && let Some(materialcraft_engine::AnnotationSelection::Pin(pin)) = self.session.annotation_selection
                 {
                     self.graph.pin_description_focus = Some(pin);
-                    self.inspected_folder = None;
-                    self.inspected_graph = None;
+                    self.clear_inspection();
                     self.ui.dock.focus(docking::Panel::Properties);
                 }
 
@@ -590,6 +592,28 @@ impl MaterialCraftApp {
     pub(crate) fn sync_after_command(&mut self, id: &str, params: &Value, previous_document: Option<u64>) {
         if matches!(id, "package.activate" | "package.close") && self.session.has_package() && previous_document == Some(self.session.document_id) {
             return;
+        }
+
+        // A second command can clear a selection before the next frame observes it.
+        if id == "graph.select" {
+            self.end_inspection_on_selection();
+        }
+
+        // An explicit reselect of the current owner can keep the same ids.
+        if id == "graph.select"
+            && !self.session.selection.is_empty()
+            && params.get("pattern").is_none()
+            && params.get("function").is_none_or(|target| target["kind"] == "graph")
+            && materialcraft_engine::GraphTarget::resolve(&self.session, params)
+                .is_ok_and(|target| target == materialcraft_engine::GraphTarget::active(&self.session))
+            && match params.get("ids").and_then(Value::as_array) {
+                Some(ids) => ids.iter().any(|id| id.as_u64().is_some()),
+                None => {
+                    self.session.graph().is_ok_and(|graph| graph.function.is_none()) && params.get("id").and_then(Value::as_f64).is_some_and(|id| id >= 0.0)
+                }
+            }
+        {
+            self.clear_inspection();
         }
 
         let current_document = self.session.has_package().then_some(self.session.document_id);
@@ -650,8 +674,7 @@ impl MaterialCraftApp {
             || matches!(command, "file.open" | "file.reload" | "graph.open" | "graph.delete" | "graph.duplicate" | "folder.remove" | "explorer.paste")
         {
             self.graph.inspected_node = None;
-            self.inspected_graph = None;
-            self.inspected_folder = None;
+            self.clear_inspection();
             self.graph_parents.clear();
             crate::graph::graph_header::reset(self, command);
             self.pattern_editor = None;
@@ -668,6 +691,24 @@ impl MaterialCraftApp {
         {
             editor.selection = self.session.selection.iter().filter_map(|id| u32::try_from(id.0).ok()).collect();
         }
+    }
+
+    /// Ends any Explorer inspection: Properties follows the selection again
+    pub(crate) fn clear_inspection(&mut self) {
+        self.inspected_graph = None;
+        self.inspected_folder = None;
+    }
+
+    /// Selecting nodes, by the canvas or a command, shows them in Properties instead of an inspected graph or folder
+    fn end_inspection_on_selection(&mut self) {
+        if self.session.selection == self.seen_selection {
+            return;
+        }
+
+        if !self.session.selection.is_empty() {
+            self.clear_inspection();
+        }
+        self.seen_selection.clone_from(&self.session.selection);
     }
 
     pub(crate) fn reconcile_editors(&mut self) {
@@ -870,6 +911,7 @@ impl MaterialCraftApp {
         let modality = crate::shell::modality::Modality::capture(self, ctx);
         commands::menu_bar(self, modality);
 
+        self.end_inspection_on_selection();
         self.reconcile_editors();
         graph::view_tabs::release_hidden_previews(self);
         graph::view_export::cancel_if_unavailable(self);
