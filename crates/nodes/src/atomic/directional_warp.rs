@@ -243,5 +243,14 @@ mod offset_tests {
         let image = directional_warp(&context).unwrap().remove(0);
 
         assert!((0..4).all(|x| [0.0, 1.0].contains(&image.get_gray(x, 0, false))), "only the source's own values");
+
+        // No slice suspends when the host immediately requests the next one.
+        let mut task = std::task::Context::from_waker(std::task::Waker::noop());
+        let cooked = std::pin::pin!(directional_warp_sliced(&context, || std::future::ready(true)));
+        let std::task::Poll::Ready(result) = cooked.poll(&mut task) else { panic!("sliced warp suspended") };
+        let sliced = result.unwrap().remove(0);
+        for x in 0..4 {
+            assert_eq!(sliced.get_gray(x, 0, false), image.get_gray(x, 0, false), "sliced source sample at {x}");
+        }
     }
 }
