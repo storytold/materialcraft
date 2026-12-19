@@ -171,4 +171,11 @@ fn exposing_an_imported_integer_list_preserves_labels_and_stored_values() {
     assert_eq!(input.options, ["First", "Tenth", "Custom"]);
     assert_eq!(input.option_values, [0, 10, 1000]);
     assert_eq!(input.default.as_i32(), Some(10));
+
+    execute(&mut session, "graph.exposed.set", &json!({"id": input.id, "value": 1000})).unwrap();
+    let selected = read_sbs(&write_sbs(&session.pkg).unwrap(), "selected.sbs", &|_| None).unwrap().pkg;
+    let target = selected.graph_by_name("Target").unwrap().1;
+
+    assert_eq!(target.input_value(&input.id).unwrap().as_i32(), Some(1000));
+    assert_eq!(target.exposed[0].option_values, [0, 10, 1000]);
 }
