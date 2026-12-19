@@ -45,8 +45,14 @@ pub(crate) fn apply(action: Action, matrix: [f32; 4]) -> [f32; 4] {
 }
 
 /// The action buttons under a transform matrix row. A click writes the combined matrix through `graph.node.param`.
-pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parameter: &str, current: &Value) {
-    let Some(matrix) = current.as_vec4().filter(|_| matches!(current, Value::Float4(_))) else { return };
+pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, default: &Value) {
+    // The component editor can commit or bind the matrix earlier in this pass
+    let Some(current) = app.session.graph().ok().and_then(|graph| graph.node(node).ok()) else { return };
+    if current.functions.contains_key("matrix") || current.bindings.contains_key("matrix") {
+        return;
+    }
+
+    let Value::Float4(matrix) = *current.params.get("matrix").unwrap_or(default) else { return };
     let mut picked = None;
     let mut buttons = |ui: &mut Ui, actions: &[(&'static str, Action)]| {
         let _ = Row::new().show(ui, |ui, _| {
@@ -70,7 +76,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parame
     if let Some(action) = picked {
         let [a, b, c, d] = apply(action, matrix);
         // Each click is its own undo step, even on the same matrix
-        let _ = crate::edit_commit::run_alone(app, "graph.node.param", json!({"id": node.0, "param": parameter, "value": {"t": "float4", "v": [a, b, c, d]}}));
+        let _ = crate::edit_commit::run_alone(app, "graph.node.param", json!({"id": node.0, "param": "matrix", "value": {"t": "float4", "v": [a, b, c, d]}}));
     }
 }
 

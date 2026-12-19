@@ -95,13 +95,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             } else {
                 param_row(app, ui, node.id, parameter, current.clone(), changed, &mut |_| {});
             }
-            // A literal 2×2 transform gets rotate, mirror and scale actions under its values
-            if parameter.id == "matrix"
-                && matches!(node.def.as_str(), "transformation" | "text")
-                && !node.functions.contains_key("matrix")
-                && !node.bindings.contains_key("matrix")
-            {
-                super::transform_actions::show(app, ui, node.id, parameter.id, &current);
+            if parameter.id == "matrix" && node.def == "transformation" {
+                super::transform_actions::show(app, ui, node.id, &parameter.default);
             }
         }
     });
@@ -337,10 +332,31 @@ mod tests {
         assert!((shown(&harness).unwrap() - 0.5).abs() < 1e-3);
     }
 
-    /// The node properties of a fresh Blur in a harness.
+    #[test]
+    fn size_actions_are_only_offered_for_transformation_2d() {
+        let button = By::new().role(egui::accesskit::Role::Button).label("Twice the size");
+        let mut text = node_harness("text");
+        text.run();
+        assert!(text.query(button.clone()).is_none());
+
+        let mut transform = node_harness("transformation");
+        transform.run();
+        transform.get(button).click();
+        transform.run();
+
+        let graph = transform.state().session.graph().unwrap();
+        let node = graph.nodes.iter().find(|node| node.def == "transformation").unwrap();
+        let matrix = node.params["matrix"].as_vec4().unwrap();
+        assert!(matrix[0] < 1.0 && matrix[3] < 1.0);
+    }
+
     fn blur_harness() -> Harness<'static, MaterialCraftApp> {
+        node_harness("blur")
+    }
+
+    fn node_harness(definition: &str) -> Harness<'static, MaterialCraftApp> {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
-        let id = NodeId(app.run("graph.node.add", json!({"def": "blur"})).unwrap()["id"].as_u64().unwrap());
+        let id = NodeId(app.run("graph.node.add", json!({"def": definition})).unwrap()["id"].as_u64().unwrap());
         app.session.modified = false;
         Harness::builder()
             .with_size(egui::vec2(320.0, 1200.0))
