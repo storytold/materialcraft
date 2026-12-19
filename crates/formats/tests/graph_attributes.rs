@@ -34,6 +34,23 @@ fn native_graph_attributes_load_and_survive_sbs_save() {
 }
 
 #[test]
+fn graph_types_load_in_both_spellings_and_survive_a_save() {
+    for (stored, id) in [("string(&quot;decal_material&quot;)", "decal_material"), ("texture_generator", "texture_generator"), ("string(&quot;&quot;)", "")] {
+        let xml = format!(r#"<package><content><graph><identifier v="Typed"/><graphtype v="{stored}"/></graph></content></package>"#);
+        let imported = read_sbs(xml.as_bytes(), "typed.sbs", &|_| None).unwrap().pkg;
+
+        assert_eq!(imported.graphs[0].attributes.graph_type, id, "{stored}");
+
+        let bytes = write_sbs(&imported).unwrap();
+        let saved = read_sbs(&bytes, "saved.sbs", &|_| None).unwrap().pkg;
+
+        assert_eq!(saved.graphs[0].attributes.graph_type, id, "{stored} save");
+        // A graph without a type writes no type line
+        assert_eq!(String::from_utf8(bytes).unwrap().contains("<graphtype"), !id.is_empty(), "{stored} line");
+    }
+}
+
+#[test]
 fn output_description_group_and_user_data_survive_a_save() {
     let xml = br#"<package><content><graph><identifier v="Out"/>
         <graphOutputs><graphoutput><identifier v="basecolor"/><uid v="7"/><attributes><label v="Base"/><description v="Albedo of the surface"/></attributes>
