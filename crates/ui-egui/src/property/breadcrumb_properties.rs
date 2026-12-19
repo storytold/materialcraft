@@ -36,7 +36,7 @@ fn inspect(app: &mut MaterialCraftApp, graph: GraphTarget, owner: Option<OwnerPr
     }
 
     crate::view3d::uninspect(app);
-    app.inspected_folder = None;
+    app.begin_inspection();
     app.inspected_graph = Some(graph);
     app.breadcrumb_properties = Some(BreadcrumbProperties { graph, owner, context: super::panel_context(app) });
     app.ui.dock.focus(Panel::Properties);
@@ -84,7 +84,15 @@ mod tests {
         assert_ne!(child, parent);
         app.run("graph.select", json!({"ids":[id]})).unwrap();
         app.run("graph.node.rename", json!({"id":id,"label":"Child processor"})).unwrap();
+        let package = crate::explorer::ExplorerTarget::Package { document: app.session.document_id };
+        crate::explorer::select(&mut app, package.clone());
+        assert!(app.inspected_package.is_some());
+        inspect_graph(&mut app, parent);
+        assert!(app.inspected_package.is_none());
+        assert_eq!(app.inspected_graph, Some(parent));
+        crate::explorer::select(&mut app, package);
         inspect_owner(&mut app, parent, OwnerProperties::Material(id));
+        assert!(app.inspected_package.is_none());
         let mut h = Harness::builder()
             .with_size(egui::vec2(440.0, 900.0))
             .with_context_setup(super::super::input::install_decimal_point_runtime)
