@@ -618,12 +618,17 @@ mod tests {
             app
         });
         h.run_steps(4);
+        let port = materialcraft_engine::core::NodeId(id);
+        assert!(h.state().session.selection.is_empty());
         h.get(row("Port to preview")).click();
         h.run_steps(4);
-        assert!(h.state().session.selection.is_empty());
+        assert_eq!(h.state().session.selection, [port]);
+        assert_ne!(h.state().session.view2d.node, Some(port), "clicking only selects the output");
+
         h.key_press(egui::Key::Enter);
         h.run_steps(4);
-        assert_eq!(h.state().session.selection, [materialcraft_engine::core::NodeId(id)]);
+        assert_eq!(h.state().session.selection, [port]);
+        assert_eq!(h.state().session.view2d.node, Some(port), "Enter still opens the output in the preview");
     }
 
     #[test]
