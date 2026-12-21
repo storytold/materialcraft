@@ -18,7 +18,6 @@ fn embeds_face() -> bool {
 fn harness() -> Harness<'static, MaterialCraftApp> {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
     app.ui.prefs.language = "ka".to_owned();
-    app.ui.prefs.preview_size = 16;
     app.apply_prefs();
     app.ui.windows.home = false;
     let mut harness = Harness::builder().with_size(vec2(1600.0, 960.0)).with_pixels_per_point(1.0).build_eframe(move |cc| {
