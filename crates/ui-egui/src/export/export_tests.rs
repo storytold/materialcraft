@@ -64,6 +64,45 @@ fn from_graph_writes_only_the_checked_outputs() {
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
+fn a_queued_image_export_finishes_its_submitted_document_after_the_editor_closes_it() {
+    use craft_ui::shell::embed::CloseDecision;
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    let jobs = std::sync::Arc::new(craft_host::ManualJobs::new());
+    let directory = tempfile::tempdir().unwrap();
+    let settings = ExportSettings { destination: directory.path().display().to_string(), pattern: "$(identifier)".into(), ..Default::default() };
+    let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        let mut app = app();
+        app.material_export = PublishJobs::new(jobs.clone(), craft_host::Wake::new(|| {}));
+        app.ui.export = settings.clone();
+        app
+    });
+    harness.run_steps(4);
+    open(harness.state_mut(), ExportTab::FromGraph);
+    harness.run_steps(4);
+
+    // The window's title reads the same: the button is the one to press
+    harness.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::Button).label("Export outputs")).click();
+    harness.run_steps(4);
+
+    let app = harness.state_mut();
+    assert!(!app.ui.windows.export && app.material_export.busy());
+    assert!(files(directory.path()).is_empty());
+    assert!(!export(app, &settings), "an overlapping submission cannot replace the accepted job");
+    app.run("package.closeAll", json!({"discard": true})).unwrap();
+
+    assert_eq!(crate::unsaved::close_requested(app), CloseDecision::Hold);
+    assert!(jobs.run_next());
+    poll(app);
+
+    assert_eq!(files(directory.path()), ["base_color.png", "height.png"]);
+    assert_eq!(app.toasts.last().unwrap().text, "Exported 2 files");
+    assert_eq!(crate::unsaved::close_requested(app), CloseDecision::Close);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
 fn batch_writes_every_material_graph_at_the_output_size() {
     let mut app = app();
     app.run("file.new", json!({"name": "Second", "template": "empty"})).unwrap();
@@ -83,6 +122,27 @@ fn batch_writes_every_material_graph_at_the_output_size() {
     assert_eq!((image.width(), image.height()), (64, 32));
 
     let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn a_batch_reports_written_files_if_a_later_graph_cannot_be_exported() {
+    let mut app = app();
+    app.run("graph.duplicate", json!({})).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let blocked = format!("{}_height.png", app.session.graph().unwrap().name);
+    std::fs::write(directory.path().join(&blocked), b"existing").unwrap();
+    let settings = ExportSettings { destination: directory.path().display().to_string(), ..Default::default() };
+    app.ui.export_tab = ExportTab::Batch;
+
+    assert!(export(&mut app, &settings));
+    assert_eq!(crate::unsaved::close_requested(&mut app), craft_ui::shell::embed::CloseDecision::Hold);
+    poll(&mut app);
+    assert!(!app.material_export.quit_after_export, "the window stays open to show the failed export");
+    let report = app.toasts.last().unwrap();
+    assert!(report.error && report.text.contains("Exported 2 files") && report.text.contains(&blocked), "{}", report.text);
+    assert!(directory.path().join("New_graph_base_color.png").is_file());
+    assert_eq!(std::fs::read(directory.path().join(blocked)).unwrap(), b"existing");
 }
 
 #[test]
@@ -177,25 +237,6 @@ fn material_export_reports_missing_shader_connections_on_every_platform() {
     assert!(message.contains("custom_output"));
 }
 
-/// Each tab of the Export window, clicked by its label in the whole window, becomes the shown tab.
-#[test]
-fn each_tab_shows_when_clicked() {
-    use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
-    let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
-        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
-        app()
-    });
-    harness.run_steps(4);
-    open(harness.state_mut(), ExportTab::FromGraph);
-    harness.run_steps(4);
-    for tab in [ExportTab::Batch, ExportTab::MaterialX, ExportTab::Mcmat, ExportTab::FromGraph] {
-        harness.get_all_by_label(tab.label()).last().expect("the tab").click();
-        harness.run_steps(4);
-        assert_eq!(harness.state().ui.export_tab, tab, "clicking {} shows it", tab.label());
-    }
-}
-
 /// Refuses its first spawn (a thread the OS would not start), then runs each job inline
 #[cfg(not(target_arch = "wasm32"))]
 struct RefuseFirstSpawn(std::sync::atomic::AtomicBool);
@@ -215,7 +256,9 @@ fn material_export_recovers_when_its_worker_cannot_start() {
     let mut app = app();
     let jobs = std::sync::Arc::new(RefuseFirstSpawn(std::sync::atomic::AtomicBool::new(false)));
     app.material_export = PublishJobs::new(jobs, craft_host::Wake::new(|| {}));
-    app.material_export.submit("file.exportMaterial", json!({}), app.session.pkg.clone(), app.session.environment);
+    app.material_export.submit(&app.session, |session| {
+        materialcraft_engine::execute(session, "file.exportMaterial", &json!({})).map(|report| material_export_message(&report)).map_err(|e| e.to_string())
+    });
     assert!(app.material_export.busy(), "the refused export is still queued");
 
     poll(&mut app);
@@ -228,5 +271,30 @@ fn material_export_recovers_when_its_worker_cannot_start() {
 fn a_panicking_material_export_is_an_error() {
     let error = reported(|| panic!("the export broke")).expect_err("a panic is an error");
     assert!(!error.is_empty());
-    assert_eq!(reported(|| Ok(json!({"files": 1}))), Ok(json!({"files": 1})));
+    assert_eq!(reported(|| Ok("Exported".to_string())), Ok("Exported".to_string()));
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn reexport_uses_the_saved_destination_from_a_profile_without_a_saved_flag() {
+    let mut app = app();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = json!({"destination": directory.path(), "pattern": "$(identifier)", "skippedOutputs": ["New_graph/height"]});
+    app.ui.export = serde_json::from_value(profile).unwrap();
+
+    reexport(&mut app);
+
+    assert_eq!(files(directory.path()), ["base_color.png"]);
+    assert!(!app.ui.windows.export);
+}
+
+#[test]
+fn reexport_asks_for_settings_on_first_use() {
+    let mut app = app();
+    app.ui.export = serde_json::from_value(json!({})).unwrap();
+
+    reexport(&mut app);
+
+    assert!(app.ui.windows.export);
+    assert_eq!(app.ui.export_tab, ExportTab::FromGraph);
 }

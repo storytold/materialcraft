@@ -18,6 +18,7 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str) -> Option<bool> {
     match command {
         "ui.graph.snapToGrid"
         | "graph.cook"
+        | "graph.align"
         | "edit.finish"
         | "graph.frame.add"
         | "graph.comment.add"
@@ -25,7 +26,7 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str) -> Option<bool> {
         | "ui.graph.nextPin"
         | "ui.graph.previousPin"
         // The canvas keys (Space, Tab, F) run here as in the material graph
-        | "ui.graph.nodeSearch"
+        | "ui.graph.find" | "ui.graph.resetZoom" | "ui.graph.nodeSearch"
         | "ui.graph.frame"
         // The toolbar's FX-Map node buttons (`graph::actions` adds the node)
         | "ui.graph.quickAdd" => None,
@@ -62,14 +63,17 @@ pub(super) fn invoke_editor(app: &mut MaterialCraftApp, editor: &mut PatternEdit
     if editor_enabled(app, editor, command) != Some(true) {
         return;
     }
-    if command.starts_with("graph.wire.") || (command == "edit.delete" && !editor.selected_wires.items.is_empty()) {
-        let command = if command == "edit.delete" { "graph.wire.delete" } else { command };
-        let target = Some(materialcraft_engine::SelectionTarget::Pattern(editor.node));
-        let refs = editor.selected_wire_refs(app);
-        crate::graph::wire_actions::edit(app, &refs, &mut editor.selected_wires, target, command);
-        if command == "graph.wire.delete" {
-            editor.selected_wires = craft_behavior::Selection::default();
+    let wires = editor.selected_wire_refs(app);
+    if matches!(command, "edit.delete" | "edit.deleteRelink") && !wires.is_empty() {
+        if crate::graph::wire_actions::delete_selection(app, command, editor.selection_parameters(command), &wires) {
+            editor.selection.clear();
+            editor.selected_wires = Default::default();
         }
+        return;
+    }
+    if command.starts_with("graph.wire.") {
+        let target = Some(materialcraft_engine::SelectionTarget::Pattern(editor.node));
+        crate::graph::wire_actions::edit(app, &wires, &mut editor.selected_wires, target, command);
         return;
     }
 
@@ -82,18 +86,34 @@ pub(super) fn invoke_editor(app: &mut MaterialCraftApp, editor: &mut PatternEdit
 
 /// Runs the FX-Map editor's menu action `ui.pattern.add` with its `params`: `{kind, at}` adds a node of the kind
 /// whose native id is `kind` at the graph point `at` and selects it; `{entry, at}` adds that library item (a comment,
-/// frame or pin) there and leaves no node selected. `ui.pattern.setRoot` with `{id}` makes that node the root. Returns
+/// frame or pin) there and leaves no node selected. A wire row also passes its graph, owner and connection port.
+/// `ui.pattern.setRoot` with `{id}` makes that node the root. Returns
 /// whether it ran.
 pub(crate) fn invoke_ui(app: &mut MaterialCraftApp, command: &str, params: &serde_json::Value) -> bool {
     if !matches!(command, "ui.pattern.add" | "ui.pattern.setRoot") || !active(app) {
         return false;
     }
+
+    let connect = match params.get("connect") {
+        Some(port) => {
+            let Some(editor) = &app.pattern_editor else { return false };
+            if params["graph"].as_u64() != Some(editor.graph as u64) || params["pattern"].as_u64() != Some(editor.node.0) {
+                return false;
+            }
+
+            let Ok(port) = serde_json::from_value(port.clone()) else { return false };
+            Some(port)
+        }
+        None => None,
+    };
+
     let Some(mut editor) = app.pattern_editor.take() else { return false };
     if command == "ui.pattern.setRoot" {
         let id = params.get("id").and_then(serde_json::Value::as_u64).and_then(|id| u32::try_from(id).ok());
         if let Some(id) = id {
             editor.edit(app, materialcraft_engine::PatternEdit::Root { id }, false);
         }
+
         app.pattern_editor = Some(editor);
         return id.is_some();
     }
@@ -106,8 +126,7 @@ pub(crate) fn invoke_ui(app: &mut MaterialCraftApp, command: &str, params: &serd
         .and_then(|id| materialcraft_engine::core::PatternNodeKind::ALL.into_iter().find(|kind| kind.native_id() == id));
     let ran = if let Some(kind) = kind {
         let snap = app.ui.prefs.snap_to_grid;
-        editor.edit(app, materialcraft_engine::PatternEdit::Add { kind, at, snap }, false);
-        true
+        editor.edit(app, materialcraft_engine::PatternEdit::Add { kind, at, snap, connect }, false)
     } else if let Some(entry) = params.get("entry").and_then(serde_json::Value::as_str) {
         app.run("library.add", serde_json::json!({"entry": entry, "at": at}));
         editor.selection.clear();
@@ -115,6 +134,7 @@ pub(crate) fn invoke_ui(app: &mut MaterialCraftApp, command: &str, params: &serd
     } else {
         false
     };
+
     app.pattern_editor = Some(editor);
     ran
 }
@@ -124,7 +144,7 @@ pub(super) fn editor_enabled(app: &MaterialCraftApp, editor: &PatternEditor, com
         return Some(true);
     }
     let target = materialcraft_engine::SelectionTarget::Pattern(editor.node);
-    if let Some(enabled) = crate::graph::wire_actions::enabled(app, command, &editor.selected_wire_refs(app), Some(&target)) {
+    if let Some(enabled) = crate::graph::wire_actions::enabled(app, command, || editor.selected_wire_refs(app), Some(&target)) {
         return Some(enabled && editor.current(app).is_some());
     }
     materialcraft_engine::selection_commands::enabled_for(

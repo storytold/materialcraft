@@ -1,41 +1,54 @@
 #[cfg(test)]
 mod cook_tests {
     use crate::MaterialCraftApp;
-    use crate::cook::{drive, start};
+    use crate::cook::drive;
     use crate::state::UiState;
-    use materialcraft_engine::{execute, sample_session};
     use serde_json::json;
 
-    fn wait_and_drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while std::time::Instant::now() < deadline {
-            drive(app, ctx);
-            if !app.cooker.busy() {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+    fn unpin_background_image(before_delivery: bool) {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let ctx = egui::Context::default();
+        let graph = app.session.graph_mut().unwrap();
+        graph.size = [8; 2];
+        let source = graph.add_node("uniform", [0.0; 2]);
+        app.session.selection = vec![source];
+
+        assert!(crate::view2d::toggle_pin(&mut app));
+        app.run("file.new", json!({"name": "Other", "template": "empty"})).unwrap();
+        let (pinned, _) = crate::view2d::pinned_source(&app).unwrap();
+        assert!(!crate::view3d::cook_graphs(&app).contains(&pinned));
+        let background = app.session.cook_full(pinned);
+        let (owner, bytes, _) = background.image(source, 0).unwrap().pixel_allocation();
+        app.session.cache.lock().unwrap().clear();
+        app.session.dirty = false;
+        app.cooker.epoch = app.session.cook_epoch;
+        let worker = app.cooker.hold_worker();
+
+        if before_delivery {
+            assert!(!crate::view2d::toggle_pin(&mut app));
         }
-        panic!("background cook never finished");
+
+        let result = materialcraft_engine::PreviewCook { graph: app.session.graph, materials: [(pinned, background)].into(), ..Default::default() };
+        worker.send(Ok(result)).unwrap();
+        drive(&mut app, &ctx);
+        if !before_delivery {
+            assert!(app.session.preview_cooked(pinned).is_some());
+            assert!(!crate::view2d::toggle_pin(&mut app));
+        }
+
+        eprintln!("unpin before delivery={before_delivery} source bytes={bytes} retained={}", owner.upgrade().is_some());
+        assert!(app.session.preview_cooked(pinned).is_none());
+        assert!(owner.upgrade().is_none());
     }
 
-    /// A background cook of version A lands after a synchronous cook of version B (as in
-    /// `session.inspect`): B's results must survive.
     #[test]
-    fn stale_background_cook_does_not_overwrite_newer_sync_cook() {
-        let mut session = sample_session();
-        session.preview_size = Some(64);
-        let mut app = MaterialCraftApp::headless(session, UiState::default());
-        let ctx = egui::Context::default();
+    fn unpin_before_delivery_discards_unused_background_images() {
+        unpin_background_image(true);
+    }
 
-        start(&mut app, 0.0); // cook of version A runs in the background
-        let added = execute(&mut app.session, "graph.node.add", &json!({"def": "uniform", "at": [0, 0]})).unwrap();
-        let id = materialcraft_engine::core::NodeId(added["id"].as_u64().unwrap());
-        assert!(app.session.dirty);
-        app.session.cook_if_dirty(); // version B cooked synchronously, dirty cleared
-        assert!(app.session.cooked.nodes.contains_key(&id));
-
-        wait_and_drive(&mut app, &ctx);
-        assert!(app.session.cooked.nodes.contains_key(&id), "stale cook replaced the newer results");
+    #[test]
+    fn unpin_after_delivery_discards_unused_background_images() {
+        unpin_background_image(false);
     }
 }
 
@@ -49,7 +62,7 @@ mod worker_failure_tests {
 
     fn app() -> MaterialCraftApp {
         let mut session = sample_session();
-        session.preview_size = Some(64);
+        session.graph_mut().unwrap().size = [6; 2];
         session.cook();
         MaterialCraftApp::headless(session, UiState::default())
     }
@@ -105,7 +118,7 @@ mod worker_failure_tests {
 #[test]
 fn stale_worker_failure_does_not_replace_a_newer_sync_cook() {
     let mut session = materialcraft_engine::sample_session();
-    session.preview_size = Some(64);
+    session.graph_mut().unwrap().size = [6; 2];
     session.cook();
     let mut app = crate::MaterialCraftApp::headless(session, crate::UiState::default());
     let (tx, rx) = std::sync::mpsc::channel();

@@ -25,26 +25,20 @@ impl PreviewCook {
         cache: &Arc<Mutex<Cache>>,
         previous: &BTreeMap<usize, Arc<PreviewSampling>>,
     ) -> Self {
-        let empty = PreviewSampling::default();
-        let cook = |index| {
-            let mut options = options.clone();
-            options.previous_sampling = Some(previous.get(&index).map_or(&empty, Arc::as_ref));
-            let mut cooked = materialcraft_eval::cook(package, index, &options, cache);
-            if cooked.nodes.values().any(|node| node.error.is_some()) {
-                cooked.preview_sampling = previous.get(&index).cloned();
-            }
-            cooked
-        };
-        let mut result = Self { graph, cooked: cook(graph), materials: BTreeMap::new() };
-        for &index in materials {
-            if result.cancelled() {
-                break;
-            }
-            if index != graph && package.graphs.get(index).is_some() {
-                result.materials.insert(index, cook(index));
-            }
-        }
-        result
+        pollster::block_on(Self::with_slices(package, graph, materials, options, cache, previous, None))
+    }
+
+    /// The browser polls this cook across animation frames; its retained state also covers nested material calls.
+    pub async fn with_slices(
+        package: &Package,
+        graph: usize,
+        materials: &BTreeSet<usize>,
+        options: &Options<'_>,
+        cache: &Arc<Mutex<Cache>>,
+        previous: &BTreeMap<usize, Arc<PreviewSampling>>,
+        slice_ms: Option<f64>,
+    ) -> Self {
+        crate::PreviewTargets { graph, materials, image: None }.cook_with_slices(package, options, cache, previous, slice_ms).await
     }
 
     pub fn cancelled(&self) -> bool {

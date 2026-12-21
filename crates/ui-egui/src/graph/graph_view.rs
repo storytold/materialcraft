@@ -6,11 +6,17 @@ use materialcraft_engine::core::NodeId;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub struct GraphView {
+    /// The displayed breadcrumb can extend beyond the editor currently shown.
+    pub(super) header_path: Vec<super::graph_header_segment::GraphHeaderSegment>,
+    pub(super) visited_paths: Vec<Vec<super::graph_header_segment::GraphHeaderSegment>>,
+    pub(super) header_revision: Option<(u64, u64)>,
+    pub(super) material_topology: Option<std::sync::Arc<super::canvas_topology::CanvasTopology>>,
+    pub(super) material_view: Option<craft_behavior::CanvasView>,
+    pub(super) material_positions: Vec<Rect>,
     /// Bumped while nothing has the keyboard and the pointer rests over the canvas (with Tab opening the search): the
     /// change of the canvas's shown key makes it take the keyboard, as main's canvas did.
     pub(crate) hover_focus: u64,
     pub(crate) inspected_node: Option<NodeId>,
-    pub(super) thumbnails_cleared: bool,
     pub(crate) search: Option<NodeSearch>,
     /// Node rectangles on screen last frame (for `ui.inspect` and scripted input)
     pub rects: Vec<(NodeId, Rect)>,
@@ -42,10 +48,48 @@ pub struct GraphView {
     /// The node-move preview offset, in graph units: set while the selected nodes are dragged, cleared on commit or
     /// cancel
     pub(crate) node_move: Option<Vec2>,
+    /// Remember the drag modifiers until the framework delivers its drop on the next pass
+    pub(crate) free_move: bool,
+    pub(crate) branch: bool,
+    pub(crate) frame_only: bool,
+    pub(crate) subtract: bool,
+    primary_origin: Option<Pos2>,
+    marquee_seed: Option<(Vec<NodeId>, Selection<u64>)>,
+    /// Ignore framework sweeps from a cancelled overview press until the button is released.
+    marquee_cancelled: bool,
     /// The backdrop resize preview: the frame and its rect
     pub(crate) resizing: Option<(u64, Rect)>,
+    /// Center an Explorer output in the next live canvas, including when switching graphs.
+    pub(crate) center_output: Option<(materialcraft_engine::GraphTarget, NodeId)>,
     /// View commands for the canvas's next pass
     pub(super) pending_views: Vec<ViewRequest>,
+    /// The Bitmap (false) or SVG (true) quick button's menu is open: a file or a new resource gives the node its image
+    pub(crate) import_menu: Option<bool>,
+    /// Row 1's search field and Node type filter, and the nodes they match
+    pub(crate) filter: super::graph_filter::GraphFilter,
+    /// Find nodes asked for the search field's focus
+    pub(crate) focus_search: bool,
+    /// Row 2's group widths, as they last showed
+    pub(super) strip: super::quick_strip_widths::QuickStripWidths,
+    /// Row 2's parent size popover, open from its group's "more" button
+    pub(super) parent_size_open: bool,
+    /// Row 2's alignment panel, open from its group's "more" button, and the search field's variable list
+    pub(super) alignment_open: bool,
+    pub(super) variables_open: bool,
+    /// The first variable takes keyboard focus once its popup has registered the row.
+    pub(super) focus_first_variable: bool,
+    /// The graph's extent the canvas framed last pass, in graph units, and the graph view export under way
+    pub(crate) extent: craft_behavior::kurbo::Rect,
+    pub(crate) view_export: Option<super::view_export::ViewExport>,
+    /// The package and graph open after the last command, which tells a tab command that switched graphs from one that
+    /// closed a background tab
+    pub(crate) shown_graph: Option<(u64, usize)>,
+    /// The package and graph `extent` belongs to, and a view export waiting for the canvas to frame the open graph,
+    /// with its path
+    pub(crate) extent_graph: Option<(materialcraft_engine::GraphTarget, u64)>,
+    pub(crate) export_pending: Option<((materialcraft_engine::GraphTarget, u64), Option<String>)>,
+    /// Tools > Export layered PSD...'s panel, while it is open
+    pub(crate) psd_export: Option<super::psd_exporter::PsdExporter>,
 }
 
 /// The frames', comments' and pins' ids and rects on screen, in that order.
@@ -60,9 +104,143 @@ pub fn wire_id(wire: &WireRef) -> u64 {
     hasher.finish()
 }
 
+pub(super) fn crosses(curve: [Pos2; 4], rect: Rect) -> bool {
+    use craft_behavior::kurbo::{CubicBez, Line, PathSeg, Point};
+    if rect.contains(curve[0]) || rect.contains(curve[3]) {
+        return true;
+    }
+    let point = |p: Pos2| Point::new(f64::from(p.x), f64::from(p.y));
+    let [a, b, c, d] = curve.map(point);
+    let path = PathSeg::Cubic(CubicBez::new(a, b, c, d));
+    let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()].map(point);
+    (0..4).any(|i| !path.intersect_line(Line::new(corners[i], corners[(i + 1) % 4])).is_empty())
+}
+
 impl GraphView {
+    /// Once the widget starts a node move, the pointer owns its preview until release or cancellation.
+    /// The shared free layout can stop sending updates when the moved card leaves the original press point.
+    pub(crate) fn drag_offset(&mut self, ctx: &egui::Context, view: &craft_behavior::CanvasView) -> Option<Vec2> {
+        self.remember_primary(ctx);
+        let offset = self.node_move.as_mut()?;
+        if let Some(delta) = ctx.input(|input| {
+            let pointer = &input.pointer;
+            if !pointer.primary_down() {
+                return None;
+            }
+            Some(pointer.interact_pos()? - self.primary_origin?)
+        }) {
+            let delta = view.unmap_vec(delta);
+            *offset = egui::vec2(delta.x as f32, delta.y as f32);
+        }
+        (offset.length() > 0.5).then_some(*offset)
+    }
+
+    fn remember_primary(&mut self, ctx: &egui::Context) {
+        // The runtime routes Escape before egui receives the remaining input
+        let escaped = self.primary_origin.is_some() && !craft_ui::runtime::keys::escape_places(ctx).is_empty();
+        ctx.input(|input| {
+            if escaped
+                || !input.focused
+                || input.raw.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        egui::Event::Key { key: egui::Key::Escape, pressed: true, .. }
+                            | egui::Event::WindowFocused(false)
+                            | egui::Event::Touch { phase: egui::TouchPhase::Cancel, .. }
+                    )
+                })
+            {
+                self.cancel_marquee();
+                return;
+            }
+            for event in &input.events {
+                if let egui::Event::PointerButton { button: egui::PointerButton::Primary, pos, pressed, .. } = event {
+                    if *pressed {
+                        self.marquee_cancelled = false;
+                        self.primary_origin = Some(*pos);
+                    } else {
+                        self.primary_origin = None;
+                    }
+                }
+            }
+            if !input.pointer.primary_down() {
+                self.primary_origin = None;
+                self.marquee_cancelled = false;
+            }
+        });
+    }
+
+    pub(super) fn hits_port(&self, pos: Pos2) -> bool {
+        const PORT_RADIUS: f32 = 6.0;
+        self.ports.iter().any(|port| port.pos.distance_sq(pos) <= PORT_RADIUS * PORT_RADIUS)
+    }
+
+    /// Older NodeGraph releases use epsilon for the marquee inverse. At those scales pick the
+    /// published screen geometry directly so the marquee and the drawn nodes share coordinates.
+    pub(crate) fn screen_marquee(
+        &mut self,
+        ctx: &egui::Context,
+        zoom: f64,
+        nodes: impl Iterator<Item = NodeId>,
+        wires: Option<&Selection<u64>>,
+    ) -> Option<(Vec<NodeId>, Selection<u64>)> {
+        self.remember_primary(ctx);
+        let subtract = self.subtract;
+        let custom = subtract || zoom < f64::from(f32::EPSILON);
+        if self.marquee_cancelled && custom {
+            return Some((nodes.collect(), wires.unwrap_or(&self.selected_wires).clone()));
+        }
+        let Some(origin) = self.primary_origin.filter(|_| custom) else {
+            self.marquee_seed = None;
+            return None;
+        };
+        let (pressed, dragging, current) = ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.is_decidedly_dragging(), i.pointer.interact_pos()));
+        if pressed {
+            let mods = craft_ui::runtime::pointer::mods(ctx);
+            let keep = mods.shift || mods.cmd;
+            let blank = self.view.contains(origin)
+                && !self.rects.iter().any(|(_, r)| r.contains(origin))
+                && !self.hits_port(origin)
+                && !self.frames.iter().chain(&self.comments).chain(&self.pins).any(|(_, r)| r.contains(origin))
+                && !self.wires.iter().any(|(_, curve)| crosses(*curve, Rect::from_center_size(origin, Vec2::splat(2.0))));
+            self.marquee_seed =
+                blank.then(|| if keep || subtract { (nodes.collect(), wires.unwrap_or(&self.selected_wires).clone()) } else { Default::default() });
+        }
+        if !dragging {
+            return None;
+        }
+        let (mut selected, mut edges) = self.marquee_seed.clone()?;
+        let rect = Rect::from_two_pos(origin, current?);
+        if subtract {
+            let removed: std::collections::HashSet<_> = self.rects.iter().filter(|(_, bounds)| rect.intersects(*bounds)).map(|(id, _)| *id).collect();
+            selected.retain(|id| !removed.contains(id));
+            let removed: std::collections::HashSet<_> = self.wires.iter().filter(|(_, curve)| crosses(*curve, rect)).map(|(wire, _)| wire_id(wire)).collect();
+            edges.items.retain(|id| !removed.contains(id));
+            let lead = edges.items.last().copied();
+            let anchor = edges.items.first().copied();
+            return Some((selected, Selection::new(edges.items, lead, anchor)));
+        }
+        let mut node_ids: std::collections::HashSet<_> = selected.iter().copied().collect();
+        let mut wire_ids: std::collections::HashSet<_> = edges.items.iter().copied().collect();
+        for &(id, bounds) in &self.rects {
+            if rect.intersects(bounds) && node_ids.insert(id) {
+                selected.push(id);
+            }
+        }
+        for (wire, curve) in &self.wires {
+            let id = wire_id(wire);
+            if crosses(*curve, rect) && wire_ids.insert(id) {
+                edges.items.push(id);
+            }
+        }
+        Some((selected, edges))
+    }
+
     /// The wires selected, as references, in the order they were picked; ids not on screen last frame drop out.
     pub(crate) fn selected_wire_refs(&self) -> Vec<WireRef> {
+        if self.selected_wires.items.is_empty() {
+            return Vec::new();
+        }
         // One pass over the wires, so a large selection does not search them once per id
         let live: std::collections::HashMap<u64, &WireRef> = self.wires.iter().map(|(wire, _)| (wire_id(wire), wire)).collect();
         self.selected_wires.items.iter().filter_map(|id| live.get(id).map(|wire| (*wire).clone())).collect()
@@ -83,6 +261,7 @@ impl GraphView {
         wires: Vec<(WireRef, [Pos2; 4])>,
         (frames, comments, pins): AnnotationRects,
     ) {
+        self.material_view = None;
         self.view = view;
         self.rects = rects;
         self.ports = ports;
@@ -92,12 +271,23 @@ impl GraphView {
         self.pins = pins;
     }
 
+    fn cancel_marquee(&mut self) {
+        self.marquee_cancelled |= self.marquee_seed.take().is_some();
+        self.primary_origin = None;
+    }
+
     pub(crate) fn cancel_drag(&mut self) {
         self.node_move = None;
+        self.cancel_marquee();
         self.moving = None;
         self.resizing = None;
         self.search = None;
         self.menu_wire = None;
+    }
+
+    /// Shows `graph` with the current camera instead of fitting it when it opens.
+    pub(crate) fn keep_camera(&mut self, graph: usize) {
+        self.framed_graph = Some(graph);
     }
 
     pub(crate) fn cancel_gesture(&mut self) {
@@ -109,9 +299,14 @@ impl GraphView {
 impl Default for GraphView {
     fn default() -> Self {
         GraphView {
+            header_path: Vec::new(),
+            visited_paths: Vec::new(),
+            header_revision: None,
+            material_topology: None,
+            material_view: None,
+            material_positions: Vec::new(),
             hover_focus: 0,
             inspected_node: None,
-            thumbnails_cleared: false,
             search: None,
             rects: Vec::new(),
             ports: Vec::new(),
@@ -129,8 +324,30 @@ impl Default for GraphView {
             wires: Vec::new(),
             moving: None,
             node_move: None,
+            free_move: false,
+            branch: false,
+            frame_only: false,
+            subtract: false,
+            primary_origin: None,
+            marquee_seed: None,
+            marquee_cancelled: false,
             resizing: None,
+            center_output: None,
             pending_views: Vec::new(),
+            import_menu: None,
+            filter: Default::default(),
+            focus_search: false,
+            strip: Default::default(),
+            parent_size_open: false,
+            alignment_open: false,
+            variables_open: false,
+            focus_first_variable: false,
+            extent: craft_behavior::kurbo::Rect::ZERO,
+            view_export: None,
+            shown_graph: None,
+            extent_graph: None,
+            export_pending: None,
+            psd_export: None,
         }
     }
 }

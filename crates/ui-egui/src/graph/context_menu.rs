@@ -35,13 +35,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, graph: &craft_ui::gr
         selection.push(node);
         app.run("graph.select", json!({"ids": selection}));
     }
-    // The graph point the right click landed on (`canvas_events::menu_at`), kept while the menu stays open: an empty
-    // canvas's menu has no request after its opening pass, and the rows built then would add at the canvas corner.
+
+    // Keep the original click position after the menu opening event expires
     let at = app.graph.menu_at;
     let instance = target.is_some_and(|id| app.session.graph().ok().and_then(|graph| graph.node(id).ok()).is_some_and(|node| node.def == "graph_instance"));
     let rows = if instance { target.map_or_else(Vec::new, |node| super::instance_context_menu::rows(app, node, at)) } else { rows(app, target, at) };
     let menu = craft_ui::menu::Menu::context(crate::i18n::tr("Graph context menu"), &graph.collection.response);
-    let _ = menu.show(ui, |ui, _| craft_menu::context::rows_with_icons(ui, &rows, super::add_node_menu::node_icon));
+    let _ = menu.show(ui, |ui, _| super::add_node_menu::show(ui, &rows));
 }
 
 fn rows(app: &MaterialCraftApp, node: Option<NodeId>, at: Pos2) -> Vec<craft_menu::Node> {
@@ -69,17 +69,17 @@ fn rows(app: &MaterialCraftApp, node: Option<NodeId>, at: Pos2) -> Vec<craft_men
     if let Some(node) = node {
         rows.extend(crate::material_preview_menu::rows(app, app.session.graph, node));
     } else {
-        rows.push(item("ui.graph.viewOutputs", "View outputs in 3D view", Value::Null));
+        rows.push(item("ui.graph.viewOutputs", "View Outputs In 3D View", Value::Null));
         rows.push(item("ui.graph.resetViewOutputs", "Reset and view outputs in 3D view", Value::Null));
     }
     rows.extend(output_rows(app, node));
     rows.extend([
         item("ui.graph.computeThumbnails", "Compute nodes thumbnails", Value::Null),
-        item("ui.graph.clearThumbnails", "Clear nodes thumbnails", Value::Null),
+        item("ui.graph.clearThumbnails", "Rebuild node thumbnails", Value::Null),
         item("file.save", "Save package", Value::Null),
     ]);
     rows.extend(super::edit_menu::selection_rows(json!({"at": point})));
-    if let Some(row) = super::wire_actions::swap_row(app, None) {
+    if let Some(row) = super::wire_actions::swap_row(app, &app.graph.selected_wire_refs(), None) {
         rows.push(row);
     }
     rows

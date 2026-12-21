@@ -10,6 +10,7 @@ use serde_json::json;
 
 use super::FunctionTarget;
 
+#[derive(Clone)]
 pub struct FunctionEditor {
     pub node: Option<NodeId>,
     pub graph: usize,
@@ -61,6 +62,9 @@ impl FunctionEditor {
 
     /// The selected wires, as references, in the order they were picked; a wire no longer in the graph is left out.
     pub(crate) fn selected_wire_refs(&self, app: &MaterialCraftApp) -> Vec<WireRef> {
+        if self.selected_wires.items.is_empty() {
+            return Vec::new();
+        }
         let Some(graph) = self.current(app) else { return Vec::new() };
         let live: Vec<(u64, WireRef)> = wires(graph).map(|wire| (crate::graph::wire_id(&wire.wire), wire.wire)).collect();
         self.selected_wires.items.iter().filter_map(|id| live.iter().find(|(live, _)| live == id).map(|(_, wire)| wire.clone())).collect()
@@ -101,14 +105,7 @@ impl FunctionEditor {
     }
 
     pub(crate) fn command_target(&self) -> Option<materialcraft_engine::FunctionGraphTarget> {
-        use materialcraft_engine::FunctionGraphTarget;
-        Some(match &self.target {
-            FunctionTarget::Graph => FunctionGraphTarget::Graph,
-            FunctionTarget::Parameter(parameter) => FunctionGraphTarget::Parameter { node: self.node?, parameter: parameter.clone() },
-            FunctionTarget::Dynamic(parameter) => FunctionGraphTarget::Dynamic { node: self.node?, parameter: parameter.clone() },
-            FunctionTarget::Base(parameter) => FunctionGraphTarget::Base { node: self.node?, parameter: *parameter },
-            FunctionTarget::Pattern { node, parameter } => FunctionGraphTarget::Pattern { owner: self.node?, node: *node, parameter: parameter.clone() },
-        })
+        self.target.command_target(self.node)
     }
 
     pub(crate) fn edit(&mut self, app: &mut MaterialCraftApp, edit: materialcraft_engine::FunctionEdit, merge: bool) {

@@ -32,6 +32,11 @@ fn version() -> u32 {
 }
 
 impl Package {
+    /// The external resource packages referenced by graph port metadata.
+    pub fn metadata_dependencies(&self) -> impl Iterator<Item = &str> {
+        self.graphs.iter().flat_map(|graph| &graph.nodes).flat_map(crate::Node::metadata_dependencies)
+    }
+
     pub fn new(name: &str) -> Package {
         Package {
             name: name.into(),
@@ -56,7 +61,9 @@ impl Package {
         {
             let mut parent = path;
             while !parent.is_empty() {
-                folders.insert(parent.to_string());
+                if !folders.insert(parent.to_string()) {
+                    break;
+                }
                 parent = parent.rsplit_once('/').map_or("", |(parent, _)| parent);
             }
         }
