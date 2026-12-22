@@ -58,7 +58,7 @@ const NO_WRITE_ROOT: &str = "ui.screenshot writes no file: this app has no autom
 /// The `ui.inspect` keys the framework's widget listing reads ([`access::inspect`] refuses any other).
 const WIDGET_FILTERS: [&str; 4] = ["query", "role", "focused", "limit"];
 
-/// The next `ui.screenshot` token: each pending capture needs its own.
+/// Each pending capture or mesh request needs its own token.
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 fn ok(v: Value) -> Value {
@@ -75,21 +75,38 @@ fn err(e: impl std::fmt::Display) -> Value {
 pub fn poll(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let host = WindowHost::of(ctx);
     let settle = screenshot::settle_ms(ctx.global_style().animation_time);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(agents) = app.agents.as_mut() {
+            agents.sync(ctx);
+        }
+
+        crate::view3d::MeshExport::poll(app, ctx);
+    }
+
     let mut ran = false;
     if let Some(mut channel) = app.control.take() {
-        // The app has one window and no document identity a capture could be attributed to.
+        // Captures belong to the window, independently of the active package
         channel.captures.note_windows(&host, None);
         let finished = channel.captures.drain(motion::now(), None);
         channel.finish_captures(finished, &mut refuse_write);
         while let Some(request) = channel.next_request() {
-            let reply = dispatch(app, ctx, &host, &request.method, &request.params);
+            let reply = dispatch(
+                app,
+                ctx,
+                &host,
+                &request.method,
+                &request.params,
+                #[cfg(not(target_arch = "wasm32"))]
+                None,
+            );
             channel.settle(request, reply, None, settle);
             ran = true;
         }
         app.control = Some(channel);
     }
-    // The agent link's server (the ArtCraft Launcher's switch) feeds the same methods, held to the agent folders, also
-    // in a window started without `--control`
+
+    // The agent link also serves windows started without `--control`
     ran |= poll_agents(app, ctx, &host, settle);
     if ran {
         ctx.request_repaint();
@@ -130,8 +147,8 @@ fn channel_pass(channel: &mut craft_automation::ControlChannel, ctx: &egui::Cont
 #[cfg(not(target_arch = "wasm32"))]
 fn poll_agents(app: &mut MaterialCraftApp, ctx: &egui::Context, host: &WindowHost, settle: f64) -> bool {
     let Some(agents) = app.agents.as_mut() else { return false };
-    agents.sync(ctx);
-    // Without a scope nothing an agent sends may run.
+
+    // Only an active scope can authorize an agent request
     let Some((mut channel, scope)) = agents.take_channel() else { return false };
     channel.captures.note_windows(host, None);
     let finished = channel.captures.drain(motion::now(), None);
@@ -163,19 +180,19 @@ fn dispatch_agent(
     ctx: &egui::Context,
     host: &WindowHost,
     request: &mut craft_automation::ControlRequest,
-    scope: &crate::agents::AgentScope,
+    scope: &std::sync::Arc<crate::agents::AgentScope>,
 ) -> Reply {
     let (method, params) = (request.method.clone(), request.params.clone());
     if let Some(reply) = agent_only(app, &method, &params, scope) {
         return Reply::Done(reply);
     }
+
     app.agent_request = true;
-    let reply = dispatch(app, ctx, host, &method, &params);
+    let reply = dispatch(app, ctx, host, &method, &params, Some(scope));
     app.agent_request = false;
     match reply {
         Reply::AfterInput => app.agent_input = true,
         Reply::Screenshot { .. } => request.reply = fitted_replies(request.reply.clone()),
-        // A view's capture is answered at once, at the view's own size
         Reply::Done(answer) if method == "view.screenshot" => return Reply::Done(fit_capture(answer)),
         _ => {}
     }
@@ -381,8 +398,32 @@ fn refuse_write(_path: &str, _png: &[u8]) -> Result<(), String> {
 
 /// The reply to one request: the framework's screenshot, input and dialog methods, `ui.input`, the app's table,
 /// then the control hooks.
-fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, host: &WindowHost, method: &str, params: &Value) -> Reply {
-    // No canvas maps document points yet: a request in document coordinates is refused (`synthetic::NO_DOCUMENT`).
+fn dispatch(
+    app: &mut MaterialCraftApp,
+    ctx: &egui::Context,
+    host: &WindowHost,
+    method: &str,
+    params: &Value,
+    #[cfg(not(target_arch = "wasm32"))] agent: Option<&std::sync::Arc<crate::agents::AgentScope>>,
+) -> Reply {
+    #[cfg(not(target_arch = "wasm32"))]
+    if method == "command.run"
+        && let Some(id @ ("view.3d.exportGeometry" | "view.3d.exportLayers" | "view.3d.createResource")) = params.get("id").and_then(Value::as_str)
+    {
+        let job = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+        let arguments = params.get("params").unwrap_or(&Value::Null);
+        let deferred = crate::cook::guard("mesh request", || {
+            crate::edit_commit::flush_pending_text(app);
+            crate::view3d::MeshExport::defer(app, ctx, id, Some((job, arguments)), agent).map_err(str::to_owned)
+        });
+        match deferred {
+            Ok(true) => return Reply::AfterJob(job),
+            Err(message) => return Reply::Done(err(message)),
+            Ok(false) => {}
+        }
+    }
+
+    // No canvas maps document coordinates yet
     let documents = |_: usize, _: Pos2| -> Option<Pos2> { None };
     match method {
         "ui.screenshot" => return screenshot_request(params),
@@ -390,8 +431,9 @@ fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, host: &WindowHost, 
             let Some(list) = params.get("events").and_then(Value::as_array) else {
                 return Reply::from_result(Err("`events` (an array) is required".into()));
             };
+
             let queued = parse_events(list).and_then(|calls| {
-                // Every call was checked as the framework reads it, so none is refused part way.
+                // Validate the whole input sequence before queuing its first event
                 calls.iter().try_for_each(|(method, params)| {
                     synthetic::input_method(method, params, host, ViewportId::ROOT, &documents)
                         .unwrap_or_else(|| Err(format!("`{method}` is not an input method")))
@@ -414,12 +456,15 @@ fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, host: &WindowHost, 
     if let Some(queued) = synthetic::input_method(method, params, host, ViewportId::ROOT, &documents) {
         return after_input(queued);
     }
+
     if let Some(result) = WindowDialogs::of(ctx, &WindowKey::main()).with(|dialog_host| dialogs::dialog_method(dialog_host, ctx, method, params)) {
         return Reply::from_result(result);
     }
+
     if let Some(reply) = app_method(app, ctx, method, params) {
         return Reply::Done(reply);
     }
+
     crate::control_hooks::handle(app, ctx, method, params).unwrap_or_else(|| Reply::Done(err(format!("unknown method `{method}`"))))
 }
 
@@ -668,7 +713,12 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
     Some(match method {
         "ping" => ok(json!("pong")),
         "ui.resize" => {
-            let size = |k: &str| p.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).map(|v| v.clamp(640.0, 7680.0) as f32);
+            const MIN_WINDOW_POINTS: f64 = 640.0;
+            const MAX_WINDOW_POINTS: f64 = 7680.0;
+            let size = |key: &str| {
+                p.get(key).and_then(Value::as_f64).filter(|value| value.is_finite()).map(|value| value.clamp(MIN_WINDOW_POINTS, MAX_WINDOW_POINTS) as f32)
+            };
+
             match (size("width"), size("height")) {
                 (Some(w), Some(h)) => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
@@ -681,18 +731,30 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
         "command.run" => {
             let Some(id) = p.get("id").and_then(Value::as_str) else { return Some(err("`id` is required")) };
             let params = p.get("params").cloned().unwrap_or(Value::Null);
-            // As for the window's own commands: held field text reaches its target before the agent's command moves it
+
+            // Commit held text before a command can move its target
             crate::edit_commit::flush_pending_text(app);
-            if matches!(id, "view.3d.saveRender" | "view.3d.exportGeometry" | "view.2d.copyImage") {
+            if let Some(result) = crate::graph::view_tabs::run(app, id, &params) {
+                return Some(match result {
+                    Ok(value) => ok(value),
+                    Err(error) => err(error),
+                });
+            }
+
+            if matches!(id, "view.3d.saveRender" | "view.3d.exportGeometry" | "view.3d.exportLayers" | "view.3d.createResource" | "view.2d.copyImage") {
                 return Some(displayed_command(app, ctx, id, &params));
             }
 
+            let view_before_edit = crate::graph::view_tabs::before_edit(app, id);
+            let previous_document = app.session.has_package().then_some(app.session.document_id);
             match crate::cook::guard("command request", || {
-                Ok(materialcraft_engine::commands::execute_request(&mut app.session, id, &params).map_err(|error| error.to_string()))
+                Ok(crate::view2d::with_background(app, id, &params, |session| {
+                    materialcraft_engine::commands::execute_request(session, id, &params).map_err(|error| error.to_string())
+                }))
             }) {
                 Ok(Ok(v)) => {
-                    app.sync_preferences_after_command(id);
-                    app.close_subgraph_after(id);
+                    app.after_command(id, &params, previous_document, view_before_edit);
+                    app.show_pattern_selection(id, &params, &v);
                     ok(v)
                 }
                 Ok(Err(e)) => err(e),
@@ -702,7 +764,17 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                 }
             }
         }
-        "command.list" => ok(materialcraft_engine::commands::list(&app.session, p.get("filter").and_then(Value::as_str))),
+        "command.list" => {
+            let mut commands = materialcraft_engine::commands::list(&app.session, p.get("filter").and_then(Value::as_str));
+            if let Some(rows) = commands.as_array_mut() {
+                for row in rows {
+                    if let Some(enabled) = row["id"].as_str().and_then(|id| crate::graph::view_tabs::enabled(app, id)) {
+                        row["enabled"] = json!(enabled);
+                    }
+                }
+            }
+            ok(commands)
+        }
         "session.inspect" => {
             match crate::cook::guard("session.inspect", || {
                 app.session.cook_if_dirty();
@@ -710,7 +782,9 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                     return Err(format!("invalid graph {}", app.session.graph));
                 }
 
-                Ok(materialcraft_engine::inspect::session(&app.session, None))
+                let mut inspection = materialcraft_engine::inspect::session(&app.session, None);
+                inspection["graphTabs"] = crate::graph::view_tabs::inspect(app);
+                Ok(inspection)
             }) {
                 Ok(v) => ok(v),
                 Err(e) => {
@@ -738,12 +812,13 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
             ok(Value::Null)
         }
         "ui.set" => {
-            // The hooks' keys leave the patch before the merge and apply once the merged state is taken.
+            // Apply hook keys separately after merging the state
             let mut patch = p.clone();
             let keys = match crate::control_hooks::SetKeys::take(&mut patch) {
                 Ok(keys) => keys,
                 Err(e) => return Some(err(e)),
             };
+
             let brightness = patch.get_mut("prefs").and_then(Value::as_object_mut).and_then(|prefs| prefs.remove("brightness"));
             let mut cur = serde_json::to_value(&app.ui).unwrap_or(Value::Null);
             if patch.is_object() {
@@ -755,12 +830,14 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                     if !ui.graph_camera.projects() {
                         return Some(err("graph camera pan exceeds the drawing coordinate range"));
                     }
+
                     ui.graph_camera = ui.graph_camera.sanitized();
                     ui.image_camera = ui.image_camera.sanitized();
                     if let Some(level) = brightness {
                         crate::settings::apply_brightness(&mut ui, level);
                     }
-                    // The open Preferences window's draft is no saved state: it stays while the window does.
+
+                    // Keep the unsaved draft while Preferences stays open
                     let (was_open, preferences) = (app.ui.windows.preferences, std::mem::take(&mut app.ui.preferences));
                     app.ui = ui;
                     if app.ui.windows.preferences {
@@ -769,7 +846,8 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                         crate::preferences::discard(app);
                     }
                     keys.apply(app);
-                    // History, grid, cache and camera preferences take effect in the engine now.
+
+                    // Apply history, grid, cache and camera preferences immediately
                     app.apply_prefs();
                     ok(Value::Null)
                 }
@@ -777,12 +855,21 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
             }
         }
         "view.screenshot" => {
-            let shown = if p.get("view").and_then(Value::as_str) == Some("2d") { app.view2d.screenshot_pixels() } else { app.view3d.shown.clone() };
-            let Some((width, height, pixels)) = shown.as_ref() else { return Some(err("that view has not drawn anything yet")) };
-            match screenshot::encode_png(*width as usize, *height as usize, pixels.as_slice()) {
+            let shown = if p.get("view").and_then(Value::as_str) == Some("2d") {
+                app.view2d.screenshot_pixels()
+            } else {
+                match app.view3d.read_frame() {
+                    Ok(frame) => frame,
+                    Err(message) => return Some(err(message)),
+                }
+            };
+
+            let Some((width, height, pixels)) = shown else { return Some(err("that view has not drawn anything yet")) };
+            match screenshot::encode_png(width as usize, height as usize, pixels.as_slice()) {
                 Ok(png) => {
                     let encoded = base64::engine::general_purpose::STANDARD.encode(png);
-                    // `png` is the original key; existing control clients read it, so it stays beside `base64`.
+
+                    // Existing control clients still read png alongside base64
                     ok(json!({
                         "png": encoded,
                         "base64": encoded,
@@ -803,7 +890,8 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
 fn inspect(app: &mut MaterialCraftApp, ctx: &egui::Context, p: &Value) -> Value {
     let mut reply = Map::new();
     let host = WindowHost::of(ctx);
-    // A context that never presented a frame (a bare test context, the first frame) has no tree to list.
+
+    // The accessibility tree exists only after the first frame
     if host.access_tree_view(ViewportId::ROOT).is_some() {
         let filters: Map<String, Value> =
             p.as_object().into_iter().flatten().filter(|(key, _)| WIDGET_FILTERS.contains(&key.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -823,9 +911,11 @@ fn inspect(app: &mut MaterialCraftApp, ctx: &egui::Context, p: &Value) -> Value 
         "state": shown.ui,
         "unsaved": crate::unsaved::held(shown),
         "graphView": rect(view),
+        "graphTabs": crate::graph::view_tabs::inspect(shown),
         "selection": shown.session.selection,
         "inspectedNode": shown.graph.inspected_node,
         "inspectedGraph": shown.inspected_graph.map(|target| json!({"document": target.document, "graph": target.graph})),
+        "inspectedPackage": shown.inspected_package,
         "inspectedFolder": shown.inspected_folder.as_ref().map(|(document, path)| json!({"document": document, "folder": path})),
         "subgraph": match target {
             crate::graph::editor_target::EditorTarget::Function => shown.function_editor.as_ref()
@@ -852,6 +942,10 @@ fn inspect(app: &mut MaterialCraftApp, ctx: &egui::Context, p: &Value) -> Value 
         "cooking": shown.cooker.busy(),
         "cookProgress": crate::cook::progress(shown).map(|p| json!({"parentSize": p.size, "completedNodes": p.count(), "totalNodes": p.total})),
         "render3dMs": shown.view3d.render_ms,
+        "render3dBackend": shown.view3d.backend(),
+        "render3dBusy": shown.view3d.busy(),
+        "render3dFrames": shown.view3d.renders,
+        "render3dGpuFrames": shown.view3d.gpu_renders,
         "toasts": toasts.iter().map(|card| json!({
             "text": card.toast.message.as_str(),
             "error": card.toast.tone == Tone::Bad,
@@ -871,35 +965,66 @@ fn displayed_command(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, 
     use materialcraft_engine::DisplaySnapshot;
 
     let snapshot = match id {
-        "view.3d.saveRender" => app.view3d.shown.as_ref().map(|(width, height, pixels)| DisplaySnapshot::render(*width, *height, pixels.clone())),
-        "view.3d.exportGeometry" => {
+        "view.3d.saveRender" => match app.view3d.read_frame() {
+            Ok(frame) => frame.map(|(width, height, pixels)| DisplaySnapshot::render(width, height, pixels)),
+            Err(message) => return err(message),
+        },
+        "view.3d.exportGeometry" | "view.3d.exportLayers" => {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                crate::view3d::displayed_mesh(app).map(DisplaySnapshot::geometry)
+                let snapshot = if id == "view.3d.exportLayers" {
+                    crate::view3d::displayed_layers(app)
+                } else {
+                    crate::view3d::displayed_mesh(app).map(DisplaySnapshot::geometry)
+                };
+                match snapshot {
+                    Ok(snapshot) => Some(snapshot),
+                    Err(message) => return err(message),
+                }
             }
             #[cfg(target_arch = "wasm32")]
             {
                 return err("exporting geometry by path needs the desktop app");
             }
         }
+        "view.3d.createResource" => match crate::view3d::displayed_mesh(app) {
+            Ok(mesh) => Some(DisplaySnapshot::geometry(mesh)),
+            Err(message) => return err(message),
+        },
         "view.2d.copyImage" => match crate::view2d::copy_snapshot(app) {
             Ok(snapshot) => snapshot,
             Err(message) => return err(message),
         },
         _ => return err(format!("unknown display command `{id}`")),
     };
+
     let Some(snapshot) = snapshot else { return err("that view has not drawn anything yet") };
+
+    run_displayed(app, ctx, id, params, snapshot)
+}
+
+/// Execute the same command for immediate and worker-prepared display snapshots.
+pub(crate) fn run_displayed(
+    app: &mut MaterialCraftApp,
+    ctx: &egui::Context,
+    id: &str,
+    params: &Value,
+    snapshot: materialcraft_engine::DisplaySnapshot,
+) -> Value {
+    use materialcraft_engine::DisplaySnapshot;
 
     app.session.begin_display_handoff(snapshot);
     let result = crate::cook::guard("command request", || {
         Ok(materialcraft_engine::commands::execute_request(&mut app.session, id, params).map_err(|error| error.to_string()))
     });
     let output = app.session.finish_display_handoff();
+
     match result {
         Ok(Ok(value)) if id == "view.2d.copyImage" => {
             let Some((width, height, pixels, premultiplied)) = output.and_then(DisplaySnapshot::into_image) else {
                 return err("the copy command returned no displayed image");
             };
+
             let size = [width as usize, height as usize];
             let image =
                 if premultiplied { egui::ColorImage::from_rgba_premultiplied(size, &pixels) } else { egui::ColorImage::from_rgba_unmultiplied(size, &pixels) };
@@ -1036,26 +1161,29 @@ mod tests {
     /// order, `index` counts on from it, `target` wraps the same fields, and an index past the widgets is refused.
     #[test]
     fn production_click_targets_pick_one_widget_in_reading_order() {
-        let mut harness = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(|cc| {
+        let mut harness = egui_kittest::Harness::builder().with_size(vec2(1800.0, 1700.0)).build_eframe(|cc| {
             MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
-            app()
+            let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+            crate::view3d::inspect(&mut app, crate::view3d::Subject::Lights);
+            app
         });
         WindowHost::of(&harness.ctx).keep_access_tree();
         harness.run_steps(4);
         let host = WindowHost::of(&harness.ctx);
         let tree = host.access_tree_view(ViewportId::ROOT).expect("a kept tree");
-        let scenes = labelled(&tree, "Scene", Declared::Click, false);
-        let counted = labelled(&tree, "Scene", Declared::Click, true);
-        assert!(scenes.len() > 1, "the 3D view's Scene menu and scene picker share the name");
+        let label = "Created";
+        let lights = labelled(&tree, label, Declared::Click, false);
+        let counted = labelled(&tree, label, Declared::Click, true);
+        assert!(lights.len() > 1, "the lights have identically named creation controls");
         let pressed = |params: Value| {
             let read = production_target("ui.click", &params, &host).expect("a target");
             assert!(read.get("label").is_none() && read.get("index").is_none() && read.get("target").is_none(), "{read}");
             pos2(read["x"].as_f64().expect("x") as f32, read["y"].as_f64().expect("y") as f32)
         };
         let bounds = |key: NodeKey| tree.bounds_of(key).expect("bounds");
-        assert!(bounds(scenes[0]).contains(pressed(json!({"label": "Scene"}))));
-        assert!(bounds(counted[1]).contains(pressed(json!({"target": {"label": "Scene", "index": 1}}))));
-        assert!(production_target("ui.click", &json!({"label": "Scene", "index": counted.len()}), &host).is_err());
+        assert!(bounds(lights[0]).contains(pressed(json!({"label": label}))));
+        assert!(bounds(counted[1]).contains(pressed(json!({"target": {"label": label, "index": 1}}))));
+        assert!(production_target("ui.click", &json!({"label": label, "index": counted.len()}), &host).is_err());
     }
 
     #[test]
@@ -1251,6 +1379,60 @@ mod tests {
         assert!(reply["error"].as_str().is_some_and(|error| error.contains(says)), "expected `{says}`: {reply}");
     }
 
+    #[test]
+    fn graph_tab_shortcuts_and_control_ids_follow_the_saved_graph_across_deletions() {
+        let (mut h, tx) = channel_harness();
+        for name in ["Draft", "Middle", "Detail"] {
+            h.state_mut().run("file.new", json!({"template": "empty", "name": name})).unwrap();
+        }
+
+        let detail = h.state().session.graph;
+        let inspected = request(&mut h, &tx, "ui.inspect", json!({"limit": 1}));
+        let rows = inspected["result"]["graphTabs"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        let original = rows[0]["id"].as_u64().unwrap();
+        let opened = request(&mut h, &tx, "ui.graph.openTab", json!({"breadcrumb": 0}));
+        let other = opened["result"]["tab"].as_u64().unwrap();
+        assert_ne!(original, other);
+        let run = |h: &mut egui_kittest::Harness<'static, MaterialCraftApp>, id: &str, params: Value| {
+            let reply = request(h, &tx, "command.run", json!({"id": id, "params": params}));
+            assert_eq!(reply["ok"], true, "{reply}");
+            reply["result"].clone()
+        };
+        run(&mut h, "graph.open", json!({"graph": "Middle"}));
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::PageUp);
+        h.run_steps(3);
+
+        assert_eq!(h.state().session.graph().unwrap().name, "Detail");
+        let activated = request(&mut h, &tx, "ui.graph.activateTab", json!({"tab": other}));
+        assert_eq!(activated["result"]["tab"], other);
+        assert_eq!(h.state().session.graph().unwrap().name, "Middle");
+
+        run(&mut h, "graph.delete", json!({"graph": "Draft"}));
+        let inspected = request(&mut h, &tx, "ui.inspect", json!({"limit": 1}));
+        let rows = inspected["result"]["graphTabs"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        let saved = rows.iter().find(|row| row["id"] == original).unwrap();
+        assert_eq!(saved["name"], "Detail");
+        assert_eq!(saved["rootGraph"], detail - 1);
+        assert_eq!(saved["active"], false);
+        assert_eq!(run(&mut h, "graph.tab.next", json!({}))["tab"], original);
+        assert_eq!(h.state().session.graph().unwrap().name, "Detail");
+        assert_eq!(run(&mut h, "graph.tab.previous", json!({}))["tab"], other);
+
+        let duplicate = request(&mut h, &tx, "ui.graph.openTab", json!({}))["result"]["tab"].as_u64().unwrap();
+        run(&mut h, "graph.tab.close", json!({"tab": other}));
+        assert_eq!(h.state().session.graph().unwrap().name, "Middle");
+        run(&mut h, "graph.delete", json!({"graph": detail - 1}));
+        let inspected = request(&mut h, &tx, "session.inspect", json!({}));
+        let remaining = inspected["result"]["graphTabs"].as_array().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0]["id"], duplicate);
+        assert_eq!(remaining[0]["active"], true);
+        refused(&request(&mut h, &tx, "ui.graph.activateTab", json!({"tab": original})), "");
+        refused(&request(&mut h, &tx, "command.run", json!({"id": "graph.tab.close"})), "last tab");
+    }
+
     /// Requests sent over the channel run in the logic phase and are answered: the app's table, the framework's input
     /// methods once their input ran, and the hooks; bad params are refused with a reason.
     #[test]
@@ -1330,7 +1512,9 @@ mod tests {
         app.view3d.shown = Some((side, 4, std::sync::Arc::new(vec![200; side as usize * 4 * 4])));
         let (mut request, _answers) = craft_automation::ControlRequest::new("view.screenshot", json!({}));
 
-        let Reply::Done(answer) = dispatch_agent(&mut app, &ctx, &host, &mut request, &scope) else { panic!("the capture is answered at once") };
+        let Reply::Done(answer) = dispatch_agent(&mut app, &ctx, &host, &mut request, &std::sync::Arc::new(scope)) else {
+            panic!("the capture is answered at once")
+        };
 
         let result = &answer["result"];
         assert!(result["width"].as_u64().is_some_and(|width| width <= u64::from(MAX_PNG_SIDE)), "{answer}");

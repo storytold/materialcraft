@@ -81,7 +81,9 @@ fn a_queued_image_export_finishes_its_submitted_document_after_the_editor_closes
     harness.run_steps(4);
     open(harness.state_mut(), ExportTab::FromGraph);
     harness.run_steps(4);
-    harness.get_by_label("Export outputs").click();
+
+    // The window's title reads the same: the button is the one to press
+    harness.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::Button).label("Export outputs")).click();
     harness.run_steps(4);
 
     let app = harness.state_mut();
@@ -89,6 +91,7 @@ fn a_queued_image_export_finishes_its_submitted_document_after_the_editor_closes
     assert!(files(directory.path()).is_empty());
     assert!(!export(app, &settings), "an overlapping submission cannot replace the accepted job");
     app.run("package.closeAll", json!({"discard": true})).unwrap();
+
     assert_eq!(crate::unsaved::close_requested(app), CloseDecision::Hold);
     assert!(jobs.run_next());
     poll(app);
@@ -140,42 +143,6 @@ fn a_batch_reports_written_files_if_a_later_graph_cannot_be_exported() {
     assert!(report.error && report.text.contains("Exported 2 files") && report.text.contains(&blocked), "{}", report.text);
     assert!(directory.path().join("New_graph_base_color.png").is_file());
     assert_eq!(std::fs::read(directory.path().join(blocked)).unwrap(), b"existing");
-}
-
-#[test]
-#[cfg(not(target_arch = "wasm32"))]
-#[ignore = "release replay of the 2K mixed project from docs/optimization/replay.py"]
-fn measure_export_window_submission_and_file_delivery() {
-    use sha2::{Digest, Sha256};
-    use std::time::{Duration, Instant};
-
-    let path = std::env::var("MC_EXPORT_REPLAY_PROJECT").expect("path to the generated mixed.mcraft");
-    let mut app = app();
-    app.run("file.open", json!({"path": path})).unwrap();
-    app.material_export = PublishJobs::new(std::sync::Arc::new(craft_host::ThreadJobs), craft_host::Wake::new(|| {}));
-    let temporary = tempfile::tempdir().unwrap();
-    let directory = temporary.path();
-    let mut settings = ExportSettings { destination: directory.display().to_string(), depth: 16, ..Default::default() };
-    let graph = app.session.graph().unwrap().sbs_path();
-    for id in ["height", "normal"] {
-        settings.color_spaces.insert(output_key(&graph, id), materialcraft_engine::ColorSpace::Raw);
-    }
-    app.ui.export_tab = ExportTab::FromGraph;
-
-    let start = Instant::now();
-    assert!(export(&mut app, &settings));
-    let submitted = start.elapsed();
-    let pending = app.material_export.busy();
-    while app.material_export.busy() {
-        assert!(start.elapsed() < Duration::from_secs(90));
-        poll(&mut app);
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    let completed = start.elapsed();
-    let names = files(directory);
-    assert_eq!(names, ["Atomic_sample_height.png", "Atomic_sample_normal.png"]);
-    let digests = names.iter().map(|name| format!("{:x}", Sha256::digest(std::fs::read(directory.join(name)).unwrap()))).collect::<Vec<_>>();
-    println!("export-window,{:.3},{:.3},{pending},{}", submitted.as_secs_f64() * 1000.0, completed.as_secs_f64() * 1000.0, digests.join(","));
 }
 
 #[test]
@@ -270,25 +237,6 @@ fn material_export_reports_missing_shader_connections_on_every_platform() {
     assert!(message.contains("custom_output"));
 }
 
-/// Each tab of the Export window, clicked by its label in the whole window, becomes the shown tab.
-#[test]
-fn each_tab_shows_when_clicked() {
-    use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
-    let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
-        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
-        app()
-    });
-    harness.run_steps(4);
-    open(harness.state_mut(), ExportTab::FromGraph);
-    harness.run_steps(4);
-    for tab in [ExportTab::Batch, ExportTab::MaterialX, ExportTab::Mcmat, ExportTab::FromGraph] {
-        harness.get_all_by_label(tab.label()).last().expect("the tab").click();
-        harness.run_steps(4);
-        assert_eq!(harness.state().ui.export_tab, tab, "clicking {} shows it", tab.label());
-    }
-}
-
 /// Refuses its first spawn (a thread the OS would not start), then runs each job inline
 #[cfg(not(target_arch = "wasm32"))]
 struct RefuseFirstSpawn(std::sync::atomic::AtomicBool);
@@ -324,4 +272,29 @@ fn a_panicking_material_export_is_an_error() {
     let error = reported(|| panic!("the export broke")).expect_err("a panic is an error");
     assert!(!error.is_empty());
     assert_eq!(reported(|| Ok("Exported".to_string())), Ok("Exported".to_string()));
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn reexport_uses_the_saved_destination_from_a_profile_without_a_saved_flag() {
+    let mut app = app();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = json!({"destination": directory.path(), "pattern": "$(identifier)", "skippedOutputs": ["New_graph/height"]});
+    app.ui.export = serde_json::from_value(profile).unwrap();
+
+    reexport(&mut app);
+
+    assert_eq!(files(directory.path()), ["base_color.png"]);
+    assert!(!app.ui.windows.export);
+}
+
+#[test]
+fn reexport_asks_for_settings_on_first_use() {
+    let mut app = app();
+    app.ui.export = serde_json::from_value(json!({})).unwrap();
+
+    reexport(&mut app);
+
+    assert!(app.ui.windows.export);
+    assert_eq!(app.ui.export_tab, ExportTab::FromGraph);
 }

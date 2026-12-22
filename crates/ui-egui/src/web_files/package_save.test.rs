@@ -345,3 +345,28 @@ fn browser_save_keeps_text_typed_during_the_download_unsaved() {
     assert_eq!(app.session.graph().unwrap().attributes.label, "Typed", "the typed label is kept");
     assert!(app.session.modified, "the download does not hold the typed label");
 }
+
+#[test]
+fn browser_save_asks_for_a_download_name_for_library_aliases() {
+    let (mut app, files) = app();
+    app.session.path = Some("sbs://nested/source.sbs".into());
+
+    PackageSave::save(&mut app);
+
+    assert!(app.ui.windows.package_save.is_some());
+    assert!(files.requests().is_empty());
+    assert!(app.session.modified);
+}
+
+#[test]
+fn browser_sbs_download_warns_about_builtin_font_even_for_a_copy() {
+    for copy in [false, true] {
+        let (mut app, files) = app();
+        app.run("graph.node.add", json!({"def": "text", "params": {"text": "Test", "fontdata": "materialcraft://font/stroke"}})).unwrap();
+
+        PackageSave::download(&mut app, "font.sbs", copy, false);
+        answer(&mut app, &files, Picked::Saved { path: "font_sbs.zip".into(), file_type: None });
+
+        assert!(app.toasts.iter().any(|toast| toast.text.contains("built-in stroke font")));
+    }
+}

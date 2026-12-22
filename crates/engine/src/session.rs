@@ -1,7 +1,7 @@
 //! The session: the open package, the graph being edited, selection, views, snapshot undo and
 //! the cook cache.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use craft_texture::Image;
@@ -67,6 +67,8 @@ pub struct Session {
     pub(crate) recovery_origin: Option<String>,
     /// Index of the graph being edited.
     pub graph: usize,
+    /// The graphs the graph editor's tabs hold open, across the open packages; the open graph's tab is the active one
+    pub(crate) graph_tabs: crate::graph_tabs::GraphTabs,
     pub selection: Vec<NodeId>,
     pub annotation_selection: Option<AnnotationSelection>,
     pub annotation_target: crate::AnnotationTarget,
@@ -79,6 +81,7 @@ pub struct Session {
     pub material_preview: crate::MaterialPreview,
     pub(crate) material_bindings: Mutex<Option<crate::material_preview::MaterialBindings>>,
     pub(crate) cooked_graph: Option<usize>,
+    pub(crate) preview_generation: u64,
     pub(crate) material_cooked: std::collections::BTreeMap<usize, Cooked>,
     /// 3D view camera preferences (set with [`Session::set_camera_prefs`]).
     pub camera: CameraPrefs,
@@ -109,6 +112,8 @@ pub struct Session {
     pub(crate) blur_factory: Option<crate::cook_resources::BlurFactory>,
     /// A mesh loaded for the 3D view (`scene: "custom"`): its file name and geometry.
     pub custom_mesh: Option<(String, Arc<materialcraft_geom::Mesh>)>,
+    /// Source identity for saved part assignments, valid only for this imported mesh
+    custom_mesh_source: Option<(std::sync::Weak<materialcraft_geom::Mesh>, String)>,
     /// Changes on each successful mesh load, including loads under the same name
     pub custom_mesh_generation: u64,
     pub(crate) display_snapshot: Option<DisplaySnapshot>,
@@ -118,10 +123,12 @@ pub struct Session {
     pub(crate) history: crate::document_history::DocumentHistory,
     group: Option<(Snapshot, bool)>,
     decoded: Arc<Mutex<crate::decoded_images::DecodedImages>>,
+
     // The live document decides which resources may remain cached after workers finish
     owns_decoded_resources: bool,
     /// Counts document changes and undo/redo restores; not saved.
     revision: u64,
+    package_generation: u64,
     /// Counts installs of the library or of linked sources.
     library_generation: u64,
     /// The library's entries, beside what they were resolved against: the library and each `sbs://` source, by address.
@@ -138,6 +145,17 @@ impl Session {
     /// sees a change a later edit back to the same content would hide.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Identifies replacements that reuse a document id, graph path and local node ids.
+    pub fn package_generation(&self) -> u64 {
+        self.package_generation
+    }
+
+    pub(crate) fn package_replaced(&mut self) {
+        self.graph_tabs.package_replaced(self.document_id);
+        self.package_generation = self.package_generation.wrapping_add(1);
+        self.document_switched();
     }
 
     /// Another document became active. Its content can have changed while it was inactive (an edit, undo or a linked
@@ -183,11 +201,13 @@ impl Session {
             material_preview: crate::MaterialPreview::for_graph(&pkg, 0),
             material_bindings: Mutex::default(),
             cooked_graph: None,
+            preview_generation: 0,
             material_cooked: std::collections::BTreeMap::new(),
             pkg,
             path: None,
             recovery_origin: None,
             graph: 0,
+            graph_tabs: Default::default(),
             selection: Vec::new(),
             annotation_selection: None,
             annotation_target: Default::default(),
@@ -215,6 +235,7 @@ impl Session {
             cook_resources: crate::CookResources::default(),
             cache: Arc::new(Mutex::new(Cache::default())),
             custom_mesh: None,
+            custom_mesh_source: None,
             custom_mesh_generation: 0,
             display_snapshot: None,
             display_output: None,
@@ -224,6 +245,7 @@ impl Session {
             decoded: Arc::new(Mutex::new(crate::decoded_images::DecodedImages::default())),
             owns_decoded_resources: true,
             revision: 0,
+            package_generation: 0,
             library_generation: 0,
             library_entries: Mutex::new(None),
         };
@@ -239,6 +261,7 @@ impl Session {
 
         session.library = library;
         session.library_installed();
+        session.sync_graph_tabs();
         session
     }
 
@@ -537,17 +560,44 @@ impl Session {
     // An extent or seed edit releases acquired input textures even if another edit restores
     // the original value before the next preview. A grouped edit publishes only once.
     fn reset_changed_sampling(&mut self, other: &Package) {
-        let context = |package: &Package, index: usize| package.graphs.get(index).map(|g| (g.size, g.seed, g.seed_mode));
-        let reset = |index, cooked: &mut Cooked| {
-            if cooked.preview_sampling.is_some() && context(&self.pkg, index) != context(other, index) {
+        self.retire_intermediates(Some(other));
+    }
+
+    // A synchronous uncached cook replaces every intermediate but keeps the sampling history
+    fn retire_intermediates(&mut self, previous: Option<&Package>) {
+        let retire = |index: usize, cooked: &mut Cooked| {
+            if let Some(previous) = previous {
+                let context = |package: &Package| package.graphs.get(index).map(|g| (g.size, g.seed, g.seed_mode));
+                if context(&self.pkg) == context(previous) {
+                    return;
+                }
+
                 cooked.preview_sampling = None;
+            }
+            cooked.preview_plan = None;
+
+            // Keep the selected images, graph outputs and displayed material until publication
+            let Some(graph) = self.pkg.graphs.get(index) else { return };
+            let mut keep: std::collections::BTreeSet<_> = graph.nodes.iter().filter(|n| n.def == "output").map(|n| n.id).collect();
+            keep.extend(self.material_preview.channels.values().filter(|s| s.graph == index).map(|s| s.node));
+            if index == self.graph {
+                keep.extend(self.view2d.node);
+                keep.extend(self.selection.iter().copied());
+            }
+            for (id, result) in &mut cooked.nodes {
+                if !keep.contains(id)
+                    && !result.outputs.is_empty()
+                    && result.outputs.iter().all(|output| matches!(output, materialcraft_eval::NodeOutput::Device(_)))
+                {
+                    result.outputs = Arc::default();
+                }
             }
         };
         if let Some(index) = self.cooked_graph {
-            reset(index, &mut self.cooked);
+            retire(index, &mut self.cooked);
         }
         for (&index, cooked) in &mut self.material_cooked {
-            reset(index, cooked);
+            retire(index, cooked);
         }
     }
 
@@ -570,16 +620,29 @@ impl Session {
 
     /// Cook the open graph at its authored size, on this thread.
     pub fn cook(&mut self) -> &Cooked {
-        let dec = self.resource_decoder();
-        let mut opts = self.evaluation_options(&dec);
+        self.cook_with_previews(&self.material_preview.graphs(), None)
+    }
+
+    /// Include whole material graphs and a pinned image when cooking on the window thread.
+    pub fn cook_with_previews(&mut self, materials: &BTreeSet<usize>, image: Option<(usize, NodeId)>) -> &Cooked {
+        if self.cook_resources.cache_mib == 0 {
+            self.retire_intermediates(None);
+        }
+
+        let decoder = self.resource_decoder();
+        let previous = (self.cooked_graph == Some(self.graph)).then_some(&self.cooked);
+        let mut options = Options::session_preview(&decoder, self.environment, self.graph, &self.cache, self.blur_executor.as_ref(), previous);
         let observer = materialcraft_eval::CookObserver { focus: None, previous_ms: self.cooked.node_times(), finished: &|_, _| {} };
         if self.cooked_graph == Some(self.graph) && !observer.previous_ms.is_empty() {
-            opts.observer = Some(&observer);
+            options.observer = Some(&observer);
         }
-        let cooked = crate::PreviewCook::with_previous(&self.pkg, self.graph, &self.material_preview.graphs(), &opts, &self.cache, &self.preview_sampling());
+
+        let targets = crate::PreviewTargets { graph: self.graph, materials, image };
+        let cooked = targets.cook(&self.pkg, &options, &self.cache, &self.preview_sampling());
         self.accept_preview(cooked);
         self.dirty = false;
         self.cook_epoch = self.cook_epoch.wrapping_add(1);
+
         &self.cooked
     }
 
@@ -592,6 +655,7 @@ impl Session {
         self.cooked_graph = Some(result.graph);
         self.cooked = result.cooked;
         self.material_cooked = result.materials;
+        self.preview_generation = self.preview_generation.wrapping_add(1);
     }
 
     /// Cook graph `gi` at full size, without touching the preview results.
@@ -641,12 +705,27 @@ impl Session {
         }
     }
 
+    pub(crate) fn custom_mesh_sha256(&self) -> Option<&str> {
+        let (_, mesh) = self.custom_mesh.as_ref()?;
+        let (source, digest) = self.custom_mesh_source.as_ref()?;
+
+        std::ptr::eq(source.as_ptr(), Arc::as_ptr(mesh)).then_some(digest)
+    }
+
     /// Show a mesh file in the 3D view (OBJ, glTF, GLB).
     pub fn load_mesh_bytes(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
-        let mesh = materialcraft_formats::mesh::load_mesh(name, bytes)?;
-        self.custom_mesh = Some((name.to_string(), Arc::new(mesh)));
+        use sha2::{Digest, Sha256};
+
+        let mesh = Arc::new(materialcraft_formats::mesh::load_mesh(name, bytes)?);
+        let digest = format!("{:x}", Sha256::digest(bytes));
+
+        self.custom_mesh_source = Some((Arc::downgrade(&mesh), digest));
+        self.custom_mesh = Some((name.to_string(), mesh));
         self.custom_mesh_generation = self.custom_mesh_generation.wrapping_add(1);
         self.view3d.scene = "custom".into();
+
+        // The added materials belong to the old mesh's parts
+        self.view3d.materials.clear();
         Ok(())
     }
 

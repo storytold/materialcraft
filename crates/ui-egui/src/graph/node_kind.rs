@@ -3,25 +3,26 @@
 use craft_behavior::IconId;
 use craft_ui::{
     graph::{NodeFooter, NodeHeader, NodeKind, NodeShape, PortDirection},
-    primitives::{Draw, IconSpec, TextRun, Thumbnails},
+    primitives::{Draw, IconSpec, PaintShape, TextRun, Thumbnails},
     style::{Corners, DataColor, StyleCx, SurfaceKind},
 };
 use materialcraft_engine::{
     core::{Node, NodeId},
     eval::Port,
 };
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::sync::Arc;
 
+use super::{NodePalette, NodeType};
 use crate::{MaterialCraftApp, graph::node_colors::NodeColors, thumbs::NodeThumb};
 
 /// The side of a node card: every card of every graph type is this square.
-pub(crate) const NODE_W: f32 = 100.0;
+pub(crate) const NODE_W: f32 = materialcraft_engine::NODE_CARD_SIDE;
 pub(crate) const HEADER_HEIGHT: f32 = 18.0;
 /// The height of the resolution caption under a card.
-pub(crate) const FOOTER_HEIGHT: f32 = 14.0;
+pub(crate) const FOOTER_HEIGHT: f32 = materialcraft_engine::NODE_CAPTION_HEIGHT;
 pub(crate) const PORT_GAP: f32 = 18.0;
-pub(crate) const DOT_DIAMETER: f32 = 14.0;
+pub(crate) const DOT_DIAMETER: f32 = materialcraft_engine::DOT_NODE_DIAMETER;
 
 /// Where port `index` of `count` on one edge of a square card of `side` sits, from the card's top: centred below the
 /// header band, `PORT_GAP` apart, closer when that many do not fit.
@@ -31,11 +32,39 @@ pub(crate) fn port_y(index: usize, count: usize, side: f32) -> f32 {
     HEADER_HEIGHT + (room - count as f32 * gap) * 0.5 + gap * 0.5 + index as f32 * gap
 }
 
-/// The header band every graph type's cards share, in `tone`: a white, centred title, elided when too long, and no
-/// icon. An overlay band keeps its title, white over a dark shadow, while it clears under the pointer.
-pub(crate) fn node_header(tone: craft_theme::Rgba, cx: &StyleCx<'_>) -> NodeHeader {
-    let title = DataColor::new(craft_ui::style::rgba_color(cx.token_group::<NodeColors>().header_title()));
-    NodeHeader::new(DataColor::new(craft_ui::style::rgba_color(tone)), HEADER_HEIGHT).ink(title).centered().keeps_title()
+/// Function and FX-Map nodes keep their title band visible on hover.
+pub(crate) fn node_header(tone: craft_theme::Rgba) -> NodeHeader {
+    // The card still provides the hit area, accessible title and tooltip
+    // Draw the title separately to use the emphasis face
+    NodeHeader::new(DataColor::new(craft_ui::style::rgba_color(tone)), HEADER_HEIGHT).ink(DataColor::new(egui::Color32::TRANSPARENT))
+}
+
+/// Draws the title in the header directly above the inline-control area. Both areas
+/// use the card's horizontal padding. Only material cards constrain title size at zoom.
+pub(crate) fn paint_title(
+    ui: &craft_ui::contract::PaintUi<'_>,
+    controls: egui::Rect,
+    title: &str,
+    zoom: Option<f32>,
+    ink: impl FnOnce(&StyleCx<'_>) -> craft_theme::Rgba,
+) {
+    use craft_ui::style::TypeRole;
+    ui.with_style(craft_theme::Variant::GHOST, |cx| {
+        let bottom = controls.top() - cx.control().pad_x;
+        let band = egui::Rect::from_x_y_ranges(controls.x_range(), bottom - HEADER_HEIGHT..=bottom);
+        let size = cx.tokens.typography.label.size;
+        let size = zoom.filter(|zoom| *zoom > 0.0).map_or(size, |zoom| {
+            let (least, most) = super::canvas::node_text(zoom).title;
+            (size * zoom).clamp(least, most) / zoom
+        });
+        let run = TextRun::new(title).role(TypeRole::BodyStrong).size_scale(size / cx.tokens.typography.body_strong.size).elide();
+        ui.draw().text(band, &run.data_color(DataColor::new(craft_ui::style::rgba_color(ink(cx)))));
+    });
+}
+
+/// Paints a dot inside its selection and error outlines.
+pub(crate) fn paint_dot(draw: &Draw<'_>, rect: egui::Rect, tone: craft_theme::Rgba) {
+    draw.data_fill(&PaintShape::Circle(rect.center(), rect.width() / 2.0), DataColor::new(craft_ui::style::rgba_color(tone)));
 }
 
 /// A material graph node rendered by the framework graph.
@@ -47,6 +76,7 @@ pub(crate) struct MaterialKind {
     footer: Option<String>,
     tooltip: Option<String>,
     texture: OnceCell<Option<(egui::TextureId, egui::Rect)>>,
+    title_zoom: Cell<Option<f32>>,
     value: Option<String>,
     status: Option<String>,
     dot: bool,
@@ -76,13 +106,25 @@ impl NodeKind<()> for MaterialKind {
         let kind = self.ins.get(port).or_else(|| self.outs.get(port.saturating_sub(self.ins.len())))?.kind;
         Some(DataColor::new(craft_ui::style::rgba_color(cx.token_group::<NodeColors>().port(kind))))
     }
+
     fn header(&self, cx: &StyleCx<'_>) -> Option<NodeHeader> {
         if self.dot {
             return None;
         }
-        let header = node_header(cx.token_group::<NodeColors>().header(&self.def), cx);
-        // Over a picture the band lies on its top and clears under the pointer, so the whole picture shows.
-        Some(if self.texture.get().is_some_and(Option::is_some) { header.overlay() } else { header })
+
+        let palette = NodePalette::from_style(cx);
+        let tone = palette.tone(NodeType::Material(&self.def));
+        Some(node_header(tone).overlay())
+    }
+
+    fn controls(&self, ui: &mut craft_ui::contract::PaintUi<'_>, rect: egui::Rect) -> Option<()> {
+        if let Some(zoom) = self.title_zoom.get() {
+            paint_title(ui, rect, &self.title, Some(zoom), |cx| {
+                let palette = NodePalette::from_style(cx);
+                palette.material_title_ink(palette.tone(NodeType::Material(&self.def)), cx.contrast())
+            });
+        }
+        None
     }
     fn footer(&self) -> Option<NodeFooter<'_>> {
         self.footer.as_deref().map(|text| NodeFooter::new(text, FOOTER_HEIGHT).below())
@@ -93,7 +135,17 @@ impl NodeKind<()> for MaterialKind {
     fn tooltip(&self) -> Option<String> {
         self.tooltip.clone()
     }
+
     fn paint_body(&self, draw: &Draw<'_>, rect: egui::Rect, cx: &StyleCx<'_>) {
+        if self.dot {
+            let tone = NodePalette::from_style(cx).tone(NodeType::Material(&self.def));
+            paint_dot(draw, rect, tone);
+            if let Some(status) = &self.status {
+                Self::paint_status(draw, rect, cx, status);
+            }
+            return;
+        }
+
         let image_inset = cx.tokens.space.gap.tight;
         let text_inset = cx.tokens.space.gap.inline;
         if let Some((id, uv)) = self.texture.get().copied().flatten() {
@@ -103,17 +155,26 @@ impl NodeKind<()> for MaterialKind {
             } else {
                 draw.texture(rect.shrink(image_inset * 2.0), id, uv);
             }
-        } else if let Some(value) = &self.value {
-            draw.surface(rect.shrink(text_inset), SurfaceKind::Well, Corners::All);
-            draw.text(rect.shrink(text_inset * 2.0), &TextRun::new(value.clone()));
-        } else if let Some(status) = &self.status {
-            let icon = if status == "warning" { "warning" } else { "hourglass-medium" };
-            draw.icon(rect.shrink(text_inset), &IconSpec::svg(IconId::new(icon)));
+        } else {
+            // Only thumbnails extend underneath the title band
+            let mut body = rect;
+            body.min.y += HEADER_HEIGHT;
+            if let Some(value) = &self.value {
+                draw.surface(body.shrink(text_inset), SurfaceKind::Well, Corners::All);
+                draw.text(body.shrink(text_inset * 2.0), &TextRun::new(value.clone()));
+            } else if let Some(status) = &self.status {
+                Self::paint_status(draw, body, cx, status);
+            }
         }
     }
 }
 
 impl MaterialKind {
+    fn paint_status(draw: &Draw<'_>, rect: egui::Rect, cx: &StyleCx<'_>, status: &str) {
+        let icon = if status == "warning" { "warning" } else { "hourglass-medium" };
+        draw.icon(rect.shrink(cx.tokens.space.gap.inline), &IconSpec::svg(IconId::new(icon)));
+    }
+
     /// Card, wire and automation port indices all list inputs before outputs.
     pub(super) fn ports(&self) -> impl Iterator<Item = (&Port, bool)> {
         self.ins.iter().map(|port| (port, false)).chain(self.outs.iter().map(|port| (port, true)))
@@ -122,11 +183,21 @@ impl MaterialKind {
     /// Build the graph face from a node and the evaluated port lists.
     pub(crate) fn new(app: &MaterialCraftApp, node: &Node, ins: Arc<[Port]>, outs: Arc<[Port]>) -> Self {
         let result = crate::cook::display_node(app, node.id);
-        let image = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::as_image);
+        let image = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::image_info);
         let graph = app.session.graph().ok();
         let bits = result.map_or_else(|| graph.as_ref().map_or("16", |g| g.format.bits()), |r| r.base.format.bits());
-        let footer = image.map(|image| format!("{}x{} - {}{bits}", image.width(), image.height(), if image.is_gray() { "L" } else { "C" }));
-        let value = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::as_value).map(super::value_text::value_text);
+        let format = image
+            .filter(|_| app.ui.prefs.display_node_format)
+            .map(|([w, h], kind)| format!("{w}x{h} - {}{bits}", if kind == materialcraft_engine::image::Kind::Gray { "L" } else { "C" }));
+
+        // Lead with the last cook time so it survives caption clipping
+        let timing = result.filter(|_| app.ui.prefs.display_timings).map(|r| format!("{:.1} ms", r.ms));
+        let footer = match (format, timing) {
+            (Some(format), Some(timing)) => Some(format!("{timing} · {format}")),
+            (format, timing) => format.or(timing),
+        };
+
+        let value = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::ready_value).map(super::value_text::value_text);
         let status = result
             .map(|r| if r.error.is_some() { "warning".to_string() } else { "".to_string() })
             .filter(|s| !s.is_empty())
@@ -141,6 +212,7 @@ impl MaterialKind {
             footer,
             tooltip,
             texture: OnceCell::new(),
+            title_zoom: Cell::new(None),
             value,
             status,
             dot: node.def == "dot",
@@ -148,16 +220,34 @@ impl MaterialKind {
         }
     }
 
+    pub(super) fn prepare_title(&self, hovered: bool, zoom: f32) {
+        self.title_zoom.set((!hovered).then_some(zoom));
+    }
+
     /// Request a node picture only when the graph builds its visible row.
     pub(crate) fn prepare_thumbnail(&self, app: &MaterialCraftApp, ctx: &egui::Context, id: NodeId, store: &Thumbnails<NodeThumb>) {
+        if self.dot {
+            return;
+        }
+
         self.texture.get_or_init(|| {
+            let result = crate::cook::display_node(app, id)?;
+            let output = result.outputs.first()?;
+            if let materialcraft_engine::eval::NodeOutput::DeviceValue(value) = output {
+                if app.graph.inspected_node == Some(id) {
+                    let ctx = ctx.clone();
+                    value.request_host(move || ctx.request_repaint());
+                }
+                return None;
+            }
+
             if !super::node_style::shows_preview(&self.outs) {
                 return None;
             }
-            let result = crate::cook::display_node(app, id)?;
-            let image = result.outputs.first()?.as_image()?;
+
+            output.image_info()?;
             let key = NodeThumb { cook: result.key, port: 0 };
-            let state = app.thumbs.node_face(ctx, store, &key, image);
+            let state = app.thumbs.node_face(ctx, store, &key, output);
             state.shown().map(|texture| (texture.id, texture.uv()))
         });
     }

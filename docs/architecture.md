@@ -24,7 +24,7 @@ L3  engine    Session (open packages, active graph, selection, 2D/3D view state,
 L3  render    the 3D view: BVH ray casts, the height output displacing a subdivided mesh, the
               OpenPBR Surface model and simpler shaders with prefiltered IBL + SH diffuse, point
               lights with shadows, alpha transparency (layered ray compositing) and an alpha
-              channel view, ACES or plain sRGB tone mapping; procedural environments.
+              channel view, ACES or plain sRGB tone mapping; image-based lighting and backgrounds from bundled EXRs.
               Native Vulkan compute for eligible blurs, directional warps and connected grayscale Switch blends
 L4  automation MCP server (rmcp), JSON-lines RPC (stdio/TCP with token), bridge client, workspace sandbox
 L5  ui-egui   the egui shell: docking (craft-ui), graph editor, library, properties, 2D/3D views,
@@ -68,11 +68,12 @@ holds weak references from the previous inspection, so releasing a preview relea
 Native editor and headless sessions can dispatch wide normalized Blur, axial Directional Blur and
 normalized grayscale Directional Warp to Vulkan. In a single-output instance, the evaluator can
 also submit connected same-size directional warps and unmasked grayscale Switch blends together.
-It finishes the deeper input chain first so a blend can consume each directional sample while its
-accumulator is live. Each pass stores its declared precision. The executor recycles a plane after its
-last reader, and the final plane crosses back to the host for CPU consumers and export.
-The render crate owns the optional device, pipelines, sampling windows, reusable working planes
-and a bounded pair of warp inputs. The evaluator checks its output cache before submitting work.
+Craft-Libs' `FilterPlan` schedules the dependent passes and assigns scratch planes after the last
+reader. MaterialCraft submits that schedule on its cook device. Each pass stores its declared
+precision. GPU warp input caching uses the shared `ImageBacking` identity, and packed inputs can
+upload without creating a retained float view. The final plane is read back for delivery as a
+graph image. The render crate owns the optional device, pipelines, sampling windows, and retained
+warp inputs. The evaluator checks its output cache before submitting work.
 A declined group continues through ordinary node evaluation. The browser and standalone engine use the CPU oracle.
 For eligibility, controls and measurements, see the [optimization handoff](optimization/README.md).
 
@@ -158,28 +159,41 @@ Empty folders also persist as native SBS groups. Explorer renders these groups a
 tree, including resources in their original folders. Folder creation, rename, removal, copying
 and moving use engine commands with snapshot undo. Renames and moves update local instance paths;
 copies retarget references between copied graphs. The Explorer clipboard survives document changes.
-Single clicks select Explorer rows; double clicks open their graph or input/output preview.
+Single clicks select Explorer rows. Double clicks open their graph or input/output preview.
+Double-clicking an output or pressing Enter on it also selects its node and centers it at
+the current graph zoom. Asking whether to save the active package keeps its camera in place.
 The Explorer New submenu creates items immediately with numbered default names, advancing past
 name conflicts in the destination folder. Rename remains an explicit context-menu action.
 
-`sbs://` resolves beneath `assets/sbs/`. Native installations can place that directory beside the
-executable or set `MATERIALCRAFT_SBS_DIR`; packaged and browser builds also embed the standard
-library. Alias paths cannot escape that root; saves outside the library retain the alias. The Function
+`sbs://` resolves beneath `assets/sbs/`. A link such as `sbs://materials/pbr/bricks_001.sbs`
+selects `assets/sbs/materials/pbr/bricks_001.mcraft`. The resolver tries the same relative
+path with the `.sbs` extension only when the archive is absent. Both formats share one catalog
+entry. Saved links keep the `.sbs` spelling for interoperability. The bundled archives contain
+`package.sbs` and refer to other packages and shared resources by alias to avoid duplicating them.
+Native installations can place the library beside the executable or set `MATERIALCRAFT_SBS_DIR`.
+Installed and browser builds also embed the standard library. Alias paths cannot escape that root. The Function
 Library lists these source graphs and inserts references into Function and processor canvases.
-Library aliases are read-only save destinations; an edited library can be saved to a local path.
+Library aliases and packages under the app's `assets/` directory (in the source tree or beside
+the executable) are read-only on disk. The Explorer marks them with a lock on the package icon.
+You can edit a graph in memory. Save asks for a new
+destination and Save all lists the package as needing Save as. A separate user library configured
+with `MATERIALCRAFT_SBS_DIR` remains writable by its filesystem path.
 Resource paths resolve beside their owning package: `resources/tile.png` in
 `sbs://functions.sbs` reads `assets/sbs/resources/tile.png`, also addressable as
 `sbs://resources/tile.png`. Nested library packages can use `../resources/` paths within
 the library root. Filesystem resolution checks the canonical target to prevent escaping that root.
-Native saves inside the library retain loaded resource links and write ordinary relative paths;
-ordinary project saves copy resource bytes alongside the package, and byte-only saves embed them.
+Native SBS saves inside a user library retain loaded resource links and write ordinary relative paths.
+Ordinary project saves copy resource bytes alongside the package, and byte-only saves embed them.
 Unavailable resources retain their reference and missing state. Font resources first load their
 embedded data or their file relative to the SBS package, including user-supplied `cour.ttf`.
 Only a missing font uses `sbs://resources/LiberationMono-Regular.ttf`. The same precedence applies
-to direct Text font references and unresolved package font references; a blank reference keeps the
-built-in stroke font. Empty embedded data and empty files do not hide later font sources. If the
+to direct Text font references and unresolved package font references; a blank reference leaves the background untouched. Empty embedded data and empty files do not hide later font sources. If the
 fallback is also unavailable, the original SBS font name and reference remain available for repair.
-Resource loading and round trips preserve these fonts; the Text cook does not yet rasterize external fonts.
+The Text cook rasterizes resolved package fonts. Selecting the built-in stroke font stores the
+explicit `materialcraft://font/stroke` reference in the model. A MaterialCraft SBS extension
+preserves this option on reopen. To share visible lettering across applications, assign a package font.
+Older MaterialCraft builds that predate this extension may discard the explicit stroke-font choice
+when resaving SBS or MaterialCraft archives. Keep the original file when exchanging with such builds.
 
 The formats build reads Liberation Mono Regular and its OFL notice from the optional
 `CRAFT_FONTS_DIR/fonts/latin-manifest.txt` catalog, verifies its checksum, and embeds only that
@@ -215,33 +229,34 @@ of decoded-image caching. Only output dependencies are evaluated. Editing takes 
 leaving a tile or invalidating its source cancels its cook between nodes. A document switch
 keeps the installed library's texture revisions. On an explicit library reload, requested
 graphs keep their revisions when their preview inputs match. The next job waits for
-that worker to finish; hidden tiles cannot accumulate queued work or workers. At most 256
-finished previews retain GPU textures (about 5 MiB of pixels).
+that worker to finish. The texture store limits retained previews by entry count and pixel bytes.
 
-Native Library previews also persist as PNGs in the platform cache folder selected by
-the existing `craft_update::Paths::per_user("materialcraft").cache`, under `previews/`: `%LOCALAPPDATA%` on
+Native Library previews and the studio spheres on Home and New Graph persist as PNGs under
+`previews/` in the platform cache selected by `craft_update::Paths::per_user("materialcraft").cache`: `%LOCALAPPDATA%` on
 Windows, `$XDG_CACHE_HOME` or `~/.cache` on Linux/BSD, and `~/Library/Caches` on macOS.
 This follows the [Craft storage policy](https://github.com/storytold/craft-libs/blob/main/docs/settings-storage.md).
-The cache covers native nodes and SBS graphs. Edit → Preferences → Library preview cache stores
+The stores share one disk budget. Edit → Preferences → Library → Library preview cache stores
 the disk limit (default 64 MiB, 0 disables persistence) and maximum stored previews (default 4096).
 The supported ranges are 0–65536 MiB and 1–65536 previews. Settings apply immediately to running
 workers, with background eviction when lowering either limit, including when all previews are warm.
 Older files are evicted first (access times refresh at most hourly). These disposable thumbnails are
 independent of projects, autosaves and temporary render storage.
 
-**Clear cache** removes stored previews and loaded library textures, cancels the active preview,
-and discards its result. Previews rebuild passively, one visible tile at a time; hidden native
-nodes and graphs do not cook. A job from before Clear cannot write its old result back. One
-maintenance worker handles trimming and clearing without blocking the UI. Cleanup failures
-report an error and bypass disk persistence for the session so stale previews cannot reappear.
-The same actions are available through `library.cache.configure` and `library.cache.clear`;
+**Rebuild thumbnails** removes stored previews and loaded Library and template textures, cancels pending
+previews and discards their results. Each store rebuilds visible tiles one at a time. A job from before
+the request cannot write its old result back. One maintenance worker handles trimming and clearing
+without blocking the UI. Cleanup failures report an error and disable disk persistence until the next
+limit change, rebuild request or restart.
+The app also accepts `library.cache.configure` and `library.cache.clear`.
 `session.inspect` exposes `libraryCachePreferences`. These commands never edit package contents.
 
 Background workers do all reads, encoding, atomic writes (`craft-atomic`) and eviction; none run
-on the UI thread. Keys include the preview size and an executable content digest (including local
-rebuilds with an unchanged release version). For a complete SBS material, the key follows
-connected outputs through graph and function references and includes the bytes of the referenced
-resources. Moving graph nodes or editing an independent sibling leaves the tile reusable.
+on the UI thread. Keys include the source content, preview size and an explicit renderer revision.
+Compatible builds reuse previews. Bump the revision when a cooking or display change can make old pixels stale.
+Template sphere keys use the built-in graph contents in a separate namespace from Library tiles.
+For a complete SBS material, the key follows connected outputs through graph and function references
+and includes the bytes of the referenced resources. Moving graph nodes or editing an independent
+sibling leaves the tile reusable.
 Dynamic resource bindings and incomplete materials use a conservative package key. Changes
 to installed files become visible after `library.reload` or
 the next launch, just like the in-memory library. Corrupt, oversized or unavailable cache files
@@ -287,8 +302,8 @@ Only Specific Parameters offer exposure: a modal drafts the identifier, label, g
 editor, default, limits, clamp and step before one undoable command creates the input and function.
 Inheritance buttons show distinct icons for input, parent and absolute modes.
 
-The local `assets/sbs/functions.sbs` is converted from a user-supplied package with
-`cargo run -p materialcraft-formats --release --example standard_function_library -- <source.sbs> assets/sbs/functions.sbs`.
+The local `assets/sbs/functions.mcraft` is converted from a user-supplied package with
+`cargo run -p materialcraft-formats --release --example standard_function_library -- <source.sbs> assets/sbs/functions.mcraft`.
 The converter preserves all 171 function bodies (2,334 nodes), folder paths, identifiers, inputs,
 defaults and internal references. It writes new interface-based descriptions, generates node
 positions and omits source parameter descriptions, annotations and icons. It rejects import warnings and functions that
@@ -314,8 +329,16 @@ through `ui.inspect` / `ui.set`). The dock (craft-ui) hosts eight panels around 
 panel. The graph editor lays nodes out in graph space, draws cards with thumbnails from the cook
 results (uploaded once per cache key), wires as cubic beziers between typed ports (hit-tested
 against the curve, so wires can be selected, deleted, swapped or split with a reroute dot), and turns
-gestures into commands only when they complete. See [wires-and-alpha.md](wires-and-alpha.md). The 3D view renders with `materialcraft-render`
-on the CPU: half resolution while the camera moves, 2×2 supersampled when it rests. Its state is
+gestures into commands only when they complete. See [wires-and-alpha.md](wires-and-alpha.md). In a
+compatible desktop window, `materialcraft-render` ray traces the 3D view on the same GPU device
+that cooks its material. It converts device planes to sampleable textures on the device and
+presents the frame through egui. Save Render, copy and screenshots read back the displayed frame.
+Tessellation uses the height map on the CPU worker to build the mesh used by the viewport,
+picking and geometry export. Wireframe, mesh diagnostics, ray-traced occlusion and shadows,
+and windows without a compatible GPU use the CPU renderer.
+
+The view adjusts render quality while the camera moves and uses the configured sample count at
+rest. Its state is
 `materialcraft_geom::view::View3d` (L0), so the engine edits it through `view.3d` and the renderer
 turns it into its settings (`Settings::for_view`) without either depending on the other. The
 grid, bounding box, light helpers and tangent space are lines the UI draws over the frame, cut
@@ -333,9 +356,6 @@ adjust source ownership; package replacement clears old assignments.
 indices stay stable as choices are added; renderable channels remain a separate capability.
 Explorer and canvas node labels share display formatting without rewriting identifiers. Explorer
 lists every graph input/output, and graph drops dispatch the existing material assignment command.
-
-`crates/ui-egui/tests/snapshot.rs` renders the real UI offscreen with egui_kittest + wgpu for visual
-checks and README screenshots.
 
 The regular and function canvases separate drawing, geometry, navigation and input handling.
 Shared modules own node cards, selection and annotation gestures. The regular canvas borrows the

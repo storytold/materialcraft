@@ -1,4 +1,7 @@
-use super::{ExplorerState, ExplorerTarget, context_menu};
+use super::{
+    ExplorerState, ExplorerTarget, context_menu,
+    read_only_package::{READ_ONLY_HINT, ReadOnlyPackage},
+};
 use crate::{MaterialCraftApp, graph_drag_payload::GraphDragPayload, i18n::tr};
 use craft_behavior::{DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
 use craft_theme::variant::Tone;
@@ -31,6 +34,10 @@ pub(super) struct Output {
     pub movement: Option<(ExplorerTarget, String)>,
     /// A graph row was picked.
     pub inspected_graph: Option<GraphTarget>,
+    /// A package row was picked: its document.
+    pub inspected_package: Option<u64>,
+    /// A port row was picked: its document, graph and node.
+    pub picked_node: Option<(u64, usize, NodeId)>,
     /// A folder row was picked: its document and path.
     pub inspected_folder: Option<(u64, String)>,
     /// A rename the in-place editor committed.
@@ -48,6 +55,8 @@ struct Row {
     warning: String,
     /// The package's saved path, shown as the row's hover text.
     path: Option<String>,
+    /// The package has unsaved changes.
+    modified: bool,
 }
 
 /// The rows of every open package, in display order; rebuilt each pass from the session.
@@ -82,6 +91,7 @@ impl ExplorerRows {
             for (index, graph) in package.graphs.iter().enumerate() {
                 graph_paths.insert(ExplorerTarget::Graph { document, index }, graph.sbs_path());
             }
+
             let warnings: Vec<String> = package
                 .graphs
                 .iter()
@@ -90,27 +100,38 @@ impl ExplorerRows {
                 })
                 .collect();
             let package_warning = warnings.iter().filter(|warning| !warning.is_empty()).cloned().collect::<Vec<_>>().join("\n");
+
             let name = package_row_name(package, path, modified);
             let walk = Walk { document, package, folders: package.folder_paths(), warnings, closed };
             let target = ExplorerTarget::Package { document };
             let mut children = Vec::new();
             let open = !closed.contains(&target);
             let has_children = walk.children(&mut children, open);
-            rows.push(Row { target, name, icon: "package", depth: 0, has_children, open, warning: package_warning, path: path.map(str::to_string) });
+
+            rows.push(Row { target, name, icon: "package", depth: 0, has_children, open, warning: package_warning, path: path.map(str::to_string), modified });
             rows.append(&mut children);
         }
+
         let index = rows.iter().enumerate().map(|(at, row)| (row.target.clone(), at)).collect();
         ExplorerRows { rows, index, graph_paths: Arc::new(graph_paths) }
     }
 
-    fn row(&self, key: &ExplorerTarget) -> ListRow<'static> {
+    fn row(&self, key: &ExplorerTarget, ctx: &egui::Context) -> ListRow<'static> {
         let Some(row) = self.index.get(key).and_then(|at| self.rows.get(*at)) else { return ListRow::spacer() };
+
         let line = ListRow::new(row.name.clone()).depth(row.depth).icon(IconSpec::svg(IconId::new(row.icon)));
+        let line = if matches!(row.target, ExplorerTarget::Package { .. }) { line.strong(true).italic(row.modified) } else { line };
         let line = if row.has_children { line.group(row.open) } else { line };
+
         let line = match &row.path {
+            Some(path) if ReadOnlyPackage::for_path(ctx, path) => {
+                let hint = tr(READ_ONLY_HINT);
+                line.icon(IconSpec::glyph(&ReadOnlyPackage)).description(hint).tooltip(format!("{path}\n{hint}"))
+            }
             Some(path) => line.tooltip(path.clone()),
             None => line,
         };
+
         if row.warning.is_empty() { line } else { line.trailing_icon(IconSpec::svg(IconId::new("warning")), row.warning.clone()).trailing_tone(Tone::Warn) }
     }
 }
@@ -135,14 +156,18 @@ impl Walk<'_> {
         for (index, graph) in self.package.graphs.iter().enumerate() {
             children.entry(&graph.folder).or_default().push(PackageItem::Graph(index, graph));
         }
+
         let mut root = children.remove("").unwrap_or_default();
+
         // Hide the implicit Resources group while it is empty
         root.retain(|item| !matches!(item, PackageItem::Folder(path) if path.eq_ignore_ascii_case("Resources") && !children.contains_key(path)));
         let has_children = !root.is_empty();
         if !open {
             return has_children;
         }
+
         let document = self.document;
+
         let mut pending: Vec<_> = root.into_iter().rev().map(|item| (item, 1)).collect();
         while let Some((item, depth)) = pending.pop() {
             match item {
@@ -150,6 +175,7 @@ impl Walk<'_> {
                     let target = ExplorerTarget::Folder { document, path: path.to_string() };
                     let open = !self.closed.contains(&target);
                     let contents = children.remove(path).unwrap_or_default();
+
                     rows.push(Row {
                         name: path.rsplit('/').next().unwrap_or(path).to_string(),
                         target,
@@ -159,6 +185,7 @@ impl Walk<'_> {
                         open,
                         warning: String::new(),
                         path: None,
+                        modified: false,
                     });
                     if open {
                         pending.extend(contents.into_iter().rev().map(|item| (item, depth + 1)));
@@ -167,12 +194,13 @@ impl Walk<'_> {
                 PackageItem::Resource(resource) => rows.push(Row {
                     target: ExplorerTarget::Resource { document, name: resource.name.clone() },
                     name: resource.name.clone(),
-                    icon: "image",
+                    icon: if resource.is_mesh() { "cube-transparent" } else { "image" },
                     depth,
                     has_children: false,
                     open: false,
                     warning: if resource.bytes.is_empty() { tr("Missing resource").to_string() } else { String::new() },
                     path: None,
+                    modified: false,
                 }),
                 PackageItem::Graph(index, graph) => self.graph_rows(rows, depth, index, graph),
             }
@@ -186,6 +214,7 @@ impl Walk<'_> {
         let mut ports = graph.nodes.iter().filter(|node| matches!(node.def.as_str(), "output" | "input_color" | "input_grayscale" | "input_value")).peekable();
         let has_children = graph.function.is_none() && ports.peek().is_some();
         let open = !self.closed.contains(&target);
+
         rows.push(Row {
             name: graph.name.clone(),
             icon: if graph.function.is_some() { "function" } else { "tree-structure" },
@@ -194,8 +223,10 @@ impl Walk<'_> {
             open,
             warning: self.warnings.get(index).cloned().unwrap_or_default(),
             path: None,
+            modified: false,
             target,
         });
+
         if open && has_children {
             rows.extend(ports.map(|node| Row {
                 target: ExplorerTarget::Node { document, graph: index, node: node.id },
@@ -206,6 +237,7 @@ impl Walk<'_> {
                 open: false,
                 warning: String::new(),
                 path: None,
+                modified: false,
             }));
         }
     }
@@ -240,11 +272,13 @@ impl DisplayOrder<ExplorerTarget> for ExplorerRows {
 
 impl ItemSource<ExplorerTarget> for ExplorerRows {}
 
-/// Records a click on a row: it is selected, and a graph or folder row is inspected.
+/// Records a click on a row: it is selected, and a package, graph or folder row is inspected, a port row selected.
 fn pick(state: &mut ExplorerState, out: &mut Output, target: ExplorerTarget) {
     match &target {
         ExplorerTarget::Graph { document, index } => out.inspected_graph = Some(GraphTarget { document: *document, graph: *index }),
         ExplorerTarget::Folder { document, path } => out.inspected_folder = Some((*document, path.clone())),
+        ExplorerTarget::Package { document } => out.inspected_package = Some(*document),
+        ExplorerTarget::Node { document, graph, node } => out.picked_node = Some((*document, *graph, *node)),
         _ => {}
     }
     state.selected = Some(target);
@@ -263,22 +297,37 @@ fn takes_drops(target: &ExplorerTarget) -> bool {
 /// Shows the open packages as one tree list and reports what the user did.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
     let mut out = Output::default();
-    // The List reads Backspace as Delete too; only Delete removes an Explorer row, so Backspace is withdrawn before it.
-    let mut intents = craft_ui::runtime::keys::intents_of(ui.ctx(), Some(list_id()), false);
-    if intents.take_exact(&craft_ui::runtime::keys::Intent::delete(false, craft_behavior::Granularity::Unit)) {
-        craft_ui::runtime::keys::settle(ui.ctx(), Some(list_id()), &intents);
+
+    // Block Backspace deletion and leave remapped row keys to the command board
+    use craft_ui::runtime::keys::{Intent, intents_of, settle};
+    let mut intents = intents_of(ui.ctx(), Some(list_id()), false);
+    let mut taken = intents.take_exact(&Intent::delete(false, craft_behavior::Granularity::Unit));
+    for (id, intent) in [
+        ("ui.explorer.openRow", Intent::Activate),
+        ("ui.explorer.renameRow", Intent::Rename),
+        ("ui.explorer.removeRow", Intent::delete(true, craft_behavior::Granularity::Unit)),
+    ] {
+        if app.ui.shortcut_overrides.get(id).is_some() && super::row_shortcut(app, id).is_some() {
+            taken |= intents.take_exact(&intent);
+        }
     }
+    if taken {
+        settle(ui.ctx(), Some(list_id()), &intents);
+    }
+
     let list = {
         let session = &app.session;
         let state = &app.ui.explorer;
         let rows = ExplorerRows::new(session, &state.closed);
-        // The shown selection is derived each pass: the picked row, else the open graph.
+
+        // Highlight the open graph until the user picks a row
         let selected = state.selected.clone().or_else(|| {
             let open = ExplorerTarget::Graph { document: session.document_id, index: session.graph };
             rows.index.contains_key(&open).then_some(open)
         });
         let mut selection = selected.map_or_else(Selection::default, Selection::single);
         let paths = Arc::clone(&rows.graph_paths);
+        let ctx = ui.ctx().clone();
         List::<ExplorerTarget>::new(tr("Explorer"))
             .id(list_id())
             .select(SelectMode::Single)
@@ -307,7 +356,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                 matches!(at, DropAt::Onto(target) if takes_drops(target) && target.document() == payload.document())
             }))
             .selection(Bind::bound(&mut selection))
-            .show_items(ui, &rows, &mut |key, _| rows.row(key))
+            .show_items(ui, &rows, &mut |key, _| rows.row(key, &ctx))
     };
 
     let (session, state) = (&app.session, &mut app.ui.explorer);
@@ -333,7 +382,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                 ExplorerTarget::Graph { .. } => out.action = Some((target, "graph.open")),
                 ExplorerTarget::Package { .. } | ExplorerTarget::Folder { .. } => out.action = Some((target, "activate")),
                 ExplorerTarget::Node { document, graph, node } => out.opened_node = Some((document, graph, node)),
-                ExplorerTarget::Resource { .. } => {}
+
+                // A 3D resource shows in the 3D view; an image has no double-click action
+                ExplorerTarget::Resource { document, ref name } => {
+                    if session.package(document).is_ok_and(|package| package.resource(name).is_some_and(materialcraft_engine::core::Resource::is_mesh)) {
+                        out.action = Some((target, "view.3d.useResource"));
+                    }
+                }
             },
             CollectionEvent::Open(change) => {
                 if change.open {
@@ -343,7 +398,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                 }
             }
             CollectionEvent::Delete(keys) => {
-                // The open graph's highlight stands in for no picked row; only a picked row is deleted.
+                // Require an explicit row selection before deleting a graph
                 let deletion = keys.into_iter().filter(|key| state.selected.as_ref() == Some(key)).find_map(|key| match &key {
                     ExplorerTarget::Graph { .. } => Some((key, "graph.delete")),
                     ExplorerTarget::Folder { .. } if !key.is_resources_root() => Some((key, "folder.remove")),
@@ -372,7 +427,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
         }
     }
 
-    // The menu shows in every pass the list reports its request, as `Menu::context` asks.
+    // Menu::context needs the request on every pass while the menu is open
     if let Some(request) = &list.menu {
         match &request.key {
             ExplorerTarget::Node { document, graph, node } => {
@@ -381,9 +436,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                     let _ = Menu::context(tr("Port menu"), &list.response).show(ui, |ui, _| craft_menu::context::rows(ui, &rows));
                 }
             }
-            target => context_menu::show(ui, &list.response, target, super::graph_path(app, target).as_deref()),
+            target => {
+                context_menu::show(ui, &list.response, target, super::graph_path(app, target).as_deref(), super::bundled(app, ui.ctx(), target.document()))
+            }
         }
     }
+
     out
 }
 

@@ -9,7 +9,15 @@ use crate::{Result, Session, cmd};
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!("graph.open", "Open graph", [], None, "{graph: index or name}", always, open),
+        cmd!(
+            "graph.open",
+            "Open graph",
+            [],
+            None,
+            "{graph: index or name, document?} opens the graph in its tab, giving it a tab when it has none; with document, in that open package",
+            always,
+            open
+        ),
         cmd!("graph.delete", "Delete graph", [], None, "{graph?}", has_graph, delete),
         cmd!("graph.duplicate", "Duplicate graph", [], None, "{graph?}", has_graph, duplicate),
         cmd!(
@@ -32,7 +40,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             has_graph,
             cook
         ),
-        cmd!("graph.exposed.set", "Set input value", [], None, "{id, value}", has_graph, exposed_set),
+        cmd!("graph.exposed.set", "Set input value", [], None, "{id, value, document?, graph?}", has_graph, exposed_set),
         cmd!("graph.exposed.delete", "Delete input", [], None, "{id}", has_graph, exposed_delete),
         cmd!(
             "graph.preset.save",
@@ -101,15 +109,20 @@ fn seed(session: &mut Session, parameters: &J) -> Result<J> {
     })
 }
 
-fn open(s: &mut Session, p: &J) -> Result<J> {
-    let i = graph_index(s, p)?;
-    s.graph = i;
-    s.open_material_preview();
-    s.selection.clear();
-    s.annotation_selection = None;
-    s.view2d.node = None;
-    s.dirty = true;
-    Ok(json!({"graph": i, "name": s.pkg.graphs.get(i).map(|g| g.name.clone())}))
+fn open(session: &mut Session, parameters: &J) -> Result<J> {
+    let index = match parameters.get("document") {
+        None | Some(J::Null) => graph_index(session, parameters)?,
+        Some(_) => {
+            let target = crate::GraphTarget::resolve(session, parameters)?;
+            session.switch_document(target.document)?;
+            target.graph
+        }
+    };
+
+    session.open_graph_index(index);
+    session.add_graph_tab();
+
+    Ok(json!({"document": session.document_id, "graph": index, "name": session.pkg.graphs.get(index).map(|graph| graph.name.clone())}))
 }
 
 fn delete(s: &mut Session, p: &J) -> Result<J> {
@@ -209,11 +222,12 @@ fn cook(session: &mut Session, parameters: &J) -> Result<J> {
         "gpuTransfers": {
             "inputUploadBytes": cooked.gpu_work.input_upload_bytes,
             "reusedInputBytes": cooked.gpu_work.reused_input_bytes,
+            "deviceCopyBytes": cooked.gpu_work.device_copy_bytes,
             "readbackBytes": cooked.gpu_work.readback_bytes,
         },
         "nodes": cooked.nodes.iter().map(|(id, result)| {
             json!({"id": id.0, "def": definitions.get(id), "ms": result.ms, "cached": result.cached, "backend": result.backend(), "gpu": result.gpu.as_deref(), "error": result.error,
-                   "size": result.outputs.first().and_then(materialcraft_eval::NodeOutput::as_image).map(|image| [image.width(), image.height()])})
+                   "size": result.outputs.first().and_then(materialcraft_eval::NodeOutput::image_info).map(|(size, _)| size)})
         }).collect::<Vec<_>>(),
     }))
 }
@@ -231,10 +245,12 @@ pub fn nodes_rect(s: &Session, ids: &[NodeId]) -> Option<[f32; 4]> {
 fn exposed_set(s: &mut Session, p: &J) -> Result<J> {
     let id = strp(p, "id").ok_or_else(|| bad("graph.exposed.set", "`id` is required"))?.to_string();
     let v = p.get("value").ok_or_else(|| bad("graph.exposed.set", "`value` is required"))?;
-    let cur = s.graph()?.exposed.iter().find(|e| e.id == id).map(|e| e.default.clone()).ok_or_else(|| bad("graph.exposed.set", format!("no input `{id}`")))?;
-    let val = cur.coerce_json(v).ok_or_else(|| bad("graph.exposed.set", format!("`{id}` takes a {}", cur.type_name())))?;
-    s.edit_merged(&format!("exposed:{id}"), "Set input", |s| {
-        s.graph_mut()?.inputs.insert(id.clone(), val);
+    let target = crate::GraphTarget::resolve(s, p)?;
+    let input = target.get(s)?.exposed.iter().find(|e| e.id == id).ok_or_else(|| bad("graph.exposed.set", format!("no input `{id}`")))?;
+    let mut value = input.default.coerce_json(v).ok_or_else(|| bad("graph.exposed.set", format!("`{id}` takes a {}", input.default.type_name())))?;
+    input.clamp_value(&mut value);
+    target.edit_merged(s, &format!("exposed:{}:{id}", target.graph), "Set input", |pkg| {
+        pkg.graph_mut(target.graph)?.inputs.insert(id.clone(), value);
         Ok(J::Null)
     })
 }
