@@ -214,7 +214,8 @@ unsigned artifact and a `::warning::`, never a failed build.
   temporary keychain, `packaging/macos/import-cert.sh`), then `APPLE_ID`, `APPLE_PASSWORD`,
   `APPLE_TEAM_ID` for `notarytool` and stapling. Without them the app is ad-hoc signed.
 - Windows: `packaging/windows/sign.ps1` uses a PFX (`WINDOWS_CERTIFICATE`,
-  `WINDOWS_CERTIFICATE_PASSWORD`) if set, otherwise Azure Trusted Signing (all six `AZURE_*`).
+  `WINDOWS_CERTIFICATE_PASSWORD`) if set, otherwise Azure Trusted Signing (all six `AZURE_*`), whose
+  client package is pinned in the script by version and SHA-256.
   It signs both exes before WiX and the MSI after.
 
 ## Icons

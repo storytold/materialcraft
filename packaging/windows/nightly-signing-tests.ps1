@@ -84,6 +84,26 @@ try {
   & $sign -Files $file
   Assert-Policy ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ceq $before) 'optional stable policy changed unsigned bytes'
   Write-Output 'PASS: stable-optional-policy-preserves-owned-bytes'
+
+  # A complete package layout with other bytes than the pinned ones: only the hash tells it apart.
+  $layout = Join-Path $root 'other-client/bin/x64'
+  New-Item -ItemType Directory -Path $layout | Out-Null
+  [IO.File]::WriteAllText((Join-Path $layout 'Azure.CodeSigning.Dlib.dll'), 'generated fixture, not a library')
+  $global:SigningFixturePackage = Join-Path $root 'other-client.zip'
+  Compress-Archive -Path (Join-Path $root 'other-client/bin') -DestinationPath $global:SigningFixturePackage
+  $global:SigningFixtureSignToolCalls = 0
+  function global:Invoke-WebRequest([string] $Uri, [string] $OutFile) { Copy-Item -LiteralPath $global:SigningFixturePackage -Destination $OutFile }
+  function global:Invoke-FixtureSignTool { $global:SigningFixtureSignToolCalls++; $global:LASTEXITCODE = 0 }
+  foreach ($name in $names | Where-Object { $_.StartsWith('AZURE_') }) { [Environment]::SetEnvironmentVariable($name, 'generated-presence-fixture') }
+  $signTool = $env:SIGNTOOL
+  $env:SIGNTOOL = 'Invoke-FixtureSignTool'
+  try {
+    Invoke-Refusal { & $sign -Files $file } 'refusing to load it'
+  } finally {
+    $env:SIGNTOOL = $signTool
+  }
+  Assert-Policy ($global:SigningFixtureSignToolCalls -eq 0) 'an unpinned signing client reached signtool'
+  Write-Output 'PASS: unpinned-signing-client-refused-before-signtool'
 } finally {
   Clear-SigningFixtures
   Remove-Item -LiteralPath $root -Recurse -Force
