@@ -18,7 +18,7 @@ mod psd_item;
 
 pub use depth::Depth;
 #[cfg(not(target_arch = "wasm32"))]
-pub use file::{StagedFile, write_atomic};
+pub use file::{StagedFile, read_capped, write_atomic};
 pub use file::{output_name, safe_file_name};
 pub use format_error::FormatError;
 pub(crate) use guard::guard;
@@ -28,6 +28,8 @@ pub use psd_item::PsdItem;
 
 pub type Result<T> = std::result::Result<T, FormatError>;
 pub(crate) const MAX_RESOURCE: u64 = 256 << 20;
+/// Largest file the apps read whole from disk: a bound on memory, far above any real document, image or mesh
+pub const MAX_FILE: u64 = 1 << 30;
 pub const EXPORT_FORMATS: &[(&str, &str)] =
     &[("png", "PNG"), ("jpg", "JPEG"), ("tga", "TGA"), ("bmp", "BMP"), ("webp", "WEBP"), ("exr", "OpenEXR"), ("hdr", "Radiance HDR")];
 pub const VECTOR_EXTENSIONS: &[&str] = &["svg"];

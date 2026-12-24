@@ -479,7 +479,7 @@ pub fn open_file(s: &mut Session, path: &str) -> Result<()> {
         return open_bytes_linked(s, &bytes, Some(path.into()), &linked_files(path));
     }
 
-    let bytes = std::fs::read(path).map_err(|e| bad("file.open", format!("{path}: {e}")))?;
+    let bytes = materialcraft_formats::read_capped(path, materialcraft_formats::MAX_FILE).map_err(|e| bad("file.open", e.to_string()))?;
     open_bytes_linked(s, &bytes, Some(path.to_string()), &linked_files(path))
 }
 
@@ -729,8 +729,7 @@ pub(crate) fn import_resource_file(session: &mut Session, parameters: &J, vector
     let command = resource_import_command(vector);
     let path = strp(parameters, "path").ok_or_else(|| bad(command, "`path` is required"))?;
     validate_resource_extension(path, vector)?;
-
-    let bytes = std::fs::read(path).map_err(|error| bad(command, format!("{path}: {error}")))?;
+    let bytes = materialcraft_formats::read_capped(path, materialcraft_formats::MAX_FILE).map_err(|error| bad(command, format!("{path}: {error}")))?;
     let file = std::path::Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path);
     let folder = strp(parameters, "folder").unwrap_or("Resources");
     let name = add_resource_into(session, file, bytes, strp(parameters, "name"), folder)?;
