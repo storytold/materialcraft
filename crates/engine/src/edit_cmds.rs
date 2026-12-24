@@ -252,6 +252,53 @@ fn delete(s: &mut Session, p: &J) -> Result<J> {
     })
 }
 
+fn would_create_cycle(connections: &[Connection], from: NodeId, to: NodeId) -> bool {
+    if from == to {
+        return true;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut stack = vec![to];
+    while let Some(node) = stack.pop() {
+        if node == from {
+            return true;
+        }
+        if !seen.insert(node) {
+            continue;
+        }
+        for connection in connections {
+            if connection.from == node {
+                stack.push(connection.to);
+            }
+        }
+    }
+    false
+}
+
+fn replacement_type_valid(s: &Session, from: NodeId, from_port: &str, to: NodeId, to_port: &str) -> bool {
+    let Ok(graph) = s.graph() else {
+        return false;
+    };
+    let Ok(target) = graph.node(to) else {
+        return false;
+    };
+    let Ok(source_type) = materialcraft_nodes::output_port_value_type(graph, from, from_port) else {
+        return false;
+    };
+    let expected = target.input_values.get(to_port).copied().or_else(|| {
+        target
+            .instance
+            .as_ref()?
+            .inputs
+            .iter()
+            .find(|port| port.identifier == to_port)
+            .and_then(|port| materialcraft_core::ValueType::from_code(port.type_code))
+    });
+    match expected {
+        Some(expected) => source_type == Some(expected),
+        None => source_type.is_none() || matches!(target.def.as_str(), "output" | "dot"),
+    }
+}
+
 fn delete_relink(s: &mut Session, p: &J) -> Result<J> {
     if s.annotation_selection.is_some() && p.get("ids").is_none() {
         return delete_annotation(s);
@@ -259,20 +306,220 @@ fn delete_relink(s: &mut Session, p: &J) -> Result<J> {
 
     let ids = ids_param(s, "edit.deleteRelink", p)?;
     s.edit("Delete and relink", |s| {
-        for id in &ids {
-            // Port order comes from the node definition, not the order its wires were created.
-            let input = s.input_ports(*id).into_iter().next();
-            let g = s.graph_mut()?;
-            let src = input.and_then(|port| g.input_of(*id, &port)).map(|c| (c.from, c.from_port.clone()));
-            let outs: Vec<(NodeId, String)> = g.connections.iter().filter(|c| c.from == *id).map(|c| (c.to, c.to_port.clone())).collect();
-            g.remove_nodes(&[*id]);
-            if let Some((from, port)) = src {
-                for (to, to_port) in outs {
-                    let _ = g.connect(from, &port, to, &to_port);
+        let ports_by_id: Vec<Vec<String>> = ids.iter().map(|id| s.input_ports(*id)).collect();
+        let id_set: std::collections::BTreeSet<NodeId> = ids.iter().cloned().collect();
+        let (sources, outs) = {
+            let graph = s.graph()?;
+            let mut sources: BTreeMap<NodeId, Option<(NodeId, String)>> = BTreeMap::new();
+            for (id, ports) in ids.iter().zip(&ports_by_id) {
+                // Port order comes from the node definition, not the order its wires were created.
+                let node = graph.node(*id).ok();
+                let port = ports.iter().find(|port| !node.is_some_and(|node| node.input_values.contains_key(*port)));
+                let entry = port.and_then(|port| graph.input_of(*id, port)).map(|c| (c.from, c.from_port.clone()));
+                sources.insert(*id, entry);
+            }
+            let outs: BTreeMap<NodeId, Vec<(NodeId, String)>> =
+                graph.connections.iter().filter(|c| id_set.contains(&c.from)).map(|c| (c.from, (c.to, c.to_port.clone()))).fold(
+                    BTreeMap::new(),
+                    |mut map, (from, to)| {
+                        map.entry(from).or_default().push(to);
+                        map
+                    },
+                );
+            (sources, outs)
+        };
+        // Only deleted nodes feeding a surviving target need a resolved source.
+        let needed: std::collections::BTreeSet<NodeId> =
+            outs.iter().filter(|(_, tos)| tos.iter().any(|(to, _)| !id_set.contains(to))).map(|(from, _)| *from).collect();
+        let mut resolved: BTreeMap<NodeId, Option<(NodeId, String)>> = BTreeMap::new();
+        for id in &needed {
+            if resolved.contains_key(id) {
+                continue;
+            }
+            let mut path: Vec<NodeId> = Vec::new();
+            let mut seen: std::collections::BTreeSet<NodeId> = std::collections::BTreeSet::new();
+            let mut current = sources.get(id).cloned().flatten();
+            let terminal: Option<(NodeId, String)> = loop {
+                match current {
+                    None => break None,
+                    Some((from, port)) if !id_set.contains(&from) => break Some((from, port)),
+                    Some((from, _)) => {
+                        if let Some(r) = resolved.get(&from) {
+                            break r.clone();
+                        }
+                        if !seen.insert(from) {
+                            break None;
+                        }
+                        path.push(from);
+                        current = sources.get(&from).cloned().flatten();
+                    }
                 }
+            };
+            resolved.insert(*id, terminal.clone());
+            for node in path {
+                resolved.insert(node, terminal.clone());
             }
         }
-        s.selection.retain(|i| !ids.contains(i));
+        let mut surviving_connections: Vec<Connection> =
+            s.graph()?.connections.iter().filter(|c| !id_set.contains(&c.from) && !id_set.contains(&c.to)).cloned().collect();
+        let mut replacements: Vec<Connection> = Vec::new();
+
+        // Stage each replacement before validating it, so dynamic numbered
+        // destination ports (recomputed from connections) survive: the
+        // original deleted -> target wire is retargeted to the resolved
+        // surviving source first, keeping the slot visible to the validator.
+        // Normal endpoint and type checks still run via validate_connection;
+        // invalid replacements are reverted and skipped.
+        // A replacement into a surviving dot can change that dot's output
+        // type, so candidates skipped earlier in NodeId order are retried
+        // until a pass makes no progress.
+        let mut staged: std::collections::BTreeSet<(NodeId, NodeId, String)> = std::collections::BTreeSet::new();
+        loop {
+            let mut progress = false;
+            for from in outs.keys() {
+                for (to, to_port) in &outs[from] {
+                    if id_set.contains(to) {
+                        continue;
+                    }
+                    if staged.contains(&(*from, *to, to_port.clone())) {
+                        continue;
+                    }
+                    let Some((source, port)) = resolved.get(from).cloned().flatten() else {
+                        continue;
+                    };
+                    if would_create_cycle(&surviving_connections, source, *to) {
+                        continue;
+                    }
+
+                    let wire_idx = {
+                        let g = s.graph()?;
+                        g.connections.iter().position(|c| id_set.contains(&c.from) && c.to == *to && c.to_port == *to_port)
+                    };
+
+                    let graph_len = s.graph().map(|g| g.connections.len()).unwrap_or(0);
+                    let in_place = wire_idx.filter(|idx| *idx < graph_len);
+
+                    let saved_selection = s.selection.clone();
+                    s.selection.clear();
+                    let valid = crate::connection_commands::validate_connection(s, source, &port, *to, to_port).is_ok();
+                    s.selection = saved_selection;
+
+                    if !valid {
+                        continue;
+                    }
+
+                    // Apply the replacement only after validation has used the
+                    // pre-deletion destination port.
+                    if let Some(idx) = in_place {
+                        let g = s.graph_mut()?;
+                        if let Some(connection) = g.connections.get_mut(idx) {
+                            connection.from = source;
+                            connection.from_port = port.clone();
+                        }
+                    } else {
+                        let g = s.graph_mut()?;
+                        g.connections.push(Connection { from: source, from_port: port.clone(), to: *to, to_port: to_port.clone() });
+                    }
+
+                    let replacement = Connection { from: source, from_port: port.clone(), to: *to, to_port: to_port.clone() };
+                    replacements.push(replacement.clone());
+                    surviving_connections.push(replacement);
+                    staged.insert((*from, *to, to_port.clone()));
+                    progress = true;
+                }
+            }
+            if !progress {
+                break;
+            }
+        }
+
+        let mut skipped: Vec<Connection> = Vec::new();
+        for from in outs.keys() {
+            for (to, to_port) in &outs[from] {
+                if id_set.contains(to) || staged.contains(&(*from, *to, to_port.clone())) {
+                    continue;
+                }
+                let Some((source, port)) = resolved.get(from).cloned().flatten() else {
+                    continue;
+                };
+                skipped.push(Connection { from: source, from_port: port, to: *to, to_port: to_port.clone() });
+            }
+        }
+
+        // A later replacement can change a surviving source node's output
+        // type and invalidate an earlier accepted wire. Remove the deleted
+        // nodes first so revalidation uses the graph without their
+        // connections, repeating until stable. Replacement wires are
+        // already staged between surviving nodes, so they keep dynamic
+        // destination ports available to the validator
+        s.graph_mut()?.remove_nodes(&ids);
+
+        loop {
+            loop {
+                let mut invalid: Option<Connection> = None;
+                for replacement in &replacements {
+                    let saved_selection = s.selection.clone();
+                    s.selection.clear();
+                    let valid =
+                        crate::connection_commands::validate_connection(s, replacement.from, &replacement.from_port, replacement.to, &replacement.to_port)
+                            .is_ok()
+                            || replacement_type_valid(s, replacement.from, &replacement.from_port, replacement.to, &replacement.to_port);
+                    s.selection = saved_selection;
+                    if !valid {
+                        invalid = Some(replacement.clone());
+                        break;
+                    }
+                }
+                let Some(invalid) = invalid else {
+                    break;
+                };
+                replacements.retain(|c| !(c.from == invalid.from && c.from_port == invalid.from_port && c.to == invalid.to && c.to_port == invalid.to_port));
+                surviving_connections
+                    .retain(|c| !(c.from == invalid.from && c.from_port == invalid.from_port && c.to == invalid.to && c.to_port == invalid.to_port));
+                s.graph_mut()?
+                    .connections
+                    .retain(|c| !(c.from == invalid.from && c.from_port == invalid.from_port && c.to == invalid.to && c.to_port == invalid.to_port));
+            }
+
+            if skipped.is_empty() {
+                break;
+            }
+
+            // A candidate skipped during staging can become valid after
+            // the deleted nodes are removed or a dropped replacement
+            // changes a surviving dot's output type. Retry the remaining
+            // candidates against the final graph; candidates added here
+            // are revalidated by the loop above and are not retried again
+            // if dropped.
+            let mut added = false;
+            let mut remaining: Vec<Connection> = Vec::new();
+            for candidate in skipped.drain(..) {
+                let current_connections = s.graph()?.connections.clone();
+                if would_create_cycle(&current_connections, candidate.from, candidate.to) {
+                    remaining.push(candidate);
+                    continue;
+                }
+                let saved_selection = s.selection.clone();
+                s.selection.clear();
+                let valid = crate::connection_commands::validate_connection(s, candidate.from, &candidate.from_port, candidate.to, &candidate.to_port).is_ok()
+                    || replacement_type_valid(s, candidate.from, &candidate.from_port, candidate.to, &candidate.to_port);
+                s.selection = saved_selection;
+                if !valid {
+                    remaining.push(candidate);
+                    continue;
+                }
+                s.graph_mut()?.connections.push(candidate.clone());
+                replacements.push(candidate.clone());
+                surviving_connections.push(candidate);
+                added = true;
+            }
+            skipped = remaining;
+            if !added {
+                break;
+            }
+        }
+
+        s.selection.retain(|i| !id_set.contains(i));
         Ok(json!({"deleted": ids.len()}))
     })
 }
