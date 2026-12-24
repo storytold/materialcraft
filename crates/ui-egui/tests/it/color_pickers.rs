@@ -197,6 +197,23 @@ fn grayscale_dialog_displays_alpha_without_changing_the_stored_color() {
     assert_eq!(color(&h, id), original);
 }
 
+/// Guards against dropping the gradient editor's request for a picker: its swatch then does nothing when clicked.
+#[test]
+fn a_gradient_stop_swatch_opens_the_color_editor() {
+    let (mut h, _) = harness([0.0; 4]);
+    h.state_mut().run("graph.node.add", json!({"def": "gradient_map"})).unwrap();
+    h.run_steps(6);
+    h.get_by_label("Color stop 2 of 2").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Color stop 2 of 2").click();
+    h.run_steps(3);
+
+    assert!(h.query_by_role_and_label(Role::Dialog, "Color Editor").is_none(), "selecting a stop opens nothing");
+    open_well(&mut h);
+
+    assert!(h.query_by_role_and_label(Role::Dialog, "Color Editor").is_some());
+}
+
 #[test]
 fn instance_color_editor_keeps_float4_alpha_separate_from_rgb_vectors() {
     use materialcraft_engine::core::Graph;
