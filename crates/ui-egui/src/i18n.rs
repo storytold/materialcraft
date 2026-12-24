@@ -12,14 +12,15 @@ include!(concat!(env!("OUT_DIR"), "/craft_i18n.rs"));
 
 /// A language the interface offers.
 pub struct Language {
-    /// BCP 47 code ("en", "ar").
+    /// BCP 47 code ("en", "ar", "sv").
     pub code: &'static str,
     /// The language's own name, for the picker.
     pub name: &'static str,
 }
 
 /// The languages the interface offers; the first is the fallback.
-pub static LANGUAGES: [Language; 2] = [Language { code: "en", name: "English" }, Language { code: "ar", name: "العربية" }];
+pub static LANGUAGES: [Language; 3] =
+    [Language { code: "en", name: "English" }, Language { code: "ar", name: "العربية" }, Language { code: "sv", name: "Svenska" }];
 
 /// The embedded catalogs, offering only [`LANGUAGES`].
 static I18N: LazyLock<Arc<I18n>> = LazyLock::new(|| {
@@ -92,5 +93,12 @@ mod tests {
     fn arabic_is_embedded_without_a_checkout() {
         let arabic = super::I18N.from_code("ar").filter(|lang| super::I18N.code(*lang) == "ar");
         assert!(arabic.is_some_and(|lang| super::I18N.t(lang, "2D View") == "عرض ثنائي الأبعاد"));
+    }
+
+    /// A plain source build, with no craft-i18n checkout, still carries the Swedish catalog.
+    #[test]
+    fn swedish_is_embedded_without_a_checkout() {
+        let swedish = super::I18N.from_code("sv").filter(|lang| super::I18N.code(*lang) == "sv");
+        assert!(swedish.is_some_and(|lang| super::I18N.t(lang, "2D View") == "2D-vy"));
     }
 }
