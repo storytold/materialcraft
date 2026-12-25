@@ -21,3 +21,12 @@ fn every_text_family_draws_the_icon_glyphs() {
         assert!(icons.iter().all(|icon| chain.contains(icon)), "{family:?} reaches the icon faces: {chain:?}");
     }
 }
+
+/// A build with the craft-fonts face draws Georgian from it alone, without the system's fonts; a build without it
+/// leaves Georgian to the system.
+#[test]
+fn georgian_comes_from_the_embedded_face() {
+    let stack = ui_font_stack();
+    let embedded = !super::CRAFT_FONTS.is_empty();
+    assert_eq!(stack.covers_language("ka", false), embedded, "Georgian is drawn without system fonts exactly when a face is embedded");
+}

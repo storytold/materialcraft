@@ -4425,6 +4425,7 @@ dependencies = [
  "craft-color-ui",
  "craft-control",
  "craft-dialogs",
+ "craft-fonts-build",
  "craft-gpu-device",
  "craft-host",
  "craft-i18n",
