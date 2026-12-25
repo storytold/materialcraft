@@ -764,7 +764,7 @@ fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target:
     }
 
     let translations = crate::i18n::host_i18n();
-    let query = search.to_lowercase();
+    let mut matcher = crate::fuzzy::FuzzyMatcher::new(search);
     let uses_favorites = rules.is_some_and(|rules| rules.iter().any(|rule| rule.scope == RuleScope::Favorites));
     let rule_values: Vec<_> = rules.into_iter().flatten().map(FilterRule::comparison_value).collect();
 
@@ -782,8 +782,12 @@ fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target:
                 return false;
             }
 
-            if !query.is_empty() {
-                return translations.t(language, &entry.label).to_lowercase().contains(&query) || entry.id.to_lowercase().contains(&query);
+            if !matcher.is_empty() {
+                return matcher.matches_fields(&[
+                    crate::fuzzy::SearchField::fuzzy(translations.t(language, &entry.label)),
+                    crate::fuzzy::SearchField::substring(&entry.id),
+                    crate::fuzzy::SearchField::substring(&entry.category),
+                ]);
             }
 
             if let Some(rules) = rules {
