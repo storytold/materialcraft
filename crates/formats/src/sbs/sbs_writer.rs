@@ -174,11 +174,12 @@ impl SbsWriter {
                 .collect(),
             format: graph.format,
             format_mode: materialcraft_core::ParameterInheritance::Absolute,
+            pixel_size: graph.pixel_size,
+            pixel_size_mode: graph.pixel_size_mode,
             pixel_ratio: graph.pixel_ratio,
             pixel_ratio_mode: graph.pixel_ratio_mode,
             tiling: graph.tiling,
             tiling_mode: graph.tiling_mode,
-            ..Default::default()
         };
         out.push_str(&super::base_parameters::base_params_xml(&base, self, false).map_err(FormatError::Io)?);
         out.push_str("</baseParameters>");

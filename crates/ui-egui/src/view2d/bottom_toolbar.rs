@@ -3,14 +3,13 @@
 use craft_behavior::IconId;
 use craft_behavior::kurbo::Size;
 use craft_ui::bars::{Bar, BarKind};
-use craft_ui::buttons::{ActiveLook, IconButton, PopupMark, ToggleButton};
+use craft_ui::buttons::PopupMark;
 use craft_ui::canvas::{ViewCommands, ViewTarget};
-use craft_ui::contract::{Bind, Gap, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft_ui::contract::{Gap, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft_ui::display::Divider;
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::env::Env;
-use craft_ui::style::GlyphRole;
 use craft_ui::text::ZoomField;
 use egui::{Rect, Sense, Ui, vec2};
 use serde_json::json;
@@ -19,6 +18,7 @@ use super::shown::Shown;
 use crate::MaterialCraftApp;
 use crate::i18n::{tr, trf};
 use crate::state::ImageCamera;
+use crate::toolbar::{option_button, option_toggle};
 
 /// The channels the view can show: the `view.2d` id and label.
 pub(crate) const CHANNELS: [(&str, &str); 5] = [("rgba", "RGB"), ("r", "Red"), ("g", "Green"), ("b", "Blue"), ("a", "Alpha")];
@@ -43,17 +43,10 @@ fn icon(name: &'static str) -> IconSpec<'static> {
     IconSpec::svg(IconId::new(name))
 }
 
-/// A toggle button for one boolean `view.2d` setting, named by its tooltip text; pressed in while on
+/// A toggle button for one boolean `view.2d` setting, named by its tooltip text
 fn setting(ui: &mut Ui, acts: &mut Vec<Act>, glyph: &'static str, name: &'static str, parameter: &str, on: bool, enabled: bool) {
     let mut value = on;
-    ToggleButton::new(tr(name), Bind::bound(&mut value))
-        .icon(icon(glyph))
-        .icon_only()
-        .tooltip(tr(name))
-        .active_look(ActiveLook::Pressed)
-        .glyphs(GlyphRole::ToolRail)
-        .enabled(enabled)
-        .show(ui);
+    option_toggle(tr(name), &mut value, icon(glyph)).tooltip(tr(name)).enabled(enabled).show(ui);
     if value != on {
         acts.push(Act::View(json!({parameter: value})));
     }
@@ -70,9 +63,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let mut body_acts = Vec::new();
     let mut trailing_acts = Vec::new();
 
-    // The bar stands in the middle of its deeper dock slot, its pad only at the ends
-    let control = Env::of(ui).tokens.size.control.md;
-    ui.add_space(((ui.available_height() - control) / 2.0).max(0.0));
     Bar::new(tr("2D view display"), BarKind::Options)
         .pad_edges(PadEdges::Inline)
         .gap(Gap::None)
@@ -84,8 +74,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
             // Keep disabled controls in place when isolating a channel
             let all_channels = settings.channel == "rgba";
             setting(ui, &mut body_acts, "checker-swatch", "Show Checkerboard", "checkerboard", settings.checkerboard, all_channels);
-            setting(ui, &mut body_acts, "rgb-bars", "Consider image is alpha premultiplied.", "premultiplied", settings.premultiplied, all_channels);
-            setting(ui, &mut body_acts, "monitor-rgb", "Consider image in sRGB color space.", "srgb", settings.srgb, true);
+            setting(ui, &mut body_acts, "mc-rgb", "Consider image is alpha premultiplied.", "premultiplied", settings.premultiplied, all_channels);
+            setting(ui, &mut body_acts, "mc-display", "Consider image in sRGB color space.", "srgb", settings.srgb, true);
         });
 
     let ppp = ui.ctx().pixels_per_point();
@@ -116,12 +106,11 @@ fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
 
     // The icon alone cannot identify the active channel
     let tooltip = trf("Channels shown: {channel}", &[("channel", &tr(label))]);
-    let opener = IconButton::new(icon("color-layers"))
+    let opener = option_button(icon("mc-layers"))
         .label(name)
         .tooltip(tooltip)
         .popup(PopupKind::Menu)
-        .popup_mark(PopupMark::Beside)
-        .glyphs(GlyphRole::ToolRail)
+        .popup_mark(PopupMark::Menu)
         .choice(tr(label))
         .selected(current != "rgba")
         .show(ui);
@@ -149,28 +138,20 @@ fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
 /// sets each group off from the next.
 fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engine::View2d, image: Option<(craft_behavior::CanvasView, Size)>, fit: bool) {
     let has_image = image.is_some();
-    setting(ui, acts, "grid-nine-fill", "Toggle repeated tiling on or off", "tiled", settings.tiled, true);
+    setting(ui, acts, "mc-grid", "Toggle repeated tiling on or off", "tiled", settings.tiled, true);
     setting(ui, acts, "physical-size", "Use the physical size to display the image", "physicalSize", settings.physical_size, true);
 
     // Pressing Fit again recomputes the fitted view
     let mut fitted = fit;
     let name = tr("Make the image fit in the view");
-    ToggleButton::new(name, Bind::bound(&mut fitted))
-        .icon(icon("fit-square"))
-        .icon_only()
-        .tooltip(name)
-        .active_look(ActiveLook::Pressed)
-        .glyphs(GlyphRole::ToolRail)
-        .enabled(has_image)
-        .show(ui);
+    option_toggle(name, &mut fitted, icon("mc-maximize")).tooltip(name).enabled(has_image).show(ui);
     if fitted != fit {
         acts.push(Act::Fit);
     }
 
-    if IconButton::new(icon("arrows-out-cardinal"))
+    if option_button(icon("arrows-out-cardinal"))
         .label("1:1")
         .tooltip(tr("Reset the zoom by setting a 1:1 ratio between the image and the view."))
-        .glyphs(GlyphRole::ToolRail)
         .enabled(has_image)
         .show(ui)
         .clicked()
@@ -179,7 +160,7 @@ fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engi
     }
     Divider::vertical().show(ui);
 
-    if IconButton::new(icon("zoom-out-dot")).label(tr("Zoom out")).tooltip(tr("Zoom out")).glyphs(GlyphRole::ToolRail).enabled(has_image).show(ui).clicked() {
+    if option_button(icon("mc-minus-round")).label(tr("Zoom out")).tooltip(tr("Zoom out")).enabled(has_image).show(ui).clicked() {
         acts.push(Act::Zoom(ViewCommands::ZoomOut));
     }
 
@@ -190,7 +171,7 @@ fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engi
         acts.push(Act::Field(*view));
     }
 
-    if IconButton::new(icon("zoom-in-dot")).label(tr("Zoom in")).tooltip(tr("Zoom in")).glyphs(GlyphRole::ToolRail).enabled(has_image).show(ui).clicked() {
+    if option_button(icon("mc-plus-round")).label(tr("Zoom in")).tooltip(tr("Zoom in")).enabled(has_image).show(ui).clicked() {
         acts.push(Act::Zoom(ViewCommands::ZoomIn));
     }
     Divider::vertical().show(ui);
@@ -199,14 +180,8 @@ fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engi
     let name = tr("Maintain zoom");
     let tooltip = format!("{name}\n{}\n{}", tr("ON: Maintain pixel size"), tr("OFF: Keep the image size on screen"));
     let mut maintain = settings.maintain_zoom;
-    let lock = if maintain { "lock-small" } else { "lock-small-open" };
-    ToggleButton::new(name, Bind::bound(&mut maintain))
-        .icon(icon(lock))
-        .icon_only()
-        .tooltip(tooltip)
-        .active_look(ActiveLook::Pressed)
-        .glyphs(GlyphRole::ToolRail)
-        .show(ui);
+    let lock = if maintain { "mc-lock" } else { "mc-unlock" };
+    option_toggle(name, &mut maintain, icon(lock)).tooltip(tooltip).show(ui);
     if maintain != settings.maintain_zoom {
         acts.push(Act::View(json!({"maintainZoom": maintain})));
     }

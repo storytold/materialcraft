@@ -68,7 +68,7 @@ mod graph_search_commands;
 mod node_search;
 pub use node_search::NodeSearch;
 mod aligned_node;
-pub use aligned_node::{DOT_NODE_DIAMETER, NODE_CAPTION_HEIGHT, NODE_CARD_SIDE};
+pub use aligned_node::{DOT_NODE_DIAMETER, NODE_CAPTION_HEIGHT, NODE_CARD_SIDE, node_card_height};
 mod graph_variables;
 pub use graph_variables::{finder_variables, graph_variables, search_variables};
 mod graph_tab;

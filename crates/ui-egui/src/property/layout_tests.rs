@@ -79,6 +79,129 @@ fn node_of(def: &str) -> Harness<'static, MaterialCraftApp> {
 }
 
 #[test]
+fn a_missing_function_result_is_announced_from_the_base_header_until_recooked() {
+    use materialcraft_engine::core::{FunctionGraph, Value};
+
+    let mut h = node_of("value_processor");
+    let id = h.state().session.selection[0];
+    h.state_mut().session.cook();
+    h.run();
+    let warning = h.state().session.cooked.nodes[&id].error.clone().unwrap();
+    let warning = crate::i18n::tr(&warning);
+    let base = h.get_by_role_and_label(Role::Group, "Base parameters");
+    let button = base.get_by_role_and_label(Role::Button, warning);
+    assert!(button.rect().center().x > base.rect().center().x);
+    button.focus();
+    h.run();
+    assert!(h.get_by_role_and_label(Role::Button, warning).is_focused());
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(h.state().status, warning);
+
+    let target = json!({"kind": "parameter", "node": id, "parameter": "function"});
+    let function = FunctionGraph::constant(Value::Int(1));
+    h.state_mut().run("graph.function.set", json!({"target": target, "function": function})).unwrap();
+    h.state_mut().session.cook();
+    h.run();
+    assert!(h.state().session.cooked.nodes[&id].error.is_none());
+    assert!(h.query_by_role_and_label(Role::Button, warning).is_none());
+}
+
+#[test]
+fn composite_editors_include_their_color_alpha_and_interpolation_controls() {
+    let mut blend = node_of("blend");
+    let id = blend.state().session.selection[0];
+    let alpha = |app: &MaterialCraftApp| app.session.graph().unwrap().node(id).unwrap().params.get("alpha").and_then(|v| v.as_bool()).unwrap_or(true);
+    let original = alpha(blend.state());
+    blend.get_by_role_and_label(Role::CheckBox, "Alpha blending").click();
+    blend.run();
+    assert_ne!(alpha(blend.state()), original);
+    blend.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(alpha(blend.state()), original);
+
+    for (def, name) in [("bitmap", "Color space"), ("gradient_map", "Interpolation")] {
+        let panel = node_of(def);
+        let option = panel.get_by_role_and_label(Role::ComboBox, name);
+        assert!(!option.accesskit_node().is_disabled(), "{def} needs an editable {name}");
+    }
+}
+
+#[test]
+fn a_node_header_can_add_a_typed_input_or_prepare_an_exposure_without_committing_it() {
+    use materialcraft_engine::core::ValueType;
+
+    let mut h = node_of("blur");
+    let id = h.state().session.selection[0];
+    h.get_by_role_and_label(Role::Button, "Add value input").focus();
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    h.get_by_role_and_label(Role::MenuItem, "Float2").click();
+    h.run();
+    assert!(h.state().session.graph().unwrap().node(id).unwrap().input_values.values().any(|kind| *kind == ValueType::Float2));
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    h.run();
+    assert!(h.state().session.graph().unwrap().node(id).unwrap().input_values.is_empty());
+
+    h.get_by_role_and_label(Role::Button, "Expose as new graph input").click();
+    h.run();
+    h.get_by_role_and_label(Role::MenuItem, "Intensity").click();
+    h.run();
+    assert!(h.state().expose_parameter_dialog.is_some());
+    assert!(h.state().session.graph().unwrap().exposed.is_empty());
+}
+
+#[test]
+fn both_gradient_editors_set_the_same_addressing_flag() {
+    for def in ["gradient_map", "gradient_dynamic"] {
+        let mut h = node_of(def);
+        let id = h.state().session.selection[0];
+        for (label, repeat) in [("Repeat", true), ("Clamp", false)] {
+            h.get_by_label(label).click();
+            h.run();
+            let node = h.state().session.graph().unwrap().node(id).unwrap();
+            assert_eq!(node.params["repeat"].as_bool(), Some(repeat), "{def} {label}");
+        }
+    }
+}
+
+#[test]
+fn editing_node_pixel_height_preserves_pixel_width_and_output_dimensions() {
+    let mut h = node_of("uniform");
+    let id = h.state().session.selection[0];
+    let base = |app: &MaterialCraftApp| app.session.graph().unwrap().node(id).unwrap().base.clone();
+    let before = base(h.state());
+    h.get_by_role_and_label(Role::SpinButton, "Pixel height").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("2.375".into()));
+    h.key_press(egui::Key::Enter);
+    h.run();
+
+    let after = base(h.state());
+    assert_eq!(after.pixel_size, [before.pixel_size[0], 2.375]);
+    assert_eq!(after.size, before.size);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(base(h.state()), before);
+}
+
+#[test]
+fn combined_grayscale_weights_replace_the_overridden_channel_sliders_until_reset() {
+    use materialcraft_engine::core::{FunctionGraph, Value};
+    let mut h = node_of("grayscale_conversion");
+    let id = h.state().session.selection[0];
+    let function = FunctionGraph::constant(Value::Float4([0.3, 0.2, 0.4, 0.1]));
+    h.state_mut().run("graph.node.function", json!({"id": id.0, "param": "weights", "function": function})).unwrap();
+    h.run();
+    assert!(h.query_by_role_and_label(Role::Button, "Parameter actions: RGBA weights").is_some());
+    assert!(h.query_by_role_and_label(Role::Slider, "Red weight").is_none());
+
+    h.state_mut().run("graph.node.reset", json!({"id": id.0, "param": "weights"})).unwrap();
+    h.run();
+    assert!(h.query_by_role_and_label(Role::Slider, "Red weight").is_some());
+}
+
+#[test]
 fn curve_drag_through_a_rounded_level_updates_live_and_undoes_once() {
     use materialcraft_engine::core::{Curve, CurvePoint, NodeId, Value};
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
@@ -126,6 +249,23 @@ fn the_value_input_shows_its_default_in_a_group_without_an_image_usage() {
     assert_eq!((track.accesskit_node().min_numeric_value(), track.accesskit_node().max_numeric_value()), (Some(0.0), Some(1.0)));
     assert!(harness.query_all_by_label("Component Usage").count() == 0, "an image usage does not apply to a value");
     assert!(harness.query_by_role_and_label(Role::TextInput, "Identifier").is_some(), "the Attributes group exposes the port identifier");
+}
+
+#[test]
+fn a_value_input_can_switch_to_text_and_undo_to_its_numeric_widget() {
+    let mut h = node_of("input_value");
+    let id = h.state().session.selection[0];
+    h.get_by_role_and_label(Role::ComboBox, "Value type").click();
+    h.run();
+    h.get_by_role_and_label(Role::ListBoxOption, "String").click();
+    h.run();
+
+    let node = h.state().session.graph().unwrap().node(id).unwrap();
+    assert!(matches!(node.params.get("default"), Some(materialcraft_engine::core::Value::Text(_))));
+    assert!(h.query_by_role_and_label(Role::TextInput, "Value").is_some());
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    h.run();
+    assert!(h.query_by_role_and_label(Role::Slider, "Value").is_some());
 }
 
 #[test]
@@ -245,7 +385,7 @@ fn uniform_base_parameters_show_each_caption_once_and_the_parent_scale_for_both_
 fn port_table_titles_are_plain_text_and_the_metadata_action_fits_the_section_band() {
     let mut h = node_of("output");
     let add = h.get_by_role_and_label(Role::Button, "Add metadata");
-    let band = h.get_by_role_and_label(Role::Heading, "Conditions").rect();
+    let band = h.get_by_role_and_label(Role::Heading, "CONDITIONS").rect();
 
     assert!(add.rect().height() <= band.height() + 1.0, "add {:?}, band {band:?}", add.rect());
     add.click();
@@ -358,4 +498,16 @@ fn atomic_material_inspectors_show_the_groups_their_node_uses() {
         }
         assert!(!shown("Node label"), "{}", def.id);
     }
+}
+
+#[test]
+fn reference_properties_open_with_parameters_and_keep_the_reference_name() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let reference = app.run("graph.instance.add", json!({"package":"sbs://materials/pbr/bricks_001.sbs","graph":"bricks_001"})).unwrap();
+    app.run("graph.select", json!({"ids":[reference["id"]]})).unwrap();
+    let h = panel(app, "reference");
+    assert!(h.query_by_role_and_label(Role::TextInput, "Node label").is_none());
+    assert!(h.query_by_role_and_label(Role::Group, "BASE PARAMETERS").is_some());
+    assert!(h.query_by_role_and_label(Role::Button, "Open graph").is_some());
+    assert!(super::title(h.state()).contains("Bricks"));
 }

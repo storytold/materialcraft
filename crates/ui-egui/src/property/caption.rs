@@ -1,23 +1,71 @@
 //! A parameter's caption above its control, and whether its value has unsaved changes.
 
 use crate::MaterialCraftApp;
-use craft_ui::contract::{Show as _, ShowContainer as _};
+use craft_behavior::value::EditEvents;
+use craft_ui::choice::Checkbox;
+use craft_ui::contract::{Bind, FieldLayout, Gap, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel};
 use craft_ui::display::Text;
+use craft_ui::form::Field;
 use craft_ui::layout_components::{Row, Stack};
+use craft_ui::primitives::{ContentPainterCx, TextRun};
+use craft_ui::runtime::env::{Env, Label};
+use craft_ui::style::{Ink, TypeRole};
 use egui::Ui;
 use materialcraft_engine::core::{Node, NodeId};
 
 /// `label` as a caption over its control: italic with a trailing " *" while the value has unsaved changes.
 pub(crate) fn caption(ui: &mut Ui, label: &str, unsaved: bool) {
     let text = if unsaved { Text::new(marked(label, true)).italic() } else { Text::new(label.to_owned()) };
-    let _ = text.show(ui);
+    let _ = text.role(TypeRole::BodyStrong).show(ui);
+}
+
+/// Keep the rule outside the caption row so it spans both the label and the action buttons.
+pub(crate) fn divider(ui: &mut Ui) {
+    craft_ui::display::Divider::horizontal().show(ui);
+}
+
+/// A caption with no trailing actions.
+pub(crate) fn variable(ui: &mut Ui, label: &str, unsaved: bool) {
+    divider(ui);
+    caption(ui, label, unsaved);
+}
+
+/// Keep the field's accessible name on its editor. The visible heading uses the same
+/// type role as the other variables, without a second label in the accessibility tree.
+pub(crate) fn field(ui: &mut Ui, label: impl Into<Label>) -> Field<'static> {
+    divider(ui);
+    let label = label.into();
+    let env = Env::of(ui);
+    ContentPainterCx::new(ui.painter().clone(), &env, Ink::OnPanel).with_draw(|draw| {
+        let run = TextRun::new(label.as_str()).role(TypeRole::BodyStrong);
+        let layout = draw.layout(&run, ui.available_width());
+        let (_, rect) = ui.allocate_space(layout.galley.size());
+        draw.galley(egui::pos2(draw.text_x(rect, &run, &layout), rect.top()), &layout);
+    });
+    Field::new(label).layout(FieldLayout::Above).side(SideLabel::new().kind(LabelKind::Hidden))
+}
+
+/// Keep the visible text inside the checkbox's pointer and keyboard target.
+pub(crate) fn checkbox(ui: &mut Ui, label: impl Into<Label>, value: bool, enabled: bool) -> EditEvents<bool> {
+    let label = label.into();
+    Row::new()
+        .enabled(enabled)
+        .show(ui, |ui, body| {
+            let side = SideLabel::new().kind(LabelKind::Hidden).layout(FieldLayout::After);
+            let text = Text::new(label.clone()).role(TypeRole::BodyStrong);
+            body.labelled_with(ui, "flag", label.clone(), side, Checkbox::new(Bind::given(value)), text).events
+        })
+        .inner
+        .unwrap_or_default()
 }
 
 /// A row's caption line: `lead` (the caption, or a check box naming itself) and `actions` at the line's end. Every
 /// Properties row has its actions here, so its control below takes the panel's whole width.
 /// Both closures run in every pass of the line's body, measuring passes included.
 pub(crate) fn line<R>(ui: &mut Ui, mut lead: impl FnMut(&mut Ui) -> R, mut actions: impl FnMut(&mut Ui)) -> Option<R> {
+    divider(ui);
     Row::new()
+        .gap(Gap::Tight)
         .fill_width()
         .show(ui, |ui, _| {
             let shown = Stack::new().fill_width().show(ui, |ui, _| lead(ui)).inner;

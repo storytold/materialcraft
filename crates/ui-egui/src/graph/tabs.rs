@@ -20,11 +20,12 @@ pub(crate) fn title(name: &str) -> String {
 fn caption(ui: &mut Ui, id: usize, label: &str, selected: bool, index: usize, max_width: f32) -> egui::Response {
     // Measure with native tab spacing before painting the shared panel heading
     let env = Env::of(ui);
-    let mut size = Tab::new(label.to_owned())
+    let mut size = Tab::new(title_controls::display_title(label))
         .kind(TabKind::Ribbon)
         .icon(IconSpec::svg(IconId::new(title_actions::glyph(PanelTitleTarget::Graph(id)))))
         .measure_in(ui, craft_behavior::Proposal::Ideal);
     size.x = size.x.min(max_width.max(0.0));
+    size.y = env.tokens.size.panel_header;
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Tab, ui.is_enabled(), label));
     ui.ctx().accesskit_node_builder(response.id, |node| {
@@ -87,7 +88,8 @@ pub(crate) fn strip(app: &mut MaterialCraftApp, ui: &mut Ui, views: &[(usize, St
             let layout = if env.direction.is_rtl() { Layout::right_to_left(Align::Center) } else { Layout::left_to_right(Align::Center) };
             ui.with_layout(layout, |ui| {
                 ui.set_height(height);
-                ui.spacing_mut().item_spacing.x = env.tokens.space.gap.tight;
+                // Full-height action squares meet the next tab without an extra margin.
+                ui.spacing_mut().item_spacing.x = 0.0;
                 for (index, (id, label)) in views.iter().enumerate() {
                     let active = *id == selected;
                     let title = title(label);
@@ -115,26 +117,13 @@ pub(crate) fn strip(app: &mut MaterialCraftApp, ui: &mut Ui, views: &[(usize, St
                         }
 
                         let controls = ui.scope_builder(UiBuilder::new().accessibility_parent(tab.id), |ui| {
-                            title_controls::show(app, ui, PanelTitleTarget::Graph(*id), &title, active)
+                            title_controls::show(app, ui, PanelTitleTarget::Graph(*id), &title, active, rect.height())
                         });
                         if let Some(command) = controls.inner.0 {
                             action = Some((PanelTitleTarget::Graph(*id), command));
                         }
 
-                        let mut face = egui::Rect::from_x_y_ranges(ui.min_rect().x_range(), rect.y_range());
-                        if !active {
-                            let close = controls.inner.1;
-                            let inset = ((height - close.height()) / 2.0).max(0.0);
-                            let gap = if index + 1 < views.len() { ui.spacing().item_spacing.x } else { 0.0 };
-                            let x = if env.direction.is_rtl() { close.left() - inset + gap } else { close.right() + inset - gap };
-                            ui.expand_to_include_x(x);
-                            if env.direction.is_rtl() {
-                                face.min.x = close.left() - inset;
-                            } else {
-                                face.max.x = close.right() + inset;
-                            }
-                        }
-
+                        let face = egui::Rect::from_x_y_ranges(ui.min_rect().x_range(), rect.y_range());
                         if active || ui.rect_contains_pointer(face) {
                             let fill = if active { selected_fill } else { craft_ui::style::rgba_color(env.tokens.color.surface.control) };
                             ui.painter().set(background, egui::Shape::rect_filled(face, 0.0, fill));

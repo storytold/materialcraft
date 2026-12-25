@@ -48,6 +48,10 @@ pub(crate) fn multiple(app: &MaterialCraftApp) -> bool {
     app.view_tabs.tabs.len() > 1
 }
 
+pub(crate) fn has_graph(app: &MaterialCraftApp, id: usize) -> bool {
+    app.view_tabs.tabs.iter().any(|tab| tab.id == id && tab.root(app).get(&app.session).is_ok())
+}
+
 pub(crate) fn is_floating(app: &MaterialCraftApp, id: usize) -> bool {
     app.view_tabs.tabs.iter().any(|tab| tab.id == id && tab.floating)
 }

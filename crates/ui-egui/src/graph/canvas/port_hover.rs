@@ -1,0 +1,200 @@
+//! A passive, canvas-clipped highlight over the cards. Craft's graph keeps all hit testing,
+//! accessibility, selection, drag targets and wire routing.
+
+use super::super::{
+    node_colors::NodeColors,
+    node_kind::{DOT_PORT_OFFSET, InputMark, MaterialKind, port_radius, title_size},
+};
+use craft_behavior::CanvasView;
+use craft_ui::graph::{NodeKind, NodeShape, PortSide};
+use craft_ui::runtime::env::Env;
+use craft_ui::style::{DataColor, StyleCx, rgba_color};
+use egui::{FontFamily, FontId, Pos2, Rect, Ui, Vec2, vec2};
+use materialcraft_engine::nodes::PortKind;
+
+#[derive(Default)]
+pub(crate) struct PortHover {
+    direct: Option<(usize, usize, PortLabel)>,
+    others: Vec<PortLabel>,
+}
+
+struct PortLabel {
+    center: Pos2,
+    side: PortSide,
+    tone: DataColor,
+    label: String,
+    mark: InputMark,
+    dot: bool,
+    text_size: f32,
+    direct: bool,
+    radius: f32,
+}
+
+impl PortHover {
+    pub(crate) fn at_pointer(ui: &Ui, view: &CanvasView, cards: &[Rect], kinds: &[&dyn NodeKind<()>], material: &[MaterialKind]) -> Self {
+        Self { direct: Self::nearest(ui, view, cards, kinds, material), others: Vec::new() }
+    }
+
+    /// A connector belongs to its card even where the circle extends past the edge.
+    pub(crate) fn over(&self, row: usize, pointer_over: bool) -> bool {
+        self.direct.as_ref().map_or(pointer_over, |(owner, ..)| *owner == row)
+    }
+
+    /// Resolve the nearest visible socket using the same offsets and transform as the wires.
+    /// In a tie the last painted card wins. The label never extends the hover area.
+    fn nearest(ui: &Ui, view: &CanvasView, cards: &[Rect], kinds: &[&dyn NodeKind<()>], material: &[MaterialKind]) -> Option<(usize, usize, PortLabel)> {
+        let pointer = ui.ctx().pointer_hover_pos().filter(|point| view.rect.contains(*point))?;
+        if ui.ctx().layer_id_at(pointer).is_some_and(|layer| layer.order > ui.layer_id().order) {
+            return None;
+        }
+
+        let zoom = view.zoom as f32;
+        let at = view.to_doc(pointer);
+        let at = egui::pos2(at.x as f32, at.y as f32);
+        let env = Env::of(ui);
+        let cx = StyleCx::of_env(ui.ctx(), &env);
+        let radius = port_radius(&cx) * zoom;
+        let reach = radius / zoom;
+        // Screen distances stay finite even when fitting a graph spans almost the whole f32 range.
+        let mut closest = radius * radius;
+        let mut hovered = None;
+        for (row, (rect, kind)) in cards.iter().zip(kinds).enumerate() {
+            if !rect.expand(reach + DOT_PORT_OFFSET).contains(at) {
+                continue;
+            }
+            // The centre of a routing dot is its move handle, separate from the two endpoints.
+            if kind.shape() == NodeShape::Dot && rect.center().distance(at) < rect.width() * 0.5 {
+                continue;
+            }
+            for index in 0..kind.port_count() {
+                let pos = super::to_screen(view, rect.min + kind.port_offset(index, rect.size()));
+                let distance = pos.distance_sq(pointer);
+                if distance <= closest {
+                    closest = distance;
+                    hovered = Some((row, *kind, index, pos));
+                }
+            }
+        }
+        let (row, kind, index, pos) = hovered?;
+        let mark = material.get(row).map_or_else(InputMark::default, |node| node.input_mark(index));
+        let dot = kind.shape() == NodeShape::Dot;
+        let label = if dot { String::new() } else { kind.port_name(index) };
+        let text_size = title_size(&cx, (!material.is_empty()).then_some(zoom)) * zoom;
+        let label =
+            PortLabel { center: pos, side: kind.port_side(index), tone: kind.port_tone(index, &cx)?, label, mark, dot, text_size, radius, direct: true };
+        Some((row, index, label))
+    }
+
+    /// The card and the hovered socket share label metrics and position. Only the active
+    /// socket gets a plate and its contrasting ink. Neither form takes pointer input.
+    pub(crate) fn card(&mut self, view: &CanvasView, rect: Rect, kind: &dyn NodeKind<()>, cx: &StyleCx<'_>, material: bool) {
+        if kind.shape() == NodeShape::Dot {
+            return;
+        }
+        let zoom = view.zoom as f32;
+        let radius = port_radius(cx) * zoom;
+        let text_size = title_size(cx, material.then_some(zoom)) * zoom;
+        // Once the header reaches its minimum readable size, keep adjacent names
+        // clear of one another even as the card continues to shrink.
+        let middle = super::to_screen(view, rect.center()).y;
+        let mut pitch = [f32::INFINITY; 2];
+        let mut last = [None; 2];
+        for index in 0..kind.port_count() {
+            let side = match kind.port_side(index) {
+                PortSide::Left => 0,
+                PortSide::Right => 1,
+                _ => continue,
+            };
+            let y = kind.port_offset(index, rect.size()).y * zoom;
+            if let Some(previous) = last[side].replace(y) {
+                pitch[side] = pitch[side].min((y - previous).abs());
+            }
+        }
+        let spacing = pitch.map(|gap| ((text_size * 1.5 + cx.tokens.stroke.thin) / gap.max(f32::EPSILON)).max(1.0));
+        self.others = (0..kind.port_count())
+            .filter(|&index| self.direct.as_ref().is_none_or(|(_, active, _)| *active != index))
+            .filter_map(|index| {
+                let mut center = super::to_screen(view, rect.min + kind.port_offset(index, rect.size()));
+                let scale = match kind.port_side(index) {
+                    PortSide::Left => spacing[0],
+                    PortSide::Right => spacing[1],
+                    _ => 1.0,
+                };
+                center.y = middle + (center.y - middle) * scale;
+                Some(PortLabel {
+                    center,
+                    side: kind.port_side(index),
+                    tone: kind.port_tone(index, cx)?,
+                    label: kind.port_name(index),
+                    mark: InputMark::default(),
+                    dot: false,
+                    text_size,
+                    radius,
+                    direct: false,
+                })
+            })
+            .collect();
+    }
+
+    pub(crate) fn paint(self, ui: &Ui, canvas: Rect) {
+        for label in self.others {
+            label.paint(ui, canvas);
+        }
+        if let Some((_, _, active)) = self.direct {
+            active.paint(ui, canvas);
+        }
+    }
+}
+
+impl PortLabel {
+    fn paint(self, ui: &Ui, canvas: Rect) {
+        let env = Env::of(ui);
+        let cx = StyleCx::of_env(ui.ctx(), &env);
+        let colors = cx.token_group::<NodeColors>();
+        let fill = rgba_color(colors.hover_outline());
+        let ink = if self.direct { cx.ink_on(DataColor::new(fill)).egui() } else { rgba_color(cx.tokens.color.text.muted) };
+        let layer = egui::LayerId::new(ui.layer_id().order, ui.scope_id().with("hovered-port"));
+        ui.ctx().set_sublayer(ui.layer_id(), layer);
+        let painter = ui.ctx().layer_painter(layer).with_clip_rect(canvas.intersect(ui.clip_rect()));
+        let radius = self.radius;
+        let inner = radius * 0.75;
+        if self.dot {
+            painter.circle_filled(self.center, radius, fill);
+            if self.mark.primary {
+                painter.circle_filled(self.center, radius * 0.25, rgba_color(colors.port_primary));
+            }
+            return;
+        }
+        let mut plate = Rect::from_center_size(self.center, Vec2::splat(2.0 * radius));
+        let label = if self.label.is_empty() {
+            None
+        } else {
+            let font = FontId::new(self.text_size, FontFamily::Name(craft_ui::fonts::SEMIBOLD.into()));
+            let galley = painter.layout_no_wrap(self.label, font, ink);
+            let size = galley.size();
+            let center = self.center
+                + match self.side {
+                    PortSide::Left => vec2(-radius * 2.0 - size.x / 2.0, 0.0),
+                    PortSide::Top => vec2(0.0, -radius * 1.5 - size.y / 2.0),
+                    PortSide::Bottom => vec2(0.0, radius * 1.5 + size.y / 2.0),
+                    _ => vec2(radius * 2.0 + size.x / 2.0, 0.0),
+                };
+            let text = Rect::from_center_size(center, size);
+            plate = plate.union(text.expand2(vec2(radius, cx.tokens.stroke.thin)));
+            Some((text.min, galley))
+        };
+        if self.direct {
+            painter.rect_filled(plate, radius, fill);
+            painter.circle_filled(self.center, inner, self.tone.0);
+            if self.mark.split {
+                painter.add(egui::Shape::convex_polygon(InputMark::half(self.center, inner), rgba_color(colors.port(PortKind::Color)), egui::Stroke::NONE));
+            }
+            if self.mark.primary {
+                painter.circle_filled(self.center, radius * 0.25, rgba_color(colors.port_primary));
+            }
+        }
+        if let Some((at, galley)) = label {
+            painter.galley(at, galley, ink);
+        }
+    }
+}

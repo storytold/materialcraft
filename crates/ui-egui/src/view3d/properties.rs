@@ -10,7 +10,7 @@ use craft_theme::Srgba;
 use craft_ui::buttons::Button;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, FieldLayout, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
-use craft_ui::display::{Divider, Icon, Picture, PictureSize, Shade, Text};
+use craft_ui::display::{Icon, Picture, PictureSize, Shade, Text};
 use craft_ui::form::{Field, SliderField, SliderFieldLayout};
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::list::ThumbAspect;
@@ -18,7 +18,7 @@ use craft_ui::pickers::Select;
 use craft_ui::primitives::IconSpec;
 use craft_ui::sections::DropAction;
 use craft_ui::style::TypeRole;
-use craft_ui::text::NumberField;
+use craft_ui::text::{NumberField, TextField};
 use craft_ui::value_drag::{AngleDial, AngleOrientation, Slider};
 use egui::Ui;
 use materialcraft_engine::View3d;
@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use super::{Subject, color_target::ColorTarget, for_material};
 use crate::MaterialCraftApp;
 use crate::i18n::{tr, trf};
-use crate::properties::section;
+use crate::properties::{caption, section};
 
 /// The most repeats a tiling slider reaches; typing or a command goes further
 const TILING_SLIDER_LIMIT: f32 = 16.0;
@@ -44,13 +44,14 @@ pub(crate) fn title(app: &MaterialCraftApp) -> Option<String> {
 /// Draw the inspected part of the 3D view. Returns false when the panel shows something else
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
     let Some(subject) = super::inspected(app) else { return false };
-    show_subject(app, ui, subject);
+    show_subject(app, ui, subject, app.view3d.material_index);
     true
 }
 
-pub(crate) fn show_subject(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Subject) {
-    // Share the graph inspector inset across subjects
-    crate::properties::inspect(app, ui, ("view3d", subject.label()), |app, ui| match subject {
+pub(crate) fn show_subject(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Subject, material_index: usize) {
+    // Keep each material's focused field and pending edits with its own document and slot
+    let target = (subject == Subject::Material).then_some((app.session.document_id, material_index));
+    crate::properties::inspect(app, ui, ("view3d", subject.label(), target), |app, ui| match subject {
         Subject::Mesh => {
             Text::new(super::scene_label(app)).role(TypeRole::BodyStrong).show(ui);
             if let Some(frame) = &app.view3d.shown_scene {
@@ -58,8 +59,10 @@ pub(crate) fn show_subject(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Sub
                 Text::new(trf("Faces: {count}", &[("count", &mesh.triangle_count())])).show(ui);
                 Text::new(trf("Vertices: {count}", &[("count", &mesh.vertex_count())])).show(ui);
             }
+            let tangents = checkbox(ui, "Show vertex tangent space", app.session.view3d.vertex_tangent_space, true);
+            set(app, "vertexTangentSpace", &tangents);
         }
-        Subject::Material => material(app, ui),
+        Subject::Material => material(app, ui, material_index),
         Subject::Lights => lights(app, ui),
         Subject::Camera => camera(app, ui),
         Subject::Environment => environment(app, ui),
@@ -80,7 +83,8 @@ fn set<T: serde::Serialize>(app: &mut MaterialCraftApp, parameter: &str, events:
 
 /// A check box and its edits
 fn checkbox(ui: &mut Ui, label: &'static str, on: bool, enabled: bool) -> EditEvents<bool> {
-    Checkbox::new(Bind::given(on)).label(tr(label)).enabled(enabled).show(ui).events
+    caption::divider(ui);
+    caption::checkbox(ui, tr(label), on, enabled)
 }
 
 /// A slider over `track` with its number, and its edits; typing may reach `typed`. Rows of whole numbers have
@@ -108,8 +112,7 @@ fn slider(
         field
     };
     // The caption over the line, the track and then the number on it.
-    Field::new(tr(label))
-        .layout(FieldLayout::Above)
+    caption::field(ui, tr(label))
         .enabled(enabled)
         .show(ui, |ui, _| field().show(ui).edit.events)
         .inner
@@ -117,15 +120,19 @@ fn slider(
         .map(move |shown| if decimals == 0 { shown.round() as f32 } else { shown as f32 })
 }
 
+/// The displacement tool keeps its own plain field outside Properties.
+pub(super) fn tessellation(ui: &mut Ui, value: f32) -> EditEvents<u32> {
+    tessellation_field(ui, value, Field::new(tr("Tessellation factor")).layout(FieldLayout::Above))
+}
+
 /// The tessellation factors as a slider over their positions in [`View3d::TESSELLATIONS`], each position a labelled
 /// mark, with the factor `value` picked. The slider steps by position, so an arrow key or a wheel notch moves to the
 /// next factor and never to a value the view would snap back.
-pub(super) fn tessellation(ui: &mut Ui, value: f32) -> EditEvents<u32> {
+fn tessellation_field(ui: &mut Ui, value: f32, field: Field<'_>) -> EditEvents<u32> {
     let picked = View3d::nearest_tessellation(value) as u32;
     let position = View3d::TESSELLATIONS.iter().position(|&factor| factor == picked).unwrap_or(0);
     let last = View3d::TESSELLATIONS.len().saturating_sub(1);
-    Field::new(tr("Tessellation factor"))
-        .layout(FieldLayout::Above)
+    field
         .show(ui, |ui, _| {
             Slider::new(Bind::given(position as f64), 0.0..=last as f64)
                 .label(tr("Tessellation factor"))
@@ -149,8 +156,7 @@ fn repeats(ui: &mut Ui, label: &'static str, value: f32) -> EditEvents<f32> {
 /// A colour well for a linear colour, and its edits as linear colours
 fn color_row(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, label: &'static str, color: [f32; 3], enabled: bool) -> EditEvents<[f32; 3]> {
     let displayed = color.map(linear_to_srgb);
-    Field::new(tr(label))
-        .layout(FieldLayout::Above)
+    caption::field(ui, tr(label))
         .enabled(enabled)
         .show(ui, |ui, _| {
             super::property_colors::display_input(app, ui, ("material", index, label), tr(label), Srgba::from_rgb_array(displayed), Channels::Rgb).map(
@@ -168,8 +174,7 @@ fn color_row(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, label: &'sta
 
 /// A labelled number field dragged `speed` per point, and its edits
 fn number_row(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusive<f32>, speed: f32, enabled: bool) -> EditEvents<f32> {
-    Field::new(tr(label))
-        .layout(FieldLayout::Above)
+    caption::field(ui, tr(label))
         .enabled(enabled)
         .show(ui, |ui, _| {
             NumberField::named(tr(label), Bind::given(value))
@@ -187,8 +192,7 @@ fn number_row(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusiv
 
 /// A drop-down over `entries`, and its picks. `placeholder` shows while the value is no entry
 fn choice<T: BoundValue>(ui: &mut Ui, label: &'static str, current: &T, entries: Vec<Entry<T>>, placeholder: Option<String>, enabled: bool) -> EditEvents<T> {
-    Field::new(tr(label))
-        .layout(FieldLayout::Above)
+    caption::field(ui, tr(label))
         .enabled(enabled)
         .show(ui, |ui, _| {
             let mut select = Select::new(tr(label), Bind::given(current.clone()), &entries).enabled(enabled).sizing(Sizing::FillWidth);
@@ -223,11 +227,9 @@ fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
         let backgrounds = Background::ALL.iter().map(|&background| Entry::new(background, tr(background.label()))).collect();
         set(app, "background", &choice(ui, "Background Type", &background, backgrounds, None, true).map(|background| background.id()));
         super::property_colors::row(app, ui, ColorTarget::CameraBackground);
-        Divider::horizontal().show(ui);
         set(app, "overrideResolution", &checkbox(ui, "Override Render Resolution", override_resolution, true));
         set(app, "viewportResolution", &checkbox(ui, "Use viewport resolution", viewport_resolution, override_resolution));
         resolution_fields(app, ui, render_resolution, render_scale, override_resolution, override_resolution && !viewport_resolution);
-        Divider::horizontal().show(ui);
         set(app, "autoClip", &checkbox(ui, "Automatic Clip Planes", auto_clip, true));
         set(app, "nearClip", &number_row(ui, "Near Clip Plane", near_clip, View3d::CLIP, 0.5, !auto_clip));
         set(app, "farClip", &number_row(ui, "Far Clip Plane", far_clip, View3d::CLIP, 5.0, !auto_clip));
@@ -257,7 +259,6 @@ fn lights(app: &mut MaterialCraftApp, ui: &mut Ui) {
         let key = target.key();
         section(ui, key, tr(title), |ui| {
             light_properties(app, ui, target, light.enabled);
-            Divider::horizontal().show(ui);
             send(
                 app,
                 &slider(ui, "Intensity", light.intensity, 0.0..=PointLight::MAX_INTENSITY, None, 2, light.enabled),
@@ -269,7 +270,6 @@ fn lights(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
 fn light_properties(app: &mut MaterialCraftApp, ui: &mut Ui, light: ColorTarget, created: bool) {
     send(app, &checkbox(ui, "Created", created, true), |value| json!({light.key(): {"enabled": value}}));
-    Divider::horizontal().show(ui);
     super::property_colors::row(app, ui, light);
 }
 
@@ -277,10 +277,9 @@ fn environment(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let View3d { env_enabled, exposure, env_rotation, .. } = app.session.view3d;
 
     set(app, "envEnabled", &checkbox(ui, "Enabled", env_enabled, true));
-    Divider::horizontal().show(ui);
     set(app, "exposure", &slider(ui, "Exposure", exposure, View3d::EXPOSURE, None, 2, true));
-    Divider::horizontal().show(ui);
-    Text::new(tr("Rotation Angle")).show(ui);
+    caption::divider(ui);
+    caption::caption(ui, tr("Rotation Angle"), false);
     Row::new().show(ui, |ui, _| {
         // The panorama starts a quarter turn before the dial’s noon position
         let degrees = f64::from(env_rotation);
@@ -298,13 +297,17 @@ fn environment(app: &mut MaterialCraftApp, ui: &mut Ui) {
             set(app, "envRotation", &slider(ui, "Degrees", env_rotation, 0.0..=360.0, None, 2, true));
         });
     });
-    Divider::horizontal().show(ui);
+    let current = &app.session.view3d.environment;
+    let selected = materialcraft_engine::geom::view::environment_asset(current).map_or_else(|| current.clone(), |(id, _)| id.to_owned());
+    let entries = materialcraft_engine::geom::view::ENVIRONMENTS.iter().map(|&(id, file)| Entry::new(id.to_owned(), file)).collect();
+    let environment = choice(ui, "Environment image", &selected, entries, Some(selected.clone()), true);
+    set(app, "environment", &environment);
+
     if let Some((_, file)) = materialcraft_engine::geom::view::environment_asset(&app.session.view3d.environment) {
         let store = app.thumbs.environment_previews(ui.ctx());
         let source = app.thumbs.library_source(&app.session.library);
         let key = crate::thumbs::LibraryThumb::Environment(file.into());
         let slot = DropAction::new(|_: &super::EnvironmentDrag| true).sizing(Sizing::FillWidth).show(ui, |ui, _| {
-            Text::new(file).show(ui);
             Picture::painter(file, ThumbAspect::new(2, 1), |painter, rect| {
                 store.paint_cell(painter, rect, &source, &key, None);
             })
@@ -328,6 +331,8 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         path_tracer,
         renderer_resolution,
         samples,
+        render_time,
+        show_samples,
         ambient_occlusion_opacity,
         displacement,
         backface_culling,
@@ -353,9 +358,7 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         let resolution = renderer_resolution;
         let change = checkbox(ui, "Use viewport resolution", resolution.viewport, true);
         send(app, &change, |value| json!({"rendererResolution": {"viewport": value}}));
-        Divider::horizontal().show(ui);
-
-        Field::new(tr("Render resolution")).layout(FieldLayout::Above).enabled(!resolution.viewport).show(ui, |ui, _| {
+        caption::field(ui, tr("Render resolution")).enabled(!resolution.viewport).show(ui, |ui, _| {
             Stack::new().fill_width().show(ui, |ui, _| {
                 for (axis, label) in ["Render width", "Render height"].into_iter().enumerate() {
                     let min = f64::from(View3d::MIN_RENDER_SIDE);
@@ -374,7 +377,6 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 }
             });
         });
-        Divider::horizontal().show(ui);
         let scales = View3d::RENDER_SCALES.iter().map(|&scale| Entry::new(scale, trf("{scale}%", &[("scale", &scale)]))).collect();
         let scale = choice(ui, "Render resolution scale", &resolution.scale, scales, None, true);
         send(app, &scale, |value| json!({"rendererResolution": {"scale": value}}));
@@ -400,6 +402,8 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         let rays = slider(ui, "Ambient occlusion rays", ambient_occlusion as f32, 0.0..=View3d::MAX_AMBIENT_OCCLUSION as f32, None, 0, true);
         set(app, "ambientOcclusion", &rays.map(|rays| rays as u32));
         set(app, "transparency", &checkbox(ui, "Transparency (alpha)", transparency, true));
+        set(app, "renderTime", &checkbox(ui, "Show render time", render_time, true));
+        set(app, "showSamples", &checkbox(ui, "Show sample count", show_samples, true));
     });
 
     crate::properties::section_closed(ui, "view3d-ground", tr("Ground plane"), |ui| {
@@ -435,13 +439,14 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 }
 
-fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    // Edit the selected material through the same fields as the default
-    let index = app.view3d.material_index;
+fn material(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize) {
     let Some(view) = app.session.view3d.as_material(index) else { return };
 
-    if let Some(added) = index.checked_sub(1).and_then(|added| app.session.view3d.materials.get(added)) {
-        let _ = Text::new(added.name.clone()).role(TypeRole::BodyStrong).show(ui);
+    if let Some(added) = index.checked_sub(1).and_then(|added| view.materials.get(added)) {
+        let _ = caption::field(ui, tr("Material name")).show(ui, |ui, _| {
+            let events = TextField::new(tr("Material name"), Bind::given(added.name.clone())).sizing(Sizing::FillWidth).show(ui).events;
+            let _ = crate::edit_commit::commit_only(app, &events, "view.3d", |name| for_material(index, json!({"materialName": name})));
+        });
     }
 
     let shaders = Shader::ALL.iter().map(|&shader| Entry::new(shader, tr(shader.label()))).collect();
@@ -489,7 +494,8 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
             if name == "Height" {
                 set(app, "heightScaleFactor", &slider(ui, "Height scale", view.height_scale_factor(), View3d::HEIGHT_SCALE_FACTOR, None, 3, true));
                 set(app, "heightLevel", &slider(ui, "Height level", view.height_level, View3d::HEIGHT_LEVEL, None, 2, true));
-                set(app, "tessellation", &tessellation(ui, view.tessellation));
+                let field = caption::field(ui, tr("Tessellation factor"));
+                set(app, "tessellation", &tessellation_field(ui, view.tessellation, field));
             }
         });
     }
@@ -533,8 +539,8 @@ fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, index: 
                 let _ = Text::new(tr("Stored with the state; this renderer does not show it")).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
             }
             if from_graph {
-                Field::new(tr(parameter.label)).enabled(enabled).show(ui, |ui, _| {
-                    let _ = Icon::new(IconSpec::svg(IconId::new("flow-arrow"))).show(ui);
+                caption::field(ui, tr(parameter.label)).enabled(enabled).show(ui, |ui, _| {
+                    let _ = Icon::new(IconSpec::svg(IconId::new("mc-flow"))).show(ui);
                     let _ = Text::new(tr("Graph output")).shade(Shade::Muted).show(ui);
                 });
             } else {
@@ -616,6 +622,71 @@ mod tests {
     }
 
     #[test]
+    fn a_pinned_material_keeps_its_edits_when_a_different_material_is_selected() {
+        use egui::{Event, Key, Modifiers, accesskit::Role};
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        for name in ["Clay", "Paint", "Metal"] {
+            app.run("view.3d.material.add", json!({"name": name})).unwrap();
+        }
+        for index in [2, 3] {
+            app.run("view.3d", json!({"materialIndex": index, "shader": "unlit"})).unwrap();
+        }
+        app.view3d.material_index = 2;
+        crate::view3d::inspect(&mut app, Subject::Material);
+        assert!(crate::properties::toggle_pin(&mut app));
+
+        // Paint moves to slot one while the browser selects Metal in slot two
+        app.run("view.3d.material.remove", json!({"materialIndex": 1})).unwrap();
+        app.view3d.material_index = 2;
+        crate::view3d::inspect(&mut app, Subject::Material);
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(640.0, 1000.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+            })
+            .build_ui_state(|ui, app| crate::properties::show(app, ui), app);
+        harness.run_steps(4);
+        harness.get_by_role_and_label(Role::TextInput, "Material name").click();
+        harness.run_steps(2);
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness.run_steps(2);
+        harness.event(Event::Text("Lacquer".into()));
+        harness.run_steps(2);
+        harness.key_press(Key::Enter);
+        harness.run_steps(3);
+        harness.get_by_role_and_label(Role::Button, "Reset Material").click();
+        harness.run_steps(4);
+
+        let app = harness.state_mut();
+        let materials = &app.session.view3d.materials;
+        assert_eq!(materials[0].name, "Lacquer");
+        assert_eq!(materials[1].name, "Metal");
+        assert_ne!(materials[0].shader, super::Shader::Unlit);
+        assert_eq!(materials[1].shader, super::Shader::Unlit);
+        assert_eq!(app.view3d.material_index, 2);
+        assert!(crate::properties::is_pinned(app));
+
+        app.run("view.3d.material.remove", json!({"materialIndex": 1})).unwrap();
+        assert!(!crate::properties::is_pinned(app));
+    }
+
+    #[test]
+    fn disabling_the_selected_light_releases_the_hidden_browser_target() {
+        use crate::view3d::scene_item::SceneItem;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.run("view.3d", json!({"light1":{"enabled":true}, "light2":{"enabled":true}})).unwrap();
+        app.view3d.browser.selected = Some(SceneItem::Light(1));
+        let previous = app.view3d.active_light();
+
+        app.run("view.3d", json!({"light2":{"enabled":false}})).unwrap();
+
+        assert_ne!(app.view3d.active_light(), previous);
+        assert!(app.session.view3d.lights[app.view3d.active_light()].enabled);
+    }
+
+    #[test]
     fn removing_or_replacing_an_inspected_material_does_not_select_its_successor() {
         use serde_json::json;
 
@@ -663,6 +734,8 @@ mod tests {
         app.run("view.3d.material.add", json!({"name": "Paint"})).unwrap();
         let active = app.session.document_id;
         app.view3d.material_index = 1;
+        crate::view3d::inspect(&mut app, Subject::Material);
+        assert!(crate::properties::toggle_pin(&mut app));
         let ctx = egui::Context::default();
 
         let activate = |app: &mut MaterialCraftApp, document| {
@@ -677,11 +750,13 @@ mod tests {
 
         activate(&mut app, active);
         assert_eq!(app.view3d.material_index, 1, "the active package still owns the selected material");
+        assert!(crate::properties::is_pinned(&app));
 
         activate(&mut app, other);
         assert_eq!(app.session.document_id, other);
         assert_eq!(app.session.view3d.materials.len(), 1);
         assert_eq!(app.view3d.material_index, 0, "the same slot now belongs to another material");
+        assert!(!crate::properties::is_pinned(&app));
     }
 
     #[cfg(not(target_arch = "wasm32"))]

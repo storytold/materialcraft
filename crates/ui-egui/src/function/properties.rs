@@ -99,7 +99,7 @@ pub(crate) fn show_at(
 
         let Some(value) = &value else { return };
         if document_graph != materialcraft_engine::GraphTarget::active(&app.session) {
-            crate::properties::caption::caption(ui, tr("Value"), false);
+            crate::properties::caption::variable(ui, tr("Value"), false);
             let _ = craft_ui::display::Text::new(crate::graph::value_text::value_text(value)).show(ui);
             return;
         }
@@ -130,7 +130,7 @@ pub(crate) fn show_at(
         let events = if let Some(events) = super::node_setting::show(ui, &op, value, scope, images.as_deref()) {
             events
         } else if variable && let Value::Text(name) = value {
-            crate::properties::caption::caption(ui, tr("Variable name"), false);
+            crate::properties::caption::variable(ui, tr("Variable name"), false);
             let mut entries = vec![craft_ui::contract::Entry::new(String::new(), String::new())];
             entries.extend(
                 target.variables(&app.session, id).ok().unwrap_or_default().into_iter().map(|v| craft_ui::contract::Entry::new(v.name.clone(), v.name)),
@@ -143,7 +143,7 @@ pub(crate) fn show_at(
             output.edit.events.map(Value::Text)
         } else {
             if !matches!(value, Value::Bool(_)) {
-                crate::properties::caption::caption(ui, tr("Value"), false);
+                crate::properties::caption::variable(ui, tr("Value"), false);
             }
             if let Value::Color(rgba) = value {
                 crate::view3d::property_colors::graph_input(

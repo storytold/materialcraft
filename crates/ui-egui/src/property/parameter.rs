@@ -11,7 +11,6 @@ use craft_imaging::ui::histogram::ChannelColor;
 use craft_imaging::ui::{Curve as CurveShape, CurveChannel, CurveEditor, PointHandles};
 use craft_theme::Srgba;
 use craft_ui::buttons::Button;
-use craft_ui::choice::{Checkbox, Segmented};
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, Sizing};
 use craft_ui::display::Text;
 use craft_ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
@@ -243,7 +242,7 @@ pub(crate) type Actions<'s> = &'s mut dyn FnMut(&mut Ui);
 /// A Properties row of one number: `caption` over a slider of `range` showing `decimals` places. The rows that are not
 /// node parameters (sizes, seeds) share it, so every slider in the panel has one layout.
 pub(super) fn slider_row(ui: &mut Ui, caption: &str, value: f64, range: std::ops::RangeInclusive<f64>, decimals: usize) -> EditEvents<f64> {
-    super::caption::caption(ui, caption, false);
+    super::caption::variable(ui, caption, false);
     slider(caption, value, range, decimals).show(ui).edit.events
 }
 
@@ -305,7 +304,7 @@ pub(super) fn param_row(
             let name = if parameter.id == "color_mode" { tr("Color Mode") } else { label };
             line(ui, |ui| caption(ui, name, unsaved), actions);
             let modes = [Entry::new(true, tr(choices[0])), Entry::new(false, tr(choices[1]))];
-            let events = Segmented::new(name, Bind::given(color), &modes).sizing(Sizing::FillWidth).show(ui).events;
+            let events = super::input::button_choices(ui, name, Bind::given(color), &modes);
             send(app, &mut out, &events, |value| json!(value));
             return;
         }
@@ -357,7 +356,7 @@ pub(crate) fn param_row_with(
     // The checkbox uses its visible caption as its accessible name, without an unsaved mark
     match &current {
         Value::Bool(value) => {
-            let events = line(ui, |ui| Checkbox::new(Bind::given(*value)).label(label).show(ui).events, &mut *actions).unwrap_or_default();
+            let events = line(ui, |ui| super::caption::checkbox(ui, label, *value, true), &mut *actions).unwrap_or_default();
             send(app, out, &events, |shown| json!(shown));
             return;
         }
@@ -367,7 +366,7 @@ pub(crate) fn param_row_with(
             line(
                 ui,
                 |ui| {
-                    let text = Text::new(format!("{}: {count} nodes", marked(label, unsaved)));
+                    let text = Text::new(format!("{}: {count} nodes", marked(label, unsaved))).role(craft_ui::style::TypeRole::BodyStrong);
                     let _ = if unsaved { text.italic() } else { text }.show(ui);
                 },
                 &mut *actions,
@@ -450,7 +449,7 @@ pub(crate) fn param_row_with(
             let is_svg_node = app.session.graph().ok().and_then(|graph| graph.node(node).ok()).is_some_and(|node| node.def == "svg");
             let (import_label, import_command) =
                 if is_svg_node { (tr("Import SVG..."), "file.importVector") } else { (tr("Import bitmap..."), "file.importBitmap") };
-            if Button::new(import_label).icon(IconId::new("image")).show(ui).clicked() {
+            if Button::new(import_label).icon(IconId::new("mc-folder")).show(ui).clicked() {
                 crate::menus::invoke(app, ui.ctx(), import_command);
             }
         }

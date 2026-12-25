@@ -123,3 +123,36 @@ fn graph_toolbar_groups_float_and_redock_in_the_chosen_order() {
         );
     }
 }
+
+#[test]
+fn function_toolbar_groups_start_together_and_move_independently_of_material_graphs() {
+    let mut harness = harness(2200.0);
+    harness.state_mut().run("file.new", json!({"kind":"function"})).unwrap();
+    harness.run_steps(6);
+    let grip = |h: &Harness<'_, MaterialCraftApp>, name| h.get_by_role_and_label(Role::Button, name).rect().center();
+    let nodes = "Move quick nodes";
+    let stack = "Move Stack and alignment toolbar";
+    let start = grip(&harness, nodes);
+    let graph = harness.get_by_role_and_label(Role::Canvas, "Function Graph").rect();
+    let row = harness.get_by_role_and_label(Role::Toolbar, "Quick nodes");
+    let dot = row.get_by_role_and_label(Role::Button, "Dot").rect();
+    let checkbox = row.get_by_role_and_label(Role::CheckBox, "Stack").rect();
+    assert!(start.x < dot.left() && dot.right() <= grip(&harness, stack).x);
+    assert!(dot.y_range().contains(checkbox.center().y) && checkbox.left() - dot.right() < dot.width(), "Stack should immediately follow Dot");
+    assert!(row.query(By::new().role(Role::Button).label("Move Parent Size toolbar")).is_none());
+
+    for (group, other) in [(nodes, stack), (stack, nodes)] {
+        let from = grip(&harness, group);
+        super::view3d::drag(&mut harness, egui::PointerButton::Primary, egui::Modifiers::NONE, from, graph.center());
+        let floated = grip(&harness, group);
+        assert!(graph.contains(floated) && grip(&harness, other).y < graph.top(), "only {group} should float");
+        super::view3d::drag(&mut harness, egui::PointerButton::Primary, egui::Modifiers::NONE, floated, start - vec2(2.0, 0.0));
+        let first = grip(&harness, group);
+        assert!(first.y < graph.top() && first.x < grip(&harness, other).x, "{group} should dock first");
+    }
+
+    harness.state_mut().run("file.new", json!({"template":"empty"})).unwrap();
+    harness.run_steps(6);
+    let parent = grip(&harness, "Move Parent Size toolbar");
+    assert!(grip(&harness, nodes).x < parent.x && parent.x < grip(&harness, stack).x, "material toolbar order must be independent");
+}

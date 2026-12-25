@@ -2,15 +2,14 @@
 
 use std::sync::Arc;
 
+use crate::toolbar::{option_button, option_toggle};
 use craft_behavior::IconId;
-use craft_theme::Variant;
 use craft_ui::bars::{Bar, BarKind};
-use craft_ui::buttons::{ActiveLook, IconButton, PopupMark, ToggleButton};
+use craft_ui::buttons::{PopupMark, ToggleButton};
 use craft_ui::contract::{Bind, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
-use craft_ui::style::GlyphRole;
 use craft_ui::value_drag::Slider;
 use egui::Ui;
 use serde_json::json;
@@ -48,25 +47,18 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
         #[cfg(not(target_arch = "wasm32"))]
         {
             let name = tr("Background Image");
-            if IconButton::new(icon("background-image"))
-                .label(name)
-                .tooltip(name)
-                .selected(view.background.is_some())
-                .glyphs(GlyphRole::ToolRail)
-                .show(ui)
-                .clicked()
-            {
+            if option_button(icon("mc-background")).label(name).tooltip(name).selected(view.background.is_some()).show(ui).clicked() {
                 acts.push(Act::Background);
             }
 
             let save = tr("Save Image...");
-            if IconButton::new(icon("floppy-disk-fill")).label(save).tooltip(save).enabled(full_image).glyphs(GlyphRole::ToolRail).show(ui).clicked() {
+            if option_button(icon("mc-save")).label(save).tooltip(save).enabled(full_image).show(ui).clicked() {
                 acts.push(Act::Save);
             }
         }
 
         let copy = tr("Copy Image to Clipboard");
-        if IconButton::new(icon("copy-fill")).label(copy).tooltip(copy).enabled(full_image).glyphs(GlyphRole::ToolRail).show(ui).clicked() {
+        if option_button(icon("mc-copy")).label(copy).tooltip(copy).enabled(full_image).show(ui).clicked() {
             acts.push(Act::Copy);
         }
 
@@ -76,28 +68,16 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
 
         // Only the Scene menu can enable UV display
         let mut uv = view.uv;
-        ToggleButton::new("UV", Bind::bound(&mut uv))
-            .trailing_icon(icon("chevron_down"))
-            .tooltip("UV")
-            .variant(Variant::GHOST)
-            .active_look(ActiveLook::Pressed)
-            .enabled(view.uv)
-            .show(ui);
+        ToggleButton::new("UV", Bind::bound(&mut uv)).trailing_icon(icon("chevron_down")).tooltip("UV").enabled(view.uv).show(ui);
         if uv != view.uv {
             acts.push(Act::View(json!({"uv": uv})));
         }
 
         for (glyph, name, parameter, on) in
-            [("info-italic", "Image Information", "information", view.information), ("histogram", "Display Histogram", "histogram", view.histogram)]
+            [("mc-info", "Image Information", "information", view.information), ("mc-histogram", "Display Histogram", "histogram", view.histogram)]
         {
             let mut value = on;
-            ToggleButton::new(tr(name), Bind::bound(&mut value))
-                .icon(icon(glyph))
-                .icon_only()
-                .tooltip(tr(name))
-                .active_look(ActiveLook::Pressed)
-                .glyphs(GlyphRole::ToolRail)
-                .show(ui);
+            option_toggle(tr(name), &mut value, icon(glyph)).tooltip(tr(name)).show(ui);
             if value != on {
                 acts.push(Act::View(json!({parameter: value})));
             }
@@ -169,14 +149,7 @@ fn output_menu(ui: &mut Ui, app: &MaterialCraftApp, shown: Option<&Shown>) -> Op
     let name = tr("Select output");
 
     // The icon draws its own arrow
-    let opener = IconButton::new(icon("output-pick"))
-        .label(name)
-        .tooltip(name)
-        .popup(PopupKind::Menu)
-        .popup_mark(PopupMark::None)
-        .glyphs(GlyphRole::ToolRail)
-        .enabled(enabled)
-        .show(ui);
+    let opener = option_button(icon("output-pick")).label(name).tooltip(name).popup(PopupKind::Menu).popup_mark(PopupMark::None).enabled(enabled).show(ui);
 
     // Measuring the button must not clear the open menu's keyboard shortcuts and trigger another repaint
     if !craft_ui::runtime::measure::effect(ui.ctx(), "2D output menu") {
@@ -200,22 +173,22 @@ fn output_menu(ui: &mut Ui, app: &MaterialCraftApp, shown: Option<&Shown>) -> Op
 /// The row under the toolbar while a background image is loaded: close it, load another, and the cross-fade between the
 /// picture (left) and the background image (right) with the reset to the middle
 fn background_row(ui: &mut Ui, acts: &mut Vec<Act>, mix: f32) {
-    Bar::new(tr("Background image tools"), BarKind::Tool).compact().show(ui, |ui, _| {
+    Bar::new(tr("Background image tools"), BarKind::Tool).pad_edges(PadEdges::Inline).show(ui, |ui, _| {
         let close = tr("Close");
-        if IconButton::new(icon("close")).label(close).tooltip(close).show(ui).clicked() {
+        if option_button(icon("mc-close")).label(close).tooltip(close).show(ui).clicked() {
             acts.push(Act::View(json!({"background": serde_json::Value::Null})));
         }
 
         #[cfg(not(target_arch = "wasm32"))]
         {
             let load = tr("Load Background Image");
-            if IconButton::new(icon("folder_open")).label(load).tooltip(load).show(ui).clicked() {
+            if option_button(icon("mc-folder")).label(load).tooltip(load).show(ui).clicked() {
                 acts.push(Act::Background);
             }
         }
 
         let source = tr("Source Image");
-        if IconButton::new(icon("chevron_left")).label(source).tooltip(source).show(ui).clicked() {
+        if option_button(icon("chevron_left")).label(source).tooltip(source).show(ui).clicked() {
             acts.push(Act::View(json!({"backgroundMix": 0.0})));
         }
 
@@ -226,12 +199,12 @@ fn background_row(ui: &mut Ui, acts: &mut Vec<Act>, mix: f32) {
         }
 
         let background = tr("Background Image");
-        if IconButton::new(icon("chevron_right")).label(background).tooltip(background).show(ui).clicked() {
+        if option_button(icon("chevron_right")).label(background).tooltip(background).show(ui).clicked() {
             acts.push(Act::View(json!({"backgroundMix": 1.0})));
         }
 
         let reset = tr("Reset");
-        if IconButton::new(icon("shuffle")).label(reset).tooltip(reset).show(ui).clicked() {
+        if option_button(icon("mc-shuffle")).label(reset).tooltip(reset).show(ui).clicked() {
             acts.push(Act::View(json!({"backgroundMix": 0.5})));
         }
     });

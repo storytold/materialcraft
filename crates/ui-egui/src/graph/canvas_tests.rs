@@ -19,6 +19,42 @@ fn three_nodes() -> (Frames, [NodeId; 3]) {
 }
 
 #[test]
+fn a_reference_with_many_outputs_keeps_distinct_labels_and_room_when_stacked() {
+    use materialcraft_engine::core::{GraphInstance, GraphPort};
+    let mut session = materialcraft_engine::new_session();
+    let graph = session.graph_mut().unwrap();
+    let reference = graph.add_node("graph_instance", [0.0, 0.0]);
+    let other = graph.add_node("uniform", [240.0, 30.0]);
+    let labels: Vec<_> = (0..12).map(|i| format!("Channel {i}")).collect();
+    graph.node_mut(reference).unwrap().instance = Some(GraphInstance {
+        package: String::new(),
+        graph: "Channels".into(),
+        label: String::new(),
+        inputs: vec![GraphPort { identifier: "Source".into(), type_code: 1 }],
+        outputs: labels.iter().map(|label| GraphPort { identifier: label.clone(), type_code: 1 }).collect(),
+        defaults: Default::default(),
+    });
+
+    let mut frames = Frames::new(session);
+    frames.app.ui.frame_all = true;
+    frames.app.ui.prefs.display_connector_names = true;
+    let bounds = |frames: &Frames, id: NodeId| frames.app.graph.rects.iter().find(|(node, _)| *node == id).unwrap().1;
+    for _ in 0..4 {
+        frames.run(Vec::new(), egui::Modifiers::NONE);
+    }
+    let card = bounds(&frames, reference);
+    assert!(card.height() > card.width());
+    assert!(frames.app.graph.view.contains_rect(card));
+    frames.run(vec![egui::Event::PointerMoved(card.center())], egui::Modifiers::NONE);
+    let names: Vec<_> = labels.iter().map(|label| frames.canvas_runs.iter().find(|(name, ..)| name == label).unwrap().1).collect();
+    assert!(names.windows(2).all(|pair| pair[0].bottom() < pair[1].top()), "{names:?}");
+
+    frames.app.run("graph.align", json!({"ids":[reference.0, other.0], "mode":"left", "stack":true})).unwrap();
+    frames.run(Vec::new(), egui::Modifiers::NONE);
+    assert!(bounds(&frames, reference).bottom() < bounds(&frames, other).top());
+}
+
+#[test]
 fn clicking_a_node_shows_it_in_the_2d_view() {
     let (mut f, [noise, checker, split]) = three_nodes();
     // Shown explicitly first (a double-click, an output port or "View in 2D view")

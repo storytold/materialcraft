@@ -26,6 +26,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use crate::app_icons::link_toggle;
 use craft_behavior::{SelectionChange, keyed};
 use craft_ui::buttons::Button;
 use craft_ui::choice::Checkbox;
@@ -40,7 +41,6 @@ use craft_ui::pickers::{ComboBox, Select};
 use craft_ui::sections::{DialogRole, FooterButton};
 use craft_ui::style::TypeRole;
 use craft_ui::tabs::{Tab, TabKind, TabStrip};
-use craft_ui::text::link_toggle;
 use egui::Ui;
 use materialcraft_engine::core::Graph;
 use serde_json::{Value, json};

@@ -1,3 +1,10 @@
+mod card_paint;
+mod port_drop;
+mod port_hover;
+pub(crate) use card_paint::CardPaint;
+pub(crate) use port_drop::PortDrop;
+pub(crate) use port_hover::PortHover;
+
 use super::annotations::{self, AnnotationLayers};
 use super::canvas_events;
 use super::canvas_topology::CanvasTopology;
@@ -17,7 +24,7 @@ use craft_ui::canvas::{Canvas, ViewCommands, ViewRequest, ViewTarget, canvas_spa
 use craft_ui::canvas_controls::CanvasGrid;
 use craft_ui::contract::{Bind, DropKind, DropPlace, Props as _, Show as _, ShowCollection as _, ShowContainer as _, SpaceAction};
 use craft_ui::display::Text;
-use craft_ui::graph::{AnnotationRect, Node, NodeGraph, NodeGraphResponse, NodeKind, NodeTextBounds, PortLabels, PortRef, wire_controls};
+use craft_ui::graph::{AnnotationRect, Node, NodeGraph, NodeGraphResponse, NodeKind, NodeTextBounds, PortRef, wire_controls};
 use craft_ui::runtime::env::{Env, with_env};
 use craft_ui::style::{DataColor, StyleCx, TypeRole, rgba_color};
 use egui::{Pos2, Rect, Ui, pos2, vec2};
@@ -204,6 +211,9 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let layers = annotations::layers(app);
     let mut given = app.ui.graph_camera.view(viewport);
     let moving = app.graph.drag_offset(&ctx, &given);
+    // Hover clears a material title only while the pointer is free. Keep every
+    // title readable during a drag, including cards the pointer passes over.
+    let dragging = app.graph.node_move.is_some() || ctx.input(|input| input.pointer.is_decidedly_dragging());
     let Some(mut list) = node_list(app, &layers, moving) else { return };
 
     // Prioritize the Explorer jump and keep the current zoom
@@ -215,7 +225,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
         app.graph.pending_views.clear();
     }
 
-    let (backdrops, notes, markers) = (layers.backdrops(), layers.notes(), layers.markers());
+    let (backdrops, notes) = (layers.backdrops(), layers.notes());
     let kinds: Vec<&dyn NodeKind<()>> = list.kinds.iter().map(|kind| kind as &dyn NodeKind<()>).collect();
     let source = super::CanvasNodes(list.topology.ids.len());
     let selection = canvas_events::given_selection(&app.session.selection, &list.topology.rows);
@@ -276,6 +286,11 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                                 .show_at(ui, body.rect);
                         }
 
+                        let mut hover =
+                            if exporting { PortHover::default() } else { PortHover::at_pointer(ui, &space.view, &list.positions, &kinds, &list.kinds) };
+                        let env = craft_ui::runtime::env::Env::of(ui);
+                        let label_ctx = ui.ctx().clone();
+                        let label_style = craft_ui::style::StyleCx::of_env(&label_ctx, &env);
                         let mut graph = NodeGraph::new(&list.positions, &kinds, &list.topology.wires)
                             .label(tr("Node graph"))
                             .command_scope(crate::graph::editor_target::EditorTarget::Material.node_scope())
@@ -284,10 +299,9 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             .allow_empty(true)
                             .selection(Bind::given(selection.clone()))
                             .wire_selection(Bind::bound(&mut wire_selection))
-                            .port_labels(if app.ui.prefs.display_connector_names { PortLabels::Outside } else { PortLabels::Hidden })
+                            .port_labels(craft_ui::graph::PortLabels::Hidden)
                             .backdrops(&backdrops)
                             .notes(&notes)
-                            .markers(&markers)
                             .text_bounds(node_text(space.view.zoom as f32))
                             .annotation_selection(Bind::given(layers.selected()))
                             .takes_drop(DropKind::new(DropPlace::Spot, |_: &GraphDragPayload, _| true))
@@ -295,14 +309,26 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             .takes_drop(DropKind::new(DropPlace::Spot, |_: &LibraryDrag, _| true));
                         graph = graph.zoom(crate::state::graph_transform(&space.view));
                         let thumbnails = app.thumbs.nodes(&ctx);
+                        let mut paint = CardPaint::default();
                         let response: NodeGraphResponse<()> = graph.show_items(ui, &source, &mut |id, item| {
                             let at = id.0 as usize;
-                            list.kinds[at].prepare_title(item.row.pointer_over, space.view.zoom as f32);
+                            let failed = list.failed.get(at).copied().unwrap_or(false);
+                            paint.add(item.rect, kinds[at]);
+                            let over = !exporting && hover.over(at, item.row.pointer_over);
+                            if over && app.ui.prefs.display_connector_names {
+                                hover.card(&space.view, list.positions[at], kinds[at], &label_style, true);
+                            }
+                            list.kinds[at].face.prepare(over, item.row.selected, failed);
+                            list.kinds[at].dragging.set(dragging);
+                            list.kinds[at].zoom.set(space.view.zoom as f32);
                             list.kinds[at].prepare_thumbnail(app, &ctx, list.topology.ids[at], &thumbnails);
                             let node = Node::new(*id, kinds[at]);
-                            node.failed(list.failed.get(at).copied().unwrap_or(false)).bypassed(list.bypassed.get(at).copied().unwrap_or(false))
+                            node.failed(failed).bypassed(list.bypassed.get(at).copied().unwrap_or(false))
                         });
 
+                        let radius = crate::graph::port_radius(&label_style);
+                        let drop = PortDrop::outside(&response, &space.view, &list.positions, &kinds, radius);
+                        paint.finish(ui, space.view.rect, radius);
                         // Exports show all nodes at full opacity
                         if !exporting {
                             super::node_fade::fade_unmatched(
@@ -316,7 +342,8 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             );
                         }
 
-                        Some((response, space.view))
+                        annotations::style_text(ui, response.collection.response.rect.min.to_vec2(), &backdrops, &notes, layers.selected());
+                        Some((response, space.view, hover, drop, radius))
                     })
             },
         ));
@@ -326,15 +353,9 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let canvas_rect = shown.output.response.rect;
     app.ui.graph_camera = GraphCamera::from_view(&shown.output.view.unwrap_or(given));
     app.graph.camera_rect = shown.output.view.map_or(given.rect, |view| view.rect);
-    if let Some((response, view)) = shown.inner.flatten() {
-        // Notes grow to their text and markers carry their names, so their measured parts bound the export
-        let annotations = response.annotation_rects.iter().fold(Rect::NOTHING, |all, part| all.union(part.graph));
-        if annotations.is_positive() {
-            let annotations = doc_rect(annotations).inflate(FIT_PAD, FIT_PAD);
-            app.graph.extent = if app.graph.extent.area() > 0.0 { app.graph.extent.union(annotations) } else { annotations };
-        }
-
+    if let Some((response, view, hover, drop, radius)) = shown.inner.flatten() {
         app.graph.pending_views.clear();
+        app.graph.port_radius = radius * view.zoom as f32;
         let swept = app.graph.screen_marquee(&ctx, view.zoom, app.session.selection.iter().copied(), None);
         app.graph.selected_wires = wire_selection;
         publish(app, &mut list, &view, &response.annotation_rects);
@@ -343,11 +364,18 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
             app.session.selection = selected;
             app.graph.selected_wires = wires;
         } else {
-            canvas_events::apply(app, ui, &response, &list.topology.ids, &list.topology.rows);
+            canvas_events::apply(app, ui, &response, &list.topology.ids, &list.topology.rows, drop);
         }
 
         app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);
+        let pins = layers.show_pins(app, ui, &view, true);
+        let bounds = response.annotation_rects.iter().fold(pins.extent, |all, part| all.union(part.graph));
+        if bounds.is_positive() {
+            let annotations = doc_rect(bounds).inflate(FIT_PAD, FIT_PAD);
+            app.graph.extent = if app.graph.extent.area() > 0.0 { app.graph.extent.union(annotations) } else { annotations };
+        }
         mark_inspected(app, ui, canvas_rect, app.session.selection.len(), app.graph.inspected_node.map(crate::properties::OwnerProperties::Material));
+        hover.paint(ui, canvas_rect);
     }
 
     super::view_export::start_pending(app);

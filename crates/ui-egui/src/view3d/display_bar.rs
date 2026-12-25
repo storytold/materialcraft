@@ -3,13 +3,13 @@
 
 use craft_behavior::IconId;
 use craft_ui::bars::{Bar, BarKind};
-use craft_ui::buttons::{ActiveLook, IconButton, PopupMark};
+use craft_ui::buttons::PopupMark;
 use craft_ui::contract::{Bind, Entry, Gap, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::pickers::Select;
 use craft_ui::primitives::IconSpec;
-use craft_ui::runtime::env::{Env, with_env};
-use craft_ui::style::{GlyphRole, rgba_color};
+use craft_ui::runtime::env::Env;
+use craft_ui::style::rgba_color;
 use egui::{Rect, Sense, Ui, WidgetInfo, vec2};
 use materialcraft_engine::geom::view::{ColorSpace, DiagnosticMode, ViewChannels};
 use serde_json::json;
@@ -41,23 +41,17 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
     moving
 }
 
-/// A button that opens a menu, its arrow beside the icon; pressed in while the menu's choice is not the usual one
+/// Keep the menu mark in the square so the glyph stays centered like its neighbors.
 fn menu_button(ui: &mut Ui, glyph: &'static str, name: &'static str, shown: &'static str, unusual: bool) -> egui::Response {
-    let button = IconButton::new(IconSpec::svg(IconId::new(glyph)))
+    crate::toolbar::option_button(IconSpec::svg(IconId::new(glyph)))
         .label(tr(name))
         .description(tr(shown).to_string())
         .tooltip(format!("{}: {}", tr(name), tr(shown)))
         .selected(unusual)
         .popup(PopupKind::Menu)
-        .popup_mark(PopupMark::Beside)
-        .glyphs(GlyphRole::ToolRail);
-    with_env(
-        ui,
-        |scope| {
-            scope.values.set(ActiveLook::Pressed);
-        },
-        |ui| button.show(ui).response,
-    )
+        .popup_mark(PopupMark::Menu)
+        .show(ui)
+        .response
 }
 
 /// Choose shading data of the mesh to show in place of the lit material
@@ -78,7 +72,7 @@ fn channel_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = &app.session.view3d;
     let (channels, alpha) = (view.view_channels, view.alpha_view);
     let shown = if alpha { "Alpha" } else { channels.label() };
-    let button = menu_button(ui, "color-layers", "Channels shown", shown, alpha || channels != ViewChannels::Rgb);
+    let button = menu_button(ui, "mc-layers", "Channels shown", shown, alpha || channels != ViewChannels::Rgb);
     Menu::new(tr("Channels shown")).values().opened_by(&button, Trigger::Press).show(ui, |ui, _| {
         for &choice in ViewChannels::ALL {
             if MenuItem::new(tr(choice.label())).check(!alpha && channels == choice).show(ui).ran {
@@ -114,6 +108,6 @@ fn render_progress(ui: &mut Ui, height: f32, fraction: Option<f32>) {
     ui.painter().rect_filled(rect, 0.0, rgba_color(colors.surface.control));
     if let Some(done) = fraction {
         let filled = Rect::from_min_size(rect.min, vec2(rect.width() * done, rect.height()));
-        ui.painter().rect_filled(filled, 0.0, rgba_color(colors.accent.solid));
+        ui.painter().rect_filled(filled, 0.0, rgba_color(colors.accent.indicator));
     }
 }

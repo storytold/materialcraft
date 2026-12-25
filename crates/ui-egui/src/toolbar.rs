@@ -1,27 +1,25 @@
-//! The main toolbar under the menu bar and the status bar at the bottom of the window.
+//! Shared toolbar controls and the status bar at the bottom of the window.
 
-use craft_theme::variant::Tone;
-use craft_ui::bars::{Bar, BarItem, BarItems, BarKind, StatusMessage};
-use craft_ui::contract::{BodyCx, Props as _, Show as _, ShowContainer as _};
+use craft_theme::{ControlSize, variant::Tone};
+use craft_ui::bars::{Bar, BarKind, StatusMessage};
+use craft_ui::buttons::{IconButton, ToggleButton};
+use craft_ui::contract::{Bind, BodyCx, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::{Shade, Spinner, Text};
+use craft_ui::primitives::IconSpec;
+use craft_ui::style::GlyphRole;
 use egui::Ui;
 
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
 
-/// The toolbar's commands in their groups: each group is one strip, and the bar's gap parts the strips.
-const GROUPS: [&[&str]; 3] = [&["ui.newGraph", "file.open", "file.save"], &["edit.undo", "edit.redo"], &["ui.export"]];
+/// The same centered medium glyph in a medium square, even in a compact bar.
+/// Keep the host's hover, keyboard focus, selection and disabled behavior.
+pub(crate) fn option_button<'a>(icon: impl Into<IconSpec<'a>>) -> IconButton<'a> {
+    IconButton::new(icon).size(ControlSize::Md).glyphs(GlyphRole::Tool)
+}
 
-/// The body of the shell's options bar slot: the file, history and export commands (the title bar carries the app's
-/// name and icon).
-/// Each button's icon, tooltip and enabled state come from its command, so a dialog that blocks a command disables
-/// its button.
-pub fn main_toolbar(_app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
-    Bar::new(tr("Main toolbar"), BarKind::Tool).show(ui, |ui, _| {
-        for group in GROUPS {
-            BarItems::new(group.iter().map(|&command| BarItem::new(command)).collect()).show(ui);
-        }
-    });
+pub(crate) fn option_toggle<'a>(label: &'static str, value: &'a mut bool, icon: IconSpec<'a>) -> ToggleButton<'a> {
+    ToggleButton::new(label, Bind::bound(value)).icon(icon).icon_only().size(ControlSize::Md).glyphs(GlyphRole::Tool)
 }
 
 /// The body of the shell's status slot: the engine state or the last status message, and the engine readout at the

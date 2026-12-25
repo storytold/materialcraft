@@ -27,6 +27,11 @@ pub struct BaseParameters {
     pub pixel_ratio_mode: ParameterInheritance,
 }
 
+impl BaseParameters {
+    /// Maximum absolute sampling multiplier on either axis, for graphs and nodes
+    pub const MAX_PIXEL_SIZE: f32 = 8192.0;
+}
+
 impl Default for BaseParameters {
     fn default() -> Self {
         BaseParameters {

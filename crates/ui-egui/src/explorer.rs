@@ -4,7 +4,7 @@ use craft_behavior::IconId;
 use craft_ui::{
     bars::{Bar, BarKind},
     buttons::{IconButton, PopupMark},
-    contract::{PopupKind, Props as _, Show as _, ShowContainer as _, Trigger},
+    contract::{PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger},
     layout_components::Stack,
     menu::{Menu, MenuItem},
     primitives::IconSpec,
@@ -79,6 +79,14 @@ fn inspect_folder(app: &mut MaterialCraftApp, target: (u64, String)) {
     app.ui.dock.reveal(crate::docking::Panel::Properties);
 }
 
+/// Picking a resource keeps the current graph, preview and active package intact.
+fn inspect_resource(app: &mut MaterialCraftApp, target: (u64, String)) {
+    crate::view3d::uninspect(app);
+    app.begin_inspection();
+    app.inspected_resource = Some(target);
+    app.ui.dock.reveal(crate::docking::Panel::Properties);
+}
+
 /// Inspects the package in the Properties panel.
 fn inspect_package(app: &mut MaterialCraftApp, document: u64) {
     // Picking the package again also ends a 3D view part shown in Properties
@@ -146,7 +154,7 @@ pub(crate) fn select(app: &mut MaterialCraftApp, target: ExplorerTarget) {
         ExplorerTarget::Node { document, graph, node } => {
             pick_node(app, *document, *graph, *node);
         }
-        _ => {}
+        ExplorerTarget::Resource { document, name } => inspect_resource(app, (*document, name.clone())),
     }
     app.ui.explorer.selected = Some(target);
 }
@@ -279,7 +287,8 @@ pub(crate) fn route_row_keys(app: &mut MaterialCraftApp, ctx: &egui::Context, ra
                 && keys
                     .iter()
                     .filter_map(|key| craft_keymap::Binding::parse(key).ok())
-                    .any(|binding| craft_keymap::egui::matches(&binding.trigger.chord, *key, modifiers, platform))
+                    .filter_map(|binding| binding.trigger.chord())
+                    .any(|chord| craft_keymap::egui::matches(&chord, *key, modifiers, platform))
             {
                 if !repeat {
                     crate::commands::run(app, ctx, &craft_keymap::CommandRef::new(id));
@@ -333,7 +342,7 @@ pub(crate) fn run_package_shortcut(app: &mut MaterialCraftApp, action: &str) {
 fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
     let has_package = app.session.has_package();
 
-    Bar::new(tr("Explorer tools"), BarKind::Tool).compact().show(ui, |ui, _| {
+    Bar::new(tr("Explorer tools"), BarKind::Tool).pad_edges(PadEdges::Inline).show(ui, |ui, _| {
         let (document, save) = inactive_package_save(app).unwrap_or_else(|| (app.session.document_id, craft_keymap::CommandRef::new("file.save")));
         let saveable = has_package && !bundled(app, ui.ctx(), document);
 
@@ -346,7 +355,7 @@ fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
 
 /// The strip under the tree: Dependencies and Information.
 fn strip(ui: &mut Ui) {
-    Bar::new(tr("Explorer information"), BarKind::Options).compact().show(ui, |ui, _| {
+    Bar::new(tr("Explorer information"), BarKind::Options).show(ui, |ui, _| {
         unavailable(ui, "network", "Dependencies", false);
         unavailable(ui, "info", "Information", false);
     });
@@ -394,6 +403,9 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
     if let Some(target) = output.inspected_folder {
         inspect_folder(app, target);
+    }
+    if let Some(target) = output.inspected_resource {
+        inspect_resource(app, target);
     }
     if let Some(document) = output.inspected_package {
         inspect_package(app, document);

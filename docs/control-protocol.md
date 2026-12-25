@@ -109,7 +109,7 @@ sample. The tools are listed in [MCP tools](#mcp-tools).
 | `ui.resize {width, height}` | app | window size in points |
 | `ui.graph.openTab {breadcrumb?}` | app | open a separate view of the current editor or of the indicated breadcrumb (zero-based from the root). Returns `{tab}` with the new view ID |
 | `ui.graph.activateTab {tab}` | app | switch to the view with this ID from `graphTabs`. Returns `{tab}` |
-| `ui.panel.titleAction {panel, action, tab?}` | app | invoke a panel title button (`pin`, `undock`, `maximize`, or `close`). For `panel: "graph"`, `tab` chooses a view by ID. Returns `open`, `pinned`, `floating`, and `maximized` |
+| `ui.panel.titleAction {panel, action, tab?}` | app | invoke a panel title button (`pin`, `undock`, `maximize`, or `close`). For `panel: "graph"`, `tab` chooses a view by ID. The 2D view tools use `histogram` and `information`. Open them with the corresponding `view.2d` flags. Closing either panel clears its flag. Returns `open`, `pinned`, `floating`, and `maximized` |
 
 ### Undo preferences and document history
 
@@ -127,13 +127,29 @@ being inspected.
 ### Cook resources
 
 `session.resources {}` reports the cook-history limit in `cacheMib`, whether filters may use the
-GPU in `gpuFilters`, and the current history size in `retainedBytes` and `entries`. Provide either
+GPU in `gpuFilters`, and the current history size in `retainedBytes` and `entries`. Provide a
 setting to update it. For example, `{"cacheMib":512,"gpuFilters":false}` gives CPU cooks a
 512 MiB history. The accepted range is 0–2048 MiB and the default is 256 MiB. Lowering the cap
 evicts the least recently used entries immediately. Zero disables reuse and clears history. The
 active preview still owns its displayed pixels. The cap applies to history separately from undo,
 codecs and driver allocations. Closing the last package releases cook history. The next package
 starts with the session's configured limit and GPU preference.
+
+Native sessions also report the following settings under **Edit → Preferences → General → Resources**.
+
+- `workThreads` sets the desktop CPU worker limit at the next launch. The maximum slider
+  position stores zero for automatic sizing, which respects `RAYON_NUM_THREADS`.
+- `reservedCores` leaves that many logical processors available when preparing bundled
+  dependencies for a save. The default is one. A save always has at least the calling thread.
+  Small packages run serially. Large batches use at most four writers and may use fewer
+  to limit memory use. Archive writes remain sequential.
+
+Both fields take integers from zero through `availableThreads`. The reply distinguishes
+the configured values from the current Rayon pool size in `activeWorkerThreads`.
+`saveWorkerLimit` reports the CPU budget before the package-size and memory limits.
+For example, `{"workThreads":1,"reservedCores":0}` limits save preparation immediately.
+A running session keeps its existing shared pool. A CLI session does not save desktop settings.
+These limits do not set process affinity or limit GPU work.
 
 The editor saves these controls under **Edit → Preferences → General → Cooker**. In the CLI and
 confined MCP server the command sets the current session. Single CLI commands cook on the CPU by
@@ -222,7 +238,8 @@ the read).
 |---|---|
 | `graph.function.variables` | `{id, target?: FunctionGraphTarget}` lists names for Get, Set and Is Defined. Get filters by result type and scope. Set offers local names matching its connected value. |
 | `session.environment` | `{timeSeconds?, uvTile?: [int, int], normalFormat?: int}` updates host evaluation values without modifying the package; `{}` reads them; defaults are zero and the normal-format code is passed through |
-| `graph.context` | `{physicalSize?: [x, y, z], pixelRatio?: 0\|1, tiling?: [horizontal, vertical]}` edits material-graph metadata with undo; `{}` reads it; reusable functions receive their caller's context |
+| `graph.context` | `{physicalSize?: [x, y, z], pixelSize?: [width, height], pixelRatio?: 0\|1, tiling?: [horizontal, vertical], pixelSizeMode?, pixelRatioMode?, tilingMode?, document?, graph?}` edits a material graph with undo. Pixel size scales sampling on each axis within ±8192 and leaves the image dimensions unchanged. Supplying a value selects `absolute`. An explicit mode takes precedence and can restore `relativeToParent` without changing the literal. `{}` reads the context. Reusable functions receive their caller's context. |
+| `graph.outputSize` | `{document?, graph?, value: [width, height], inheritance?: absolute\|relativeToParent}` edits local output dimensions. Use integer log2 exponents from 0 to 13 for absolute dimensions or signed offsets from −12 to 13 for parent-relative dimensions. Omit `inheritance` to preserve the existing mode. The command leaves the parent dimensions set by `graph.size` unchanged and rejects function graphs or function-driven sizes. |
 | `file.new` | `{template?, name?, folder?, kind?, size?, height?, document?, newPackage?}`. Use `graph.templates` for the supported material templates. `size` is the width in pixels and `height` defaults to it (powers of two, 1 to 8192). `document` selects an open package. `newPackage: true` creates a new untitled package and cannot be combined with `document` or a nonempty `folder` |
 | `graph.node.edit` | `{}` resolves the selected FX-Map, processor or graph instance to `{kind, node, parameter?, graph?, document?, path?}`; use `ui.menu.invoke` to open its reference in the graph panel |
 | `graph.node.info` | `{id}` returns `{text}` describing a main-graph node without changing the document or node clipboard |

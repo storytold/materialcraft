@@ -16,7 +16,7 @@ use craft_theme::{Rgba, Tokens};
 use craft_ui::bars::{Bar, BarKind};
 use craft_ui::buttons::{IconButton, PopupMark};
 use craft_ui::contract::{
-    ActivateOn, Bind, CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Gap, LeadSource, ListDrag, PopupKind, Props as _, SelectMode, Show as _,
+    ActivateOn, Bind, CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Gap, LeadSource, ListDrag, PadEdges, PopupKind, Props as _, SelectMode, Show as _,
     ShowCollection as _, ShowContainer as _, SizeLimits, Sizing, Trigger,
 };
 use craft_ui::display::{Divider, Icon};
@@ -136,7 +136,7 @@ impl CategoryColors {
 /// The icon of a tree row: a user filter's funnel, a user folder's folder, else the category's own.
 fn tree_icon(app: &MaterialCraftApp, key: &str) -> IconId {
     match app.ui.library_user.get(key) {
-        Some(item) if item.is_filter() => IconId::new("funnel"),
+        Some(item) if item.is_filter() => IconId::new("mc-filter"),
         Some(_) => IconId::new("folder"),
         None => category_icon(key),
     }
@@ -191,10 +191,12 @@ fn category_icon(category: &str) -> IconId {
 /// The icon of an entry without a picture: its own for the graph items, else its category's.
 pub(crate) fn entry_icon(entry: &LibraryEntry) -> IconId {
     match &entry.item {
-        LibraryItem::Comment => IconId::new("note"),
-        LibraryItem::Frame => IconId::new("artboard"),
-        LibraryItem::Pin => IconId::new("pin"),
-        LibraryItem::Node { def } if def == "dot" => IconId::new("dot-outline"),
+        LibraryItem::Comment => IconId::new("mc-comment"),
+        LibraryItem::Frame => IconId::new("mc-frame"),
+        LibraryItem::Pin => IconId::new("mc-pin"),
+        LibraryItem::Node { def } if entry.missing.is_none() => NodeType::Material(def).icon().unwrap_or_else(|| category_icon(&entry.category)),
+        LibraryItem::Operation { operation } => IconId::new(crate::function::library::operation_icon(operation)),
+        LibraryItem::Pattern { kind } => crate::pattern::kind::icon(*kind),
         _ => category_icon(&entry.category),
     }
 }
@@ -246,7 +248,7 @@ fn pane_minimums(ui: &Ui, icons: LibraryIcons, labels: bool) -> (f32, f32) {
     let env = Env::of(ui);
     let cx = StyleCx::of_env(ui.ctx(), &env);
     let size = picture_size(icons, labels, cx.tokens.size.thumb.lg);
-    let padding = 2.0 * cx.tokens.space.pad.control;
+    let padding = 2.0 * craft_ui::contract::pad_of(&env.tokens, crate::docking::PANEL_INSET);
     (cx.control().height + padding, tile_grid(icons, labels, size).column_width(ui) + padding)
 }
 
@@ -351,7 +353,7 @@ const SEARCH_CHARS: u16 = 34;
 /// A pane too narrow for that line gives the field the first line and wraps the buttons under it, so every button
 /// stays in reach.
 fn search_row(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget) {
-    Bar::new(tr("Library tools"), BarKind::Tool).compact().wrap().show(ui, |ui, cx| {
+    Bar::new(tr("Library tools"), BarKind::Tool).pad_edges(PadEdges::Inline).wrap().show(ui, |ui, cx| {
         let line = cx.id.with("library-search-line");
         let one_line = craft_ui::layout::fits_one_line(ui, line, |ui| {
             Row::new().gap(Gap::Tight).show(ui, |ui, _| {
@@ -392,7 +394,7 @@ fn search_start(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget,
     let selected = app.ui.library_selected.clone();
     let favorite = selected.as_ref().is_some_and(|id| app.ui.library_favorites.contains(id));
     let tooltip = if favorite { tr("Remove from favorites") } else { tr("Add to favorites") };
-    let star = IconButton::new(IconId::new("star")).label(tooltip).tooltip(tooltip).enabled(selected.is_some()).selected(favorite).show(ui);
+    let star = IconButton::new(IconId::new("mc-star")).label(tooltip).tooltip(tooltip).enabled(selected.is_some()).selected(favorite).show(ui);
     if star.clicked()
         && let Some(id) = selected
     {
@@ -457,7 +459,7 @@ fn view_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
 /// reports closed.
 fn filter_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let filtered = app.ui.library_types.any() || !app.ui.library_show_missing || !app.ui.library_show_other;
-    let funnel = IconButton::new(IconId::new("funnel"))
+    let funnel = IconButton::new(IconId::new("mc-filter"))
         .label(tr("Filter"))
         .tooltip(tr("Filter by type..."))
         .selected(filtered)
@@ -956,7 +958,7 @@ fn entry_menu(
         if MenuItem::new(tr("Add to graph")).enabled(takes).show(ui).ran {
             add = Some(entry.clone());
         }
-        if MenuItem::new(label).icon(IconSpec::svg(IconId::new("star"))).show(ui).ran {
+        if MenuItem::new(label).icon(IconSpec::svg(IconId::new("mc-star"))).show(ui).ran {
             favorite = Some(entry.id.clone());
         }
 
@@ -1053,11 +1055,11 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
 
                 // Warnings take precedence over the favorite star
                 if favorites.contains(&entry.id) {
-                    row = row.trailing_icon(IconId::new("star"), tr("Favorite"));
+                    row = row.trailing_icon(IconId::new("mc-star"), tr("Favorite"));
                 }
 
                 if let Some(warning) = &entry.warning {
-                    row = row.trailing_icon(IconId::new("warning"), warning.clone()).trailing_tone(Tone::Warn);
+                    row = row.trailing_icon(IconId::new("mc-warning"), warning.clone()).trailing_tone(Tone::Warn);
                 }
                 row
             });
@@ -1101,7 +1103,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                 }
 
                 if favorites.contains(&entry.id) {
-                    tile = tile.badge(TileBadge::new(BadgeSlot::EndTop, BadgeKind::Glyph(IconId::new("star")), Tone::Neutral, Some(tr("Favorite").into())));
+                    tile = tile.badge(TileBadge::new(BadgeSlot::EndTop, BadgeKind::Glyph(IconId::new("mc-star")), Tone::Neutral, Some(tr("Favorite").into())));
                 }
 
                 if entry.missing.is_some() {

@@ -100,18 +100,28 @@ pub(crate) fn component_sliders(
     let mut shown = value.clone();
     let Some((parts, axes)) = parts(&mut shown) else { return EditEvents::new() };
     let (numbers, integer) = parts.numbers();
+    let named = names.is_some();
     let names = names.unwrap_or(axes);
     let mut events = EditEvents::new();
     let mut rows = |ui: &mut Ui| {
+        let layout = (named && names.len() > 1).then(|| {
+            let labels = names.iter().map(|name| tr(name)).collect::<Vec<_>>();
+            crate::properties::output_size::AxisRows::new(ui, &labels, &[], false)
+        });
         for (index, (number, name)) in numbers.iter().copied().zip(names).enumerate() {
             let name = tr(name);
             let row = |ui: &mut Ui| {
                 let range = crate::properties::parameter::soft_track(ui, (index, name), track.clone(), number, &limits, false);
                 let field = SliderField::new(name.to_owned(), Bind::given(number), range).layout(SliderFieldLayout::Inline).typed_range(limits.clone());
                 let field = if integer { field.step(1.0).typed_decimals(0) } else { field.step(0.001).pointer_model_step(0.001).round_trip_f32(true) };
-                field.show(ui).edit.events
+                if let Some(layout) = &layout {
+                    let rect = layout.row(ui, index, name, "");
+                    field.field_sizing(Sizing::Content).show_at(ui, rect).edit.events
+                } else {
+                    field.show(ui).edit.events
+                }
             };
-            let edit = if names.len() == 1 {
+            let edit = if names.len() == 1 || named {
                 row(ui)
             } else {
                 Field::new(name.to_owned()).layout(FieldLayout::Beside).show(ui, |ui, _| row(ui)).inner.unwrap_or_default()

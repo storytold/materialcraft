@@ -471,7 +471,8 @@ fn function_dots_wire_move_and_save_with_regular_card_geometry() {
     let dot_bounds = frames.app.graph.rects.iter().find(|(id, _)| id.0 == u64::from(dot)).unwrap().1;
     let card = frames.app.graph.rects.iter().find(|(id, _)| id.0 == u64::from(multiply)).unwrap().1;
 
-    assert!((dot_bounds.width() / zoom - 14.0).abs() < 0.01);
+    assert!((dot_bounds.width() - frames.app.graph.port_radius * 2.0).abs() < 0.01);
+    assert!((dot_bounds.height() - dot_bounds.width()).abs() < 0.01);
     assert!((card.width() / zoom - 100.0).abs() < 0.01);
 
     // An operator's card is the square every graph's cards share
@@ -691,6 +692,44 @@ fn pattern_links_use_the_shared_pair_shortcut_and_preserve_node_selection() {
 }
 
 #[test]
+fn function_output_diagnostics_use_the_canvas_corner_without_resizing_the_view() {
+    use egui::accesskit::Role;
+    use materialcraft_engine::{
+        FunctionGraphTarget,
+        core::{FunctionGraph, Value},
+    };
+
+    let mut frames = Frames::new(new_session());
+    let owner = NodeId(frames.app.run("graph.node.add", json!({"def": "pixel_processor"})).unwrap()["id"].as_u64().unwrap());
+    let target = FunctionGraphTarget::Parameter { node: owner, parameter: "function".into() };
+    let mut graph = FunctionGraph::default();
+    let source = graph.add_constant(Value::Float4([0.5; 4]));
+    frames.app.run("graph.function.set", json!({"target": target, "function": graph})).unwrap();
+    super::subgraph_navigation::open_function(&mut frames.app, owner, crate::function::FunctionTarget::Parameter("function".into()));
+    for _ in 0..3 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+
+    let canvas = frames.app.graph.view;
+    let expected = "Expected output: Float4";
+    let warning = "No output node defined";
+    for message in [expected, warning] {
+        let bounds = frames.rect_of(Role::Label, message);
+        assert!(
+            canvas.contains_rect(bounds) && bounds.center().x < canvas.center().x && bounds.top() > canvas.center().y,
+            "{message} {bounds:?} in {canvas:?}"
+        );
+    }
+
+    graph.output = Some(source);
+    frames.app.run("graph.function.set", json!({"target": target, "function": graph})).unwrap();
+    frames.run(Vec::new(), Modifiers::NONE);
+    assert_eq!(frames.app.graph.view, canvas);
+    assert!(frames.canvas_text.iter().any(|text| text == expected));
+    assert!(!frames.canvas_text.iter().any(|text| text == warning));
+}
+
+#[test]
 fn fixed_function_inputs_remain_visible_and_stationary_when_connected() {
     use materialcraft_engine::{FunctionGraphTarget, core::FunctionGraph};
 
@@ -903,6 +942,27 @@ fn navigation_pins_can_be_selected_dragged_and_deleted() {
         frames.click(from, Modifiers::NONE);
         assert_eq!(serde_json::to_value(frames.app.session.annotation_selection).unwrap(), json!({"kind": "pin", "id": id}));
         assert_eq!(crate::properties::title(&frames.app), "Navigation Pin - Properties");
+
+        // Re-click the same marker after another inspector took over and the dock was closed.
+        let selected = frames.app.session.annotation_selection;
+        crate::view3d::inspect(&mut frames.app, crate::view3d::Subject::Camera);
+        frames.app.ui.dock.close(crate::docking::Panel::Properties);
+        frames.run(Vec::new(), Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+        assert_eq!(frames.app.session.annotation_selection, selected);
+        assert!(!frames.app.ui.dock.is_visible(crate::docking::Panel::Properties));
+        let bounds = frames.app.graph.pins[0].1;
+        let marker = bounds.left_top() + vec2(11.0, 7.0) * (bounds.height() / 46.0);
+        frames.click(marker, Modifiers::NONE);
+        assert!(
+            frames.app.ui.dock.is_visible(crate::docking::Panel::Properties),
+            "function={function} press {marker:?}, published {:?}, selected {:?}",
+            frames.app.graph.pins,
+            frames.app.session.annotation_selection
+        );
+        assert_eq!(crate::properties::title(&frames.app), "Navigation Pin - Properties");
+        frames.run(Vec::new(), Modifiers::NONE);
+        let from = frames.app.graph.pins[0].1.center();
         let before = frames.app.session.graph().unwrap().pins[0].pos;
         let zoom = frames.app.ui.graph_camera.zoom;
         drag(&mut frames, from, from + vec2(64.0, 32.0) * zoom);
@@ -1116,7 +1176,7 @@ fn fx_wire_drop_adds_and_connects_in_both_directions_as_one_edit() {
         pull(&mut frames);
         let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Switch");
         assert!(row.distance_to_pos(drop) < row.height() * 3.0, "menu row {row:?} should open by {drop:?}");
-        frames.assert_node_badge(row, super::NodeType::Pattern(PatternNodeKind::Switch), "split");
+        frames.assert_node_badge(row, super::NodeType::Pattern(PatternNodeKind::Switch), "mc-op-switch");
         let dot = frames.rect_of(egui::accesskit::Role::MenuItem, PatternNodeKind::Dot.label());
         assert_unfilled_dot(&mut frames, dot, super::NodeType::Pattern(PatternNodeKind::Dot));
         let point = frames.app.pattern_editor.as_ref().unwrap().view.to_doc(drop);
@@ -1336,7 +1396,8 @@ fn function_and_processor_quick_toolbars_contain_only_graph_helpers_and_add_a_do
             })
             .filter_map(|key| tree.name_of(key))
             .collect();
-        assert_eq!(buttons, BTreeSet::from(["Pin", "Comment", "Frame", "Dot"]), "{kind}");
+        // The draggable group exposes its placement menu through a keyboard-focusable grip.
+        assert_eq!(buttons, BTreeSet::from(["Move quick nodes", "Pin", "Comment", "Frame", "Dot"]), "{kind}");
 
         let button = frames.rect_of(egui::accesskit::Role::Button, "Dot");
         assert_unfilled_dot(&mut frames, button, super::NodeType::Function("passthrough"));
@@ -1346,4 +1407,31 @@ fn function_and_processor_quick_toolbars_contain_only_graph_helpers_and_add_a_do
         let added = editor.current(&frames.app).unwrap().node(*editor.selection.first().unwrap()).unwrap();
         assert_eq!(added.op, "passthrough", "{kind} creates a routing Dot");
     }
+}
+
+#[test]
+fn a_wire_drag_starts_and_ends_on_the_outer_rims_of_the_visible_ports() {
+    let mut frames = Frames::new(new_session());
+    let mut add = |def, x| NodeId(frames.app.run("graph.node.add", json!({"def":def,"at":[x,0]})).unwrap()["id"].as_u64().unwrap());
+    let source = add("uniform", 0);
+    let target = add("blur", 240);
+    frames.app.ui.frame_all = true;
+    for _ in 0..4 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    let output = frames.app.graph.ports.iter().find(|port| port.node == source && port.output).unwrap().pos;
+    let input = frames.app.graph.ports.iter().find(|port| port.node == target && !port.output).unwrap().pos;
+    let radius = frames
+        .draw_frame(Vec::new(), Modifiers::NONE)
+        .into_iter()
+        .filter_map(|piece| match piece.shape {
+            egui::Shape::Circle(c) if c.center.distance(output) < 0.5 => Some(c.radius),
+            _ => None,
+        })
+        .max_by(f32::total_cmp)
+        .unwrap();
+    let rim = vec2(0.85 * radius, 0.0);
+    assert!(!frames.app.graph.hits_port(output + vec2(1.1 * radius, 0.0)));
+    drag(&mut frames, output + rim, input - rim);
+    assert!(frames.app.session.graph().unwrap().connections.iter().any(|wire| wire.from == source && wire.to == target));
 }

@@ -16,6 +16,82 @@ fn settle(frames: &mut Frames) {
     }
 }
 
+/// The label and socket share a high-contrast foreground plate. A selected card crossing
+/// the label must have been painted before it. The plate itself never becomes a hit target.
+fn check_port_hover(frames: &mut Frames, id: NodeId, neighbor: Option<NodeId>) {
+    let port = frames.app.graph.ports.iter().find(|p| p.node == id && p.output).unwrap().clone();
+    let original = frames.app.session.selection.clone();
+    frames.app.ui.prefs.display_connector_names = true;
+    frames.run(vec![egui::Event::PointerMoved(frames.center(id))], Modifiers::NONE);
+    let (card_label, card_ink) = frames
+        .canvas_runs
+        .iter()
+        .filter(|(text, ..)| text == &port.label)
+        .map(|(_, bounds, ink, ..)| (*bounds, *ink))
+        .min_by(|a, b| a.0.distance_to_pos(port.pos).total_cmp(&b.0.distance_to_pos(port.pos)))
+        .expect("hovering the card reveals its outside connector label");
+    frames.app.ui.prefs.display_connector_names = false;
+    let shapes = frames.draw_frame(vec![egui::Event::PointerMoved(port.pos)], Modifiers::NONE);
+    let (index, plate) = shapes
+        .iter()
+        .enumerate()
+        .find_map(|(i, shape)| match &shape.shape {
+            // A ready preview is a white-tinted rounded texture and reaches the
+            // port centre too. Only an untextured background is a label plate.
+            egui::Shape::Rect(r)
+                if shape.shape.texture_id() == egui::TextureId::default()
+                    && r.fill == egui::Color32::WHITE
+                    && r.rect.contains(port.pos)
+                    && r.corner_radius.nw > 0 =>
+            {
+                Some((i, r))
+            }
+            _ => None,
+        })
+        .expect("a white rounded backing around the individual socket");
+    let (_, label, ink, _) = frames
+        .canvas_runs
+        .iter()
+        .find(|(text, bounds, ..)| text == &port.label && plate.rect.contains(bounds.center()))
+        .expect("the foreground plate carries the port's own label");
+    let env = craft_ui::runtime::env::Env::of_root(&frames.ctx);
+    assert!(craft_theme::contrast_ratio(card_ink.into(), env.tokens.color.surface.canvas) >= 4.5);
+    assert!(craft_theme::relative_luminance(card_ink.into()) > craft_theme::relative_luminance((*ink).into()));
+    assert!(label.height() <= card_label.height() + 1.0);
+    assert!(label.height() + 1.0 >= card_label.height(), "direct hover shrank {card_label:?} to {label:?}");
+    assert!(craft_theme::contrast_ratio((*ink).into(), plate.fill.into()) >= 4.5);
+    assert!(
+        shapes[index + 1..].iter().any(|shape| matches!(&shape.shape, egui::Shape::Circle(c) if c.center.distance(port.pos) < 1.0 && c.fill != plate.fill))
+    );
+    if let Some(neighbor) = neighbor {
+        let card = frames.app.graph.rects.iter().find(|(id, _)| *id == neighbor).unwrap().1;
+        assert!(card.intersects(*label));
+        let edge = shapes
+            .iter()
+            .rposition(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(r)
+            if r.rect.expand(2.0).contains_rect(card) && card.expand(2.0).contains_rect(r.rect))
+            })
+            .expect("selected card edge");
+        assert!(index > edge);
+    }
+    assert_eq!(frames.app.session.selection, original);
+    let off_socket = label.center();
+    frames.run(vec![egui::Event::PointerMoved(off_socket)], Modifiers::NONE);
+    assert!(!frames.canvas_runs.iter().any(|(text, bounds, ..)| text == &port.label && bounds.contains(off_socket)));
+}
+
+#[test]
+fn hovering_a_socket_draws_in_front_of_the_selected_neighbor() {
+    let mut frames = Frames::new(new_session());
+    let source = add(&mut frames, "uniform", [0.0, 0.0]);
+    let selected = add(&mut frames, "blur", [super::NODE_W + 12.0, 0.0]);
+    frames.app.run("graph.select", json!({"ids":[selected]})).unwrap();
+    frames.app.ui.frame_all = true;
+    settle(&mut frames);
+    check_port_hover(&mut frames, source, Some(selected));
+}
+
 fn check_title_hover(frames: &mut Frames, id: NodeId, kind: NodeType<'_>) {
     let card = frames.app.graph.rects.iter().find(|(node, _)| *node == id).unwrap().1;
     let header = Rect::from_min_size(card.min, egui::vec2(card.width(), card.height() * super::node_kind::HEADER_HEIGHT / super::NODE_W));
@@ -55,6 +131,60 @@ fn check_title_hover(frames: &mut Frames, id: NodeId, kind: NodeType<'_>) {
 }
 
 #[test]
+fn hover_outlines_the_card_without_covering_the_selection() {
+    let mut frames = Frames::new(new_session());
+    let chosen = add(&mut frames, "uniform", [0.0, 0.0]);
+    let other = add(&mut frames, "uniform", [200.0, 0.0]);
+    frames.app.run("graph.select", json!({"ids":[chosen]})).unwrap();
+    frames.app.ui.frame_all = true;
+    settle(&mut frames);
+    let bounds = |id| frames.app.graph.rects.iter().find(|(node, _)| *node == id).unwrap().1;
+    let (chosen, other) = (bounds(chosen), bounds(other));
+    frames.run(vec![egui::Event::PointerMoved(other.center())], Modifiers::NONE);
+    settle(&mut frames);
+    assert!(frames.paints_hover_outline(other));
+    let pin = frames.app.graph.ports.iter().find(|port| port.output && other.expand(1.0).contains(port.pos)).unwrap();
+    let outside = pin.pos + egui::vec2(frames.app.graph.port_radius * 0.85, 0.0);
+    assert!(!other.contains(outside));
+    frames.run(vec![egui::Event::PointerMoved(outside)], Modifiers::NONE);
+    assert!(frames.paints_hover_outline(other), "the outside of the pin still belongs to this card");
+    frames.run(vec![egui::Event::PointerMoved(chosen.center())], Modifiers::NONE);
+    settle(&mut frames);
+    assert!(!frames.paints_hover_outline(other));
+    assert!(!frames.paints_hover_outline(chosen));
+}
+
+#[test]
+fn hovering_an_outer_pin_keeps_its_siblings_visible_without_duplicate_letters() {
+    let mut frames = Frames::new(new_session());
+    let blend = add(&mut frames, "blend", [0.0, 0.0]);
+    frames.app.ui.prefs.display_connector_names = true;
+    frames.app.ui.frame_all = true;
+    settle(&mut frames);
+    let inputs: Vec<_> = frames.app.graph.ports.iter().filter(|port| port.node == blend && !port.output).cloned().collect();
+    assert!(inputs.len() > 1);
+    let card = frames.app.graph.rects.iter().find(|(id, _)| *id == blend).unwrap().1;
+    let outer = inputs[0].pos - egui::vec2(frames.app.graph.port_radius * 0.8, 0.0);
+    frames.run(vec![egui::Event::PointerMoved(outer)], Modifiers::NONE);
+    settle(&mut frames);
+    assert!(!frames.paints_node_tone(card, NodeType::Material("blend")));
+    let shapes = frames.draw_frame(Vec::new(), Modifiers::NONE);
+    for port in inputs {
+        let count = frames.canvas_runs.iter().filter(|(name, bounds, ..)| name == &port.label && bounds.right() < card.left()).count();
+        assert_eq!(count, 1, "expected one label for {}", port.label);
+        assert!(
+            !shapes.iter().any(|part| {
+                matches!(&part.shape, egui::Shape::Vec(items) if items.iter().any(|item| {
+                    matches!(item, egui::Shape::Text(text) if text.galley.text() == port.label && text.override_text_color.is_some())
+                }))
+            }),
+            "an outline was painted around {}",
+            port.label
+        );
+    }
+}
+
+#[test]
 fn material_card_titles_clear_on_hover_with_or_without_a_thumbnail() {
     let mut frames = Frames::new(new_session());
     let image = add(&mut frames, "uniform", [0.0, 0.0]);
@@ -66,6 +196,65 @@ fn material_card_titles_clear_on_hover_with_or_without_a_thumbnail() {
 
     check_title_hover(&mut frames, image, NodeType::Material("uniform"));
     check_title_hover(&mut frames, value, NodeType::Material("input_value"));
+}
+
+#[test]
+fn moving_a_selection_keeps_every_header_visible_even_under_the_pointer() {
+    use egui::{Event, PointerButton, vec2};
+    let mut frames = Frames::new(new_session());
+    let a = add(&mut frames, "uniform", [0.0, 0.0]);
+    let b = add(&mut frames, "uniform", [200.0, 0.0]);
+    frames.app.run("graph.select", json!({"ids":[a,b]})).unwrap();
+    frames.app.ui.frame_all = true;
+    settle(&mut frames);
+    let from = frames.center(a);
+    let other = frames.center(b);
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    frames.run(vec![Event::PointerMoved(from)], Modifiers::NONE);
+    frames.run(vec![button(from, true)], Modifiers::NONE);
+    let to = from + vec2(40.0, 32.0);
+    for step in 1..=6 {
+        frames.run(vec![Event::PointerMoved(from.lerp(to, step as f32 / 6.0))], Modifiers::NONE);
+    }
+    settle(&mut frames);
+    assert!(frames.center(b).distance(other) > 1.0, "the second node moves with the selection");
+    for id in [a, b] {
+        let card = frames.app.graph.rects.iter().find(|(node, _)| *node == id).unwrap().1;
+        assert!(frames.paints_node_tone(card, NodeType::Material("uniform")));
+        assert!(frames.canvas_runs.iter().any(|(_, run, ..)| card.contains(run.center()) && run.center().y < card.center().y));
+    }
+    frames.run(vec![button(to, false)], Modifiers::NONE);
+    frames.run(vec![Event::PointerGone], Modifiers::NONE);
+    settle(&mut frames);
+    for id in [a, b] {
+        let card = frames.app.graph.rects.iter().find(|(node, _)| *node == id).unwrap().1;
+        assert!(frames.paints_node_tone(card, NodeType::Material("uniform")));
+    }
+}
+
+#[test]
+fn a_wire_drag_keeps_the_target_header_over_its_preview() {
+    use egui::{Event, PointerButton};
+    let mut frames = Frames::new(new_session());
+    let source = add(&mut frames, "uniform", [0.0, 0.0]);
+    let target = add(&mut frames, "blur", [216.0, 0.0]);
+    frames.app.ui.frame_all = true;
+    settle(&mut frames);
+    let output = frames.app.graph.ports.iter().find(|port| port.node == source && port.output).unwrap().pos;
+    let input = frames.app.graph.ports.iter().find(|port| port.node == target && !port.output).unwrap().pos;
+    let card = frames.app.graph.rects.iter().find(|(id, _)| *id == target).unwrap().1;
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    frames.run(vec![Event::PointerMoved(output)], Modifiers::NONE);
+    frames.run(vec![button(output, true)], Modifiers::NONE);
+    for step in 1..=6 {
+        frames.run(vec![Event::PointerMoved(output.lerp(input, step as f32 / 6.0))], Modifiers::NONE);
+    }
+    settle(&mut frames);
+    assert!(frames.paints_node_tone(card, NodeType::Material("blur")));
+    frames.run(vec![button(input, false)], Modifiers::NONE);
+    settle(&mut frames);
+    assert!(frames.app.session.graph().unwrap().connections.iter().any(|wire| wire.from == source && wire.to == target));
+    assert!(!frames.paints_node_tone(card, NodeType::Material("blur")), "ordinary hover resumes after release");
 }
 
 #[test]
@@ -82,6 +271,7 @@ fn fx_map_card_title_stays_visible_on_hover() {
     settle(&mut frames);
 
     check_title_hover(&mut frames, node, NodeType::Pattern(PatternNodeKind::Quadrant));
+    check_port_hover(&mut frames, node, None);
 }
 
 #[test]
@@ -138,4 +328,56 @@ fn function_cards_keep_their_titles_on_hover_and_show_values_without_fields() {
     }
     assert!(frames.canvas_text.iter().any(|text| text.contains("2.5")), "the value shows as text: {:?}", frames.canvas_text);
     check_title_hover(&mut frames, NodeId(u64::from(constant)), NodeType::Function("const_float1"));
+    check_port_hover(&mut frames, NodeId(u64::from(constant)), None);
+}
+
+#[test]
+fn card_ports_are_complete_and_the_reroute_has_three_separate_circles() {
+    let mut frames = Frames::new(new_session());
+    let blend = add(&mut frames, "blend", [0.0, 0.0]);
+    let dot = add(&mut frames, "dot", [200.0, 50.0]);
+    frames.app.ui.frame_all = true;
+    settle(&mut frames);
+    let shapes = frames.draw_frame(vec![egui::Event::PointerGone], Modifiers::NONE);
+    let center = frames.app.graph.rects.iter().find(|(id, _)| *id == dot).unwrap().1;
+    let rims = shapes
+        .iter()
+        .filter(
+            |part| matches!(&part.shape, egui::Shape::Circle(c) if c.center.distance(center.center()) < 0.5 && (c.radius * 2.0 - center.width()).abs() < 0.5),
+        )
+        .count();
+    assert_eq!(rims, 1, "a second full disk leaves a fringe at the edge of the Dot");
+    for node in [blend, dot] {
+        let ports: Vec<_> = frames.app.graph.ports.iter().filter(|port| port.node == node).collect();
+        assert!(ports.iter().any(|port| port.output) && ports.iter().any(|port| !port.output));
+        for port in ports {
+            let (clip, circle) = shapes
+                .iter()
+                .filter_map(|piece| match &piece.shape {
+                    egui::Shape::Circle(circle) if circle.center.distance(port.pos) < 0.5 => Some((piece.clip_rect, circle)),
+                    _ => None,
+                })
+                .max_by(|a, b| a.1.radius.total_cmp(&b.1.radius))
+                .expect("socket at its wire anchor");
+            let radius = circle.radius + circle.stroke.width * 0.5;
+            let bounds = Rect::from_center_size(circle.center, egui::Vec2::splat(radius * 2.0));
+            assert!((bounds.width() - center.width()).abs() < 0.5, "Dot centre and both kinds of socket should match");
+            let env = craft_ui::runtime::env::Env::of_root(&frames.ctx);
+            let ground = craft_ui::style::rgba_color(env.tokens.color.surface.canvas);
+            let rims: Vec<_> = shapes
+                .iter()
+                .filter_map(|piece| match &piece.shape {
+                    egui::Shape::Circle(c) if c.center.distance(port.pos) < 0.5 && c.radius + c.stroke.width * 0.5 >= radius - 0.1 => {
+                        Some(if c.stroke.is_empty() { c.fill } else { c.stroke.color })
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(rims, [ground], "one graph-coloured rim at {port:?}");
+            assert!(clip.contains_rect(bounds), "clipped {node:?} socket {bounds:?} to {clip:?}");
+            if node == dot {
+                assert!(!center.intersects(bounds), "the connector overlaps the move handle");
+            }
+        }
+    }
 }

@@ -40,6 +40,8 @@ pub(super) struct Output {
     pub picked_node: Option<(u64, usize, NodeId)>,
     /// A folder row was picked: its document and path.
     pub inspected_folder: Option<(u64, String)>,
+    /// A resource name is unique within its document, even when moved to another folder.
+    pub inspected_resource: Option<(u64, String)>,
     /// A rename the in-place editor committed.
     pub renamed: Option<(ExplorerTarget, String)>,
 }
@@ -108,7 +110,7 @@ impl ExplorerRows {
             let open = !closed.contains(&target);
             let has_children = walk.children(&mut children, open);
 
-            rows.push(Row { target, name, icon: "package", depth: 0, has_children, open, warning: package_warning, path: path.map(str::to_string), modified });
+            rows.push(Row { target, name, icon: "mc-cube", depth: 0, has_children, open, warning: package_warning, path: path.map(str::to_string), modified });
             rows.append(&mut children);
         }
 
@@ -132,7 +134,7 @@ impl ExplorerRows {
             None => line,
         };
 
-        if row.warning.is_empty() { line } else { line.trailing_icon(IconSpec::svg(IconId::new("warning")), row.warning.clone()).trailing_tone(Tone::Warn) }
+        if row.warning.is_empty() { line } else { line.trailing_icon(IconSpec::svg(IconId::new("mc-warning")), row.warning.clone()).trailing_tone(Tone::Warn) }
     }
 }
 
@@ -179,7 +181,7 @@ impl Walk<'_> {
                     rows.push(Row {
                         name: path.rsplit('/').next().unwrap_or(path).to_string(),
                         target,
-                        icon: "folder",
+                        icon: "mc-folder",
                         depth,
                         has_children: !contents.is_empty(),
                         open,
@@ -194,7 +196,7 @@ impl Walk<'_> {
                 PackageItem::Resource(resource) => rows.push(Row {
                     target: ExplorerTarget::Resource { document, name: resource.name.clone() },
                     name: resource.name.clone(),
-                    icon: if resource.is_mesh() { "cube-transparent" } else { "image" },
+                    icon: if resource.is_mesh() { "mc-cube" } else { "mc-node-bitmap" },
                     depth,
                     has_children: false,
                     open: false,
@@ -217,7 +219,7 @@ impl Walk<'_> {
 
         rows.push(Row {
             name: graph.name.clone(),
-            icon: if graph.function.is_some() { "function" } else { "tree-structure" },
+            icon: if graph.function.is_some() { "mc-function-graph" } else { "mc-graph" },
             depth,
             has_children,
             open,
@@ -231,7 +233,7 @@ impl Walk<'_> {
             rows.extend(ports.map(|node| Row {
                 target: ExplorerTarget::Node { document, graph: index, node: node.id },
                 name: crate::graph::node_label(node),
-                icon: if node.def == "input_value" { "function" } else { "image" },
+                icon: if node.def == "input_value" { "mc-node-input-value" } else { "mc-node-bitmap" },
                 depth: depth + 1,
                 has_children: false,
                 open: false,
@@ -272,14 +274,14 @@ impl DisplayOrder<ExplorerTarget> for ExplorerRows {
 
 impl ItemSource<ExplorerTarget> for ExplorerRows {}
 
-/// Records a click on a row: it is selected, and a package, graph or folder row is inspected, a port row selected.
+/// Record a row pick for inspection or port selection.
 fn pick(state: &mut ExplorerState, out: &mut Output, target: ExplorerTarget) {
     match &target {
         ExplorerTarget::Graph { document, index } => out.inspected_graph = Some(GraphTarget { document: *document, graph: *index }),
         ExplorerTarget::Folder { document, path } => out.inspected_folder = Some((*document, path.clone())),
         ExplorerTarget::Package { document } => out.inspected_package = Some(*document),
         ExplorerTarget::Node { document, graph, node } => out.picked_node = Some((*document, *graph, *node)),
-        _ => {}
+        ExplorerTarget::Resource { document, name } => out.inspected_resource = Some((*document, name.clone())),
     }
     state.selected = Some(target);
 }
@@ -383,10 +385,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                 ExplorerTarget::Package { .. } | ExplorerTarget::Folder { .. } => out.action = Some((target, "activate")),
                 ExplorerTarget::Node { document, graph, node } => out.opened_node = Some((document, graph, node)),
 
-                // A 3D resource shows in the 3D view; an image has no double-click action
+                // Enter also inspects images. Activating a mesh still opens it in the 3D view
                 ExplorerTarget::Resource { document, ref name } => {
                     if session.package(document).is_ok_and(|package| package.resource(name).is_some_and(materialcraft_engine::core::Resource::is_mesh)) {
                         out.action = Some((target, "view.3d.useResource"));
+                    } else {
+                        pick(state, &mut out, target);
                     }
                 }
             },

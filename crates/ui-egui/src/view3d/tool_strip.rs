@@ -5,7 +5,6 @@ use std::ops::RangeInclusive;
 
 use craft_behavior::IconId;
 use craft_ui::bars::{Bar, BarKind};
-use craft_ui::buttons::{ActiveLook, IconButton, ToggleButton};
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, BodyCx, Gap, PadEdges, PopupKind, Props as _, Remember as _, Scroll, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::Divider;
@@ -15,7 +14,6 @@ use craft_ui::layout_components::{Row, Stack};
 use craft_ui::popover::Popover;
 use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::env::Env;
-use craft_ui::style::GlyphRole;
 use egui::Ui;
 use materialcraft_engine::View3d;
 use materialcraft_engine::geom::view::Background;
@@ -88,18 +86,18 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, vertical: bool) -> b
 /// The upper group: the scene browser, the tools, and what lights and raises the mesh
 fn tools(app: &mut MaterialCraftApp, ui: &mut Ui, body: &mut BodyCx<'_>) {
     let browser = app.view3d.scene_browser;
-    if toggle(ui, "tree-view-fill", "Scene browser", browser) {
+    if toggle(ui, "mc-tree", "Scene browser", browser) {
         app.view3d.scene_browser = !browser;
     }
 
     rule(ui);
 
-    if toggle(ui, "cursor-fill", "Select: click the mesh (Shift+click with any tool)", app.view3d.selection_tool) {
+    if toggle(ui, "mc-selection", "Select: click the mesh (Shift+click with any tool)", app.view3d.selection_tool) {
         super::fired(app, ui.ctx(), "view3d.tool.select");
     }
-    tool(app, ui, "video-camera-fill", "Camera: drag to orbit, pan and zoom", Tool::Camera);
+    tool(app, ui, "mc-camera-c", "Camera: drag to orbit, pan and zoom", Tool::Camera);
     let environment_shown = app.session.view3d.background == Background::Environment;
-    if toggle(ui, "image-fill", "Show environment as background", environment_shown) {
+    if toggle(ui, "mc-background", "Show environment as background", environment_shown) {
         let background = if environment_shown {
             app.view3d.previous_background
         } else {
@@ -110,10 +108,10 @@ fn tools(app: &mut MaterialCraftApp, ui: &mut Ui, body: &mut BodyCx<'_>) {
     }
 
     let light_tool = if app.view3d.active_light() == 1 { "Light: drag to move Point Light 2" } else { "Light: drag to move Point Light 1 once created" };
-    tool(app, ui, "lightbulb-fill", light_tool, Tool::Light);
+    tool(app, ui, "mc-light", light_tool, Tool::Light);
 
     rule(ui);
-    if action(ui, "gear-bold", "Edit the Renderer properties", None).clicked() {
+    if action(ui, "mc-gear", "Edit the Renderer properties", None).clicked() {
         super::inspect(app, Subject::Renderer);
     }
 
@@ -128,12 +126,12 @@ fn tools(app: &mut MaterialCraftApp, ui: &mut Ui, body: &mut BodyCx<'_>) {
 
 /// The lower group: the helpers drawn over the mesh
 fn helpers(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    setting(app, ui, "wire-quad", "Wireframe", "wireframe", |view| view.wireframe);
-    setting(app, ui, "boxed-cube", "Bounding box", "boundingBox", |view| view.bounding_box);
+    setting(app, ui, "mc-wireframe", "Wireframe", "wireframe", |view| view.wireframe);
+    setting(app, ui, "mc-cube", "Bounding box", "boundingBox", |view| view.bounding_box);
     setting(app, ui, "clear-cube", "Backface culling", "backfaceCulling", |view| view.backface_culling);
-    setting(app, ui, "floor-grid", "Grid", "grid", |view| view.show_grid);
-    setting(app, ui, "vector-three-bold", "Axis", "axis", |view| view.show_axis);
-    setting(app, ui, "chart-bar-fill", "Scene stats", "sceneStats", |view| view.scene_stats);
+    setting(app, ui, "mc-grid", "Grid", "grid", |view| view.show_grid);
+    setting(app, ui, "mc-axis", "Axis", "axis", |view| view.show_axis);
+    setting(app, ui, "mc-histogram", "Scene stats", "sceneStats", |view| view.scene_stats);
 }
 
 fn icon(name: &'static str) -> IconSpec<'static> {
@@ -149,7 +147,7 @@ fn rule(ui: &mut Ui) {
 
 /// A button that acts or opens a popup, named and tooltipped `name`
 fn action(ui: &mut Ui, glyph: &'static str, name: &'static str, dialog_open: Option<bool>) -> egui::Response {
-    let mut button = IconButton::new(icon(glyph)).label(tr(name)).tooltip(tr(name)).glyphs(GlyphRole::ToolRail);
+    let mut button = crate::toolbar::option_button(icon(glyph)).label(tr(name)).tooltip(tr(name));
     if let Some(open) = dialog_open {
         button = button.popup(PopupKind::Dialog).expanded(open);
     }
@@ -165,13 +163,9 @@ fn toggle(ui: &mut Ui, glyph: &'static str, name: &'static str, on: bool) -> boo
 
 fn toggle_available(ui: &mut Ui, glyph: &'static str, name: &'static str, on: bool, available: bool) -> bool {
     let mut value = on;
-    ToggleButton::new(tr(name), Bind::bound(&mut value))
-        .icon(icon(glyph))
-        .icon_only()
-        .active_look(ActiveLook::Pressed)
+    crate::toolbar::option_toggle(tr(name), &mut value, icon(glyph))
         .enabled(available)
         .tooltip(tr(if available { name } else { "Requires GPU viewport rendering" }))
-        .glyphs(GlyphRole::ToolRail)
         .show(ui);
     ui.add_space(BUTTON_GAP_POINTS);
     value != on

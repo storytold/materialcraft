@@ -16,11 +16,11 @@ pub enum Brightness {
     MediumDark,
 }
 
-/// Preferences › General › Accent color: the one colour for what is on, chosen or focused. Cyan, the default, is the
-/// app icon's.
+/// Preferences › General › Accent color. The theme supplies the accent unless the user selects a colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Accent {
+    Cyan,
     Copper,
     Coral,
     Blue,
@@ -31,16 +31,18 @@ pub enum Accent {
     /// An unknown value (a newer settings file) loads as this (serde wants it last).
     #[default]
     #[serde(other)]
-    Cyan,
+    Theme,
 }
 
 impl Accent {
     /// The choices in the order the Preferences list shows them.
-    pub const ALL: [Accent; 8] = [Accent::Cyan, Accent::Copper, Accent::Coral, Accent::Blue, Accent::Violet, Accent::Green, Accent::Amber, Accent::Pink];
+    pub const ALL: [Accent; 9] =
+        [Accent::Theme, Accent::Cyan, Accent::Copper, Accent::Coral, Accent::Blue, Accent::Violet, Accent::Green, Accent::Amber, Accent::Pink];
 
     /// The English label (translated where it is shown).
     pub fn label(self) -> &'static str {
         match self {
+            Accent::Theme => "Theme default",
             Accent::Cyan => "Cyan",
             Accent::Copper => "Copper",
             Accent::Coral => "Coral",
@@ -52,9 +54,12 @@ impl Accent {
         }
     }
 
-    /// The seeds this accent lays over the theme, its light-panel shade and its dark-panel one. Cyan, the app's own
-    /// teal, is laid over the suite theme as the others are.
+    /// Leave the theme's own pins intact for the default choice. Explicit colours still
+    /// reseed both modes, including Cyan in settings saved by earlier versions.
     pub(crate) fn seeds(self) -> Option<craft_theme::AccentSeeds> {
+        if self == Self::Theme {
+            return None;
+        }
         let rgba = |c: Color32| craft_theme::Rgba::rgb(c.r(), c.g(), c.b());
         Some(craft_theme::AccentSeeds { light: rgba(self.colors(false).0), dark: rgba(self.colors(true).0) })
     }
@@ -63,9 +68,9 @@ impl Accent {
     /// with white lettering. Cyan is MaterialCraft's own; the others are VectorCraft's.
     pub(crate) fn colors(self, dark: bool) -> (Color32, Color32) {
         let (a, strong) = match (self, dark) {
-            // The app icon's teal (#178a9c, assets/app-icon/materialcraft.svg).
-            (Accent::Cyan, true) => (0x4cc6de, 0x178a9c),
-            (Accent::Cyan, false) => (0x0e7489, 0x13788f),
+            // Legacy drawing outside the framework keeps the app icon's teal as its fallback.
+            (Accent::Cyan | Accent::Theme, true) => (0x4cc6de, 0x178a9c),
+            (Accent::Cyan | Accent::Theme, false) => (0x0e7489, 0x13788f),
             (Accent::Copper, true) => (0xe58a4e, 0xc2672b),
             (Accent::Copper, false) => (0xae5419, 0xb85c22),
             (Accent::Coral, true) => (0xf06a52, 0xe8573f),

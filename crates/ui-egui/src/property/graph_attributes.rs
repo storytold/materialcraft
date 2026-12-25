@@ -1,9 +1,7 @@
 use super::section;
 use crate::edit_commit::commit_only;
 use crate::{MaterialCraftApp, i18n::tr};
-use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, Entry, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
-use craft_ui::form::Field;
+use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::pickers::Select;
 use craft_ui::text::TextField;
 use materialcraft_engine::GraphTarget;
@@ -15,31 +13,28 @@ use serde_json::json;
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget) {
     let Ok(graph) = target.get(&app.session) else { return };
     let function = graph.function.is_some();
-    let rows: Vec<(&'static str, &'static str, String)> = [
-        ("name", "Identifier", &graph.name),
-        ("description", "Description", &graph.attributes.description),
-        ("category", "Category", &graph.attributes.category),
-        ("label", "Label", &graph.attributes.label),
-        ("author", "Author", &graph.attributes.author),
-        ("authorUrl", "Author URL", &graph.attributes.author_url),
-        ("tags", "Tags", &graph.attributes.tags),
-        ("group", "Group", &graph.attributes.group),
-        ("userData", "User Data", &graph.attributes.user_data),
-    ]
-    .into_iter()
-    .map(|(key, label, current)| (key, label, current.clone()))
-    .collect();
+    let name = ("name", "Identifier", graph.name.clone());
+    let label = ("label", "Label", graph.attributes.label.clone());
+    let description = ("description", "Description", graph.attributes.description.clone());
+    let category = ("category", "Category", graph.attributes.category.clone());
+    let author = ("author", "Author", graph.attributes.author.clone());
+    let url = ("authorUrl", "Author URL", graph.attributes.author_url.clone());
+    let tags = ("tags", "Tags", graph.attributes.tags.clone());
+    let group = ("group", "Group", graph.attributes.group.clone());
+    let user_data = ("userData", "User Data", graph.attributes.user_data.clone());
+    let rows = if function {
+        [name, description, category, label, author, url, tags, group, user_data]
+    } else {
+        [name, label, description, author, url, tags, category, user_data, group]
+    };
 
     let graph_type = (!function).then(|| graph.attributes.graph_type.clone());
     let listed = !graph.attributes.hide_in_library;
 
     section(ui, "graph-attributes", tr("Attributes"), |ui| {
-        if let Some(current) = &graph_type {
-            show_type(app, ui, target, current.clone());
-        }
         for (key, label, current) in &rows {
             let key = *key;
-            let _ = Field::new(tr(label)).layout(FieldLayout::Above).id_salt(key).show(ui, |ui, _| {
+            let _ = crate::properties::caption::field(ui, tr(label)).id_salt(key).show(ui, |ui, _| {
                 let mut field = TextField::new(tr(label), Bind::given(current.clone())).sizing(Sizing::FillWidth);
                 if key == "description" {
                     field = field.lines(6);
@@ -49,7 +44,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
                 let _ = commit_only(app, &events, command, |text| json!({"document": target.document, "graph": target.graph, key: text}));
             });
         }
-        let events = Checkbox::new(Bind::given(listed)).label(tr("Include in Library scans")).show(ui).events;
+        if let Some(current) = &graph_type {
+            super::graph::physical_size(app, ui, target);
+            show_type(app, ui, target, current.clone());
+        }
+        crate::properties::caption::divider(ui);
+        let events = crate::properties::caption::checkbox(ui, tr("Include in Library scans"), listed, true);
         let _ = crate::edit_commit::send(
             app,
             &events,
@@ -65,7 +65,7 @@ fn show_type(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget,
     if !GRAPH_TYPES.iter().any(|(id, _)| *id == current) {
         entries.push(Entry::new(current.clone(), current.clone()));
     }
-    let _ = Field::new(tr("Type")).layout(FieldLayout::Above).id_salt("graphType").show(ui, |ui, _| {
+    let _ = crate::properties::caption::field(ui, tr("Type")).id_salt("graphType").show(ui, |ui, _| {
         let events = Select::new(tr("Type"), Bind::given(current.clone()), &entries).sizing(Sizing::FillWidth).show(ui).events;
         let _ = crate::edit_commit::send(app, &events, "graph.attributes", |id| json!({"document": target.document, "graph": target.graph, "type": id}));
     });

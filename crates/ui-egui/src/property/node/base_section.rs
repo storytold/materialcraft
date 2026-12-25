@@ -1,5 +1,11 @@
-use super::{base_params, inherits_image_size, marked, section, tr};
+use super::{base_params, image_input, marked, section, tr};
 use crate::MaterialCraftApp;
+use craft_behavior::IconId;
+use craft_theme::variant::Tone;
+use craft_ui::contract::{Props as _, Show as _};
+use craft_ui::primitives::IconSpec;
+use craft_ui::runtime::env::Env;
+use craft_ui::style::StyleCx;
 use egui::Ui;
 
 /// Base controls can be replayed while the pointer edits a node-specific parameter.
@@ -8,8 +14,9 @@ struct BaseSection<'a> {
     target: (u64, usize, u64),
     authored: u64,
     unsaved: [bool; 6],
+    warning: Option<String>,
     linked: Option<bool>,
-    input_size: bool,
+    image_input: Option<bool>,
     inherited: Option<(u8, i32, [bool; 2])>,
     driven: Option<(u64, bool, Option<u64>)>,
     language: String,
@@ -20,7 +27,7 @@ struct BaseSection<'a> {
     app: &'a mut MaterialCraftApp,
 }
 
-pub(super) fn base_section(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node, unsaved: [bool; 6]) {
+pub(super) fn base_section(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node, unsaved: [bool; 6], warning: Option<String>) {
     let target = (app.session.document_id, app.session.graph, node.id.0);
     let key = (materialcraft_engine::GraphTarget::active(&app.session), node.id);
 
@@ -44,9 +51,10 @@ pub(super) fn base_section(app: &mut MaterialCraftApp, ui: &mut Ui, node: &mater
         target,
         authored,
         unsaved,
+        warning,
         driven,
         linked: controls.linked,
-        input_size: node.base.size_mode == materialcraft_engine::core::SizeMode::RelativeToInput && inherits_image_size(app, node),
+        image_input: image_input(app, node),
         inherited: result.map(|r| (r.base.format as u8, r.base.pixel_ratio, r.base.tiling)),
         language: app.ui.prefs.language.clone(),
         live_edit: (app.hooks.parameter_menu.is_some() || app.pending_text.is_some()).then(|| ui.ctx().cumulative_pass_nr()),
@@ -55,8 +63,24 @@ pub(super) fn base_section(app: &mut MaterialCraftApp, ui: &mut Ui, node: &mater
     };
     craft_ui::contract::MemoView::new("base-properties", view, |view, ui| {
         let title = marked(tr("Base parameters"), view.unsaved.contains(&true));
-        section(ui, "base", &title, |ui| base_params(view.app, ui, view.node));
+        let body = |ui: &mut Ui| base_params(view.app, ui, view.node, view.image_input);
+        if let Some(message) = &view.warning {
+            let mut pressed = false;
+            crate::properties::with_controls(ui, "base", &title, |ui| pressed |= warning_button(ui, message), body);
+            if pressed {
+                view.app.toast_only(message.clone(), true);
+            }
+        } else {
+            section(ui, "base", &title, body);
+        }
     })
     .shown_out_of_view()
     .show(ui);
+}
+
+/// Show the same warning as Explorer. Keyboard activation also announces the diagnostic.
+fn warning_button(ui: &mut Ui, message: &str) -> bool {
+    let ink = StyleCx::of_env(ui.ctx(), &Env::of(ui)).tone(Tone::Warn);
+    let icon = IconSpec::svg(IconId::new("mc-warning")).color(ink);
+    crate::toolbar::option_button(icon).label(message.to_owned()).tooltip(message.to_owned()).show(ui).clicked()
 }

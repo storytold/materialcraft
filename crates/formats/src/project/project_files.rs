@@ -1,12 +1,76 @@
 use super::{SBS_ENTRY, bad, references, remap};
 use crate::{Result, sbs};
 use materialcraft_core::{Package, ResourceBytes};
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::io::{Cursor, Seek, Write};
 
 const MAX_RESOURCE_STEM_CHARS: usize = 40;
 const MAX_RESOURCE_EXTENSION_CHARS: usize = 16;
+
+fn resource_bytes(package: &Package) -> usize {
+    package.resources.iter().map(|resource| resource.bytes.len()).fold(0, usize::saturating_add)
+}
+
+/// Each SBS writer builds the XML body and the complete document in memory.
+/// Limit the number of simultaneous copies even on a many-core machine.
+fn batch_sizes(workers: usize, package: &Package, paths: &BTreeSet<String>) -> (usize, usize) {
+    const MAX_WRITERS: usize = 4;
+    if cfg!(target_arch = "wasm32") || paths.len() < 2 || workers < 2 {
+        return (1, 1);
+    }
+
+    // Only the digest embeds assets. Fit parallel inputs within one resource budget.
+    // A larger dependency still writes alone, as in a serial save.
+    let width = workers.min(MAX_WRITERS).min(std::thread::available_parallelism().map_or(1, usize::from));
+    let largest = paths.iter().filter_map(|path| package.dependencies.get(path)).map(|source| resource_bytes(source)).max().unwrap_or(0);
+    let digest_width = width.min((crate::MAX_RESOURCE as usize / largest.max(1)).max(1));
+    (digest_width, width)
+}
+
+/// Keep resource checks and publication in path order. Only independent XML writes
+/// overlap, with one on the saving thread and a serial fallback if spawning fails.
+fn write_batch<'a, P: Borrow<Package> + Sync>(mut entries: impl ExactSizeIterator<Item = Result<(&'a str, P)>>) -> Result<Vec<(&'a str, Vec<u8>)>> {
+    let write = |(path, package): &(&'a str, P)| sbs::write_sbs(package.borrow()).map(|bytes| (*path, bytes));
+    if entries.len() < 2 {
+        return entries.map(|entry| write(&entry?)).collect();
+    }
+
+    let mut pending = Vec::with_capacity(entries.len());
+    let prepared: Result<()> = entries.try_for_each(|entry| {
+        pending.push(entry?);
+        Ok(())
+    });
+
+    // Small stubs rarely justify a thread. Compressing embedded assets can, even in a small graph.
+    const MIN_BATCH_NODES: usize = 32;
+    const MIN_EMBEDDED_BYTES: usize = 256 << 10;
+    let nodes = pending.iter().flat_map(|(_, package)| &package.borrow().graphs).map(|graph| graph.nodes.len()).fold(0, usize::saturating_add);
+    let compress = pending.iter().any(|(_, package)| resource_bytes(package.borrow()) >= MIN_EMBEDDED_BYTES);
+    let files = if let Some((first, rest)) = pending.split_first()
+        && !rest.is_empty()
+        && (nodes >= MIN_BATCH_NODES || compress)
+    {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = rest.iter().map(|entry| std::thread::Builder::new().spawn_scoped(scope, move || write(entry))).collect();
+            let mut files = vec![write(first)];
+            for (entry, handle) in rest.iter().zip(handles) {
+                files.push(match handle {
+                    Ok(handle) => handle.join().unwrap_or_else(|_| Err(bad("A package writer failed"))),
+                    Err(_) => write(entry),
+                });
+            }
+            files.into_iter().collect::<Result<Vec<_>>>()
+        })?
+    } else {
+        pending.iter().map(write).collect::<Result<Vec<_>>>()?
+    };
+
+    // A writer error in the prefix takes precedence over a later missing resource.
+    prepared?;
+    Ok(files)
+}
 
 /// Files relative to the directory containing `entry`. Assets keep their original bytes.
 pub struct ProjectFiles {
@@ -52,33 +116,55 @@ impl ProjectFiles {
 
     /// Return the files and the exact relative filenames assigned to bundled dependencies.
     pub fn build_with_dependency_paths(package: &Package, filename: &str, archive: bool, preserve_links: bool) -> Result<(Self, BTreeMap<String, String>)> {
+        Self::build_with_workers(package, filename, archive, preserve_links, 1)
+    }
+
+    /// Prepare bundled dependencies using at most `workers` writers, including the caller.
+    pub fn build_with_workers(
+        package: &Package,
+        filename: &str,
+        archive: bool,
+        preserve_links: bool,
+        workers: usize,
+    ) -> Result<(Self, BTreeMap<String, String>)> {
         let filename = crate::safe_file_name(filename);
         let stem = filename.rsplit_once('.').map_or(filename.as_str(), |(stem, _)| stem);
         let entry = if archive { SBS_ENTRY.to_string() } else { format!("{stem}.sbs") };
         let paths = Self::bundled_dependency_paths(package, archive)?;
+        let (digest_width, width) = batch_sizes(workers, package, &paths);
+        let dependency = |source: &str| package.dependencies.get(source).map(|value| value.as_ref()).ok_or_else(|| bad("Missing package dependency"));
 
         // Dependency edits need a new directory so saved inter-package references remain intact
         let mut digest = std::collections::hash_map::DefaultHasher::new();
-        for source in &paths {
-            source.hash(&mut digest);
-            let source = package.dependencies.get(source).ok_or_else(|| bad("Missing package dependency"))?;
-            sbs::write_sbs(source)?.hash(&mut digest);
+        let mut sources = paths.iter();
+        while sources.len() > 0 {
+            let batch = sources.by_ref().take(digest_width).map(|source| Ok((source.as_str(), dependency(source)?)));
+            for (source, bytes) in write_batch(batch)? {
+                source.hash(&mut digest);
+                bytes.hash(&mut digest);
+            }
         }
 
         let directory = format!("resources/packages/{:016x}", digest.finish());
-        let names = paths.into_iter().enumerate().map(|(index, source)| (source, format!("{directory}/{}.sbs", index + 1))).collect();
+        let names: BTreeMap<_, _> = paths.into_iter().enumerate().map(|(index, source)| (source, format!("{directory}/{}.sbs", index + 1))).collect();
 
         let mut result = Self { entry: entry.clone(), files: BTreeMap::new() };
-        result.add_package(package, &entry, &names, preserve_links)?;
-        for (source, file) in &names {
-            let package = package.dependencies.get(source).ok_or_else(|| bad("Package dependency disappeared"))?;
-            result.add_package(package, file, &names, false)?;
+        let root = sbs::write_sbs(&result.prepare_package(package, &entry, &names, preserve_links)?)?;
+        result.files.insert(entry, ResourceBytes::new(root));
+
+        let mut dependencies = names.iter();
+        while dependencies.len() > 0 {
+            let batch =
+                dependencies.by_ref().take(width).map(|(source, file)| Ok((file.as_str(), result.prepare_package(dependency(source)?, file, &names, false)?)));
+            for (file, bytes) in write_batch(batch)? {
+                result.files.insert(file.into(), ResourceBytes::new(bytes));
+            }
         }
 
         Ok((result, names))
     }
 
-    fn add_package(&mut self, package: &Package, file: &str, names: &BTreeMap<String, String>, preserve_links: bool) -> Result<()> {
+    fn prepare_package(&mut self, package: &Package, file: &str, names: &BTreeMap<String, String>, preserve_links: bool) -> Result<Package> {
         let mut package = package.clone();
         let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
         remap(&mut package, names, folder);
@@ -118,8 +204,7 @@ impl ProjectFiles {
             resource.bytes = ResourceBytes::default();
         }
 
-        self.files.insert(file.into(), ResourceBytes::new(sbs::write_sbs(&package)?));
-        Ok(())
+        Ok(package)
     }
 
     pub fn zip(&self) -> Result<Vec<u8>> {
@@ -158,3 +243,7 @@ impl ProjectFiles {
         self.files.get(&self.entry).map(ResourceBytes::as_slice).ok_or_else(|| bad("The entry SBS is missing"))
     }
 }
+
+#[cfg(test)]
+#[path = "project_files.test.rs"]
+mod tests;

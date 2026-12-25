@@ -29,8 +29,17 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             always,
             size
         ),
+        cmd!(
+            "graph.outputSize",
+            "Output size",
+            [],
+            None,
+            "{graph?, document?, value: [width, height], inheritance?: absolute|relativeToParent} sets log2 dimensions or signed offsets from the parent",
+            always,
+            output_size
+        ),
         cmd!("graph.seed", "Random seed", [], None, "{seed?, inheritance?: absolute|relativeToParent|relativeToInput, graph?, document?}", always, seed),
-        cmd!("graph.format", "Output format", [], None, "{format: u8|u16|f16|f32, graph?, document?}", always, format),
+        cmd!("graph.format", "Output format", [], None, "{format: inherit|u8|u16|f16|f32, graph?, document?}", always, format),
         cmd!(
             "graph.cook",
             "Compute graph",
@@ -175,14 +184,58 @@ fn size(s: &mut Session, p: &J) -> Result<J> {
     })
 }
 
+fn output_size(session: &mut Session, parameters: &J) -> Result<J> {
+    use materialcraft_core::{GraphSizeOffset, MIN_SIZE_LOG2, SizeMode};
+
+    const COMMAND: &str = "graph.outputSize";
+    const MIN_OFFSET: i32 = -12;
+    let target = crate::GraphTarget::resolve(session, parameters)?;
+    let graph = target.get(session)?;
+    if graph.function.is_some() || graph.output_size_function.is_some() {
+        return Err(bad(COMMAND, "a function supplies the output size"));
+    }
+
+    // A value-only edit retains the file's inheritance mode, including an implicit input mode
+    let current = graph.output_size_setting();
+    let mode = match parameters.get("inheritance") {
+        None => current.0,
+        Some(value) if value == "absolute" => SizeMode::Absolute,
+        Some(value) if value == "relativeToParent" => SizeMode::RelativeToParent,
+        Some(_) => return Err(bad(COMMAND, "expected absolute or relativeToParent")),
+    };
+    let value: [i32; 2] = serde_json::from_value(parameters["value"].clone()).map_err(|_| bad(COMMAND, "expected two integer exponents"))?;
+    let minimum = if mode == SizeMode::Absolute { MIN_SIZE_LOG2 as i32 } else { MIN_OFFSET };
+    if value.iter().any(|axis| !(minimum..=MAX_SIZE_LOG2 as i32).contains(axis)) {
+        return Err(bad(COMMAND, "output size exponent out of range"));
+    }
+
+    if current != (mode, value) {
+        let key = format!("{COMMAND}:{}:{}", target.document, target.graph);
+        target.edit_merged(session, &key, "Output size", |package| {
+            let graph = package.graph_mut(target.graph)?;
+            graph.absolute_output_size = (mode == SizeMode::Absolute).then_some(value);
+            graph.relative_output_size = match mode {
+                SizeMode::Absolute => None,
+                SizeMode::RelativeToParent => Some(GraphSizeOffset::Parent(value)),
+                SizeMode::RelativeToInput if value == [0; 2] => None,
+                SizeMode::RelativeToInput => Some(GraphSizeOffset::Input(value)),
+            };
+            Ok(())
+        })?;
+    }
+
+    Ok(json!({"inheritance": mode, "value": value}))
+}
+
 fn format(s: &mut Session, p: &J) -> Result<J> {
     let target = crate::GraphTarget::resolve(s, p)?;
     let f = match strp(p, "format") {
+        Some("inherit") => OutputFormat::Inherit,
         Some("u8" | "8") => OutputFormat::U8,
         Some("u16" | "16") => OutputFormat::U16,
         Some("f16") => OutputFormat::F16,
         Some("f32" | "32") => OutputFormat::F32,
-        _ => return Err(bad("graph.format", "`format` is u8, u16, f16 or f32")),
+        _ => return Err(bad("graph.format", "`format` is inherit, u8, u16, f16 or f32")),
     };
 
     target.edit(s, "Output format", |package| {

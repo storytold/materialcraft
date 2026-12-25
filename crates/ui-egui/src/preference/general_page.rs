@@ -1,6 +1,6 @@
-//! Preferences ▸ General: recent packages, history, language, appearance, views, autosave and previews
+//! Preferences ▸ General: recent packages, history, language, appearance, views, autosave, previews and CPU resources.
 
-use craft_theme::{AppChoice, ModeChoice, ThemePair};
+use craft_theme::{ModeChoice, ThemePair};
 use craft_ui::contract::Entry;
 use craft_ui::patterns::preferences::{GroupSpec, PageSpec, PrefValue, RowKind, RowSpec};
 use egui::Ui;
@@ -8,7 +8,7 @@ use egui::Ui;
 use super::preferences_page::{GENERAL, GENERAL_TITLE};
 use super::{Texts, slider, whole};
 use crate::i18n::tr;
-use crate::state::Prefs;
+use crate::state::{AppearancePrefs, Prefs};
 use crate::theme::Accent;
 
 const RECENT: &str = "general.recent";
@@ -24,6 +24,10 @@ const VERSIONS: &str = "general.autosaveVersions";
 const COOK_CACHE: &str = "general.cookCache";
 #[cfg(not(target_arch = "wasm32"))]
 const GPU_FILTERS: &str = "general.gpuFilters";
+#[cfg(not(target_arch = "wasm32"))]
+const WORK_THREADS: &str = "general.workThreads";
+#[cfg(not(target_arch = "wasm32"))]
+const RESERVED_CORES: &str = "general.reservedCores";
 
 fn cook_cache_range() -> std::ops::RangeInclusive<i64> {
     0..=i64::from(materialcraft_engine::CookResources::MAX_CACHE_MIB)
@@ -32,7 +36,7 @@ fn cook_cache_range() -> std::ops::RangeInclusive<i64> {
 const BRIGHTNESS_IDS: [&str; 4] = ["0", "1", "2", "3"];
 const ACCENT: &str = "general.accent";
 /// The Accent color options' ids, in the order of `Accent::ALL`: the names the settings file stores.
-const ACCENT_IDS: [&str; 8] = ["cyan", "copper", "coral", "blue", "violet", "green", "amber", "pink"];
+const ACCENT_IDS: [&str; 9] = ["theme", "cyan", "copper", "coral", "blue", "violet", "green", "amber", "pink"];
 
 /// The most undo steps the history slider reaches
 const MAX_UNDO_STEPS: f64 = 10_000.0;
@@ -51,7 +55,7 @@ fn versions_range() -> std::ops::RangeInclusive<i64> {
     1..=i64::from(Prefs::MAX_AUTOSAVE_VERSIONS)
 }
 
-pub(crate) fn set_brightness(appearance: &mut AppChoice, at: usize) {
+pub(crate) fn set_brightness(appearance: &mut AppearancePrefs, at: usize) {
     if let Some((theme, mode)) = crate::appearance::brightness_choices().get(at).cloned() {
         appearance.theme = Some(theme);
         appearance.mode = Some(mode);
@@ -60,7 +64,7 @@ pub(crate) fn set_brightness(appearance: &mut AppChoice, at: usize) {
 
 /// The Brightness entry `appearance` shows: the one equal to its theme and mode, with the app defaults where it
 /// chooses nothing; a choice none of the entries equals shows the app-default entry.
-pub(crate) fn brightness(appearance: &AppChoice) -> usize {
+pub(crate) fn brightness(appearance: &AppearancePrefs) -> usize {
     let defaults = crate::appearance::app_defaults();
     let choices = crate::appearance::brightness_choices();
     let at = |theme: &ThemePair, mode: ModeChoice| choices.iter().position(|(t, m)| t == theme && *m == mode);
@@ -78,7 +82,7 @@ pub(super) fn page<'a>(prefs: &'a Prefs, _texts: &'a Texts) -> PageSpec<'a> {
     let mut groups = vec![
         GroupSpec::new(
             Some(tr("Recent documents")),
-            vec![RowSpec::new(RECENT, tr("Recent packages list contains"), RowKind::int(prefs.recent_limit as i64, recent_range()).unit_text(tr("packages")))],
+            vec![RowSpec::new(RECENT, tr("Recent packages list contains"), RowKind::int(prefs.recent_limit as i64, recent_range()))],
         ),
         GroupSpec::new(Some(tr("History")), vec![RowSpec::new(UNDO, tr("Undo history (steps)"), RowKind::Custom)]),
         GroupSpec::new(Some(tr("Language")), vec![RowSpec::new(LANGUAGE, tr("Language"), RowKind::choice(prefs.language.as_str(), languages))]),
@@ -109,6 +113,19 @@ pub(super) fn page<'a>(prefs: &'a Prefs, _texts: &'a Texts) -> PageSpec<'a> {
             #[cfg(not(target_arch = "wasm32"))]
             RowSpec::new(GPU_FILTERS, tr("Allow GPU filters"), RowKind::Bool(prefs.cook_resources.gpu_filters))
                 .help(tr("Eligible filters can use the GPU. Other filters run on the CPU.")),
+        ],
+    ));
+    #[cfg(not(target_arch = "wasm32"))]
+    groups.push(GroupSpec::new(
+        Some(tr("Resources")),
+        vec![
+            RowSpec::new(WORK_THREADS, tr("CPU worker limit"), RowKind::Custom)
+                .keywords("resources CPU threads cores parallelism")
+                .enabled(materialcraft_engine::CookResources::available_threads() > 1)
+                .help(tr("Limits the shared CPU worker pool after restart. The maximum uses the available thread count.")),
+            RowSpec::new(RESERVED_CORES, tr("Cores reserved for the UI"), RowKind::Custom)
+                .keywords("resources CPU threads save packages")
+                .help(tr("Applies when preparing dependencies for a multi-package save. At least one worker stays active.")),
         ],
     ));
 
@@ -177,6 +194,29 @@ pub(super) fn custom_row(prefs: &mut Prefs, ui: &mut Ui, key: &str) -> bool {
             let changed = slider(ui, tr("Autosave every (minutes, 0 = off)"), &mut minutes, 0.0..=MAX_AUTOSAVE_MINUTES, 1.0, 0);
             if changed {
                 prefs.autosave_minutes = minutes.round() as u32;
+            }
+            changed
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        WORK_THREADS => {
+            let available = materialcraft_engine::CookResources::available_threads();
+            let limit = prefs.cook_resources.work_threads;
+            let mut shown = f64::from(if limit == 0 { available } else { limit.min(available) });
+            if !slider(ui, tr("CPU worker limit"), &mut shown, 1.0..=f64::from(available), 1.0, 0) {
+                return false;
+            }
+            // The end of the slider follows available CPUs on the next machine too.
+            let threads = shown.round() as u32;
+            prefs.cook_resources.work_threads = if threads == available { 0 } else { threads };
+            true
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        RESERVED_CORES => {
+            let available = materialcraft_engine::CookResources::available_threads();
+            let mut shown = f64::from(prefs.cook_resources.reserved_cores.min(available));
+            let changed = slider(ui, tr("Cores reserved for the UI"), &mut shown, 0.0..=f64::from(available), 1.0, 0);
+            if changed {
+                prefs.cook_resources.reserved_cores = shown.round() as u32;
             }
             changed
         }

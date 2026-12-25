@@ -14,7 +14,7 @@ use crate::i18n::tr;
 /// The side of an FX-Map card, in graph units: the square every graph's cards share.
 const NODE_SIZE: f32 = crate::graph::NODE_W;
 /// The side of a Dot, centred on its stored position.
-const DOT_SIZE: f32 = 20.0;
+const DOT_SIZE: f32 = materialcraft_engine::DOT_NODE_DIAMETER;
 /// The side of the kind symbol in the body.
 const SYMBOL_SIZE: f32 = 48.0;
 /// The side of the root's star and its inset from the body's top end corner.
@@ -25,6 +25,7 @@ const STAR_INSET: f32 = 4.0;
 ///
 /// Port 0 is the input; port `1 + slot` is child slot `slot`.
 pub(crate) struct FxMapKind {
+    pub(super) face: crate::graph::CardFace,
     kind: PatternNodeKind,
     children: usize,
     root: bool,
@@ -34,7 +35,7 @@ pub(crate) struct FxMapKind {
 impl FxMapKind {
     /// The kind of `node`; `root` marks the FX-Map's root node with a star.
     pub(crate) fn new(node: &PatternNode, root: bool) -> Self {
-        FxMapKind { kind: node.kind, children: node.children.len(), root, title: tr(node.kind.label()).to_owned() }
+        FxMapKind { face: crate::graph::CardFace::default(), kind: node.kind, children: node.children.len(), root, title: tr(node.kind.label()).to_owned() }
     }
 
     /// The slot of the port with this index; `None` for the input.
@@ -50,7 +51,7 @@ impl FxMapKind {
         }
     }
 
-    /// The `NODE_SIZE` square card or the 20 x 20 Dot at `pos`.
+    /// The `NODE_SIZE` square card or the centred Dot at `pos`.
     pub(crate) fn rect(&self, pos: [f32; 2]) -> Rect {
         let [x, y] = materialcraft_engine::graph_grid::snap_position(pos, None);
         if self.kind == PatternNodeKind::Dot {
@@ -76,7 +77,7 @@ fn slot_label(kind: PatternNodeKind, slot: usize) -> &'static str {
     labels.get(slot).copied().unwrap_or("Child")
 }
 
-/// The kind's icon in the toolbar and the Add node menu: its card symbol, a Dot's outline for a Dot.
+/// The kind's icon in the toolbar and the Add node menu: its card symbol or the shared routing mark.
 pub(crate) fn icon(kind: PatternNodeKind) -> IconId {
     IconId::new(icon_name(kind))
 }
@@ -84,10 +85,10 @@ pub(crate) fn icon(kind: PatternNodeKind) -> IconId {
 /// The name of the kind's icon.
 pub(crate) const fn icon_name(kind: PatternNodeKind) -> &'static str {
     match kind {
-        PatternNodeKind::Quadrant => "grid",
-        PatternNodeKind::Switch => "split",
-        PatternNodeKind::Iterate => "refresh",
-        PatternNodeKind::Dot => "dot-outline",
+        PatternNodeKind::Quadrant => "mc-op-quadrant",
+        PatternNodeKind::Switch => "mc-op-switch",
+        PatternNodeKind::Iterate => "mc-op-while",
+        PatternNodeKind::Dot => crate::graph::toolbar::DOT.1,
     }
 }
 
@@ -114,6 +115,10 @@ impl NodeKind<()> for FxMapKind {
     }
 
     fn port_offset(&self, port: usize, node_size: Vec2) -> Vec2 {
+        if self.kind == PatternNodeKind::Dot {
+            let gap = crate::graph::DOT_PORT_OFFSET;
+            return vec2(node_size.x * 0.5, if port == 0 { -gap } else { node_size.y + gap });
+        }
         match self.port_slot(port) {
             None => vec2(node_size.x / 2.0, 0.0),
             Some(slot) => vec2(node_size.x * (slot as f32 + 0.5) / self.children.max(1) as f32, node_size.y),
@@ -121,9 +126,8 @@ impl NodeKind<()> for FxMapKind {
     }
 
     fn paint_body(&self, draw: &Draw<'_>, rect: Rect, cx: &StyleCx<'_>) {
-        let tone = NodePalette::from_style(cx).tone(NodeType::Pattern(self.kind));
         let Some(icon) = symbol(self.kind) else {
-            crate::graph::paint_dot(draw, rect, tone);
+            crate::graph::paint_dot(draw, rect, &self.face, cx);
             if self.root {
                 let star = Rect::from_center_size(rect.center(), Vec2::splat(STAR_SIZE));
                 draw.data_icon(star, &IconSpec::svg(IconId::new("star_filled")), data(Self::colors(cx).fx_root()));
@@ -132,6 +136,7 @@ impl NodeKind<()> for FxMapKind {
         };
 
         let colors = Self::colors(cx);
+        let tone = NodePalette::from_style(cx).tone(NodeType::Pattern(self.kind));
         draw.data_fill(&PaintShape::Rect(rect, CornerRadius::ZERO), data(tone));
         let side = SYMBOL_SIZE.min(rect.width()).min(rect.height());
         draw.data_icon(Rect::from_center_size(rect.center(), Vec2::splat(side)), &IconSpec::svg(icon), data(colors.fx_symbol()));
@@ -156,7 +161,9 @@ impl NodeKind<()> for FxMapKind {
     }
 
     fn port_tone(&self, _port: usize, cx: &StyleCx<'_>) -> Option<DataColor> {
-        Some(data(Self::colors(cx).fx_port()))
+        let colors = Self::colors(cx);
+        let tone = colors.fx_port();
+        Some(data(if self.kind == PatternNodeKind::Dot { self.face.dot_port(&colors, tone) } else { tone }))
     }
 
     fn header(&self, cx: &StyleCx<'_>) -> Option<NodeHeader> {
@@ -164,6 +171,7 @@ impl NodeKind<()> for FxMapKind {
     }
 
     fn controls(&self, ui: &mut craft_ui::contract::PaintUi<'_>, rect: Rect) -> Option<()> {
+        self.face.finish(ui, rect, self);
         crate::graph::paint_title(ui, rect, self.title(), None, |cx| cx.token_group::<NodeColors>().header_title());
         None
     }

@@ -1,5 +1,5 @@
-//! The dock host: every panel (explorer, library, graph, 3D view, 2D view, properties, console,
-//! history) is a tab that can be docked, tabbed, resized, floated and closed. craft-ui's dock area
+//! The dock host gives each panel its own frame. Panels can split the workspace and float.
+//! Tabs within a graph switch documents. The craft-ui dock area
 //! (`craft_ui::patterns::dock::DockArea`) draws the frames, tab strips, floating windows and drop
 //! previews and owns the gestures; this module names the panels, builds the default arrangement,
 //! applies the dock's changes under the graph's rules and hosts the panel bodies.
@@ -15,11 +15,11 @@ pub(crate) mod title_controls;
 use std::sync::Arc;
 
 use craft_behavior::Axis as SplitAxis;
-use craft_behavior::dock::{Action, DockPlacement, Layout, Location, Node, PanelState, Permissions, SplitSize};
+use craft_behavior::dock::{Action, DockPlacement, DockSide, Layout, Location, Node, PanelState, Permissions, SplitSize};
 use craft_host::target::WindowKind;
 use craft_tracked::Tracked;
 use craft_ui::contract::{Bind, BodyCx, Pad, PadEdges, SizeLimits};
-use craft_ui::docking::{ColumnCards, DockConfig, DockPanels, DockSource, GroupAt, HeaderPlace, PanelSpec, PanelSpecs, SourceKind};
+use craft_ui::docking::{DockConfig, DockPanels, DockSource, GroupAt, HeaderPlace, PanelSpec, PanelSpecs, SourceKind};
 use craft_ui::layout_components::Stack;
 use craft_ui::patterns::dock::DockArea;
 use craft_ui::tabs::PanelTabLook;
@@ -40,6 +40,8 @@ pub enum Panel {
     Properties,
     Console,
     History,
+    Histogram,
+    Information,
 }
 
 /// Windows menu items and the panels they show or hide.
@@ -59,8 +61,18 @@ pub fn view_panel(id: &str) -> Option<Panel> {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 8] =
-        [Panel::Graph, Panel::Explorer, Panel::Library, Panel::View3d, Panel::View2d, Panel::Properties, Panel::Console, Panel::History];
+    pub const ALL: [Panel; 10] = [
+        Panel::Graph,
+        Panel::Explorer,
+        Panel::Library,
+        Panel::View3d,
+        Panel::View2d,
+        Panel::Properties,
+        Panel::Console,
+        Panel::History,
+        Panel::Histogram,
+        Panel::Information,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -72,6 +84,8 @@ impl Panel {
             Panel::Properties => "Properties",
             Panel::Console => "Console",
             Panel::History => "History",
+            Panel::Histogram => "Histogram",
+            Panel::Information => "Image Information",
         }
     }
 
@@ -89,9 +103,9 @@ impl Panel {
 /// The saved panel arrangement: craft-ui's workspace over MaterialCraft's panels.
 pub type Workspace = craft_behavior::dock::Workspace<Panel>;
 
-/// The graph never moves, floats, closes or takes tabs; panels dock beside it.
+/// Panels dock beside one another. Craft uses these permissions for both drop previews and edits.
 pub fn permissions(panel: &Panel) -> Permissions {
-    if *panel == Panel::Graph { Permissions::PROTECTED.accepts_splits(true) } else { Permissions::default() }
+    if *panel == Panel::Graph { Permissions::PROTECTED.accepts_splits(true) } else { Permissions::default().accepts_tabs(false) }
 }
 
 fn tabs(panels: &[Panel]) -> Node<Panel> {
@@ -110,7 +124,12 @@ pub fn default_workspace() -> Workspace {
     let views = split(SplitAxis::X, 0.5, tabs(&[View3d]), tabs(&[View2d]));
     let center = split(SplitAxis::Y, 0.52, tabs(&[Graph]), views);
     let root = split(SplitAxis::X, 0.15, left, split(SplitAxis::X, 0.8, center, tabs(&[Properties])));
-    let mut hidden = Vec::new();
+    // The image tools start below the 2D view. Hidden anchors let either one open first.
+    let mut image_row = Location::new(Some(View2d), DockPlacement::Split(DockSide::Bottom));
+    image_row.size = Some(SplitSize::Ratio(0.6));
+    let mut next_to_info = Location::new(Some(Information), DockPlacement::Split(DockSide::End));
+    next_to_info.size = Some(SplitSize::Ratio(0.55));
+    let mut hidden = vec![(Information, image_row), (Histogram, next_to_info)];
     for panel in Panel::ALL {
         if let Some([x, y, w, h]) = panel.float_rect() {
             let mut location = Location::new(None, DockPlacement::tab(None));
@@ -191,9 +210,9 @@ pub struct Dock {
 #[derive(Clone, Debug, Default, PartialEq, craft_ui::contract::PlainData)]
 pub(crate) struct Specs {
     /// Each panel's tab text, in `Panel::ALL` order.
-    labels: [String; 8],
+    labels: [String; Panel::ALL.len()],
     /// The dock supplies each inactive panel tab's own Close part. Active tabs use the complete title buttons.
-    inactive: [bool; 8],
+    inactive: [bool; Panel::ALL.len()],
 }
 
 pub(crate) const GRAPH_MIN_SIZE: egui::Vec2 = vec2(240.0, 160.0);
@@ -462,8 +481,28 @@ fn logical_label(app: &MaterialCraftApp, panel: Panel) -> String {
     }
 }
 
+/// The toolbar and automation both set these flags through view.2d. A hidden tab
+/// is still open. Do not activate it again on every paint or steal keyboard focus.
+fn image_panels(app: &MaterialCraftApp) -> [(Panel, &'static str, bool); 2] {
+    let view = &app.session.view2d;
+    [(Panel::Information, "information", view.information), (Panel::Histogram, "histogram", view.histogram)]
+}
+
+fn sync_image_panels(app: &mut MaterialCraftApp) {
+    for (panel, _, enabled) in image_panels(app) {
+        if enabled != app.ui.dock.is_open(panel) {
+            if enabled {
+                app.ui.dock.reveal(panel);
+            } else {
+                app.ui.dock.close(panel);
+            }
+        }
+    }
+}
+
 /// Draw the dock (graph and panels) into `ui`.
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    sync_image_panels(app);
     title_controls::keyboard_navigation(ui.ctx());
     let labels = Panel::ALL.map(|panel| logical_label(app, panel));
     let inactive = Panel::ALL.map(|panel| app.ui.dock.workspace.layout().panel_state(&panel) == PanelState::Open);
@@ -476,11 +515,11 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     let config = DockConfig::default()
         .new_dock_zones(false)
-        .title_bar_docks(false)
+        .floating_grip(true)
+        .title_bar_docks(true)
         .tab_close_buttons(true)
-        // Uppercase captions clip long titles
+        // The app paints the panel name in capitals and keeps the subject's spelling.
         .tab_look(PanelTabLook::Underline)
-        .column_cards(ColumnCards::All)
         // Control captures need floating panels inside the main window
         .native_windows(app.control.is_none());
     // Only Dock::apply may change the layout so graph rules always hold
@@ -524,6 +563,13 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     for action in output.requested {
         app.ui.dock.apply(action);
     }
+    // A close from the dock context menu or window manager must also release
+    // the toolbar toggle. A new toolbar request this pass takes effect next pass.
+    for (panel, key, enabled) in image_panels(app) {
+        if enabled && shown.layout().contains(&panel) && !app.ui.dock.is_open(panel) {
+            app.run("view.2d", serde_json::json!({key: false}));
+        }
+    }
     crate::graph::tabs::floating(app, ui);
 }
 
@@ -556,7 +602,29 @@ impl DockPanels<Panel> for Panels<'_> {
         self.caption = None;
         if panels != [Panel::Graph] || self.docked_graphs.len() < 2 {
             if let ([panel], GroupAt::Show(rect)) = (panels, at) {
-                let h = craft_ui::runtime::env::Env::of(ui).tokens.size.panel_header;
+                let sizes = craft_ui::docking::DockSizes::of_scope(ui);
+                let h = sizes.strip;
+                let dock = &self.app.ui.dock;
+                let shown = dock.maximized.as_ref().map_or(&dock.workspace, |(_, layout)| layout);
+                // A lone floating panel shares its caption with the window's drag grip.
+                // Stacked windows retain their separate group tabs.
+                if shown.layout().floating.iter().any(|window| {
+                    !window.column.iconic && matches!(window.column.groups.as_slice(), [group] if !group.minimized && group.panels.as_slice() == [*panel])
+                }) {
+                    let top = rect.top() - sizes.title_row;
+                    let title = egui::Rect::from_min_size(egui::pos2(rect.left(), top), vec2(rect.width(), h));
+                    self.caption = Some((*panel, title));
+                    let mut body = rect.with_min_y(title.bottom().max(rect.top()));
+                    if *panel == Panel::History {
+                        body.max.y = (body.bottom() - h).max(body.top());
+                        let mut footer = ui.new_child(egui::UiBuilder::new().id_salt("history footer").max_rect(rect.with_min_y(body.bottom())));
+                        self.footer(panel, &mut footer, cx);
+                    }
+                    let mut view = ui.new_child(egui::UiBuilder::new().id_salt("floating body").max_rect(body));
+                    view.shrink_clip_rect(body);
+                    self.body(panel, &mut view, cx);
+                    return Some(rect.height());
+                }
                 self.caption = Some((*panel, egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), (rect.top() + h).min(rect.bottom())))));
             }
             return None;
@@ -639,7 +707,9 @@ impl DockPanels<Panel> for Panels<'_> {
                 }
             }
             Panel::View3d => crate::view3d::show(app, ui),
-            Panel::View2d => crate::view2d::show(app, ui),
+            Panel::View2d => crate::view2d::show_docked(app, ui),
+            Panel::Histogram => crate::view2d::show_histogram(app, ui),
+            Panel::Information => crate::view2d::show_information(app, ui),
             Panel::Explorer => crate::explorer::show(app, ui),
             Panel::Library => crate::library::show(app, ui),
             Panel::Properties => crate::properties::show(app, ui),
@@ -655,9 +725,12 @@ impl DockPanels<Panel> for Panels<'_> {
     }
 }
 
-/// Hosted panels have no dock padding. Leave room for the splitter on either side of a scrolling list.
+/// Hosted panels supply their own padding. Use the dock's regular body inset for
+/// Explorer, both Library panes and Properties to keep scrollbars clear of splitters.
+pub(crate) const PANEL_INSET: Pad = Pad::Regular;
+
 pub(crate) fn list_body() -> Stack<'static> {
-    Stack::new().fill().pad(Pad::Control).pad_edges(PadEdges::Inline)
+    Stack::new().fill().pad(PANEL_INSET).pad_edges(PadEdges::Inline)
 }
 
 #[cfg(test)]
@@ -814,6 +887,31 @@ mod tests {
     }
 
     #[test]
+    fn image_tools_can_open_in_either_order_detach_and_close_independently() {
+        use title_actions::{PanelTitleAction, PanelTitleTarget, invoke, is_floating};
+        let histogram = PanelTitleTarget::Panel(Panel::Histogram);
+        for (first, second) in [(Panel::Histogram, Panel::Information), (Panel::Information, Panel::Histogram)] {
+            let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+            let (_, key, _) = image_panels(&app).into_iter().find(|(panel, ..)| *panel == first).unwrap();
+            app.run("view.2d", serde_json::json!({key: true})).unwrap();
+            sync_image_panels(&mut app);
+            assert!(app.ui.dock.is_visible(first) && app.ui.dock.is_visible(Panel::View2d));
+            assert!(!app.ui.dock.is_open(second));
+            app.run("view.2d", serde_json::json!({"information": true, "histogram": true})).unwrap();
+            sync_image_panels(&mut app);
+            assert!(app.ui.dock.is_visible(first) && app.ui.dock.is_visible(second));
+            assert!(invoke(&mut app, histogram, PanelTitleAction::Undock));
+            assert!(is_floating(&app, histogram));
+            assert!(invoke(&mut app, histogram, PanelTitleAction::Undock));
+            assert!(!is_floating(&app, histogram));
+            assert!(invoke(&mut app, histogram, PanelTitleAction::Close));
+            sync_image_panels(&mut app);
+            assert!(app.session.view2d.information && app.ui.dock.is_visible(Panel::Information));
+            assert!(!app.session.view2d.histogram && !app.ui.dock.is_open(Panel::Histogram));
+        }
+    }
+
+    #[test]
     fn default_workspace_has_every_panel_and_is_valid() {
         let w = default_workspace();
         assert!(validate(&w).is_ok());
@@ -879,6 +977,27 @@ mod tests {
         dock.reset();
         assert_ne!(dock.workspace().generation(), start);
         assert_eq!(dock, Dock::default());
+    }
+
+    #[test]
+    fn panel_drops_keep_separate_frames_and_allow_side_splits() {
+        let mut dock = Dock::default();
+        dock.focus(Panel::Information);
+        dock.focus(Panel::Histogram);
+        for (panel, anchor) in [(Panel::Histogram, Panel::Information), (Panel::Information, Panel::Histogram), (Panel::Library, Panel::Properties)] {
+            let before = dock.clone();
+            for placement in [DockPlacement::tab(None), DockPlacement::Split(DockSide::Center)] {
+                dock.apply(Action::move_beside(panel, anchor, placement));
+                assert_eq!(dock, before);
+            }
+            dock.apply(Action::move_beside(panel, anchor, DockPlacement::Split(DockSide::Bottom)));
+            assert_ne!(dock, before);
+            assert!(dock.is_visible(panel) && dock.is_visible(anchor));
+            dock.close(panel);
+            assert!(!dock.is_open(panel));
+            dock.focus(panel);
+            assert!(dock.is_visible(panel) && dock.is_visible(anchor));
+        }
     }
 
     #[test]

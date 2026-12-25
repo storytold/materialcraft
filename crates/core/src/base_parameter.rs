@@ -84,7 +84,7 @@ impl BaseParameter {
                 };
             }
             (Self::PixelSize, Value::Float2(size)) => {
-                if size.iter().any(|component| !component.is_finite() || component.abs() > 8192.0) {
+                if size.iter().any(|component| !component.is_finite() || component.abs() > BaseParameters::MAX_PIXEL_SIZE) {
                     return Err("Pixel size components must be finite and between -8192 and 8192".into());
                 }
 

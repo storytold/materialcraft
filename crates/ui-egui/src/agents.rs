@@ -290,7 +290,11 @@ mod tests {
     }
 
     fn agents_with(dir: &Path, switch: AgentSwitch, settings: AgentPrefs) -> Agents {
-        Agents::new(Some(dir.to_path_buf()), "MaterialCraft test".into(), switch, settings, Box::new(|_| Ok(()))).with_default_folder(Some(dir.join("Agents")))
+        let mut agents = Agents::new(Some(dir.to_path_buf()), "MaterialCraft test".into(), switch, settings, Box::new(|_| Ok(())))
+            .with_default_folder(Some(dir.join("Agents")));
+        // These tests inspect the server and channel immediately after a single sync.
+        agents.link = agents.link.map(|link| link.jobs(Arc::new(craft_host::InlineJobs)));
+        agents
     }
 
     /// Guards the agent rule for the commands an agent's last input step fired (review on #347): they run a frame after

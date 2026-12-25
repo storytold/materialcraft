@@ -2,7 +2,10 @@
 
 use craft_theme::{Rgba, Tokens};
 use craft_ui::style::TokenGroup;
-use materialcraft_engine::{core::PatternNodeKind, nodes::PortKind};
+use materialcraft_engine::{
+    core::{PatternNodeKind, ValueType},
+    nodes::PortKind,
+};
 
 /// Data colours used by material, Function and FX-Map nodes.
 #[derive(Clone, Debug, TokenGroup)]
@@ -15,6 +18,14 @@ pub(crate) struct NodeColors {
     port_color: Rgba,
     port_value: Rgba,
     port_any: Rgba,
+    port_integer: Rgba,
+    port_boolean: Rgba,
+    port_text: Rgba,
+    pub(super) port_primary: Rgba,
+    pub(super) dot_body: Rgba,
+    pub(super) dot_hover: Rgba,
+    function_float_port: Rgba,
+    function_integer_port: Rgba,
     function_constant: Rgba,
     function_variables: Rgba,
     function_samplers: Rgba,
@@ -33,19 +44,29 @@ pub(crate) struct NodeColors {
     fx_root_color: Rgba,
     /// The graph grid's major lines, faint over the canvas; the minor lines take a share of their alpha.
     grid_line: Rgba,
-    /// The graph editors' ground: one neutral grey under the grid whatever the theme, as 0.4.1's canvas.
+    /// The graph editors' ground: match the theme's canvas surround unless overridden.
     ground_color: Rgba,
+    /// The pointer identifies the card independently of its type or selection.
+    hover_outline: Rgba,
 }
 
 impl NodeColors {
-    fn derive(_: &Tokens) -> Self {
+    fn derive(tokens: &Tokens) -> Self {
         Self {
             header_instance: Rgba::rgb(0xa2, 0x3f, 0x4a),
             header_title: Rgba::rgb(0xff, 0xff, 0xff),
-            port_gray: Rgba::rgb(0xc8, 0xc8, 0xc8),
-            port_color: Rgba::rgb(0xe8, 0xa9, 0x3c),
-            port_value: Rgba::rgb(0x8b, 0xc6, 0x74),
-            port_any: Rgba::rgb(0x8c, 0xb4, 0xe0),
+            port_gray: Rgba::rgb(217, 217, 217),
+            port_color: tokens.color.accent.indicator,
+            port_value: Rgba::rgb(102, 255, 102),
+            port_any: Rgba::rgb(183, 189, 196),
+            port_integer: Rgba::rgb(112, 160, 253),
+            port_boolean: Rgba::rgb(241, 105, 130),
+            port_text: Rgba::rgb(250, 196, 86),
+            port_primary: Rgba::rgb(105, 105, 105),
+            dot_body: Rgba::rgb(85, 85, 85),
+            dot_hover: Rgba::rgb(127, 127, 127),
+            function_float_port: Rgba::rgb(94, 141, 188),
+            function_integer_port: Rgba::rgb(255, 206, 117),
             function_constant: Rgba::rgb(0x5c, 0x62, 0x6e),
             function_variables: Rgba::rgb(0x6d, 0x52, 0xb5),
             function_samplers: Rgba::rgb(0xa8, 0x3c, 0x34),
@@ -60,11 +81,16 @@ impl NodeColors {
             fx_iterate: Rgba::rgb(79, 131, 185),
             fx_dot: Rgba::rgb(180, 180, 180),
             fx_symbol_color: Rgba::rgb(35, 35, 35),
-            fx_port_color: Rgba::rgb(165, 157, 215),
+            fx_port_color: Rgba::rgb(172, 175, 255),
             fx_root_color: Rgba::rgb(255, 215, 0),
             grid_line: Rgba([0xff, 0xff, 0xff, 22]),
-            ground_color: Rgba::rgb(0x2b, 0x2d, 0x31),
+            ground_color: tokens.color.surface.canvas,
+            hover_outline: Rgba::WHITE,
         }
+    }
+
+    pub(super) fn hover_outline(&self) -> Rgba {
+        self.hover_outline
     }
 
     pub(crate) fn function_instance(&self) -> Rgba {
@@ -83,6 +109,24 @@ impl NodeColors {
             PortKind::Color => self.port_color,
             PortKind::Value => self.port_value,
             PortKind::Any => self.port_any,
+        }
+    }
+
+    /// Value sockets use the declared data type. Function graphs distinguish their numeric
+    /// operands from values crossing a material graph boundary.
+    pub(crate) fn value_port(&self, kind: Option<ValueType>, function: bool) -> Rgba {
+        match kind {
+            Some(ValueType::Boolean) => self.port_boolean,
+            Some(ValueType::String) => self.port_text,
+            Some(ValueType::Integer | ValueType::Integer2 | ValueType::Integer3 | ValueType::Integer4) => {
+                if function {
+                    self.function_integer_port
+                } else {
+                    self.port_integer
+                }
+            }
+            Some(_) if function => self.function_float_port,
+            _ => self.port_value,
         }
     }
 

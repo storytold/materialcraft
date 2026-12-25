@@ -1,70 +1,88 @@
-//! Row 2 of a material graph's toolbar: the quick nodes as a strip of coloured tiles, then the parent size and the
-//! alignment tools. A row too narrow for all of them folds a group behind its "more" arrows, the alignment tools first,
-//! then the parent size, then the last tiles.
+//! Draggable quick nodes and alignment tools. Material graphs also have a parent size group.
+//! A narrow row folds the alignment tools first, then the parent size, then the last tiles.
 
-use super::toolbar::{ATOMIC_QUICK, alignment_panel, alignment_tools, import_menu, parent_size, stack_checkbox};
+use super::toolbar::{ATOMIC_QUICK, DOT, alignment_panel, alignment_tools, import_menu, parent_size, stack_checkbox};
 use super::{NodeBadge, NodePalette, NodeType};
 use super::{quick_group::QuickGroup, quick_group_target::QuickGroupTarget};
 use super::{quick_node_tile::QuickNodeTile, quick_strip_plan::QuickStripPlan};
+use crate::toolbar::option_button;
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::IconId;
-use craft_theme::{ControlSize, CustomVariant, Tokens, Variant, VariantLook};
+use craft_i18n::Direction;
+use craft_theme::{ControlSize, CustomVariant, Variant};
 use craft_ui::{
     bars::{Bar, BarKind},
-    buttons::{IconButton, icon_button::IconButtonStyleKey},
+    buttons::icon_button::IconButtonStyleKey,
     contract::{Bind, Gap, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger},
     display::{Elide, Shade, Text},
     layout_components::Row,
     menu::{Menu, MenuItem},
     popover::Popover,
-    primitives::IconSpec,
+    primitives::{Glyph, IconSpec, paint_icon},
     runtime::{commands::CommandRef, env::Env},
-    style::{DataColor, GlyphRole, StyleCx, rgba_color},
+    style::{DataColor, StyleCx, UiTokens, rgba_color},
 };
-use egui::{Shape, Ui, vec2};
+use egui::{Color32, Painter, Rect, Shape, Ui, Vec2, vec2};
 use serde_json::json;
 
 /// The clear line between two tiles, in points.
 const SEAM: f32 = 1.0;
 
-pub(super) const ANNOTATION_BUTTON: CustomVariant = CustomVariant::new::<IconButtonStyleKey>("materialcraft.graph-annotation-button", add_button_look);
+// Only node swatches need to keep their type colour visible under the pointer.
 const NODE_TILE: CustomVariant = CustomVariant::new::<IconButtonStyleKey>("materialcraft.graph-node-tile", |tokens| {
-    let mut look = add_button_look(tokens);
-    // The ToolRail role uses muted ink at rest
-    look.text.hover = tokens.color.text.muted;
-    look
-});
-
-fn add_button_look(tokens: &Tokens) -> VariantLook {
     let mut look = Variant::GHOST.resolve(tokens);
     look.edge = None;
     look.fill.hover = look.fill.rest;
     look.text.hover = look.text.rest;
+    look.fill.pressed = look.fill.hover;
+    look.text.pressed = look.text.hover;
     look
+});
+
+/// Creation actions have no latched or depressed face. Keep hover and keyboard focus.
+pub(super) const ADD_ACTION: CustomVariant = CustomVariant::new::<IconButtonStyleKey>("materialcraft.graph-add-action", |tokens| {
+    let mut look = Variant::GHOST.resolve(tokens);
+    look.fill.pressed = look.fill.hover;
+    look.text.pressed = look.text.hover;
+    look
+});
+
+fn layout_for(app: &mut MaterialCraftApp) -> &mut super::QuickLayout {
+    if app.function_editor.is_some() { &mut app.ui.function_toolbars } else { &mut app.ui.graph_toolbars }
 }
 
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'static str, CommandRef, &'static str)>) {
-    let env = Env::of(ui);
-    let grip = StyleCx::of_env(ui.ctx(), &env).control_of(ControlSize::Md).icon;
-    let prefs = &app.ui.prefs;
-    let (nodes, parent, align, thumbs) = (prefs.show_node_toolbar, prefs.show_parent_toolbar, prefs.show_align_tools, prefs.show_thumbs_toolbar);
-
-    let quick = ATOMIC_QUICK.iter().flat_map(|group| group.iter()).map(|(def, icon)| QuickNodeTile {
+fn quick_tiles(function: bool, annotations: Vec<(&'static str, CommandRef, &'static str)>) -> Vec<QuickNodeTile> {
+    let groups = if function { &[] } else { ATOMIC_QUICK };
+    let quick = groups.iter().flat_map(|group| group.iter()).map(|(def, icon)| QuickNodeTile {
         icon,
         command: CommandRef::with_params("ui.graph.quickAdd", json!({"def": def})),
         label: None,
         node: Some(NodeType::Material(def)),
     });
-    let plain = annotations.into_iter().map(|(icon, command, label)| {
-        let node = command.params.get("def").is_some().then_some(NodeType::Material(super::toolbar::DOT.0));
-        QuickNodeTile { icon, command, label: Some(label), node }
-    });
-    let tiles: Vec<QuickNodeTile> = if nodes { quick.chain(plain).collect() } else { Vec::new() };
+    let plain = annotations.into_iter().map(|(icon, command, label)| QuickNodeTile { icon, command, label: Some(label), node: None });
+    // Function and processor graphs use a passthrough for the routing Dot.
+    let (def, icon, label, node) = if function {
+        let op = "passthrough";
+        (op, crate::function::library::operation_icon(op), "Dot", NodeType::Function(op))
+    } else {
+        (DOT.0, DOT.1, "Dot Node", NodeType::Material(DOT.0))
+    };
+    let dot = QuickNodeTile { icon, command: CommandRef::with_params("ui.graph.quickAdd", json!({"def": def})), label: Some(label), node: Some(node) };
+    quick.chain(plain).chain([dot]).collect()
+}
+
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'static str, CommandRef, &'static str)>) {
+    let env = Env::of(ui);
+    let grip = StyleCx::of_env(ui.ctx(), &env).control_of(ControlSize::Md).icon;
+    let function = app.function_editor.is_some();
+    let prefs = &app.ui.prefs;
+    let (nodes, parent, align, thumbs) = (prefs.show_node_toolbar, !function && prefs.show_parent_toolbar, prefs.show_align_tools, prefs.show_thumbs_toolbar);
+    let tiles = if nodes { quick_tiles(function, annotations) } else { Vec::new() };
 
     let pitch = env.tokens.size.control.md + SEAM;
     let widths = app.graph.strip;
 
-    let layout = app.ui.graph_toolbars;
+    let layout = *layout_for(app);
     let room = ui.available_rect_before_wrap().intersect(ui.clip_rect());
     if !room.is_positive() {
         return;
@@ -126,7 +144,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
             (group == QuickGroup::Parent).then_some(widths.parent),
             (group == QuickGroup::Align).then_some(widths.align),
         );
-        crate::viewport_toolbar::floating(ui, group, room, rect, |ui| {
+        crate::viewport_toolbar::floating(ui, (function, group), room, rect, |ui| {
             let _ = bar(group.label()).show(ui, |ui, _| {
                 if group_row(app, ui, group, &tiles, plan).1 {
                     moving = Some(group);
@@ -137,24 +155,24 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
     if let Some(group) = moving {
         let target = QuickGroupTarget { group, room, row, docked: &docked_rects, size: size(group) };
         if let Some((landing, _)) = crate::viewport_toolbar::drop_in(ui, room, &target) {
-            app.ui.graph_toolbars.land(group, landing);
+            layout_for(app).land(group, landing);
             ui.ctx().request_repaint();
         }
     }
 }
 
 fn bar(label: &'static str) -> Bar<'static> {
-    Bar::new(tr(label), BarKind::Tool).control_size(ControlSize::Md).gap(Gap::None).pad_edges(PadEdges::Inline)
+    Bar::new(tr(label), BarKind::Tool).gap(Gap::None).pad_edges(PadEdges::Inline)
 }
 
 fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: &[QuickNodeTile], plan: QuickStripPlan) -> (egui::Rect, bool) {
     let gap = if group == QuickGroup::Nodes { Gap::None } else { Gap::Tight };
     let mut moving = false;
     let row = Row::new()
-        .id_salt(group)
+        .id_salt((app.function_editor.is_some(), group))
         .gap(gap)
         .show(ui, |ui, _| {
-            moving = crate::viewport_toolbar::grip(ui, group.label(), false, |ui| app.ui.graph_toolbars.positions(ui, group));
+            moving = crate::viewport_toolbar::grip(ui, group.label(), false, |ui| layout_for(app).positions(ui, group));
             match group {
                 QuickGroup::Nodes => {
                     let (shown, folded) = tiles.split_at(plan.tiles);
@@ -194,18 +212,6 @@ fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: 
     (row.rect, moving)
 }
 
-/// Function and processor graphs use a passthrough for the Dot helper.
-pub(super) fn function_dot(ui: &mut Ui) {
-    let op = "passthrough";
-    let tile = QuickNodeTile {
-        command: CommandRef::with_params("ui.graph.quickAdd", json!({"def": op})),
-        icon: crate::function::library::operation_icon(op),
-        label: Some("Dot"),
-        node: Some(NodeType::Function(op)),
-    };
-    show_tile(ui, &tile);
-}
-
 /// The three FX-Map operations fold before the annotation buttons and routing Dot.
 pub(super) fn pattern(ui: &mut Ui, annotations: &[(&'static str, CommandRef, &'static str)]) {
     use materialcraft_engine::core::PatternNodeKind;
@@ -233,21 +239,42 @@ pub(super) fn pattern(ui: &mut Ui, annotations: &[(&'static str, CommandRef, &'s
     });
 }
 
+/// Unlike the toolbar's other glyphs, node art already includes the margin around the mark.
+#[derive(craft_ui::contract::MemoProps)]
+struct TileGlyph {
+    icon: IconId,
+}
+
+impl Glyph for TileGlyph {
+    fn directional(&self) -> bool {
+        true
+    }
+
+    fn paint(&self, painter: &Painter, tokens: &UiTokens, rect: Rect, color: Color32, mirrored: bool) {
+        let square = Rect::from_center_size(rect.center(), Vec2::splat(tokens.size.control.md));
+        let direction = if mirrored { Direction::Rtl } else { Direction::Ltr };
+        paint_icon(painter, tokens, direction, square, &IconSpec::svg(self.icon.clone()).data_color(color.into()));
+    }
+}
+
 /// A tile takes one toolbar control's width with the node's icon.
 fn show_tile(ui: &mut Ui, tile: &QuickNodeTile) {
-    let mut icon = IconSpec::svg(IconId::new(tile.icon));
     let env = Env::of(ui);
     let cx = StyleCx::of_env(ui.ctx(), &env);
     let palette = NodePalette::from_style(&cx);
     let tone = tile.node.filter(|node| !node.is_routing_dot()).map(|node| palette.tone(node));
-    if let Some(tone) = tone {
+    let glyph = TileGlyph { icon: IconId::new(tile.icon) };
+    let icon = if let Some(tone) = tone {
         let ink = palette.material.glyph_ink(tone, cx.contrast());
-        icon = icon.data_color(DataColor::new(rgba_color(ink)));
-    }
+        IconSpec::glyph(&glyph).data_color(DataColor::new(rgba_color(ink)))
+    } else {
+        IconSpec::svg(IconId::new(tile.icon))
+    };
 
-    // The type swatch stays visible under the pointer; the button supplies press and keyboard focus
+    // Keep the node color visible throughout the click. Craft handles the command and focus.
     let ground = ui.painter().add(Shape::Noop);
-    let mut button = IconButton::command(icon, tile.command.clone()).glyphs(GlyphRole::ToolRail).variant(Variant::Custom(NODE_TILE));
+    let face = if tone.is_some() { NODE_TILE } else { ADD_ACTION };
+    let mut button = option_button(icon).variant(Variant::Custom(face)).command(tile.command.clone());
     if let Some(label) = tile.label {
         button = button.label(tr(label)).tooltip(tr(label));
     }
@@ -262,7 +289,7 @@ fn show_tile(ui: &mut Ui, tile: &QuickNodeTile) {
 
 /// The "more" button of a folded group: two arrows, named `label`.
 fn more_button(ui: &mut Ui, label: &'static str, popup: PopupKind) -> egui::Response {
-    IconButton::new(IconSpec::svg(IconId::new("caret-double-right-bold"))).label(label).tooltip(label).popup(popup).show(ui).response
+    option_button(IconSpec::svg(IconId::new("mc-overflow"))).label(label).tooltip(label).popup(popup).show(ui).response
 }
 
 /// The tiles the strip has no room for, as a menu of their commands.

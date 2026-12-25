@@ -19,8 +19,8 @@ fn theme(id: &str) -> ThemeId {
     ThemeId::parse(id).unwrap_or_else(|_| ThemeId::suite_default())
 }
 
-/// MaterialCraft's own metrics: 0.4.1's library tile pictures (68) in every density; the bars, headers, menu rows
-/// and dialogs keep the suite's sizes, as in PhotoCraft. Built once, so the root keeps one identity for the token cache.
+/// Keep MaterialCraft's library tile size and match PhotoCraft's dock columns and compact type.
+/// Built once, so the root keeps one identity for the token cache.
 fn app_sizes() -> &'static Arc<AppSizes> {
     static SIZES: LazyLock<Arc<AppSizes>> = LazyLock::new(|| Arc::new(AppSizes::parse_or_default(include_bytes!("sizes.json"))));
     &SIZES
@@ -53,10 +53,7 @@ pub(crate) fn brightness_labels() -> [&'static str; 4] {
     [tr("Dark"), tr("Medium dark"), tr("Medium light"), tr("Light")]
 }
 
-/// The root environment each frame: theme and mode from `prefs.appearance`, density from the prefs, the accent from
-/// `prefs.accent` (`Accent::seeds`), repeating shortcuts
-/// and number fields that keep Enter.
-pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
+fn selection(prefs: &Prefs) -> (ThemeId, ModeChoice, Size) {
     let defaults = app_defaults();
     let choice = &prefs.appearance;
     let pair = choice.theme.clone().unwrap_or(defaults.theme);
@@ -64,8 +61,50 @@ pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     // The root holds one theme: a light mode takes the light slot; dark and the OS's mode take the dark one, the
     // app's own fallback mode.
     let id = if mode == ModeChoice::Light { pair.light } else { pair.dark };
-    let mut root =
-        RootEnv::new().theme(id).mode(mode).density(choice.size.unwrap_or(defaults.size)).scale(Scale::new(prefs.ui_scale)).accents(prefs.accent.seeds());
+    (id, mode, choice.size.unwrap_or(defaults.size))
+}
+
+/// The inspector's text wells, closed pickers and field dividers use the graph surface. Keep Craft's
+/// disabled, hover, focus, error and high-contrast states, including user accents.
+pub(crate) fn inspector_theme(ui: &egui::Ui, prefs: &Prefs) -> craft_ui::contract::ThemeScope {
+    use craft_theme::{ColorToken, ThemeDef};
+    use craft_ui::runtime::env::Env;
+    let scope = craft_ui::contract::ThemeScope::new();
+    let env = Env::of(ui);
+    let colors = &env.tokens.color;
+    let canvas = colors.surface.canvas;
+    let divider = colors.line.divider;
+    let background = colors.surface.background;
+    // Keep a stronger theme rule, including high-contrast dividers.
+    let darken = craft_theme::relative_luminance(canvas) < craft_theme::relative_luminance(divider)
+        && craft_theme::contrast_ratio(canvas, background) > craft_theme::contrast_ratio(divider, background);
+    if canvas == colors.surface.sunken && !darken {
+        return scope;
+    }
+    let (id, _, _) = selection(prefs);
+    let mode = craft_ui::style::StyleCx::of_env(ui.ctx(), &env).mode();
+    let key = egui::Id::unique(("properties-theme", &id, mode, canvas.0, darken));
+    let theme = ui.data_mut(|data| {
+        if let Some(theme) = data.get_temp::<Arc<ThemeDef>>(key) {
+            return Some(theme);
+        }
+        let mut theme = craft_theme::builtins().iter().find(|theme| theme.id == id)?.clone();
+        let pins = &mut theme.pins.get_mut(mode).colors;
+        pins.insert(ColorToken::SurfaceSunken, canvas);
+        if darken {
+            pins.insert(ColorToken::LineDivider, canvas);
+        }
+        let theme = Arc::new(theme);
+        data.insert_temp(key, theme.clone());
+        Some(theme)
+    });
+    theme.map_or_else(Default::default, |theme| scope.theme(theme))
+}
+
+/// The root environment each frame, including the app's repeating shortcuts and number fields that keep Enter.
+pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
+    let (id, mode, density) = selection(prefs);
+    let mut root = RootEnv::new().theme(id).mode(mode).density(density).scale(Scale::new(prefs.ui_scale)).accents(prefs.accent.seeds());
     root.sizes = app_sizes().clone();
     // App shortcuts repeat while held, as a held zoom key keeps zooming.
     root.shortcuts_repeat = true;

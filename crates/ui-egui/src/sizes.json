@@ -1,5 +1,19 @@
 {
   "all": {
+    "size.dock.column": 290,
+    "size.handle.md": 16,
     "size.thumb.lg": 68.0
+  },
+  "compact": {
+    "size.panel_header": 28,
+    "size.icon.glyph_md": 16,
+    "size.icon.lg": 16,
+    "typography.label.size": 12,
+    "typography.mono.size": 12
+  },
+  "comfortable": {
+    "size.panel_header": 34,
+    "size.icon.glyph_md": 18,
+    "size.icon.lg": 18
   }
 }

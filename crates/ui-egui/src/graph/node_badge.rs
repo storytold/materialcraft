@@ -14,7 +14,6 @@ pub(crate) struct NodeBadge {
     routing_dot: bool,
     tone: Color32,
     ink: Color32,
-    glyph_share: f32,
 }
 
 impl NodeBadge {
@@ -22,9 +21,8 @@ impl NodeBadge {
         let tone = palette.tone(node);
         let ink = palette.material.glyph_ink(tone, cx.contrast());
 
-        // Scale the toolbar's large glyph and standard control together to fit the row
-        let glyph_share = (cx.tokens.size.icon.lg / cx.tokens.size.control.md.max(1.0)).min(1.0);
-        Self { glyph: node.icon(), routing_dot: node.is_routing_dot(), tone: rgba_color(tone), ink: rgba_color(ink), glyph_share }
+        // Each vector includes its optical margins. Give it the entire leading slot.
+        Self { glyph: node.icon(), routing_dot: node.is_routing_dot(), tone: rgba_color(tone), ink: rgba_color(ink) }
     }
 
     pub(super) fn icon(&self) -> IconSpec<'_> {
@@ -34,10 +32,6 @@ impl NodeBadge {
             return IconSpec::svg(glyph.clone());
         }
         IconSpec::glyph(self)
-    }
-
-    fn glyph_rect(&self, rect: Rect) -> Rect {
-        Rect::from_center_size(rect.center(), rect.size() * self.glyph_share)
     }
 }
 
@@ -51,14 +45,14 @@ impl Glyph for NodeBadge {
         if let Some(glyph) = &self.glyph {
             let direction = if mirrored { Direction::Rtl } else { Direction::Ltr };
             let icon = IconSpec::svg(glyph.clone()).data_color(self.ink.into());
-            paint_icon(painter, tokens, direction, self.glyph_rect(rect), &icon);
+            paint_icon(painter, tokens, direction, rect, &icon);
         }
     }
 
     fn paint_draw(&self, draw: &Draw<'_>, rect: Rect, _color: Color32, _mirrored: bool) {
         draw.data_fill(&PaintShape::Rect(rect, CornerRadius::ZERO), self.tone.into());
         if let Some(glyph) = &self.glyph {
-            draw.data_icon(self.glyph_rect(rect), &IconSpec::svg(glyph.clone()), self.ink.into());
+            draw.data_icon(rect, &IconSpec::svg(glyph.clone()), self.ink.into());
         }
     }
 }

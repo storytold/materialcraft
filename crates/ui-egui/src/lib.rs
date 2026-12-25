@@ -76,7 +76,6 @@ mod native_dialogs;
 #[cfg(any(target_os = "macos", test))]
 mod native_menu;
 pub mod pattern;
-mod plugin_manager;
 #[path = "preference/mod.rs"]
 pub mod preferences;
 mod template_card;

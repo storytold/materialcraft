@@ -1,16 +1,16 @@
 use super::NodePalette;
+use crate::toolbar::{option_button, option_toggle};
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::DocKey;
 use craft_behavior::IconId;
 use craft_behavior::overlay::MinWidth;
-use craft_theme::{ControlSize, Variant};
 use craft_ui::dialog::{Alert, HostedAlert};
 use craft_ui::runtime::env::{Env, WindowKey};
 use craft_ui::runtime::focus::{self, FocusPolicy, FocusTarget, Initial};
 use craft_ui::shell::WindowDialogs;
 use craft_ui::{
     bars::{Bar, BarItem, BarItems, BarKind},
-    buttons::{ActiveLook, IconButton, PopupMark, ToggleButton},
+    buttons::PopupMark,
     canvas::{ViewCommands, ViewRequest},
     choice::Checkbox,
     contract::{
@@ -35,7 +35,7 @@ pub(super) const ALIGN_MODES: [&str; 8] = ["left", "hcenter", "right", "top", "v
 
 /// The row 1 tool after Link creation mode MaterialCraft has no feature for yet: (tooltip, icon). It shows disabled,
 /// its tooltip saying so.
-const UNAVAILABLE_MIDDLE: (&str, &str) = ("Rectangle links", "route_elbow");
+const UNAVAILABLE_MIDDLE: (&str, &str) = ("Rectangle links", "mc-rectangular");
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let function = app.function_editor.is_some();
@@ -46,49 +46,38 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     {
         // The bar holds both callbacks but runs them separately
         let shared = std::cell::RefCell::new(&mut *app);
-        let _ = Bar::new(tr("Graph tools"), BarKind::Tool)
-            .control_size(ControlSize::Md)
-            .pad_edges(PadEdges::Inline)
-            .trailing(|ui, _| trailing(&mut shared.borrow_mut(), ui, pattern))
-            .show(ui, |ui, _| {
+        let _ = Bar::new(tr("Graph tools"), BarKind::Tool).pad_edges(PadEdges::Inline).trailing(|ui, _| trailing(&mut shared.borrow_mut(), ui, pattern)).show(
+            ui,
+            |ui, _| {
                 Row::new().show(ui, |ui, _| graph_tools(&mut shared.borrow_mut(), ui));
-            });
+            },
+        );
     }
 
-    if !app.ui.prefs.show_node_toolbar {
+    if !app.ui.prefs.show_node_toolbar || function {
         // Discard the import menu when its anchor is hidden
         app.graph.import_menu = None;
     }
 
     let prefs = &app.ui.prefs;
-    if !prefs.show_node_toolbar && !prefs.show_parent_toolbar && !prefs.show_align_tools && !prefs.show_thumbs_toolbar {
+    if !prefs.show_node_toolbar && (function || !prefs.show_parent_toolbar) && !prefs.show_align_tools && !prefs.show_thumbs_toolbar {
         return;
     }
 
-    let mut annotations = vec![
-        ("map-pin", CommandRef::with_params("graph.pin.add", json!({"at": [center.x as f32, center.y as f32]})), "Pin"),
-        ("note", CommandRef::with_params("graph.comment.add", json!({})), "Comment"),
-        ("rect_dashed", CommandRef::with_params("graph.frame.add", annotation_frame(app, &selection)), "Frame"),
+    let annotations = vec![
+        ("mc-pin", CommandRef::with_params("graph.pin.add", json!({"at": [center.x as f32, center.y as f32]})), "Pin"),
+        ("mc-comment", CommandRef::with_params("graph.comment.add", json!({})), "Comment"),
+        ("mc-frame", CommandRef::with_params("graph.frame.add", annotation_frame(app, &selection)), "Frame"),
     ];
-    if !function && !pattern {
-        annotations.push((DOT.1, CommandRef::with_params("ui.graph.quickAdd", json!({"def": DOT.0})), "Dot Node"));
+    if !pattern {
         super::quick_strip::show(app, ui, annotations);
         return;
     }
 
     let show_nodes = app.ui.prefs.show_node_toolbar;
-    let bar = Bar::new(tr("Quick nodes"), BarKind::Tool).control_size(ControlSize::Md).pad_edges(PadEdges::Inline);
+    let bar = Bar::new(tr("Quick nodes"), BarKind::Tool).pad_edges(PadEdges::Inline);
     let _ = bar.trailing(|ui, _| node_tools(app, ui)).show(ui, |ui, _| {
-        if !show_nodes {
-            return;
-        }
-
-        if function {
-            Row::new().gap(Gap::Tight).show(ui, |ui, _| {
-                annotation_buttons(ui, &annotations);
-                super::quick_strip::function_dot(ui);
-            });
-        } else {
+        if show_nodes {
             super::quick_strip::pattern(ui, &annotations);
         }
     });
@@ -152,13 +141,12 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 
     let filtered = app.graph.filter.kind.is_some();
     let label = tr("Node type");
-    let button = IconButton::new(IconSpec::svg(IconId::new("funnel-fill")))
+    let button = option_button(IconSpec::svg(IconId::new("mc-filter")))
         .label(label)
         .tooltip(label)
         .selected(filtered)
         .popup(PopupKind::Menu)
         .popup_mark(PopupMark::Menu)
-        .glyphs(GlyphRole::ToolRail)
         .show(ui);
     Menu::new(label).values().opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
         if MenuItem::new(tr("All")).check(!filtered).show(ui).ran {
@@ -172,7 +160,7 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         }
     });
     let options = tr("Search options");
-    let button = menu_button(ui, tool_icon("list-bold"), options);
+    let button = menu_button(ui, tool_icon("mc-menu"), options);
     Menu::new(options).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
         let prefs = &mut app.ui.prefs;
         for (text, on) in [("Search in recursive mode", &mut prefs.search_recursive), ("Search in fuzzy mode", &mut prefs.search_fuzzy)] {
@@ -187,7 +175,7 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 /// built into the active editor's finder. A pick becomes the search.
 fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Response) {
     let label = tr("Variables");
-    let arrow = IconButton::new(tool_icon("caret-down-bold")).label(label).tooltip(label).popup(PopupKind::Menu).variant(Variant::SECONDARY).show(ui);
+    let arrow = option_button(tool_icon("mc-chevron")).label(label).tooltip(label).popup(PopupKind::Menu).show(ui);
     if arrow.clicked() {
         app.graph.variables_open = !app.graph.variables_open;
         app.graph.focus_first_variable = app.graph.variables_open;
@@ -292,19 +280,14 @@ pub(super) fn import_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, strip: 
 /// A disabled tool: its tooltip names it and says it is not available yet.
 fn unavailable(ui: &mut egui::Ui, (tooltip, icon): (&'static str, &'static str)) {
     let name = tr(tooltip);
-    IconButton::new(IconSpec::svg(IconId::new(icon)))
-        .label(name)
-        .tooltip(TooltipSpec::new(name).disabled_text(tr("Not available yet")))
-        .glyphs(GlyphRole::ToolRail)
-        .enabled(false)
-        .show(ui);
+    option_button(IconSpec::svg(IconId::new(icon))).label(name).tooltip(TooltipSpec::new(name).disabled_text(tr("Not available yet"))).enabled(false).show(ui);
 }
 
 /// Row 1, in the reference order: frame, zoom, the view and display tools, the toolbar toggles and the graph tools.
 fn graph_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let icon = |name: &'static str| IconSpec::svg(IconId::new(name));
     let frame = tr("Focus the view on the selection or on the whole scene if the selection is empty");
-    if IconButton::new(icon("corners-out-bold")).label(frame).tooltip(frame).glyphs(GlyphRole::ToolRail).show(ui).clicked() {
+    if option_button(icon("mc-focus")).label(frame).tooltip(frame).show(ui).clicked() {
         // Include frames when fitting the whole scene
         let function = app.function_editor.is_some();
         let pattern = !function && crate::pattern::active(app);
@@ -313,36 +296,30 @@ fn graph_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     }
 
     let zoom = tr("Reset zoom to 1");
-    if IconButton::new(icon("zoom-one")).label(zoom).tooltip(zoom).glyphs(GlyphRole::ToolRail).show(ui).clicked() {
+    if option_button(icon("mc-one")).label(zoom).tooltip(zoom).show(ui).clicked() {
         super::actions::request_view(app, ViewRequest::Command(ViewCommands::ActualPixels));
     }
 
     let export = tr("Export the full graph view at 1:1 resolution");
-    IconButton::command(icon("camera-fill"), "ui.graph.exportView").label(export).tooltip(export).glyphs(GlyphRole::ToolRail).show(ui);
+    option_button(icon("mc-camera")).command("ui.graph.exportView").label(export).tooltip(export).show(ui);
     information_menu(app, ui);
-    unavailable(ui, ("Highlight flow", "flow-arrow-bold"));
+    unavailable(ui, ("Highlight flow", "mc-flow"));
     let prefs = &mut app.ui.prefs;
-    toolbar_toggle(ui, "Node toolbar", "tree-structure-fill", &mut prefs.show_node_toolbar);
-    toolbar_toggle(ui, "Parent toolbar", "resize-fill", &mut prefs.show_parent_toolbar);
+    toolbar_toggle(ui, "Node toolbar", "mc-flow", &mut prefs.show_node_toolbar);
+    toolbar_toggle(ui, "Parent toolbar", "mc-copy", &mut prefs.show_parent_toolbar);
     link_mode_menu(ui);
     unavailable(ui, UNAVAILABLE_MIDDLE);
     reset_menu(app, ui);
     tools_menu(app, ui);
-    toolbar_toggle(ui, "Thumbs toolbar", "image-square-fill", &mut app.ui.prefs.show_thumbs_toolbar);
+    toolbar_toggle(ui, "Thumbs toolbar", "mc-thumbs", &mut app.ui.prefs.show_thumbs_toolbar);
     remove_unused_menu(app, ui);
-    toolbar_toggle(ui, "Node alignment tools", "hash-straight-bold", &mut app.ui.prefs.show_align_tools);
+    toolbar_toggle(ui, "Node alignment tools", "mc-alignment", &mut app.ui.prefs.show_align_tools);
 }
 
 /// A row-1 toggle that shows or hides a group of row 2, named and tooltipped `label`.
 fn toolbar_toggle(ui: &mut egui::Ui, label: &'static str, icon: &'static str, shown: &mut bool) {
     let label = tr(label);
-    ToggleButton::new(label, Bind::bound(shown))
-        .icon(IconSpec::svg(IconId::new(icon)))
-        .icon_only()
-        .active_look(ActiveLook::Pressed)
-        .tooltip(label)
-        .glyphs(GlyphRole::ToolRail)
-        .show(ui);
+    option_toggle(label, shown, tool_icon(icon)).tooltip(label).show(ui);
 }
 
 /// A row-1 icon.
@@ -352,7 +329,7 @@ fn tool_icon(name: &'static str) -> IconSpec<'static> {
 
 /// A row-1 button that opens its menu, an arrow at its corner: `icon`, named and tooltipped `label`.
 fn menu_button(ui: &mut egui::Ui, icon: IconSpec<'static>, label: &'static str) -> egui::Response {
-    let button = IconButton::new(icon).label(label).tooltip(label).popup(PopupKind::Menu).popup_mark(PopupMark::Menu).glyphs(GlyphRole::ToolRail);
+    let button = option_button(icon).label(label).tooltip(label).popup(PopupKind::Menu).popup_mark(PopupMark::Menu);
     button.show(ui).response
 }
 
@@ -364,7 +341,7 @@ fn soon(ui: &mut egui::Ui, text: &str) {
 /// Information: what the graph's node cards show.
 fn information_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let label = tr("Information");
-    let button = menu_button(ui, tool_icon("info-bold"), label);
+    let button = menu_button(ui, tool_icon("mc-info"), label);
     Menu::new(label).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
         let prefs = &mut app.ui.prefs;
         for (text, on) in [
@@ -390,7 +367,7 @@ fn information_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 fn link_mode_menu(ui: &mut egui::Ui) {
     let label = tr("Link creation mode");
     let colors = NodePalette::of(ui);
-    let button = menu_button(ui, tool_icon("line-segment-bold").data_color(DataColor::new(rgba_color(colors.material.link))), label);
+    let button = menu_button(ui, tool_icon("mc-link-mode").data_color(DataColor::new(rgba_color(colors.material.link))), label);
     Menu::new(label).values().opened_by(&button, Trigger::Press).show(ui, |ui, _| {
         let _ = MenuItem::new(tr("Standard")).radio_mark(true).show(ui);
         soon(ui, "Material");
@@ -402,7 +379,7 @@ fn link_mode_menu(ui: &mut egui::Ui) {
 /// (`graph.resetComputed`); Reset timings shows as not available yet until what it resets is known.
 fn reset_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let label = tr("Reset");
-    let button = menu_button(ui, tool_icon("timer-bold"), label);
+    let button = menu_button(ui, tool_icon("mc-timing"), label);
     let mut reset = false;
     let graph = app.session.graph().is_ok();
     Menu::new(label).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
@@ -423,7 +400,7 @@ fn material_graph(app: &MaterialCraftApp) -> bool {
 /// (`graph.removeUnused`). A message box tells how many went; the Console lists them.
 fn remove_unused_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let label = tr("Remove unused nodes");
-    let button = menu_button(ui, tool_icon("broom-fill"), label);
+    let button = menu_button(ui, tool_icon("mc-broom"), label);
     let material = material_graph(app);
     let mut functions = None;
     Menu::new(label).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
@@ -451,7 +428,7 @@ fn remove_unused_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 /// Tools: the graph's export and clean-up entries; those MaterialCraft has no feature for yet show disabled.
 fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let label = tr("Tools");
-    let button = menu_button(ui, tool_icon("wrench-fill"), label);
+    let button = menu_button(ui, tool_icon("mc-wrench"), label);
     let material = material_graph(app);
     let (mut clean, mut reexport, mut psd) = (false, false, false);
     Menu::new(label).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
@@ -485,7 +462,7 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     }
 }
 
-/// The alignment tools and node image cache at the end of the Function and FX-Map toolbars.
+/// The alignment tools and node image cache at the end of the FX-Map toolbar.
 fn node_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     Row::new().show(ui, |ui, _| {
         if app.ui.prefs.show_align_tools {
@@ -501,11 +478,11 @@ fn node_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 
 pub(super) fn annotation_buttons(ui: &mut egui::Ui, annotations: &[(&'static str, CommandRef, &'static str)]) {
     for (icon, command, label) in annotations {
-        IconButton::command(IconSpec::svg(IconId::new(icon)), command.clone())
+        option_button(IconSpec::svg(IconId::new(icon)))
+            .variant(craft_theme::Variant::Custom(super::quick_strip::ADD_ACTION))
+            .command(command.clone())
             .label(tr(label))
             .tooltip(tr(label))
-            .glyphs(GlyphRole::Tool)
-            .variant(Variant::Custom(super::quick_strip::ANNOTATION_BUTTON))
             .show(ui);
     }
 }
@@ -566,7 +543,7 @@ fn selection(app: &MaterialCraftApp, function: bool, pattern: bool) -> Vec<u64> 
 fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, pattern: bool) {
     Row::new().show(ui, |ui, _| {
         if super::subgraph_navigation::can_return(app) {
-            IconButton::command(IconSpec::svg(IconId::new("return_parent")), "ui.graph.parent").label(crate::i18n::tr("Return to parent graph")).show(ui);
+            option_button(IconSpec::svg(IconId::new("return_parent"))).command("ui.graph.parent").label(crate::i18n::tr("Return to parent graph")).show(ui);
         }
 
         if pattern && app.pattern_editor.as_ref().and_then(|editor| editor.current(app)).is_some_and(|graph| graph.root.is_none()) {
@@ -589,10 +566,7 @@ pub(super) fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         let _ = crate::edit_commit::send(app, &picked, "graph.size", |value| json!({"log2": [*value, if linked { *value } else { height }]}));
 
         let icon = |name: &'static str| IconSpec::svg(IconId::new(name));
-        ToggleButton::new(tr("Lock parent width and height"), Bind::bound(&mut app.ui.parent_size_linked))
-            .icon(icon(if linked { "lock" } else { "lock_open" }))
-            .icon_only()
-            .active_look(ActiveLook::Pressed)
+        option_toggle(tr("Lock parent width and height"), &mut app.ui.parent_size_linked, icon(if linked { "mc-lock" } else { "mc-unlock" }))
             .tooltip(tr("Keep the width and height the same"))
             .show(ui);
         if !linked && app.ui.parent_size_linked && width != height {
@@ -602,7 +576,7 @@ pub(super) fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         let picked = Select::new(tr("Parent height"), Bind::given(height), &entries).show(ui).events;
         let _ = crate::edit_commit::send(app, &picked, "graph.size", |value| json!({"log2": [if linked { *value } else { width }, *value]}));
         let reset = tr("Reset to default value");
-        if IconButton::new(icon("undo")).label(reset).tooltip(reset).show(ui).clicked() && [width, height] != [DEFAULT_PARENT_SIZE.ilog2(); 2] {
+        if option_button(icon("mc-undo")).label(reset).tooltip(reset).show(ui).clicked() && [width, height] != [DEFAULT_PARENT_SIZE.ilog2(); 2] {
             crate::edit_commit::run_alone(app, "graph.size", json!({"width": DEFAULT_PARENT_SIZE, "height": DEFAULT_PARENT_SIZE}));
         }
     });
@@ -633,36 +607,41 @@ fn annotation_frame(app: &MaterialCraftApp, selection: &[u64]) -> serde_json::Va
 /// reads it too.
 pub(crate) const ATOMIC_QUICK: &[&[(&str, &str)]] = &[
     &[
-        ("pixel_processor", "checkerboard-fill"),
-        ("value_processor", "wave-sine-bold"),
-        ("fx_map", "squares-four-fill"),
-        ("channels_shuffle", "shuffle-bold"),
-        ("grayscale_conversion", "drop-half-fill"),
-        ("blend", "subtract-square-fill"),
-        ("curve", "chart-line-bold"),
-        ("levels", "chart-bar-fill"),
-        ("hsl", "circle-half-tilt-fill"),
-        ("gradient_map", "gradient-bold"),
-        ("gradient_dynamic", "arrow-square-down-fill"),
-        ("warp", "waves-bold"),
-        ("directional_warp", "arrow-square-up-right-bold"),
-        ("transformation", "bounding-box-bold"),
-        ("normal", "sphere-fill"),
-        ("bitmap", "image-bold"),
-        ("text", "text-a-underline-bold"),
-        ("svg", "bezier-curve-fill"),
-        ("uniform", "paint-bucket-fill"),
-        ("emboss", "stamp-fill"),
-        ("blur", "drop-fill"),
-        ("directional_blur", "wind-bold"),
-        ("sharpen", "triangle-fill"),
-        ("distance", "ruler-bold"),
+        ("pixel_processor", "mc-node-pixel-processor"),
+        ("value_processor", "mc-node-value-processor"),
+        ("fx_map", "mc-node-fx-map"),
+        ("channels_shuffle", "mc-node-channels-shuffle"),
+        ("grayscale_conversion", "mc-node-grayscale-conversion"),
+        ("blend", "mc-node-blend"),
+        ("curve", "mc-node-curve"),
+        ("levels", "mc-node-levels"),
+        ("hsl", "mc-node-hsl"),
+        ("gradient_map", "mc-node-gradient-map"),
+        ("gradient_dynamic", "mc-node-gradient-dynamic"),
+        ("warp", "mc-node-warp"),
+        ("directional_warp", "mc-node-directional-warp"),
+        ("transformation", "mc-node-transformation"),
+        ("normal", "mc-node-normal"),
+        ("bitmap", "mc-node-bitmap"),
+        ("text", "mc-node-text"),
+        ("svg", "mc-node-svg"),
+        ("uniform", "mc-node-uniform"),
+        ("emboss", "mc-node-emboss"),
+        ("blur", "mc-node-blur"),
+        ("directional_blur", "mc-node-directional-blur"),
+        ("sharpen", "mc-node-sharpen"),
+        ("distance", "mc-node-distance"),
     ],
-    &[("input_color", "palette-fill"), ("input_grayscale", "circle-half-fill"), ("input_value", "hash-bold"), ("output", "sign-out-bold")],
+    &[
+        ("input_color", "mc-node-input-color"),
+        ("input_grayscale", "mc-node-input-grayscale"),
+        ("input_value", "mc-node-input-value"),
+        ("output", "mc-node-output"),
+    ],
 ];
 
 /// The dot node of the Dot Node button, after the annotation buttons, with its icon.
-pub(crate) const DOT: (&str, &str) = ("dot", "dot-outline");
+pub(crate) const DOT: (&str, &str) = ("dot", "mc-dot");
 
 /// Whether `def` is a quick node of the material graph toolbar: one of [`ATOMIC_QUICK`] or the [`DOT`].
 pub(crate) fn is_quick(def: &str) -> bool {

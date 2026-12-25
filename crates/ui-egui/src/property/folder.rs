@@ -1,8 +1,7 @@
 use super::section;
 use crate::edit_commit::commit_only;
 use crate::{MaterialCraftApp, i18n::tr};
-use craft_ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
-use craft_ui::form::Field;
+use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::text::TextField;
 use egui::Ui;
 use serde_json::json;
@@ -17,7 +16,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, document: u64, path:
 
     section(ui, "folder-attributes", tr("Attributes"), |ui| {
         for (key, label, current) in [("identifier", "Identifier", identifier.clone()), ("description", "Description", description.clone())] {
-            let _ = Field::new(tr(label)).layout(FieldLayout::Above).id_salt(key).show(ui, |ui, _| {
+            let _ = crate::properties::caption::field(ui, tr(label)).id_salt(key).show(ui, |ui, _| {
                 let mut field = TextField::new(tr(label), Bind::given(current.clone())).sizing(Sizing::FillWidth).enabled(key != "identifier" || !locked);
                 if key == "description" {
                     field = field.lines(6);

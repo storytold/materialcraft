@@ -917,6 +917,7 @@ fn inspect(app: &mut MaterialCraftApp, ctx: &egui::Context, p: &Value) -> Value 
         "inspectedGraph": shown.inspected_graph.map(|target| json!({"document": target.document, "graph": target.graph})),
         "inspectedPackage": shown.inspected_package,
         "inspectedFolder": shown.inspected_folder.as_ref().map(|(document, path)| json!({"document": document, "folder": path})),
+        "inspectedResource": shown.inspected_resource.as_ref().map(|(document, name)| json!({"document": document, "name": name})),
         "subgraph": match target {
             crate::graph::editor_target::EditorTarget::Function => shown.function_editor.as_ref()
                 .map(|editor| json!({"kind": "function", "graph": shown.session.graph, "node": editor.node, "target": editor.command_target(), "selection": editor.selection, "selectedWires": editor.selected_wire_refs(shown), "inspectedNode": editor.inspected_node})),
@@ -1221,8 +1222,7 @@ mod tests {
         assert_ne!(app.ui.prefs.appearance, before, "light is not the default level");
     }
 
-    /// `ui.set {"prefs": {"accent": ..}}` takes production's accent names, and the next frame's accent fill follows it;
-    /// an unknown name falls back to Cyan, the theme's own.
+    /// `ui.set` takes the saved accent names. An unknown name restores the theme's own indicator next frame.
     #[test]
     fn ui_set_takes_an_accent_and_the_frame_shows_it() {
         let ctx = egui::Context::default();
@@ -1231,20 +1231,20 @@ mod tests {
             eframe::App::raw_input_hook(app, &ctx, &mut egui::RawInput::default());
             let mut seen = None;
             ctx.run_ui(egui::RawInput::default(), |ui| {
-                seen = Some(craft_ui::runtime::env::Env::of(ui).tokens.tokens().color(craft_theme::ColorToken::AccentSolid));
+                seen = Some(craft_ui::runtime::env::Env::of(ui).tokens.tokens().color(craft_theme::ColorToken::AccentIndicator));
             })
             .textures_delta
             .clear();
             seen.expect("a pass ran")
         };
         let mut app = app();
-        let cyan = fill(&mut app);
+        let theme_color = fill(&mut app);
         let r = handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"accent": "copper"}}));
         assert_eq!(r["ok"], json!(true), "{r}");
         assert_eq!(app.ui.prefs.accent, crate::theme::Accent::Copper);
-        assert_ne!(fill(&mut app), cyan, "the copper accent reached the frame");
+        assert_ne!(fill(&mut app), theme_color, "the copper accent reached the frame");
         handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"accent": "sepia"}}));
-        assert_eq!(fill(&mut app), cyan, "an unknown accent shows the theme's own");
+        assert_eq!(fill(&mut app), theme_color, "an unknown accent shows the theme's own");
     }
 
     /// Guards `ui.set` on engine-backed preferences (review on #347): the engine takes the new grid size at once,

@@ -1,7 +1,5 @@
-//! The 2D view: one node output at full preview resolution. A toolbar above the image (background
-//! image, save, copy, output choice, UV overlay and the two panels), the image with pan and zoom,
-//! the Information and Histogram panels under it, and a toolbar below (channels, backdrop and
-//! color handling on the left; tiling, sizing and zoom on the right).
+//! The 2D view and its Information and Histogram panels share a preview source. Standalone
+//! hosts embed both panels below the canvas. The workspace docks each panel independently.
 
 mod background_mix;
 mod bottom_toolbar;
@@ -41,10 +39,11 @@ use craft_behavior::kurbo::Point;
 use craft_keymap::CommandRef;
 use craft_tracked::Tracked;
 use craft_ui::contract::{LeastHeight, MostHeight, Props as _, Show as _, ShowContainer as _, Sizing};
-use craft_ui::display::Divider;
+use craft_ui::display::{Divider, Shade, Text};
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::rails::{LastUsed, RailTool, ToolRail, ToolSlot};
 use craft_ui::runtime::env::with_env;
+use craft_ui::sections::{HeaderAction, Panel};
 use egui::{Rect, Ui};
 use serde_json::json;
 
@@ -191,17 +190,30 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, id: &str) -> bool {
     true
 }
 
-/// The 2D view in `ui`: the top bar, the image, the panel row while an image shows with a panel on, the bottom bar.
-/// The bars take their content height and the image fills what they and the panel row leave.
-pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    const FLOATING_BAR_CONTROLS: f32 = 18.0;
-
-    Shown::request_host(app, ui.ctx());
-    let shown = Shown::current(app);
-    if let (Some(pin), Some(shown)) = (&mut app.view2d.pinned, &shown) {
+/// A detached panel can be the only visible consumer of the preview. Keep the same
+/// readback and pin fallback as the image canvas, whichever panel paints first.
+fn panel_image(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Option<Shown> {
+    Shown::request_host(app, ctx);
+    let shown = Shown::current(app)?;
+    if let Some(pin) = &mut app.view2d.pinned {
         pin.image = Some(shown.clone());
     }
+    Some(shown)
+}
 
+/// Show the self-contained image viewer, including its optional inline panels.
+pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    image_view(app, ui, true);
+}
+
+/// The workspace provides its own dock for each optional panel.
+pub(crate) fn show_docked(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    image_view(app, ui, false);
+}
+
+fn image_view(app: &mut MaterialCraftApp, ui: &mut Ui, inline: bool) {
+    const FLOATING_BAR_CONTROLS: f32 = 18.0;
+    let shown = panel_image(app, ui.ctx());
     let view = &app.session.view2d;
     let (information, histogram) = (shown.is_some() && view.information, shown.is_some() && view.histogram);
 
@@ -245,8 +257,9 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                         },
                     );
 
-                    if let Some(shown) = &shown
+                    if inline
                         && (information || histogram)
+                        && let Some(shown) = &shown
                     {
                         panels(app, ui, shown, information, histogram);
                     }
@@ -265,19 +278,44 @@ fn tool_strip(ui: &mut Ui) {
     ToolRail::new(tr("Color sampler tool"), &slots, &StripTool::Sampler, &last_used).show_column(ui, |_, _| {});
 }
 
-/// The Information and Histogram panels side by side, 55 to 45 with a rule between; one alone fills the row. Each
-/// panel builds its own `Panel` and takes its share as a weight. The row takes the panels' height, at most its share of
-/// the view.
+pub(crate) fn show_histogram(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    image_panel(app, ui, tr("Histogram"), histogram_panel::show);
+}
+
+pub(crate) fn show_information(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    image_panel(app, ui, tr("Information"), information_panel::show);
+}
+
+/// The dock owns the title and its actions. The body scrolls when the dock is short.
+fn image_panel(app: &mut MaterialCraftApp, ui: &mut Ui, title: &'static str, body: fn(&mut MaterialCraftApp, &mut Ui, &Shown)) {
+    let shown = panel_image(app, ui.ctx());
+    Panel::new(title).show(ui, |ui, _| {
+        if let Some(shown) = &shown {
+            body(app, ui, shown);
+        } else {
+            let hint = if is_pinned(app) { tr("Unpin the 2D view to inspect another image") } else { tr("Select a node with an image output in the graph") };
+            Text::new(hint).shade(Shade::Muted).show(ui);
+        }
+    });
+}
+
+/// The standalone host has no dock, so the optional panels supply their own headers.
 fn panels(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, information: bool, histogram: bool) {
     Row::new().sizing(Sizing::FillWidth).most_height(MostHeight::Share(PANELS_SHARE)).least_height(LeastHeight::ViewPanels).show(ui, |ui, _| {
         if information {
-            information_panel::show(app, ui, shown, INFORMATION_WEIGHT);
+            let panel = Panel::new(tr("Information")).titled().actions([HeaderAction::Close]).fill_weight(INFORMATION_WEIGHT);
+            if panel.show(ui, |ui, _| information_panel::show(app, ui, shown)).output.closed.is_some() {
+                app.run("view.2d", json!({"information": false}));
+            }
         }
         if information && histogram {
             Divider::vertical().show(ui);
         }
         if histogram {
-            histogram_panel::show(app, ui, shown, HISTOGRAM_WEIGHT);
+            let panel = Panel::new(tr("Histogram")).titled().actions([HeaderAction::Close]).fill_weight(HISTOGRAM_WEIGHT);
+            if panel.show(ui, |ui, _| histogram_panel::show(app, ui, shown)).output.closed.is_some() {
+                app.run("view.2d", json!({"histogram": false}));
+            }
         }
     });
 }
@@ -296,4 +334,49 @@ pub(crate) fn save_image(app: &mut MaterialCraftApp) {
     let dialog =
         craft_host::PickRequest::save("export").file_name(format!("{name}.png")).filter("PNG", &["png"]).filter("OpenEXR", &["exr"]).filter("TGA", &["tga"]);
     crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::SaveImage(Box::new(image)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    #[test]
+    fn detached_panels_follow_a_pinned_source_without_drawing_a_canvas() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let graph = app.session.graph_mut().unwrap();
+        graph.size = [4; 2];
+        let source = graph.add_node("uniform", [0.0; 2]);
+        app.session.selection = vec![source];
+        app.session.cook();
+        assert!(toggle_pin(&mut app));
+        app.run("file.new", json!({"name":"Other","template":"empty"})).unwrap();
+        app.run("view.2d", json!({"histogram":true, "sampler":[0.5,0.5]})).unwrap();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(260.0, 520.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+            })
+            .build_ui_state(
+                |ui, app: &mut MaterialCraftApp| {
+                    if app.session.view2d.histogram {
+                        show_histogram(app, ui);
+                    } else {
+                        show_information(app, ui);
+                    }
+                },
+                app,
+            );
+        h.run();
+        let plot = h.get_by_label("Histogram plot").rect();
+        assert!(plot.bottom() <= h.get_by_label("Histogram channel").rect().top());
+        h.state_mut().run("view.2d", json!({"histogram":false, "information":true})).unwrap();
+        h.run();
+        h.get_by_label("Remove the color sampler").click();
+        h.run();
+        assert!(h.state().session.view2d.sampler.is_none());
+        assert!(!toggle_pin(h.state_mut()));
+        h.run();
+        assert!(h.query_by_label("Select a node with an image output in the graph").is_some());
+    }
 }

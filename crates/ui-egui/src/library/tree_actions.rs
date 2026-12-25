@@ -4,7 +4,7 @@
 use craft_behavior::IconId;
 use craft_ui::bars::{Bar, BarKind};
 use craft_ui::buttons::IconButton;
-use craft_ui::contract::{Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{PadEdges, Props as _, Show as _, ShowContainer as _};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::IconSpec;
 use egui::{Response, Ui};
@@ -39,7 +39,7 @@ pub(super) fn toolbar(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let filter_parent = can_add_filter(app, &selected);
     let (mut folder, mut filter, mut edit) = (false, false, false);
 
-    Bar::new(tr("Library folder tools"), BarKind::Tool).compact().show(ui, |ui, _| {
+    Bar::new(tr("Library folder tools"), BarKind::Tool).pad_edges(PadEdges::Inline).show(ui, |ui, _| {
         folder = button(ui, "new_folder", "Add folder", true).clicked();
         filter = button(ui, "square_plus", "Add a new filter", filter_parent).clicked();
         edit = button(ui, "pencil", "Edit item", !selected.is_empty()).clicked();

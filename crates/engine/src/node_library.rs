@@ -160,7 +160,7 @@ impl NodeLibrary {
 
             // Use a separate pool so a cook worker can wait for the library safely
             const MAX_PARSERS: usize = 8;
-            let workers = std::thread::available_parallelism().map_or(1, usize::from).min(unique.len()).min(MAX_PARSERS);
+            let workers = rayon::current_num_threads().min(crate::CookResources::available_threads() as usize).min(unique.len()).min(MAX_PARSERS);
             if workers > 1
                 && let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(workers).build()
             {

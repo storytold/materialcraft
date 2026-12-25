@@ -5,10 +5,9 @@ use craft_color_ui::ui::{AreaMode, ChannelRow, ChannelRule, ColorArea, ColorStri
 use craft_theme::{ModelValues, Srgba};
 use craft_ui::buttons::IconButton;
 use craft_ui::choice::{Checkbox, SwatchFace};
-use craft_ui::contract::{Bind, FieldLayout, Gap, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Gap, Props as _, Show as _, ShowContainer as _};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::{Picture, PictureSize};
-use craft_ui::form::Field;
 use craft_ui::layout_components::{Grid, Row, Stack};
 use craft_ui::list::{ThumbAspect, ThumbSize};
 use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
@@ -52,7 +51,7 @@ pub(super) fn row(app: &mut MaterialCraftApp, ui: &mut Ui, target: ColorTarget) 
     let mut modes = app.view3d.property_colors.modes[target as usize];
     let label = tr(if target == ColorTarget::CameraBackground { "Background Color" } else { "Color" });
     let mut control = ColorControl::new(egui::Id::unique((app.session.document_id, target)), color, Channels::Swatch, false);
-    Field::new(label).layout(FieldLayout::Above).id_salt(target.key()).enabled(enabled).show(ui, |ui, _| {
+    crate::properties::caption::field(ui, label).id_salt(target.key()).enabled(enabled).show(ui, |ui, _| {
         if control.row(app, ui, label, &mut modes) {
             app.view3d.property_colors.editor = Some((app.session.document_id, target));
             app.view3d.property_colors.material_editor = None;
@@ -163,7 +162,7 @@ fn toggle(ui: &mut Ui, name: &'static str, on: &mut bool) {
 fn eyedropper(app: &mut MaterialCraftApp, ui: &mut Ui, target: egui::Id) {
     let pick = &mut app.view3d.property_colors.pick;
     let available = pick.available(Env::of(ui).view().shell().caps);
-    if IconButton::new(IconId::new("eyedropper"))
+    if IconButton::new(IconId::new("mc-picker"))
         .label(tr("Pick color from screen"))
         .tooltip(tr("Pick color from screen"))
         .enabled(available && !pick.busy())

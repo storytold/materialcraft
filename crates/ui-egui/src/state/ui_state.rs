@@ -8,6 +8,8 @@ use crate::docking::Dock;
 pub struct UiState {
     pub dock: Dock,
     pub(crate) graph_toolbars: crate::graph::QuickLayout,
+    /// The function and processor editors have a shorter strip and independent placements.
+    pub(crate) function_toolbars: crate::graph::QuickLayout,
     pub(crate) view_toolbars: crate::viewport_toolbar::ToolbarLayout,
     pub prefs: Prefs,
     pub windows: Windows,
@@ -71,9 +73,6 @@ pub struct UiState {
     /// The open Preferences window's staged copy and the Shortcuts page's search
     #[serde(skip)]
     pub(crate) preferences: crate::preferences::State,
-    /// The Plugin Manager's filter text
-    #[serde(skip)]
-    pub plugin_filter: String,
     /// Frame the whole graph on the next frame
     #[serde(skip)]
     pub frame_all: bool,
@@ -91,6 +90,7 @@ impl Default for UiState {
         UiState {
             dock: Dock::default(),
             graph_toolbars: Default::default(),
+            function_toolbars: Default::default(),
             view_toolbars: Default::default(),
             prefs: Prefs::default(),
             windows: Windows::default(),
@@ -125,7 +125,6 @@ impl Default for UiState {
             export_tab: crate::export::ExportTab::default(),
             export_draft: None,
             preferences: Default::default(),
-            plugin_filter: String::new(),
             frame_all: true,
             preferences_page: "general".into(),
             shortcut_overrides: Default::default(),

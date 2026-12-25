@@ -8,13 +8,13 @@ use craft_behavior::IconId;
 use craft_theme::{Rgba, Variant};
 use craft_ui::{
     bars::{Bar, BarKind},
-    buttons::{ActiveLook, IconButton, ToggleButton},
-    contract::{Bind, Gap, Meta, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger},
+    buttons::{ActiveLook, ToggleButton},
+    contract::{Bind, Gap, Meta, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger},
     display::Divider,
     menu::{Menu, MenuItem},
     primitives::IconSpec,
     runtime::env::Env,
-    style::{GlyphRole, StyleCx},
+    style::StyleCx,
 };
 use materialcraft_engine::{GraphTarget, core::NodeId};
 
@@ -115,7 +115,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 
     let (mut route, active) = displayed(app);
     let mut navigation = None;
-    Bar::new(tr("Graph path"), BarKind::Tool).compact().gap(Gap::None).show(ui, |ui, _| {
+    Bar::new(tr("Graph path"), BarKind::Tool).pad_edges(PadEdges::Inline).gap(Gap::None).show(ui, |ui, _| {
         let ctx = ui.ctx().clone();
         let env = Env::of(ui);
         let cx = StyleCx::of_env(&ctx, &env);
@@ -172,11 +172,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                 }
 
                 let menu = format!("{} {label}", tr("Child graphs of"));
-                let caret = IconButton::new(IconSpec::svg(IconId::new("chevron_right")))
+                let caret = crate::toolbar::option_button(IconSpec::svg(IconId::new("chevron_right")))
+                    .glyphs(craft_ui::style::GlyphRole::ToolRail)
                     .label(menu.clone())
                     .tooltip(menu.clone())
-                    .glyphs(GlyphRole::ToolRail)
-                    .variant(Variant::GHOST)
                     .popup(PopupKind::Menu)
                     .show(ui);
                 Menu::new(menu).opened_by(&caret.response, Trigger::Press).show(ui, |ui, _| {
@@ -337,7 +336,11 @@ mod tests {
             h.output().shapes.iter().find_map(|shape| icon_in(&shape.shape, bounds.intersect(shape.clip_rect))).expect("visible icon inside the child chooser");
         let env = Env::of_root(&h.ctx);
         let expected_side = env.tokens.size.icon.lg.min(bounds.width()).min(bounds.height());
-        assert!(actual.calc_bounds().height() >= expected_side - 1.0, "the chevron fills the tool-rail glyph slot");
+        assert!(
+            actual.calc_bounds().height() >= expected_side - 1.0,
+            "the chevron fills the tool-rail glyph slot, got {:?} in {bounds:?}, expected {expected_side}",
+            actual.calc_bounds()
+        );
         let layer = egui::LayerId::new(egui::Order::Debug, egui::Id::unique("expected child chevron"));
         let icon = IconSpec::svg(IconId::new("chevron_right"));
         craft_ui::primitives::paint_icon(&h.ctx.layer_painter(layer), &env.tokens, env.direction, actual.calc_bounds(), &icon);
@@ -525,6 +528,9 @@ mod tests {
         };
         let graph_close = h.get(By::new().role(Role::Button).label("Close Surface - Graph")).rect();
         let graph_sizes = sizes(&h, graph_close);
+        let height = craft_ui::style::StyleCx::with_root(&h.ctx, |cx| cx.tokens.size.panel_header);
+        assert!((graph_close.width() - graph_close.height()).abs() < 0.01);
+        assert!((graph_close.height() - height).abs() < 1.0 / h.ctx.pixels_per_point());
 
         for (panel, title) in [(Panel::Graph, "Surface - Graph"), (Panel::Properties, properties.as_str()), (Panel::Explorer, "Explorer")] {
             let body = h.state().ui.dock.body_rect(panel).unwrap();
@@ -589,7 +595,8 @@ mod tests {
             let surface = &env.tokens.color.surface;
             let ink = |color| craft_ui::style::rgba_color(color);
             for (label, area, expected) in [(current, rect, env.tokens.color.text.normal), (background, other, env.tokens.color.text.muted)] {
-                let painted = h.output().shapes.iter().find_map(|part| caption_ink(&part.shape, label, area.intersect(part.clip_rect)));
+                let painted =
+                    h.output().shapes.iter().find_map(|part| caption_ink(&part.shape, &label.replace(" - Graph", " - GRAPH"), area.intersect(part.clip_rect)));
 
                 assert_eq!(painted, Some(ink(expected)), "{label} uses the panel title foreground for its selection state");
             }

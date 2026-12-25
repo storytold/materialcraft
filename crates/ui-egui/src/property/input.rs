@@ -3,7 +3,7 @@
 
 use crate::view3d::property_colors::{self, Channels};
 use craft_behavior::value::EditEvents;
-use craft_ui::choice::{Checkbox, Segmented};
+use craft_ui::choice::{Segmented, SegmentedLook};
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
 use craft_ui::layout_components::Stack;
@@ -16,6 +16,11 @@ use std::ops::RangeInclusive;
 
 /// The captions of a vector's components, in index order.
 const AXES: [&str; 4] = ["X", "Y", "Z", "W"];
+
+/// Give every choice a button face while keeping one keyboard stop for the group.
+pub(super) fn button_choices<'a, T: craft_behavior::Value>(ui: &mut Ui, label: impl Into<Label>, value: Bind<'a, T>, entries: &'a [Entry<T>]) -> EditEvents<T> {
+    Segmented::new(label, value, entries).look(SegmentedLook::Buttons).sizing(Sizing::FillWidth).show(ui).events
+}
 
 /// One control per exposed input value under its caption, italic with a trailing " *" while `unsaved`, with `actions`
 /// at the caption line's end; its edits, as whole values, go to `send` once when there are any. The description is the
@@ -38,7 +43,7 @@ pub(super) fn input_editor(
             if let Value::Bool(value) = current
                 && exposed.widget.as_ref().is_none_or(|w| w.name != "enumbuttons")
             {
-                let line = super::caption::line(ui, |ui| Checkbox::new(Bind::given(*value)).label(label.clone()).show(ui).events, &mut *actions);
+                let line = super::caption::line(ui, |ui| super::caption::checkbox(ui, label.clone(), *value, true), &mut *actions);
                 return line.unwrap_or_default().map(Value::Bool);
             }
 
@@ -76,7 +81,7 @@ pub(super) fn input_control(
                 widget.options.iter().find(|(k, _)| k == key).map(|(_, s)| s.clone()).unwrap_or_else(|| crate::i18n::tr(fallback).to_owned())
             };
             let entries = [Entry::new(false, text("label0", "False")), Entry::new(true, text("label1", "True"))];
-            return Segmented::new(label.clone(), Bind::given(*on), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Bool);
+            return button_choices(ui, label.clone(), Bind::given(*on), &entries).map(Value::Bool);
         }
 
         if let Value::Int(n) = current {
@@ -84,7 +89,7 @@ pub(super) fn input_control(
             if !exposed.option_values.contains(n) {
                 entries.push(Entry::new(*n, n.to_string()));
             }
-            return Segmented::new(label.clone(), Bind::given(*n), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Int);
+            return button_choices(ui, label.clone(), Bind::given(*n), &entries).map(Value::Int);
         }
     }
     if let Value::Float(v) = current {
@@ -140,7 +145,7 @@ pub(super) fn input_control(
             .edit
             .events
             .map(|shown| Value::Int(shown.round() as i32)),
-        Value::Bool(value) => Checkbox::new(Bind::given(*value)).label(label.clone()).show(ui).events.map(Value::Bool),
+        Value::Bool(value) => super::caption::checkbox(ui, label.clone(), *value, true).map(Value::Bool),
         Value::Text(text) => TextField::new(label.clone(), Bind::given(text.clone())).sizing(Sizing::FillWidth).show(ui).events.map(Value::Text),
         Value::Enum(selected) => {
             // The options are the input author's words, shown as they are

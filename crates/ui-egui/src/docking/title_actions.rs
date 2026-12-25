@@ -10,14 +10,16 @@ use std::sync::Arc;
 /// Panel identity on both the dock and the detached window title.
 pub(crate) fn glyph(target: PanelTitleTarget) -> &'static str {
     match target.panel() {
-        Panel::Graph => "tree-structure",
-        Panel::Explorer => "tree-view",
-        Panel::Library => "squares-four-fill",
-        Panel::Properties => "wrench",
-        Panel::View3d => "cube-transparent",
-        Panel::View2d => "checkerboard-fill",
+        Panel::Graph => "mc-graph",
+        Panel::Explorer => "mc-tree",
+        Panel::Library => "mc-folder",
+        Panel::Properties => "mc-doc",
+        Panel::View3d => "mc-cube",
+        Panel::View2d => "mc-checker",
         Panel::Console => "code",
         Panel::History => "clock",
+        Panel::Histogram => "mc-histogram",
+        Panel::Information => "mc-info",
     }
 }
 
@@ -114,8 +116,21 @@ impl Dock {
     }
 }
 
+/// A last, empty graph tab can still host a title, but cannot provide a document to pin or detach.
+pub(super) fn available(app: &MaterialCraftApp, target: PanelTitleTarget, action: PanelTitleAction) -> bool {
+    use PanelTitleAction::{Pin, Undock};
+    match (target, action) {
+        (_, Pin) if is_pinned(app, target) => true,
+        (PanelTitleTarget::Graph(id), Pin | Undock) => view_tabs::has_graph(app, id),
+        (PanelTitleTarget::Properties | PanelTitleTarget::Panel(Panel::Properties), Pin) => crate::properties::PinnedProperties::capture(app).is_some(),
+        (PanelTitleTarget::Panel(Panel::View2d), Pin) => app.session.graph().is_ok(),
+        (PanelTitleTarget::Panel(panel), Pin) => panel == Panel::View3d,
+        _ => true,
+    }
+}
+
 pub(crate) fn invoke(app: &mut MaterialCraftApp, target: PanelTitleTarget, action: PanelTitleAction) -> bool {
-    if !is_open(app, target) {
+    if !is_open(app, target) || !available(app, target, action) {
         return false;
     }
 
@@ -179,6 +194,9 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, target: PanelTitleTarget, actio
                 return false;
             }
 
+            if let Some((_, key, true)) = super::image_panels(app).into_iter().find(|(tool, ..)| *tool == panel) {
+                app.run("view.2d", json!({key: false}));
+            }
             if let PanelTitleTarget::Graph(id) = target
                 && app.view_tabs.pinned(id)
             {
@@ -206,6 +224,8 @@ pub(crate) fn request(app: &mut MaterialCraftApp, params: &Value) -> Result<Valu
         Some("view2d") => PanelTitleTarget::Panel(Panel::View2d),
         Some("view3d") => PanelTitleTarget::Panel(Panel::View3d),
         Some("history") => PanelTitleTarget::Panel(Panel::History),
+        Some("histogram") => PanelTitleTarget::Panel(Panel::Histogram),
+        Some("information") => PanelTitleTarget::Panel(Panel::Information),
         Some("console") => PanelTitleTarget::Panel(Panel::Console),
         _ => return Err("unknown panel".into()),
     };
