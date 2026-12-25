@@ -1,6 +1,8 @@
 //! Export graph outputs, bake MaterialX textures, or publish a procedural MCMAT.
 
 mod export_format;
+#[cfg(not(target_arch = "wasm32"))]
+mod export_jobs;
 mod export_settings;
 #[cfg(test)]
 mod export_tests;
@@ -8,6 +10,8 @@ mod material_export_settings;
 mod material_tab;
 mod outputs;
 mod texture_depth;
+#[cfg(not(target_arch = "wasm32"))]
+mod worker_start;
 
 pub use export_format::ExportFormat;
 pub use export_settings::{BatchExportSettings, ExportSettings, ExportTab, output_key};
@@ -16,6 +20,11 @@ pub use texture_depth::TextureDepth;
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use craft_behavior::{SelectionChange, keyed};
 use craft_ui::buttons::Button;
@@ -464,6 +473,11 @@ pub(crate) fn export_psd(app: &mut MaterialCraftApp, request: Value) -> bool {
 /// Report each export that finished since the last pass
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn poll(app: &mut MaterialCraftApp) {
+    if !app.material_export.warned && app.material_export.refused.load(Ordering::Relaxed) {
+        app.material_export.warned = true;
+        app.toast(tr("The export worker could not start. Retrying automatically."), true);
+    }
+
     // A refused worker spawn leaves the export queued with no lane; without this `busy()` refuses every later export
     app.material_export.queue.resume();
     while let Some(done) = app.material_export.queue.try_recv() {
@@ -484,15 +498,19 @@ pub(crate) fn poll(app: &mut MaterialCraftApp) {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct PublishJobs {
     queue: craft_host::queue::JobQueue<(), Result<String, String>>,
+    refused: Arc<AtomicBool>,
+    warned: bool,
     pub(crate) quit_after_export: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl PublishJobs {
     /// A queue that runs its jobs on `jobs` and wakes the UI through `wake` when one finishes.
-    pub(crate) fn new(jobs: std::sync::Arc<dyn craft_host::Jobs>, wake: craft_host::Wake) -> Self {
+    pub(crate) fn new(jobs: Arc<dyn craft_host::Jobs>, wake: craft_host::Wake) -> Self {
         let options = craft_host::queue::QueueOptions { lanes: 1, name: "materialcraft-publish", ..craft_host::queue::QueueOptions::default() };
-        Self { queue: craft_host::queue::JobQueue::new(jobs, wake, options), quit_after_export: false }
+        let refused = Arc::new(AtomicBool::new(false));
+        let jobs = Arc::new(export_jobs::ExportJobs { host: jobs, refused: refused.clone() });
+        Self { queue: craft_host::queue::JobQueue::new(jobs, wake, options), refused, warned: false, quit_after_export: false }
     }
 
     /// True while a job is queued, running or finished and not yet drained, so a second export is refused.
@@ -501,7 +519,14 @@ impl PublishJobs {
         counts.queued + counts.running + counts.finished > 0
     }
 
-    fn submit(&self, source: &materialcraft_engine::Session, job: impl FnOnce(&mut materialcraft_engine::Session) -> Result<String, String> + Send + 'static) {
+    fn submit(
+        &mut self,
+        source: &materialcraft_engine::Session,
+        job: impl FnOnce(&mut materialcraft_engine::Session) -> Result<String, String> + Send + 'static,
+    ) {
+        // Only a new export gets a new warning, even if the queue retries every pass
+        self.warned = false;
+        self.refused.store(false, Ordering::Relaxed);
         let snapshot = source.export_snapshot();
         self.queue.submit((), craft_host::queue::Priority::VISIBLE, move |_| reported(|| job(&mut snapshot())));
     }

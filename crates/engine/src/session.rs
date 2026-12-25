@@ -390,6 +390,12 @@ impl Session {
         }
     }
 
+    fn restore_history(&mut self, mut snapshot: Snapshot) {
+        // Undo and redo may cross a save, so preserve the current file header
+        snapshot.pkg.format_version = self.pkg.format_version.take();
+        self.restore(snapshot);
+    }
+
     fn restore(&mut self, s: Snapshot) {
         self.pkg = s.pkg;
         self.graph = s.graph.min(self.pkg.graphs.len().saturating_sub(1));
@@ -438,13 +444,15 @@ impl Session {
             return None;
         }
 
-        let s = self.history.undo(self.snapshot(""), self.history_prefs.undo_limit as usize)?;
-        let label = s.label.clone();
-        self.reset_changed_sampling(&s.pkg);
-        self.restore(s);
+        let snapshot = self.history.undo(self.snapshot(""), self.history_prefs.undo_limit as usize)?;
+        let label = snapshot.label.clone();
+
+        self.reset_changed_sampling(&snapshot.pkg);
+        self.restore_history(snapshot);
         self.finish_edit();
         self.dirty = true;
         self.refresh_links();
+
         Some(label)
     }
 
@@ -455,10 +463,11 @@ impl Session {
         if self.group.is_some() {
             return false;
         }
+
         let mut cancelled = false;
         if let Some(snapshot) = self.history.cancel() {
             self.reset_changed_sampling(&snapshot.pkg);
-            self.restore(snapshot);
+            self.restore_history(snapshot);
             self.dirty = true;
             cancelled = true;
         }
@@ -477,13 +486,15 @@ impl Session {
             return None;
         }
 
-        let s = self.history.redo(self.snapshot(""), self.history_prefs.undo_limit as usize)?;
-        let label = s.label.clone();
-        self.reset_changed_sampling(&s.pkg);
-        self.restore(s);
+        let snapshot = self.history.redo(self.snapshot(""), self.history_prefs.undo_limit as usize)?;
+        let label = snapshot.label.clone();
+
+        self.reset_changed_sampling(&snapshot.pkg);
+        self.restore_history(snapshot);
         self.finish_edit();
         self.dirty = true;
         self.refresh_links();
+
         Some(label)
     }
 

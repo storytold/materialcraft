@@ -109,9 +109,29 @@ impl ProgramCode {
     }
 
     pub(crate) fn reads_bound_input(&self, bound: impl Fn(&str) -> bool) -> bool {
-        self.instructions.iter().any(|op| {
-            !op.literal && op.definition.id.starts_with("get_") && matches!(&op.value, Some(Value::Text(name)) if !name.starts_with('$') && bound(name))
-        })
+        let mut callers = Vec::new();
+        let mut instructions = self.instructions.iter();
+        loop {
+            let Some(op) = instructions.next() else {
+                let Some((resume, _)) = callers.pop() else { return false };
+                instructions = resume;
+                continue;
+            };
+
+            if let Some(call) = &op.call {
+                // Every compiled argument slot overrides a default, including reordered pattern arguments
+                callers.push((instructions, &call.defaults));
+                instructions = call.program.instructions.iter();
+            } else if !op.literal
+                && op.definition.id.starts_with("get_")
+                && let Some(Value::Text(name)) = &op.value
+                && !name.starts_with('$')
+                && bound(name)
+                && callers.iter().rev().all(|(_, defaults)| !defaults.contains_key(name))
+            {
+                return true;
+            }
+        }
     }
 
     /// Unbound user inputs in a fixed pattern image selector contribute their typed zero.

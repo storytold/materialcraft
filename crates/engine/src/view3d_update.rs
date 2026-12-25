@@ -205,7 +205,7 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
     }
     view.height_level = number("heightLevel", view.height_level, View3d::HEIGHT_LEVEL);
     view.focal_length = number("focalLength", view.focal_length, View3d::FOCAL_LENGTH);
-    view.tessellation = number("tessellation", view.tessellation, View3d::TESSELLATION);
+    view.tessellation = View3d::nearest_tessellation(number("tessellation", view.tessellation, View3d::TESSELLATION));
     view.ground_height = number("groundHeight", view.ground_height, View3d::GROUND_HEIGHT);
     view.ground_shadow_intensity = number("groundShadowIntensity", view.ground_shadow_intensity, 0.0..=1.0);
     view.reflections_opacity = number("reflectionsOpacity", view.reflections_opacity, 0.0..=1.0);

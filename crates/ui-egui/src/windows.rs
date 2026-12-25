@@ -231,7 +231,12 @@ pub fn after_open(app: &mut MaterialCraftApp) {
     let warning_count = app.session.load_warnings.len();
     if warning_count > 0 {
         app.ui.dock.focus(crate::docking::Panel::Console);
-        app.toast(format!("{} {warning_count} {}", tr("Opened with"), tr("warnings: see the Console")), false);
+        let message = if warning_count == 1 {
+            tr("Opened with one warning. See the Console.").to_owned()
+        } else {
+            crate::i18n::trf("Opened with {count} warnings. See the Console.", &[("count", &warning_count)])
+        };
+        app.toast(message, false);
     }
 }
 
@@ -332,8 +337,9 @@ pub(crate) fn open_path_now(app: &mut MaterialCraftApp, path: &str) {
     if app.run("file.open", json!({"path": path})).is_some() {
         app.ui.add_recent(path);
         app.ui.frame_all = true;
-        app.toast(format!("{} {path}", tr("Opened")), false);
-        after_open(app);
+        if app.session.load_warnings.is_empty() {
+            app.toast_only(format!("{} {path}", tr("Opened")), false);
+        }
     }
 }
 

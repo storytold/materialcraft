@@ -19,7 +19,7 @@ use craft_ui::primitives::IconSpec;
 use craft_ui::sections::DropAction;
 use craft_ui::style::TypeRole;
 use craft_ui::text::NumberField;
-use craft_ui::value_drag::{AngleDial, AngleOrientation};
+use craft_ui::value_drag::{AngleDial, AngleOrientation, Slider};
 use egui::Ui;
 use materialcraft_engine::View3d;
 use materialcraft_engine::geom::view::{
@@ -115,6 +115,30 @@ fn slider(
         .inner
         .unwrap_or_default()
         .map(move |shown| if decimals == 0 { shown.round() as f32 } else { shown as f32 })
+}
+
+/// The tessellation factors as a slider over their positions in [`View3d::TESSELLATIONS`], each position a labelled
+/// mark, with the factor `value` picked. The slider steps by position, so an arrow key or a wheel notch moves to the
+/// next factor and never to a value the view would snap back.
+pub(super) fn tessellation(ui: &mut Ui, value: f32) -> EditEvents<u32> {
+    let picked = View3d::nearest_tessellation(value) as u32;
+    let position = View3d::TESSELLATIONS.iter().position(|&factor| factor == picked).unwrap_or(0);
+    let last = View3d::TESSELLATIONS.len().saturating_sub(1);
+    Field::new(tr("Tessellation factor"))
+        .layout(FieldLayout::Above)
+        .show(ui, |ui, _| {
+            Slider::new(Bind::given(position as f64), 0.0..=last as f64)
+                .label(tr("Tessellation factor"))
+                .sizing(Sizing::FillWidth)
+                .step(1.0)
+                .marks_labelled(View3d::TESSELLATIONS.iter().enumerate().map(|(at, factor)| (at as f64, factor.to_string())))
+                .value_text(picked.to_string())
+                .show(ui)
+                .events
+                .map(|at| View3d::TESSELLATIONS.get(at.round().clamp(0.0, last as f64) as usize).copied().unwrap_or(1))
+        })
+        .inner
+        .unwrap_or_default()
 }
 
 /// A repeat count: the track stops at `TILING_SLIDER_LIMIT` (or the value when higher) and typing reaches the engine's limit
@@ -465,7 +489,7 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
             if name == "Height" {
                 set(app, "heightScaleFactor", &slider(ui, "Height scale", view.height_scale_factor(), View3d::HEIGHT_SCALE_FACTOR, None, 3, true));
                 set(app, "heightLevel", &slider(ui, "Height level", view.height_level, View3d::HEIGHT_LEVEL, None, 2, true));
-                set(app, "tessellation", &slider(ui, "Tessellation factor", view.tessellation, View3d::TESSELLATION, None, 0, true));
+                set(app, "tessellation", &tessellation(ui, view.tessellation));
             }
         });
     }

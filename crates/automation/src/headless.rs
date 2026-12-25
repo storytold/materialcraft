@@ -64,6 +64,11 @@ fn read_trusted(path: &str) -> Result<Vec<u8>, AutomationError> {
     Ok(bytes)
 }
 
+fn publish_selected_document(file: materialcraft_engine::formats::StagedFile, textures: &[String]) -> Result<(), AutomationError> {
+    // Preserve content-addressed textures that a competing document may reference
+    file.publish_new().map_err(|error| AutomationError::Io(format!("{error}. Textures already published by this export: {}", json!(textures))))
+}
+
 impl Headless {
     pub fn new(mut session: Session, fs: Filesystem) -> Headless {
         session.install_blur_factory(materialcraft_render::blur_executor);
@@ -202,6 +207,9 @@ impl Headless {
         let (destination, workspace_write) = match &self.fs {
             Filesystem::Workspace(workspace) => {
                 let (destination, writer, save_path) = workspace.save_destination(&path)?;
+
+                // Remove the workspace root's dot component without another host path lookup
+                let destination: std::path::PathBuf = destination.components().collect();
                 (destination.to_string_lossy().into_owned(), Some((writer, save_path)))
             }
             Filesystem::TrustedLocal => (path.clone(), None),
@@ -209,7 +217,7 @@ impl Headless {
         };
 
         file_cmds::check_save_path(&destination)?;
-        let files = file_cmds::save_files_at(&self.session, &destination)?;
+        let (files, dependency_paths) = file_cmds::save_files_with_dependency_paths_at(&self.session, &destination)?;
         let bytes = if file_cmds::is_mcraft(&path) {
             let bytes = files.zip().map_err(|error| bad(error.to_string()))?;
             if let Some((writer, save_path)) = &workspace_write {
@@ -243,9 +251,25 @@ impl Headless {
             }
             files.xml().map_err(|error| bad(error.to_string()))?.len()
         };
+        drop(files);
+
+        // The workspace has already resolved and authorized its destination
+        let local = if self.trusted() { std::fs::canonicalize(&destination).ok() } else { None };
+        let saved = local.as_deref().and_then(Path::to_str).unwrap_or(&destination);
+
+        // Report compatibility warnings while the bundled sources still have their original keys
+        let reply = file_cmds::save_result(&mut self.session, &path, bytes);
+
+        // Refresh links at the resolved identity before restoring the caller's path
+        self.session.path = Some(saved.to_owned());
+        if file_cmds::is_mcraft(&path) {
+            self.session.record_saved_header(saved);
+        } else {
+            self.session.record_saved_sbs(saved, dependency_paths);
+        }
         self.session.path = Some(path.clone());
         self.session.modified = false;
-        Ok(file_cmds::save_result(&mut self.session, &path, bytes))
+        Ok(reply)
     }
 
     /// Embed an image file as a bitmap resource
@@ -268,6 +292,7 @@ impl Headless {
             if staged.is_empty() {
                 self.create_dir_all(dir)?;
             }
+            let selected = materialcraft_engine::material_bake::selected_materialx_document(p, &file.file);
             let path = if dir == "." { file.file } else { format!("{}/{}", dir.trim_end_matches('/'), file.file) };
             let output = match &self.fs {
                 Filesystem::Denied => return Err(bad("file access is not granted: start the server with --write-root <dir>")),
@@ -276,10 +301,17 @@ impl Headless {
                 ),
                 Filesystem::Workspace(workspace) => Staged::Workspace(workspace.stage(&path, &file.bytes)?),
             };
-            staged.push((path, output));
+            if selected {
+                match &output {
+                    Staged::Local(file) => file.check_new().map_err(materialcraft_engine::EngineError::from)?,
+                    Staged::Workspace(file) => file.check_new()?,
+                }
+            }
+            staged.push((path, output, selected));
             Ok(())
         };
-        // Stop the encoder immediately while preserving the caller's original filesystem error.
+
+        // Stop the encoder immediately while preserving the caller's original filesystem error
         let mut file_error = None;
         let report = materialcraft_engine::material_bake::export_to(
             &self.session,
@@ -296,10 +328,18 @@ impl Headless {
         if let Some(error) = file_error {
             return Err(error);
         }
+
         let mut report = report?;
         let mut written = Vec::new();
-        for (path, output) in staged {
+        for (path, output, selected) in staged {
             match output {
+                Staged::Workspace(file) if selected => {
+                    file.publish_new()
+                        .map_err(|error| AutomationError::Io(format!("{error}. Textures already published by this export: {}", json!(written))))?;
+                }
+                Staged::Local(file) if selected => {
+                    publish_selected_document(file, &written)?;
+                }
                 Staged::Local(file) => file.publish(true).map_err(|e| AutomationError::Io(e.to_string()))?,
                 Staged::Workspace(file) => file.publish()?,
             }

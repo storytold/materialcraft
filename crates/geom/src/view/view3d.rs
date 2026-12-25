@@ -95,7 +95,7 @@ pub struct View3d {
     pub disabled: BTreeSet<String>,
     /// Materials added besides the default one (whose shader and values are the fields above), each on its mesh parts
     pub materials: Vec<SceneMaterial>,
-    /// How finely the displaced mesh is subdivided, 1 (coarse) to 16
+    /// How finely the displaced mesh is subdivided: one of [`View3d::TESSELLATIONS`]
     pub tessellation: f32,
 
     /// Rays per pixel of a resting frame (a view saved when this counted rays along each side of
@@ -167,7 +167,9 @@ impl View3d {
     /// Scene units: the nearest and the farthest a clip plane may be
     pub const CLIP: std::ops::RangeInclusive<f32> = 0.001..=1_000_000.0;
     pub const MIN_RENDER_SIDE: u32 = 8;
-    pub const TESSELLATION: std::ops::RangeInclusive<f32> = 1.0..=16.0;
+    /// The tessellation factors the view offers, coarse to fine
+    pub const TESSELLATIONS: [u32; 4] = [1, 2, 4, 8];
+    pub const TESSELLATION: std::ops::RangeInclusive<f32> = Self::TESSELLATIONS[0] as f32..=Self::TESSELLATIONS[Self::TESSELLATIONS.len() - 1] as f32;
     pub const MAX_SAMPLES: u32 = 16;
     /// Most shadow rays toward one light per shaded point
     pub const MAX_SHADOW_SAMPLES: u32 = 16;
@@ -194,6 +196,17 @@ impl View3d {
         } else {
             self.renderer_resolution
         }
+    }
+
+    /// The tessellation factor nearest `value` by ratio (3 gives 4, 1.4 gives 1); 1 for a non-finite value
+    pub fn nearest_tessellation(value: f32) -> f32 {
+        let (coarsest, finest) = Self::TESSELLATION.into_inner();
+
+        if !value.is_finite() {
+            return coarsest;
+        }
+
+        value.clamp(coarsest, finest).log2().round().exp2()
     }
 
     /// Height scale shown in the displacement controls; stored scenes keep their depth in mesh radii
@@ -271,15 +284,17 @@ impl View3d {
         self.background_alpha = held(self.background_alpha, 1.0, 0.0..=1.0);
         self.render_resolution = self.render_resolution.map(|side| side.clamp(View3d::MIN_RENDER_SIDE, View3d::MAX_RENDER_SIDE));
         self.renderer_resolution = self.renderer_resolution.sanitized();
+
         if !View3d::RENDER_SCALES.contains(&self.render_scale) {
             self.render_scale = fresh.render_scale;
         }
+
         self.near_clip = held(self.near_clip, fresh.near_clip, View3d::CLIP);
         self.far_clip = held(self.far_clip, fresh.far_clip, View3d::CLIP).max(self.near_clip);
         self.ambient.color = self.ambient.color.map(|channel| held(channel, 0.0, 0.0..=1.0));
         self.ambient.alpha = held(self.ambient.alpha, 1.0, 0.0..=1.0);
         self.lights = self.lights.map(PointLight::sanitized);
-        self.tessellation = held(self.tessellation, fresh.tessellation, View3d::TESSELLATION);
+        self.tessellation = if self.tessellation.is_finite() { View3d::nearest_tessellation(self.tessellation) } else { fresh.tessellation };
         self.samples = self.samples.clamp(1, View3d::MAX_SAMPLES);
         self.ambient_occlusion = self.ambient_occlusion.min(View3d::MAX_AMBIENT_OCCLUSION);
         self.shadow_samples = self.shadow_samples.clamp(1, View3d::MAX_SHADOW_SAMPLES);

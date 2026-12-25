@@ -12,7 +12,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             [],
             None,
             "{discard?: bool} reloads the current package; unsaved changes require explicit discard",
-            |session| { session.path.as_ref().map(|_| ()).ok_or_else(|| "the package has no file to reload".into()) },
+            |session| { reload_path(session).map(|_| ()).ok_or_else(|| "the package has no file to reload".into()) },
             reload
         ),
         cmd!(
@@ -27,22 +27,36 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     ]
 }
 
+/// An incomplete archive can be re-read after repair without granting in-place save.
+fn reload_path(session: &Session) -> Option<&str> {
+    session.path.as_deref().or(session.recovery_origin.as_deref())
+}
+
 fn reload(session: &mut Session, parameters: &Value) -> Result<Value> {
     if session.modified && parameters.get("discard").and_then(Value::as_bool) != Some(true) {
         return Err(bad("file.reload", "save the package or explicitly discard its edits"));
     }
 
-    let path = session.path.clone().ok_or_else(|| bad("file.reload", "the package has no file to reload"))?;
+    let path = reload_path(session).map(str::to_owned).ok_or_else(|| bad("file.reload", "the package has no file to reload"))?;
     let bytes = read_package(&path)?;
     let linked = crate::file_cmds::linked_files(&path);
     let mut read = crate::file_cmds::read_package_bytes(&bytes, &path, &linked)?;
     let safe_path = read.warnings.is_empty().then_some(path.clone());
-    read.warnings.extend(session.load_file_links(&mut read.pkg));
+    let recovery_namespace = crate::file_cmds::isolate_recovered_archive(&mut read, &bytes, &path);
+    let changed = session.reload_file_links(&mut read, &path, recovery_namespace.as_deref().unwrap_or(&path));
 
     crate::file_cmds::replace_package(session, read.pkg, safe_path);
+    if session.path.is_none() {
+        session.recovery_origin = Some(path);
+    }
+
+    for warning in &read.warnings {
+        session.warn(warning.clone());
+    }
     session.load_warnings = read.warnings;
-    session.refresh_links();
+    session.refresh_links_from(changed);
     session.modified = false;
+
     Ok(json!({"path": session.path, "warnings": session.load_warnings}))
 }
 
@@ -50,6 +64,7 @@ fn read_package(path: &str) -> Result<Vec<u8>> {
     if path.starts_with("sbs://") {
         return materialcraft_formats::sbs::library::read(path).map_err(|error| bad("file.reload", error));
     }
+
     #[cfg(not(target_arch = "wasm32"))]
     {
         std::fs::read(path).map_err(|error| bad("file.reload", error.to_string()))
@@ -68,7 +83,23 @@ fn save_copy(session: &mut Session, parameters: &Value) -> Result<Value> {
         return Err(bad("file.saveCopyAs", "choose a local file that is not already open"));
     }
 
-    let bytes = crate::file_cmds::write_package_at(session, &path)?;
+    // A closed linked archive must follow its bundled copies after the authoring sources change
+    let bytes = if crate::file_cmds::is_mcraft(&path) && session.linked_sources.contains_key(&path) {
+        crate::file_cmds::check_save_path(&path)?;
+        let files = crate::file_cmds::save_files_at(session, &path)?;
+        let read = materialcraft_formats::project::read_files(&files, &path, None, &crate::file_cmds::linked_files(&path))?;
+        let bytes = files.write_archive(std::path::Path::new(&path))?;
+
+        session.record_saved_copy(&path, Some(read.pkg));
+        bytes
+    } else {
+        let (bytes, dependency_paths) = crate::file_cmds::write_package_with_dependency_paths_at(session, &path)?;
+        if !crate::file_cmds::is_mcraft(&path) {
+            session.record_saved_sbs_copy(&path, dependency_paths);
+        }
+        bytes
+    };
+
     Ok(crate::file_cmds::save_result(session, &path, bytes))
 }
 

@@ -16,12 +16,12 @@ pub struct ProjectFiles {
 
 impl ProjectFiles {
     pub fn build(package: &Package, filename: &str, archive: bool) -> Result<Self> {
-        Self::build_with_links(package, filename, archive, false)
+        Self::build_with_dependency_paths(package, filename, archive, false).map(|(files, _)| files)
     }
 
     /// Save inside an authorized library tree without duplicating its shared linked resources.
     pub fn build_linked(package: &Package, filename: &str) -> Result<Self> {
-        Self::build_with_links(package, filename, false, true)
+        Self::build_with_dependency_paths(package, filename, false, true).map(|(files, _)| files)
     }
 
     /// Dependency packages written alongside the entry SBS or inside an archive.
@@ -50,7 +50,8 @@ impl ProjectFiles {
         Ok(paths)
     }
 
-    fn build_with_links(package: &Package, filename: &str, archive: bool, preserve_links: bool) -> Result<Self> {
+    /// Return the files and the exact relative filenames assigned to bundled dependencies.
+    pub fn build_with_dependency_paths(package: &Package, filename: &str, archive: bool, preserve_links: bool) -> Result<(Self, BTreeMap<String, String>)> {
         let filename = crate::safe_file_name(filename);
         let stem = filename.rsplit_once('.').map_or(filename.as_str(), |(stem, _)| stem);
         let entry = if archive { SBS_ENTRY.to_string() } else { format!("{stem}.sbs") };
@@ -74,7 +75,7 @@ impl ProjectFiles {
             result.add_package(package, file, &names, false)?;
         }
 
-        Ok(result)
+        Ok((result, names))
     }
 
     fn add_package(&mut self, package: &Package, file: &str, names: &BTreeMap<String, String>, preserve_links: bool) -> Result<()> {

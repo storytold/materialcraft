@@ -121,6 +121,26 @@ fn geometry_command_writes_only_the_captured_mesh() {
 }
 
 #[test]
+fn creating_a_resource_rejects_geometry_the_mesh_reader_cannot_load() {
+    let mut session = new_session();
+    let mut mesh = geom::primitives::cube(1.0);
+
+    // Cross the OBJ import limit without allocating millions of vertices
+    mesh.indices = mesh.indices[..3].repeat(4_000_001);
+    mesh.submeshes.clear();
+    let mesh = Arc::new(mesh);
+    let captured = Arc::downgrade(&mesh);
+    session.begin_display_handoff(DisplaySnapshot::geometry(mesh));
+
+    let result = execute(&mut session, "view.3d.createResource", &json!({"name": "Dense"}));
+
+    assert!(result.is_err_and(|error| error.to_string().contains("too large")));
+    assert!(session.pkg.resource("Dense").is_none());
+    assert!(session.history().is_empty());
+    assert!(captured.upgrade().is_none());
+}
+
+#[test]
 fn layered_export_rejects_a_destination_that_is_also_its_material_library() {
     let mut session = new_session();
     let mesh = Arc::new(geom::primitives::cube(1.0));

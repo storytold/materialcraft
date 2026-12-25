@@ -322,7 +322,9 @@ fn vertical_toolbar_controls_update_the_scene_and_open_their_panels() {
         h.run_steps(2);
     };
     tap(&mut h, "Scene browser");
+
     assert!(h.state().view3d.scene_browser);
+
     for label in ["Root", "Camera", "Environment", "Materials"] {
         assert!(h.query_by_role_and_label(Role::TreeItem, label).is_some(), "{label}");
     }
@@ -331,12 +333,14 @@ fn vertical_toolbar_controls_update_the_scene_and_open_their_panels() {
     let camera = "Camera: drag to orbit, pan and zoom";
     let light = "Light: drag to move Point Light 1 once created";
     tap(&mut h, light);
+
     assert_eq!(h.state().view3d.tool, Tool::Light);
     tap(&mut h, camera);
     assert_eq!(h.state().view3d.tool, Tool::Camera);
 
     let background = view(&h).background;
     tap(&mut h, "Show environment as background");
+
     assert_eq!(view(&h).background, materialcraft_engine::geom::view::Background::Environment);
     tap(&mut h, "Show environment as background");
     assert_eq!(view(&h).background, background);
@@ -346,6 +350,20 @@ fn vertical_toolbar_controls_update_the_scene_and_open_their_panels() {
     for label in ["Height scale", "Height level", "Tessellation factor"] {
         assert!(h.query_by_role_and_label(Role::Slider, label).is_some(), "{label}");
     }
+
+    // Each arrow press reaches the next factor instead of a value the view snaps back
+    h.get_by_role_and_label(Role::Slider, "Tessellation factor").focus();
+    h.run_steps(2);
+    let mut factors = vec![view(&h).tessellation];
+    for _ in 1..View3d::TESSELLATIONS.len() {
+        h.key_press(Key::ArrowRight);
+        h.run_steps(2);
+        factors.push(view(&h).tessellation);
+    }
+    let next = |pair: &[f32]| View3d::TESSELLATIONS.windows(2).any(|step| pair == [step[0] as f32, step[1] as f32]);
+
+    assert!(factors.windows(2).all(next), "{factors:?}");
+    assert_eq!(factors, View3d::TESSELLATIONS.map(|factor| factor as f32), "each key press advances exactly one stop");
     h.key_press(Key::Escape);
     h.run_steps(2);
 
@@ -365,6 +383,7 @@ fn vertical_toolbar_controls_update_the_scene_and_open_their_panels() {
         let before = state(view(&h));
         tap(&mut h, label);
         let after = state(view(&h));
+
         assert_ne!(before, after, "{label}");
         assert_eq!(h.get_by_label(label).accesskit_node().data().toggled(), Some(if after { Toggled::True } else { Toggled::False }));
     }

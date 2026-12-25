@@ -15,28 +15,27 @@ fn references(package: &Package) -> impl Iterator<Item = &str> {
         .filter(|path| !path.is_empty())
 }
 
-fn reaches(package: &Package, changed: &BTreeSet<String>, sources: &BTreeMap<String, Arc<Package>>) -> bool {
-    if changed.is_empty() {
-        return false;
-    }
-
+pub(crate) fn reachable<'a>(package: &'a Package, sources: &'a BTreeMap<String, Arc<Package>>) -> impl Iterator<Item = &'a str> {
     let mut pending: Vec<_> = references(package).collect();
     let mut visited = BTreeSet::new();
-    while let Some(file) = pending.pop() {
-        if !visited.insert(file) {
-            continue;
+    std::iter::from_fn(move || {
+        while let Some(file) = pending.pop() {
+            if !visited.insert(file) {
+                continue;
+            }
+
+            if let Some(source) = sources.get(file) {
+                pending.extend(references(source));
+            }
+            return Some(file);
         }
 
-        if changed.contains(file) {
-            return true;
-        }
+        None
+    })
+}
 
-        if let Some(source) = sources.get(file) {
-            pending.extend(references(source));
-        }
-    }
-
-    false
+fn reaches(package: &Package, changed: &BTreeSet<String>, sources: &BTreeMap<String, Arc<Package>>) -> bool {
+    !changed.is_empty() && reachable(package, sources).any(|file| changed.contains(file))
 }
 
 /// The declared interface is shared by every instance of the same source during a refresh.

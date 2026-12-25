@@ -127,8 +127,14 @@ fn advance(app: &mut MaterialCraftApp, mut pending: Pending) {
             GuardStep::Discard(document) => {
                 if activate(app, document) {
                     let reload = matches!(pending.then, Guarded::Package { reload: true, .. });
-                    app.run(if reload { "file.reload" } else { "package.close" }, json!({"discard": true}));
+
+                    // A refused command leaves the document open, so cancel the held action
+                    if app.run(if reload { "file.reload" } else { "package.close" }, json!({"discard": true})).is_none() {
+                        app.pending_load = None;
+                        return;
+                    }
                 }
+
                 pending.guard.discarded()
             }
             GuardStep::Save(document) => {
@@ -193,7 +199,8 @@ pub(crate) fn perform(app: &mut MaterialCraftApp, action: Guarded) {
     match action {
         Guarded::Package { document, reload } => {
             if activate(app, document) {
-                app.run(if reload { "file.reload" } else { "package.close" }, json!({"discard": true}));
+                // The completed close guard does not need permission to discard a clean package
+                app.run(if reload { "file.reload" } else { "package.close" }, json!({"discard": reload}));
             }
         }
         action @ (Guarded::Menu { .. } | Guarded::Quit) => {

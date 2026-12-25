@@ -1,6 +1,9 @@
 //! The command line as clap derive types. Values arrive typed, so the commands never validate a
 //! string; what clap can't say alone is a [`UsageError`], printed and exited like clap's own.
 
+mod bad_output_space;
+
+use bad_output_space::BadOutputSpace;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -214,7 +217,7 @@ pub(crate) struct NewArgs {
     pub(crate) name: Option<String>,
 }
 
-/// `<id>=<value>`, from `--set` or `--input`.
+/// `<id>=<value>`, from `--set`, `--input` or `--color-space`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Assignment {
     pub(crate) id: String,
@@ -373,7 +376,13 @@ pub(crate) struct ExportArgs {
     /// Bits per channel
     #[arg(long, value_name = "BITS", value_parser = depth)]
     pub(crate) depth: Option<u32>,
-    /// Output size: pixels, or WIDTHxHEIGHT
+    /// Export only this output identifier (repeat for more). Defaults to all connected outputs
+    #[arg(long, value_name = "ID", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub(crate) output_id: Vec<String>,
+    /// Override one output's encoding with srgb, linear or raw (repeat for other outputs)
+    #[arg(long, value_name = "ID=SPACE", value_parser = output_space)]
+    pub(crate) color_space: Vec<Assignment>,
+    /// Longer side in pixels or WIDTHxHEIGHT. Defaults to the authored dimensions
     #[arg(long, value_name = "PX|WxH")]
     pub(crate) size: Option<Size>,
     /// File name pattern, such as `$(graph)_$(identifier)`
@@ -388,6 +397,12 @@ pub(crate) struct ExportArgs {
     /// Scales MaterialX displacement (1)
     #[arg(long, value_name = "UNITS", requires = "profile", value_parser = displacement_scale)]
     pub(crate) displacement_scale: Option<f64>,
+}
+
+fn output_space(s: &str) -> Result<Assignment, BadOutputSpace> {
+    let (id, space) = s.rsplit_once('=').filter(|(id, _)| !id.is_empty()).ok_or(BadOutputSpace)?;
+    let space = materialcraft_engine::ColorSpace::from_id(space).ok_or(BadOutputSpace)?;
+    Ok(Assignment { id: id.to_owned(), value: space.id().to_owned() })
 }
 
 /// `--format`: the engine's image extensions, spelt as its request accepts them (`.PNG` is `png`).
@@ -563,6 +578,10 @@ pub(crate) enum UsageError {
     HeadlessRootsMissing,
     #[error("--displacement-scale scales MaterialX displacement: pass --profile materialx with it")]
     DisplacementNeedsMaterialx,
+    #[error("--color-space names `{0}`, which was not selected with --output-id")]
+    UnselectedOutput(String),
+    #[error("--color-space was given more than once for `{0}`")]
+    DuplicateOutputSpace(String),
     #[error("--node is for the 2D view: pass --view 2d")]
     NodeNeedsTwoD,
     #[error("{flag} is for the 3D view, and --view 2d renders one node's output")]
@@ -670,6 +689,20 @@ impl Command {
             }
             Command::Export(a) if a.displacement_scale.is_some() && a.profile != Some(Profile::Materialx) => {
                 Err(("export", UsageError::DisplacementNeedsMaterialx))
+            }
+            Command::Export(a) => {
+                let mut seen = std::collections::BTreeSet::new();
+                for entry in &a.color_space {
+                    if !a.output_id.is_empty() && !a.output_id.contains(&entry.id) {
+                        return Err(("export", UsageError::UnselectedOutput(entry.id.clone())));
+                    }
+
+                    if !seen.insert(&entry.id) {
+                        return Err(("export", UsageError::DuplicateOutputSpace(entry.id.clone())));
+                    }
+                }
+
+                Ok(())
             }
             Command::Render(a) => would_replace("<OUT.PNG>", "<INPUT>", &a.output, &a.input, false).and_then(|()| render_view(a)).map_err(|e| ("render", e)),
             Command::Mcp(a) if a.bridge.is_some() => match (&a.roots.read_root, &a.roots.write_root) {

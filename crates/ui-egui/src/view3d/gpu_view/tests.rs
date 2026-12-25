@@ -10,16 +10,6 @@ use serde_json::json;
 use super::*;
 use crate::view3d::frame_scene::FrameScene;
 
-static ADAPTER: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn serialized_display() -> Option<(std::sync::MutexGuard<'static, ()>, RenderState)> {
-    let guard = ADAPTER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let display = display();
-    assert!(display.is_some() || std::env::var_os("MC_VIEWPORT_GPU_REQUIRED").is_none());
-
-    display.map(|display| (guard, display))
-}
-
 fn display() -> Option<RenderState> {
     let instance = craft_gpu_device::native_instance().ok()?;
     let opened = craft_gpu_device::open(&instance, None, &Preference::Auto, &Request::default()).ok()?;
@@ -58,7 +48,7 @@ fn raised(display: &RenderState, health: DeviceHealth, mesh: &str) -> FrameScene
 
 #[test]
 fn a_finished_frame_cannot_republish_a_relief_after_its_host_read_failed() {
-    let Some((_adapter, display)) = serialized_display() else { return };
+    let Some((_adapter, display)) = crate::native_adapter_test(display) else { return };
 
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
     app.session.cook_resources.gpu_filters = true;
@@ -77,6 +67,7 @@ fn a_finished_frame_cannot_republish_a_relief_after_its_host_read_failed() {
     read_health.confirm_device_lost("failed height read".into());
     assert!(scene.scene.on_host().is_none());
     assert!(scene.scene.host_copy_failed());
+
     let weak = Arc::downgrade(&scene.scene);
     send.send(Finished { viewport, frame: Ok(frame), scene, milliseconds: 1.0, summed: Some(2), passes: 1 }).unwrap();
     GpuView::collect(&mut app, &egui::Context::default(), 1, None);
@@ -88,7 +79,7 @@ fn a_finished_frame_cannot_republish_a_relief_after_its_host_read_failed() {
 
 #[test]
 fn helpers_wait_for_the_raised_mesh_without_starting_a_read() {
-    let Some((_adapter, display)) = serialized_display() else { return };
+    let Some((_adapter, display)) = crate::native_adapter_test(display) else { return };
 
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
     let scene = raised(&display, DeviceHealth::new(), "cube");
@@ -110,7 +101,7 @@ fn helpers_wait_for_the_raised_mesh_without_starting_a_read() {
 
 #[test]
 fn a_control_export_defers_the_host_read_and_keeps_the_displayed_layers() {
-    let Some((_adapter, display)) = serialized_display() else { return };
+    let Some((_adapter, display)) = crate::native_adapter_test(display) else { return };
 
     let ctx = egui::Context::default();
     MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
@@ -151,7 +142,7 @@ fn a_control_export_defers_the_host_read_and_keeps_the_displayed_layers() {
 fn deferred_resources_follow_the_shown_mesh_but_never_a_reloaded_package() {
     use crate::view3d::output::request_mesh;
 
-    let Some((_adapter, display)) = serialized_display() else { return };
+    let Some((_adapter, display)) = crate::native_adapter_test(display) else { return };
 
     let ctx = egui::Context::default();
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
@@ -188,7 +179,7 @@ fn deferred_resources_follow_the_shown_mesh_but_never_a_reloaded_package() {
 
 #[test]
 fn a_failed_deferred_mesh_read_answers_without_creating_a_resource() {
-    let Some((_adapter, display)) = serialized_display() else { return };
+    let Some((_adapter, display)) = crate::native_adapter_test(display) else { return };
 
     let ctx = egui::Context::default();
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
@@ -206,6 +197,7 @@ fn a_failed_deferred_mesh_read_answers_without_creating_a_resource() {
 
     crate::control::poll(&mut app, &ctx);
     assert!(busy.try_recv().unwrap()["error"].as_str().unwrap().contains("in progress"));
+
     let start = Instant::now();
     while app.mesh_export.is_some() {
         crate::control::poll(&mut app, &ctx);
@@ -219,7 +211,7 @@ fn a_failed_deferred_mesh_read_answers_without_creating_a_resource() {
 
 #[test]
 fn closing_the_window_drops_undelivered_exports_without_writing() {
-    let Some((_adapter, display)) = serialized_display() else { return };
+    let Some((_adapter, display)) = crate::native_adapter_test(display) else { return };
 
     let ctx = egui::Context::default();
     let directory = tempfile::tempdir().unwrap();

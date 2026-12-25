@@ -152,9 +152,6 @@ mod tests {
 
     use crate::view2d::image_source::{Backdrop, ImageSource};
 
-    // Headless EGL contexts can conflict when parallel tests open native adapters
-    static NATIVE_ADAPTER_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     /// A gray and a color plane resident on one compute device, the image display of that device and the window's
     /// renderer on it; `None` without an admitted adapter
     fn resident() -> Option<([Arc<MaterialImage>; 2], ImageDisplay, DeviceDisplay)> {
@@ -187,8 +184,7 @@ mod tests {
 
     #[test]
     fn a_resident_image_is_drawn_on_the_device_as_the_host_path_draws_it_without_a_readback() {
-        let _adapter_test = NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some((images, mut display, _)) = resident() else { return };
+        let Some((_adapter, (images, mut display, _))) = crate::native_adapter_test(resident) else { return };
         let background = Image::generate(3, 5, Kind::Color, |x, y| [x as f32 / 2.0, y as f32 / 4.0, 0.3, if x == 1 { 0.4 } else { 1.0 }]);
         let views = [
             View2d::default(),
@@ -217,7 +213,9 @@ mod tests {
                         factor,
                     };
                     let drawn = display.draw(image, settings, Some(&background)).unwrap();
+
                     assert_eq!(drawn.factor, factor);
+
                     let (texels, size) = display.read_rgba8().unwrap();
 
                     let backdrop = if black_backdrop { Backdrop::Black } else { Backdrop::Clear };
@@ -226,6 +224,7 @@ mod tests {
                     let mut expected = ColorImage::filled([size[0] as usize, size[1] as usize], Color32::TRANSPARENT);
                     source.read(PixelRect::of_size(source.size()), factor, &mut expected);
                     let worst = expected.pixels.iter().flat_map(|pixel| pixel.to_array()).zip(&texels).map(|(host, device)| host.abs_diff(*device)).max();
+
                     assert!(worst.is_some_and(|worst| worst <= 1), "{:?} {view:?} at {factor}: {worst:?}", image.kind);
                 }
             }
@@ -258,8 +257,7 @@ mod tests {
         use crate::view2d::shown::Shown;
         use crate::view2d::shown_image::ShownImage;
 
-        let _adapter_test = NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(([gray, _], _, window)) = resident() else { return };
+        let Some((_adapter, ([gray, _], _, window))) = crate::native_adapter_test(resident) else { return };
         let mut app = showing(&gray, window);
         let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, background_mix: 500, factor: 1 };
 
@@ -298,8 +296,7 @@ mod tests {
         use crate::view2d::shown::Shown;
         use crate::view2d::shown_image::ShownImage;
 
-        let _adapter_test = NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(([gray, _], _, window)) = resident() else { return };
+        let Some((_adapter, ([gray, _], _, window))) = crate::native_adapter_test(resident) else { return };
         let mut app = showing(&gray, window);
 
         Shown::request_host(&mut app, &egui::Context::default());
@@ -327,19 +324,22 @@ mod tests {
     fn copy_screenshot_and_save_read_a_device_picture_back_as_the_host_path_shows_it() {
         use crate::view2d::shown::Shown;
 
-        let _adapter_test = NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(([_, color], _, window)) = resident() else { return };
+        let Some((_adapter, ([_, color], _, window))) = crate::native_adapter_test(resident) else { return };
         let mut app = showing(&color, window);
         let shown = Shown::current(&app).unwrap();
         let revision = crate::view2d::viewport::revision(&shown, &app.session.view2d, app.view2d.background_generation);
+
         assert!(crate::view2d::viewport::display_source(&mut app, &shown, revision).is_none(), "the device draws the image");
+
         let expected = crate::view2d::display::display_pixels(&color.plane.download().unwrap(), &app.session.view2d);
 
         let (width, height, copied, _) = crate::view2d::copy_snapshot(&app).unwrap().and_then(|snapshot| snapshot.into_image()).unwrap();
         assert_eq!([width, height], color.size);
         assert!(*copied == expected, "Copy reads the picture back as the host path draws it");
+
         let (_, _, screenshot) = app.view2d.screenshot_pixels().unwrap();
         assert!(*screenshot == expected, "a screenshot reads the picture back as the host path draws it");
+
         let saved = shown.image.materialized().unwrap();
         assert!(crate::view2d::display::display_pixels(&saved, &app.session.view2d) == expected, "Save writes the image the view shows");
     }
@@ -350,8 +350,7 @@ mod tests {
         use crate::view2d::shown_image::ShownImage;
         use materialcraft_engine::core::NodeId;
 
-        let _adapter_test = NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(([gray, _], _, mut window)) = resident() else { return };
+        let Some((_adapter, ([gray, _], _, mut window))) = crate::native_adapter_test(resident) else { return };
         let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, background_mix: 0, factor: 1 };
         window.picture(&gray, gray.size, settings, None, [512.0, 512.0], false).unwrap();
         let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
@@ -360,6 +359,7 @@ mod tests {
         let host = Image::filled(2, 2, Kind::Color, [0.5; 4]);
         let shown = Shown { node: NodeId(0), image: ShownImage::Host(host), size: [2; 2], key: 1, levels: None, bits: "32", refining_to: None, draft: false };
         let revision = crate::view2d::viewport::revision(&shown, &app.session.view2d, app.view2d.background_generation);
+
         assert!(crate::view2d::viewport::display_source(&mut app, &shown, revision).is_some());
 
         assert!(app.view2d.gpu.as_ref().is_some_and(|gpu| !gpu.holds_picture()), "the device picture outlived the image it showed");
@@ -369,8 +369,7 @@ mod tests {
     fn a_tiled_device_picture_fills_the_whole_view_past_the_copy_limit() {
         use crate::state::ImageCamera;
 
-        let _adapter_test = NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(([gray, _], _, window)) = resident() else { return };
+        let Some((_adapter, ([gray, _], _, window))) = crate::native_adapter_test(resident) else { return };
         let mut app = showing(&gray, window);
         app.session.view2d.tiled = true;
 
@@ -386,6 +385,7 @@ mod tests {
 
         let gpu = harness.state().view2d.gpu.as_ref().expect("the window's device display");
         let (texture, sampling) = gpu.texture.expect("the device drew the picture");
+
         assert!(sampling.wrap, "a tiled picture repeats past its edges");
         fn meshes(shape: &egui::Shape, texture: egui::TextureId, found: &mut Vec<egui::Rect>) {
             match shape {
@@ -404,18 +404,19 @@ mod tests {
             }
         }
         let covered = drawn.iter().fold(egui::Rect::NOTHING, |all, rect| all.union(*rect));
+
         assert!(clip.is_positive() && covered.contains_rect(clip.shrink(0.5)), "the copies cover {covered:?} of the view {clip:?}");
     }
 
     #[test]
-    fn the_window_samples_the_same_texture_until_the_picture_changes() {
-        let _adapter_test = NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(([gray, color], _, mut window)) = resident() else { return };
+    fn the_window_reuses_the_texture_registration_across_picture_changes() {
+        let Some((_adapter, ([gray, color], _, mut window))) = crate::native_adapter_test(resident) else { return };
         let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, background_mix: 0, factor: 1 };
+
         assert!(window.shows(&gray, None));
 
         let first = window.picture(&gray, gray.size, settings, None, [512.0, 512.0], false).unwrap();
-        assert_eq!(window.picture(&gray, gray.size, settings, None, [512.0, 512.0], false), Some(first), "an unchanged picture is drawn once");
+        assert_eq!(window.picture(&gray, gray.size, settings, None, [512.0, 512.0], false), Some(first), "an unchanged picture keeps its registration");
         assert_eq!(window.picture(&color, color.size, settings, None, [128.0, 64.0], false), Some(first), "another picture reuses the registration");
 
         window.release();

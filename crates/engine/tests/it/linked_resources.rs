@@ -70,6 +70,25 @@ fn resource_package(source: &str) -> Package {
 }
 
 #[test]
+fn moved_resource_uses_the_authorized_sibling_and_updates_its_source() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let package = sbs::write_sbs(&resource_package("old/tile.svg")).unwrap();
+    let mut session = Session::new(Package::new("Initial"));
+    let sibling = root.join("tile.svg");
+    file_cmds::open_bytes_scoped(&mut session, &package, root.join("caller.sbs").to_str().unwrap(), &|file| {
+        (std::path::Path::new(file) == sibling).then(|| TILE.to_vec())
+    })
+    .unwrap();
+
+    assert!(session.load_warnings.is_empty(), "{:?}", session.load_warnings);
+
+    let resource = session.pkg.resource("Tile").unwrap();
+    assert_eq!(resource.bytes.as_slice(), TILE);
+    assert_eq!(std::path::Path::new(&resource.source), sibling);
+}
+
+#[test]
 fn library_resources_resolve_next_to_their_package() {
     with_library_files("library_resources_resolve_next_to_their_package", verify_library_resources);
 }

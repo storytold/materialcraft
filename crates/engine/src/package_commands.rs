@@ -29,17 +29,14 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             always,
             |session, parameters| {
                 let id = u64p(parameters, "document").unwrap_or(session.document_id);
-                let modified = session
-                    .open_packages()
-                    .into_iter()
-                    .find(|entry| entry.0 == id)
-                    .map(|entry| entry.3)
-                    .ok_or_else(|| bad("package.close", "the package is no longer open"))?;
+                let (_, _, path, modified) =
+                    session.open_packages().into_iter().find(|entry| entry.0 == id).ok_or_else(|| bad("package.close", "the package is no longer open"))?;
+
                 if modified && parameters.get("discard").and_then(Value::as_bool) != Some(true) {
                     return Err(bad("package.close", "save the package or explicitly discard its edits"));
                 }
 
-                let path = session.open_packages().into_iter().find(|entry| entry.0 == id).and_then(|entry| entry.2).map(str::to_string);
+                let path = path.map(str::to_owned);
                 if id != session.document_id {
                     session.documents.remove(&id);
                 } else if let Some(id) = session.documents.keys().next().copied() {
@@ -49,12 +46,14 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
                 } else {
                     session.clear_documents();
                 }
+
                 if session.has_package()
                     && modified
                     && let Some(path) = path
                 {
-                    session.discard_source_changes(&path);
+                    session.reload_closed_source(&path);
                 }
+
                 Ok(Value::Null)
             }
         ),
@@ -145,13 +144,25 @@ impl Session {
         Ok(())
     }
 
-    pub(crate) fn open_package(&mut self, package: Package, path: Option<String>) -> Result<()> {
-        if self.documents.len() >= 63 {
-            return Err(bad("file.open", "at most 64 packages can be open at once"));
+    pub(crate) fn check_open_capacity(&self) -> Result<()> {
+        const MAX_OPEN_PACKAGES: usize = 64;
+
+        if self.documents.len() + usize::from(self.document_open) >= MAX_OPEN_PACKAGES {
+            return Err(bad("file.open", format!("at most {MAX_OPEN_PACKAGES} packages can be open at once")));
         }
 
+        if self.next_document_id == u64::MAX {
+            return Err(bad("file.open", "document identifiers exhausted"));
+        }
+
+        Ok(())
+    }
+
+    pub(crate) fn open_package(&mut self, package: Package, path: Option<String>) -> Result<()> {
+        self.check_open_capacity()?;
+
         let id = self.next_document_id;
-        self.next_document_id = id.checked_add(1).ok_or_else(|| bad("file.open", "document identifiers exhausted"))?;
+        self.next_document_id += 1;
         self.linked_sources.extend(package.dependencies.clone());
         let had_document = self.document_open;
         let mut document = OpenDocument::new(id, package, path, self.default_view3d.clone().unwrap_or_default(), self.view_outputs_on_open);
@@ -161,7 +172,9 @@ impl Session {
         if had_document {
             self.documents.insert(document.id, document);
         }
+
         self.refresh_links();
+
         Ok(())
     }
 

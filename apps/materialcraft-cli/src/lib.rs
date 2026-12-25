@@ -250,22 +250,36 @@ fn cook(a: &CookArgs, out: &mut dyn Write) -> Result<(), CliError> {
     Ok(())
 }
 
-fn export(a: &ExportArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let mut h = open(&a.input, false)?;
-    let mut p = cook_parameters(&a.graph, &a.set, &a.inputs, a.size, a.preset.as_deref());
+fn export(args: &ExportArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let mut headless = open(&args.input, false)?;
+    let mut params = cook_parameters(&args.graph, &args.set, &args.inputs, args.size, args.preset.as_deref());
 
     // Clap requires exactly one of the output directory and `--out`
-    let Some(dir) = a.out.as_deref().or(a.dir.as_deref()) else { return Ok(()) };
-    p["dir"] = json!(unicode(dir)?);
-    p["format"] = json!(a.format);
-    p["depth"] = json!(a.depth);
-    p["pattern"] = json!(a.pattern);
-    p["profile"] = json!(a.profile.map(|profile| profile.name()));
-    p["normalFormat"] = json!(a.normal_format.map(|format| format.name()));
-    if let Some(scale) = a.displacement_scale.and_then(serde_json::Number::from_f64) {
-        p["displacementScale"] = scale.into();
+    let Some(directory) = args.out.as_deref().or(args.dir.as_deref()) else { return Ok(()) };
+    if !args.output_id.is_empty() && args.profile == Some(args::Profile::Materialx) {
+        let document = directory.join("material.mtlx");
+        if document.try_exists().map_err(|source| CliError::File { path: document.clone(), source })? {
+            return Err(CliError::ExistingMaterial(document));
+        }
     }
-    print(out, &h.export(&p)?)?;
+
+    params["dir"] = json!(unicode(directory)?);
+    params["format"] = json!(args.format);
+    params["depth"] = json!(args.depth);
+    params["pattern"] = json!(args.pattern);
+    if !args.output_id.is_empty() {
+        params["outputs"] = json!(args.output_id);
+    }
+    if !args.color_space.is_empty() {
+        params["colorSpaces"] = Value::Object(args.color_space.iter().map(|entry| (entry.id.clone(), json!(entry.value))).collect());
+    }
+    params["profile"] = json!(args.profile.map(|profile| profile.name()));
+    params["normalFormat"] = json!(args.normal_format.map(|format| format.name()));
+    if let Some(scale) = args.displacement_scale.and_then(serde_json::Number::from_f64) {
+        params["displacementScale"] = scale.into();
+    }
+
+    print(out, &headless.export(&params)?)?;
     Ok(())
 }
 

@@ -1,5 +1,8 @@
 //! Inspect and evaluate the published graph through the same CPU cook as an authoring document.
-use std::collections::BTreeSet;
+mod planned_map;
+
+use planned_map::PlannedMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use craft_texture::Kind;
 use materialcraft_core::{Graph, GraphIndex, NodeId};
@@ -98,6 +101,11 @@ pub fn export(s: &Session, p: &J, read: impl Fn(&str) -> Result<Vec<u8>>) -> Res
     Ok((files, report))
 }
 
+/// A document describing an explicit subset must never replace the complete material.
+pub fn selected_materialx_document(params: &J, filename: &str) -> bool {
+    filename == "material.mtlx" && params["profile"] == "materialx" && params["outputs"].is_array()
+}
+
 /// Encode one complete output at a time. File destinations stage the outputs until the report succeeds.
 pub fn export_to(s: &Session, p: &J, read: impl Fn(&str) -> Result<Vec<u8>>, emit: &mut dyn FnMut(Exported) -> Result<()>) -> Result<J> {
     let option = |key| p.get(key).filter(|value| !value.is_null());
@@ -114,7 +122,7 @@ pub fn export_to(s: &Session, p: &J, read: impl Fn(&str) -> Result<Vec<u8>>, emi
             }
 
             let options = MaterialOptions::from_params(graph, p, read)?;
-            let cooked = options.cook_outputs(s, request.graph, selected)?;
+            let cooked = options.cook_outputs(s, &request)?;
             crate::file_cmds::encode_outputs(graph, &cooked, &request, emit)?;
             return Ok(json!({"gpuOperations": cooked.gpu_work.operations, "gpuDispatches": cooked.gpu_work.dispatches}));
         }
@@ -139,7 +147,10 @@ pub fn export_to(s: &Session, p: &J, read: impl Fn(&str) -> Result<Vec<u8>>, emi
     };
 
     let options = MaterialOptions::from_params(graph, p, read)?;
-    let cooked = options.cook_outputs(s, request.graph, selected)?;
+
+    // Only unversioned maps need extension checks against same-stem siblings
+    let probes = if materialx { Vec::new() } else { request.filename_probes(graph, |id, _| materialcraft_formats::safe_file_name(id)) };
+    let cooked = options.cook_output_images(s, request.graph, selected, &probes)?;
     let mut report = encode_maps(graph, &cooked, &request, materialx, scale, normal_y_down, emit)?;
 
     // Report the same graph selected by the legacy numeric coercion
@@ -198,6 +209,71 @@ fn normal_y_down(index: &GraphIndex<'_>, cooked: &Cooked, output: NodeId) -> boo
     false
 }
 
+fn flip_normal([r, g, b, a]: [f32; 4]) -> [f32; 4] {
+    [r, 1.0 - g, b, a]
+}
+
+fn needs_float(image: &craft_texture::Image, flip_y: bool) -> bool {
+    let outside = |value: &f32| !(0.0..=1.0).contains(value);
+    if flip_y && image.kind() == Kind::Color {
+        image.data().as_chunks::<4>().0.iter().any(|pixel| flip_normal(*pixel).iter().any(outside))
+    } else {
+        image.data().iter().any(outside)
+    }
+}
+
+/// Check complete names before the first callback. Borrow images to keep conversions and encoding one map at a time
+fn plan_maps<'a>(
+    graph: &Graph,
+    index: &GraphIndex<'_>,
+    cooked: &'a Cooked,
+    request: &ExportRequest,
+    materialx: bool,
+    source_y_down: Option<bool>,
+) -> Result<Vec<PlannedMap<'a>>> {
+    let mut names = BTreeMap::new();
+    let mut planned = Vec::new();
+    for (id, usage, identifier, image) in outputs(graph, cooked) {
+        let selected = request.includes(&identifier);
+        let Some(image) = image.filter(|_| (selected || !materialx) && !index.incoming(id).is_empty()) else { continue };
+
+        let height = materialx && usage == "height";
+        let flip_y = matches!(usage, "normal" | "coatNormal") && source_y_down.unwrap_or_else(|| normal_y_down(index, cooked, id));
+        let float = height || request.depth == Some(Depth::F32) || needs_float(image, flip_y);
+        let ext = if float { "exr" } else { "png" };
+        let stem = materialcraft_formats::safe_file_name(&identifier);
+        if let Some((other, included)) = names.insert(format!("{stem}.{ext}").to_lowercase(), (identifier.clone(), selected))
+            && (selected || included)
+        {
+            return Err(bad(
+                "file.export",
+                format!("duplicate output filename `{stem}.{ext}` for `{other}` and `{identifier}`; give each output a unique identifier"),
+            ));
+        }
+
+        if !selected {
+            continue;
+        }
+
+        let shader = shader_input(usage);
+        let color = materialcraft_formats::material::srgb_usage(usage);
+        let space = request.color_space(&identifier, usage);
+        if materialx && shader.is_some() && !color && space.encodes_srgb() {
+            return Err(bad("file.export", format!("OpenPBR requires linear data for `{identifier}`; select raw or linear")));
+        }
+
+        if float && request.color_spaces.get(&identifier).is_some_and(|space| space.encodes_srgb()) {
+            return Err(bad("file.export", format!("EXR output `{identifier}` requires linear values; omit the sRGB override or select raw or linear")));
+        }
+
+        let depth = if float { Depth::F32 } else { request.depth.unwrap_or(if color { Depth::U8 } else { Depth::U16 }) };
+        let srgb = !float && space.encodes_srgb();
+        planned.push(PlannedMap { flip_y, usage, identifier, image, stem, ext, depth, srgb });
+    }
+
+    Ok(planned)
+}
+
 fn encode_maps(
     graph: &Graph,
     cooked: &Cooked,
@@ -211,49 +287,20 @@ fn encode_maps(
     let mut maps = Vec::new();
     let mut textures = Vec::new();
     let mut unmapped = Vec::new();
-    let mut names = BTreeSet::new();
     let mut shader_inputs = BTreeSet::new();
-    for (id, usage, identifier, image) in outputs(graph, cooked) {
-        let Some(image) = image.filter(|_| request.includes(&identifier) && !index.incoming(id).is_empty()) else { continue };
-
-        let shader = shader_input(usage);
-        let color = materialcraft_formats::material::srgb_usage(usage);
-        let space = request.color_space(&identifier, usage);
-        if materialx && shader.is_some() && !color && space.encodes_srgb() {
-            return Err(bad("file.export", format!("OpenPBR requires linear data for `{identifier}`; select raw or linear")));
-        }
-
-        let height = materialx && usage == "height";
-
+    for PlannedMap { flip_y, usage, identifier, image, stem, ext, depth, srgb } in plan_maps(graph, &index, cooked, request, materialx, source_y_down)? {
         // MaterialX takes signed scene-unit displacement and tangent-space Y-up normals
         let converted;
-        let image = if height {
+        let image = if materialx && usage == "height" {
             converted = image.map(Kind::Gray, |pixel| [(pixel[0] - 0.5) * scale, 0.0, 0.0, 1.0]);
             &converted
-        } else if matches!(usage, "normal" | "coatNormal") && source_y_down.unwrap_or_else(|| normal_y_down(&index, cooked, id)) {
-            converted = image.map(Kind::Color, |[r, g, b, a]| [r, 1.0 - g, b, a]);
+        } else if flip_y {
+            converted = image.map(Kind::Color, flip_normal);
             &converted
         } else {
             image
         };
 
-        let float = height || request.depth == Some(Depth::F32) || image.data().iter().any(|value| !(0.0..=1.0).contains(value));
-        if float && request.color_spaces.get(&identifier).is_some_and(|space| space.encodes_srgb()) {
-            return Err(bad("file.export", format!("EXR output `{identifier}` requires linear values; omit the sRGB override or select raw or linear")));
-        }
-
-        let (ext, depth) = if float {
-            ("exr", Depth::F32)
-        } else {
-            let depth = request.depth.unwrap_or(if color { Depth::U8 } else { Depth::U16 });
-            ("png", depth)
-        };
-        let stem = materialcraft_formats::safe_file_name(&identifier);
-        if !names.insert(format!("{stem}.{ext}").to_lowercase()) {
-            return Err(bad("file.export", format!("duplicate output filename `{stem}.{ext}`; give each output a unique identifier")));
-        }
-
-        let srgb = !float && space.encodes_srgb();
         let bytes = encode(image, ext, depth, srgb)?;
         let file = if materialx {
             // Keep every texture referenced by the last complete document until the new write succeeds
@@ -266,7 +313,7 @@ fn encode_maps(
         };
         maps.push(json!({"identifier":identifier,"usage":usage,"file":file,"size":[image.width(),image.height()],"colorSpace":if srgb {"srgb"}else{"linear"}}));
         if materialx {
-            if let Some(input) = shader.filter(|i| shader_inputs.insert(*i)) {
+            if let Some(input) = shader_input(usage).filter(|i| shader_inputs.insert(*i)) {
                 textures.push(craft_materialx::Texture {
                     input: input.into(),
                     file: file.clone(),

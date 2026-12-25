@@ -170,7 +170,7 @@ pub(crate) async fn cook_node<'a>(
         base = input;
     }
 
-    let (w, h) = crate::node_size::limit(base.size, options.max_size);
+    let (w, h) = crate::node_size::cook_size(base.size, node, &prepared.index, options);
     let cancelled = || options.cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed));
     let fail = |message: String, key: u64| NodeResult {
         base,
@@ -351,7 +351,7 @@ pub(crate) async fn cook_node<'a>(
         // Child outputs can exceed the instance size, so their cap is independent of w/h
         (node.def == "graph_instance").then(|| {
             let env = options.environment;
-            (options.max_size, (!static_instance).then_some((env.time_seconds.to_bits(), env.uv_tile, env.normal_format)))
+            (options.max_size, options.preserve_preview_lookups, (!static_instance).then_some((env.time_seconds.to_bits(), env.uv_tile, env.normal_format)))
         }),
         (node.def == "output").then_some(keep_device_output),
         device_input.map(|(image, key, format)| (key, format, image.size, image.kind, image.format, wired)),

@@ -23,8 +23,10 @@ pub struct Options<'a> {
     pub parent_tiling: Option<[bool; 2]>,
     pub parent_pixel_ratio: Option<i32>,
     pub parent_base: Option<crate::ResolvedBaseParameters>,
-    /// Cap on the larger side of every node's output (previews); `None` = full size
+    /// Cap on the larger side of each output. `None` cooks at full size.
     pub max_size: Option<u32>,
+    /// Allow internal, fixed bitmap lookups to retain their shape within the preview's square pixel budget.
+    pub preserve_preview_lookups: bool,
     /// Cook only these nodes and what they depend on (`None` = the whole graph)
     pub only: Option<Vec<NodeId>>,
     /// Images for the graph's input nodes, by identifier (graph instances)
@@ -85,6 +87,7 @@ impl<'a> Options<'a> {
             parent_pixel_ratio: None,
             parent_base: None,
             max_size: None,
+            preserve_preview_lookups: false,
             only: None,
             inputs: BTreeMap::new(),
             device_inputs: BTreeMap::new(),

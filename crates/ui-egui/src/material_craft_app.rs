@@ -267,7 +267,7 @@ impl MaterialCraftApp {
 
         app.settings = settings;
         app.frame = options.frame;
-        app.ui.windows.home = app.ui.prefs.show_home && app.session.path.is_none();
+        app.ui.windows.home = app.ui.prefs.show_home && app.session.path.is_none() && app.session.load_warnings.is_empty();
         if let Err(error) = installed {
             app.toast(crate::i18n::trf("The interface could not start completely: {error}", &[("error", &error)]), true);
         }
@@ -422,6 +422,9 @@ impl MaterialCraftApp {
 
         commands::menu_bar(&mut app, crate::shell::modality::Modality::Free);
         app.apply_prefs();
+
+        // A project supplied at launch was opened before there was a window for its warnings
+        crate::windows::after_open(&mut app);
 
         // A session that has not touched its 3D view starts from the saved default
         if let Some(view) = &app.session.default_view3d
@@ -651,6 +654,9 @@ impl MaterialCraftApp {
         before: Option<graph::graph_view_before_edit::GraphViewBeforeEdit>,
     ) {
         self.sync_after_command(command, params, previous_document);
+        if matches!(command, "file.open" | "file.reload") {
+            crate::windows::after_open(self);
+        }
         graph::psd_exporter::after_history(self, command, params);
         self.close_subgraph_after(command);
         graph::view_tabs::after_edit(self, command, before);

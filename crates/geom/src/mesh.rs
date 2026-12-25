@@ -1,9 +1,14 @@
 //! The internal triangle mesh.
 
+use std::cmp::Ordering;
+
 use glam::{Vec2, Vec3, Vec4};
 use rayon::prelude::*;
 
 use crate::{GeomError, Result};
+
+mod edge_split;
+use edge_split::EdgeSplit;
 
 /// A contiguous index range drawn with one material.
 #[derive(Clone, Debug, PartialEq)]
@@ -302,62 +307,11 @@ impl Mesh {
     /// attributes are interpolated and submesh ranges keep their triangles.
     pub fn subdivided(&self) -> Mesh {
         let vertex_count = self.positions.len();
-        let triangles: Vec<[u32; 3]> = self.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|&i| (i as usize) < vertex_count)).copied().collect();
-
-        // Edge slot 3t + k is (a, b), (b, c), (c, a) of triangle t, as the triangle names it
-        let edge = |slot: usize| {
-            let t = triangles[slot / 3];
-            (t[slot % 3], t[(slot + 1) % 3])
-        };
-        let slots = triangles.len() * 3;
-
-        // Counting sort of the slots by their lower vertex, each bucket in slot order
-        let mut starts = vec![0u32; vertex_count + 1];
-        for slot in 0..slots {
-            let (a, b) = edge(slot);
-            starts[a.min(b) as usize + 1] += 1;
-        }
-
-        let mut sum = 0;
-        for start in &mut starts {
-            sum += *start;
-            *start = sum;
-        }
-
-        let mut fill = starts.clone();
-        let mut sorted = vec![(0u32, 0u32); slots];
-        for slot in 0..slots {
-            let (a, b) = edge(slot);
-            let at = &mut fill[a.min(b) as usize];
-            sorted[*at as usize] = (a.max(b), slot as u32);
-            *at += 1;
-        }
-
-        // Within each lower-vertex bucket, reuse `fill` to look up the first slot by upper vertex
-        // Scan in reverse so the first slot wins, then read only entries just filled
-        let mut midpoint = vec![0u32; slots];
-        for range in starts.windows(2) {
-            let bucket = &sorted[range[0] as usize..range[1] as usize];
-            for &(hi, slot) in bucket.iter().rev() {
-                fill[hi as usize] = slot;
-            }
-            for &(hi, slot) in bucket {
-                midpoint[slot as usize] = fill[hi as usize];
-            }
-        }
-        drop((sorted, starts, fill));
+        let triangles = self.complete_triangles();
 
         // New vertices in the order their edge is first named, after the old ones
-        let mut unique_edges = Vec::with_capacity(slots / 2);
-        for slot in 0..slots {
-            let first = midpoint[slot] as usize;
-            midpoint[slot] = if first == slot {
-                unique_edges.push(edge(slot));
-                (vertex_count + unique_edges.len() - 1) as u32
-            } else {
-                midpoint[first]
-            };
-        }
+        let (unique_edges, mut midpoint) = shared_edges(&triangles, vertex_count);
+        midpoint.iter_mut().for_each(|edge| *edge += vertex_count as u32);
 
         // Only complete per-vertex attributes can be interpolated
         fn with_midpoints<T: Copy + Send + Sync>(
@@ -393,6 +347,40 @@ impl Mesh {
         Mesh { positions, normals, tangents, uvs, colors, indices, submeshes, materials: self.materials.clone() }
     }
 
+    /// Each triangle split into `factor` × `factor` triangles at the points that divide its edges
+    /// into `factor` equal parts (shared edges share their points); attributes are interpolated
+    /// and submesh ranges keep their triangles. An edge's points do not depend on which way a
+    /// triangle runs along it, so copies of one edge along a seam get the very same points.
+    pub fn subdivided_into(&self, factor: usize) -> Mesh {
+        let vertex_count = self.positions.len();
+        let triangles = self.complete_triangles();
+        let (edges, edge_of_slot) = shared_edges(&triangles, vertex_count);
+
+        // Each edge's points run from its end that comes first by position
+        let positions = &self.positions;
+        let from_first =
+            edges.par_iter().map(|&(a, b)| positions[b as usize].to_array().partial_cmp(&positions[a as usize].to_array()) != Some(Ordering::Less)).collect();
+        let split = EdgeSplit::new(factor, vertex_count, &triangles, &edges, from_first, &edge_of_slot);
+
+        let positions = split.interpolated(&self.positions, |p, w| p[0] * w[0] + p[1] * w[1] + p[2] * w[2]);
+        let normals = split.interpolated(&self.normals, |n, w| (n[0] * w[0] + n[1] * w[1] + n[2] * w[2]).normalize_or_zero());
+        let tangents = split
+            .interpolated(&self.tangents, |t, w| (t[0].truncate() * w[0] + t[1].truncate() * w[1] + t[2].truncate() * w[2]).normalize_or_zero().extend(t[0].w));
+        let uvs = split.interpolated(&self.uvs, |uv, w| uv[0] * w[0] + uv[1] * w[1] + uv[2] * w[2]);
+        let colors = split.interpolated(&self.colors, |color, w| color[0] * w[0] + color[1] * w[1] + color[2] * w[2]);
+        let indices = split.indices();
+
+        let squared = split.triangles_per_triangle() as u32;
+        let submeshes = self.submeshes.iter().map(|s| SubMesh { start: s.start * squared, count: s.count * squared, ..s.clone() }).collect();
+        Mesh { positions, normals, tangents, uvs, colors, indices, submeshes, materials: self.materials.clone() }
+    }
+
+    /// The triangles whose three corners are vertices
+    fn complete_triangles(&self) -> Vec<[u32; 3]> {
+        let vertex_count = self.positions.len();
+        self.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|&i| (i as usize) < vertex_count)).copied().collect()
+    }
+
     /// Uniformly scale and translate so the mesh is centered with the given bounding radius.
     pub fn normalize_to(&mut self, radius: f32) {
         let (lo, hi) = self.bounds();
@@ -423,6 +411,67 @@ impl Mesh {
         m.validate()?;
         Ok(m)
     }
+}
+
+/// The edges of `triangles`, each once as the first slot that names it, in that order, and the
+/// number of each slot's edge in that list. Slot 3t + k is (a, b), (b, c), (c, a) of triangle t,
+/// as the triangle names it.
+fn shared_edges(triangles: &[[u32; 3]], vertex_count: usize) -> (Vec<(u32, u32)>, Vec<u32>) {
+    let edge = |slot: usize| {
+        let t = triangles[slot / 3];
+        (t[slot % 3], t[(slot + 1) % 3])
+    };
+    let slots = triangles.len() * 3;
+
+    // Counting sort of the slots by their lower vertex, each bucket in slot order
+    let mut starts = vec![0u32; vertex_count + 1];
+    for slot in 0..slots {
+        let (a, b) = edge(slot);
+        starts[a.min(b) as usize + 1] += 1;
+    }
+
+    let mut sum = 0;
+    for start in &mut starts {
+        sum += *start;
+        *start = sum;
+    }
+
+    let mut fill = starts.clone();
+    let mut sorted = vec![(0u32, 0u32); slots];
+    for slot in 0..slots {
+        let (a, b) = edge(slot);
+        let at = &mut fill[a.min(b) as usize];
+        sorted[*at as usize] = (a.max(b), slot as u32);
+        *at += 1;
+    }
+
+    // Within each lower-vertex bucket, reuse `fill` to look up the first slot by upper vertex
+    // Scan in reverse so the first slot wins, then read only entries just filled
+    let mut numbers = vec![0u32; slots];
+    for range in starts.windows(2) {
+        let bucket = &sorted[range[0] as usize..range[1] as usize];
+        for &(hi, slot) in bucket.iter().rev() {
+            fill[hi as usize] = slot;
+        }
+        for &(hi, slot) in bucket {
+            numbers[slot as usize] = fill[hi as usize];
+        }
+    }
+    drop((sorted, starts, fill));
+
+    // Number the edges in the order their first slot names them
+    let mut unique_edges = Vec::with_capacity(slots / 2);
+    for slot in 0..slots {
+        let first = numbers[slot] as usize;
+        numbers[slot] = if first == slot {
+            unique_edges.push(edge(slot));
+            (unique_edges.len() - 1) as u32
+        } else {
+            numbers[first]
+        };
+    }
+
+    (unique_edges, numbers)
 }
 
 struct Mikk<'a> {
@@ -570,6 +619,65 @@ mod tests {
                 assert_eq!(m, expected);
             }
         }
+    }
+
+    /// Each triangle as its corners' position bits, turned to start at its smallest corner so the
+    /// winding is kept, all sorted: the surface regardless of vertex and triangle order
+    fn triangle_set(mesh: &Mesh) -> Vec<[[u32; 3]; 3]> {
+        let mut triangles: Vec<[[u32; 3]; 3]> = (0..mesh.triangle_count())
+            .filter_map(|t| mesh.tri(t))
+            .map(|corners| {
+                let mut bits = corners.map(|corner| mesh.positions[corner].to_array().map(|x| (x + 0.0).to_bits()));
+                let smallest = (0..3).min_by_key(|&k| bits[k]).unwrap_or(0);
+                bits.rotate_left(smallest);
+                bits
+            })
+            .collect();
+        triangles.sort_unstable();
+        triangles
+    }
+
+    /// The meshes the edge split is checked on: the built-in meshes small enough to split several times
+    fn split_meshes() -> impl Iterator<Item = (&'static str, Mesh)> {
+        let built_in = crate::primitives::BUILTINS.iter().map(|(id, _)| (*id, crate::primitives::builtin(id).unwrap_or_default()));
+        built_in.filter(|(_, mesh)| mesh.triangle_count() < 60_000)
+    }
+
+    #[test]
+    fn splitting_edges_in_two_gives_the_midpoint_subdivision() {
+        let mut colored = quad();
+        colored.colors = (0..4).map(|i| Vec4::splat(i as f32 / 3.0)).collect();
+        colored.normals.pop();
+        colored.indices.extend_from_slice(&[0, 2, 99]);
+
+        for (id, mesh) in split_meshes().chain([("colored", colored)]) {
+            let (split, midpoints) = (mesh.subdivided_into(2), mesh.subdivided());
+
+            assert_eq!(triangle_set(&split), triangle_set(&midpoints), "{id}");
+            assert_eq!(
+                (split.normals.len(), split.colors.len(), &split.submeshes),
+                (midpoints.normals.len(), midpoints.colors.len(), &midpoints.submeshes),
+                "{id}"
+            );
+        }
+    }
+
+    /// Faces that meet along a seam have their own copies of its vertices and run along it in
+    /// opposite directions; split, the copies' points land on the same bits, so a relief moves
+    /// them together and opens no crack
+    #[test]
+    fn split_seam_copies_get_the_same_points() {
+        let (start, end) = (Vec3::new(0.1, 0.7, 0.3), Vec3::new(1.3, 0.2, 0.9));
+        let positions = vec![start, end, Vec3::new(0.4, 1.9, 0.2), end, start, Vec3::new(1.1, -0.8, 0.6)];
+        let mesh = Mesh { positions, indices: vec![0, 1, 2, 3, 4, 5], ..Mesh::default() };
+        let factor = 7;
+
+        let split = mesh.subdivided_into(factor);
+
+        let distinct: std::collections::HashSet<[u32; 3]> = split.positions.iter().map(|p| p.to_array().map(|x| (x + 0.0).to_bits())).collect();
+        let per_triangle = (factor + 1) * (factor + 2) / 2;
+
+        assert_eq!(distinct.len(), 2 * per_triangle - (factor + 1), "the seam's points differ between its copies");
     }
 
     #[test]

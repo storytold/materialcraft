@@ -35,6 +35,23 @@ pub(crate) struct StagedWrite<'a> {
 }
 
 impl StagedWrite<'_> {
+    pub(crate) fn check_new(&self) -> Result<(), AutomationError> {
+        match self.root.symlink_metadata(&self.target) {
+            Ok(_) => Err(AutomationError::Io(format!("{} already exists", self.name))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(file_error("check", &self.name, error)),
+        }
+    }
+
+    /// Link a complete staged file into a vacant name. Drop removes only the staging link.
+    pub(crate) fn publish_new(self) -> Result<(), AutomationError> {
+        self.workspace.check_guard(self.root, &self.target, &self.name)?;
+        if let Some(tmp) = &self.temporary {
+            self.root.hard_link(tmp, self.root, &self.target).map_err(|error| file_error("write", &self.name, error))?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn publish(mut self) -> Result<(), AutomationError> {
         self.workspace.check_guard(self.root, &self.target, &self.name)?;
         if let Some(tmp) = &self.temporary {
@@ -351,6 +368,11 @@ fn file_error(op: &str, path: &str, e: std::io::Error) -> AutomationError {
 
 /// Route file access through the workspace boundary
 pub fn authorize_command(id: &str, params: &Value) -> Result<(), AutomationError> {
+    // Discarding one package can require reopening linked packages through the native loader
+    if id == "package.close" && params.get("discard").and_then(Value::as_bool) == Some(true) {
+        return Err(bad("discarding a single package is disabled for automation; save it first or ask the local user to discard it"));
+    }
+
     let has_path = ["path", "dir"].iter().any(|k| params.get(k).is_some_and(|v| !v.is_null()))
         // A background path also asks the window to read a host file
         || (id == "view.2d" && params.get("background").is_some_and(|v| !v.is_null()));
@@ -408,6 +430,20 @@ mod tests {
 
         assert!(collision.to_string().contains("collision"));
         assert_eq!(std::fs::read(inside.join("asset.bin")).unwrap().last(), Some(&17));
+    }
+
+    #[test]
+    fn a_material_document_created_after_staging_survives_publication() {
+        let directory = tempfile::tempdir().unwrap();
+        let (inside, _, workspace) = roots(directory.path());
+        let staged = workspace.stage("material.mtlx", b"selection").unwrap();
+        staged.check_new().unwrap();
+        let document = inside.join("material.mtlx");
+        std::fs::write(&document, b"full material").unwrap();
+
+        assert!(staged.publish_new().is_err());
+        assert_eq!(std::fs::read(&document).unwrap(), b"full material");
+        assert_eq!(std::fs::read_dir(inside).unwrap().count(), 1);
     }
 
     #[test]
@@ -554,6 +590,16 @@ mod tests {
         assert!(authorize_command("view.2d", &json!({"background": "/etc/x.png"})).is_err(), "the 2D view reads its background image");
         assert!(authorize_command("view.2d", &json!({"background": null, "tiling": true})).is_ok(), "clearing it reads nothing");
         assert!(authorize_command("graph.node.add", &json!({"def": "blur", "path": null})).is_ok());
+    }
+
+    #[test]
+    fn only_explicit_single_package_discard_requires_local_access() {
+        assert!(authorize_command("package.close", &json!({"discard": true})).is_err());
+        for discard in [Value::Null, json!(false), json!("true"), json!(1)] {
+            assert!(authorize_command("package.close", &json!({"discard": discard})).is_ok());
+        }
+
+        assert!(authorize_command("package.closeAll", &json!({"discard": true})).is_ok());
     }
 
     /// Every registry command documenting a host path must be classified (fails when a new path-taking command is added without an automation policy)

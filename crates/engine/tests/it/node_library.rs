@@ -5,6 +5,31 @@ use materialcraft_engine::{
 };
 use serde_json::{Value, json};
 
+fn cook_bundled_dirt_4(side: u32) {
+    let mut session = materialcraft_engine::new_session();
+    materialcraft_engine::file_cmds::open_file(&mut session, "sbs://noise_dirt_4_v2.sbs").unwrap();
+
+    let cooked = execute(&mut session, "material.cook", &json!({"size": side})).unwrap();
+    let outputs = cooked["outputs"].as_array().unwrap();
+
+    assert!(outputs.iter().any(|output| output["size"] == json!([side, side])), "Dirt 4 requested at {side}px: {cooked}");
+}
+
+#[test]
+fn bundled_dirt_4_cooks_at_512() {
+    cook_bundled_dirt_4(512);
+}
+
+#[test]
+fn bundled_dirt_4_cooks_at_1024() {
+    cook_bundled_dirt_4(1024);
+}
+
+#[test]
+fn bundled_dirt_4_cooks_at_2048() {
+    cook_bundled_dirt_4(2048);
+}
+
 #[test]
 fn bundled_cloud_and_white_noise_parameter_scopes_cook() {
     let mut session = materialcraft_engine::new_session();

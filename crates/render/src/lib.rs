@@ -25,7 +25,9 @@ pub use relief::Relief;
 pub use view_settings::raised_height_on_device;
 pub use view_settings::{RELIEF_HEIGHT_SIDE, raised, raised_height, relief_of, relief_triangles, uv_repeats};
 
-pub use preview::{Ground, Lighting, Maps, PathPass, Scene, Settings, VIEW_TRIANGLES, builtin_mesh, camera, pan, render, render_cancellable};
+pub use preview::{
+    Ground, Lighting, MAX_RELIEF_TRIANGLES, Maps, PathPass, Scene, Settings, VIEW_TRIANGLES, builtin_mesh, camera, pan, render, render_cancellable,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod compute;

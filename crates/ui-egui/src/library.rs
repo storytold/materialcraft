@@ -246,7 +246,8 @@ fn pane_minimums(ui: &Ui, icons: LibraryIcons, labels: bool) -> (f32, f32) {
     let env = Env::of(ui);
     let cx = StyleCx::of_env(ui.ctx(), &env);
     let size = picture_size(icons, labels, cx.tokens.size.thumb.lg);
-    (cx.control().height, tile_grid(icons, labels, size).column_width(ui))
+    let padding = 2.0 * cx.tokens.space.pad.control;
+    (cx.control().height + padding, tile_grid(icons, labels, size).column_width(ui) + padding)
 }
 
 /// Draw the shared library tree and search results for the active editor, with the editor strip of the selected row
@@ -311,13 +312,15 @@ fn panes(app: &mut MaterialCraftApp, ui: &mut Ui, all: &Arc<Vec<LibraryEntry>>, 
                             &app.ui.library_reveal,
                             &app.ui.prefs.language,
                         ));
-                        let tree = CategoryTree { version, app, entries: all };
-                        craft_ui::contract::MemoView::new("library-categories", tree, |tree, ui| category_tree(tree.app, ui, tree.entries)).show(ui);
+                        crate::docking::list_body().show(ui, |ui, _| {
+                            let tree = CategoryTree { version, app, entries: all };
+                            craft_ui::contract::MemoView::new("library-categories", tree, |tree, ui| category_tree(tree.app, ui, tree.entries)).show(ui);
+                        });
                     }
                     LibraryPane::Tiles => {
                         search_row(app, ui, target);
                         Divider::horizontal().show(ui);
-                        Stack::new().fill().surface(SurfaceKind::Sunken).show(ui, |ui, _| items(app, ui, all, target));
+                        crate::docking::list_body().surface(SurfaceKind::Sunken).show(ui, |ui, _| items(app, ui, all, target));
                     }
                 });
             }

@@ -231,11 +231,9 @@ fn displacement(app: &mut MaterialCraftApp, ui: &mut Ui, body: &mut BodyCx<'_>) 
             app.run("view.3d", json!({"heightLevel": value as f32}));
         }
 
-        let subdivisions = f64::from(app.session.view3d.tessellation);
-        let tessellation =
-            SliderField::new(tr("Tessellation factor"), Bind::given(subdivisions), wide(View3d::TESSELLATION)).step(1.0).typed_decimals(0).show(ui);
-        if let Some(&value) = tessellation.events.value() {
-            app.run("view.3d", json!({"tessellation": value.round() as f32}));
+        let tessellation = super::properties::tessellation(ui, app.session.view3d.tessellation);
+        if let Some(&value) = tessellation.value() {
+            app.run("view.3d", json!({"tessellation": value}));
         }
     });
     *body.memory_at::<bool>("displacement") = open;

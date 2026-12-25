@@ -86,6 +86,25 @@ mod user_directory;
 mod value_editor;
 mod view_lettering; // P3(views-w9): vw.A2
 
+/// Keep the guard until the display is dropped. Parallel 2D and 3D tests can otherwise
+/// make the same headless EGL context current on different threads during adapter teardown
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn native_adapter_test<T>(open: impl FnOnce() -> Option<T>) -> Option<(std::sync::MutexGuard<'static, ()>, T)> {
+    static ADAPTER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    let required = std::env::var_os("MC_VIEWPORT_GPU_REQUIRED").filter(|value| !value.is_empty());
+    assert!(required.as_ref().is_none_or(|value| value == "1"), "set MC_VIEWPORT_GPU_REQUIRED to 1 or leave it empty");
+
+    let guard = ADAPTER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(display) = open() else {
+        assert!(required.is_none(), "MC_VIEWPORT_GPU_REQUIRED needs a compatible GPU display");
+        eprintln!("skipping display test without a compatible native GPU adapter");
+        return None;
+    };
+
+    Some((guard, display))
+}
+
 /// This app as the updater knows it: its release repository, and the icon and accent color the
 /// update prompt shows
 #[cfg(not(target_arch = "wasm32"))]

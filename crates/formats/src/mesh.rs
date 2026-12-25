@@ -90,6 +90,22 @@ pub fn obj_text(mesh: &Mesh) -> Result<String> {
     craft_mesh::obj::write(&scene, None, &limits()).map_err(|e| read_error("OBJ", e))
 }
 
+/// An OBJ stored in a project must fit both the mesh reader and the package resource limit.
+pub fn obj_resource(mesh: &Mesh) -> Result<materialcraft_core::ResourceBytes> {
+    if mesh.triangle_count() > MAX_TRIANGLES || mesh.positions.len() > MAX_VERTICES {
+        return Err(bad("the mesh is too large to reload as a project resource"));
+    }
+
+    let mut text = obj_text(mesh)?;
+    if text.len() as u64 > crate::MAX_RESOURCE {
+        return Err(bad("the OBJ is too large for a project resource, export the geometry to a separate file"));
+    }
+
+    // Resource snapshots share the writer's buffer through undo history
+    text.shrink_to_fit();
+    Ok(materialcraft_core::ResourceBytes::new(text.into_bytes()))
+}
+
 /// `mesh` as Wavefront OBJ text with one group per part, each using its material, and the MTL
 /// library those materials live in, which the OBJ names `mtllib` (`(obj, mtl)`)
 pub fn obj_with_materials(mesh: &Mesh, mtllib: &str) -> Result<(String, String)> {

@@ -96,11 +96,7 @@ pub const RELIEF_HEIGHT_SIDE: u32 = 512;
 
 /// The triangle budget of the view's displaced mesh
 pub fn relief_triangles(view: &View3d) -> usize {
-    let tessellation = if view.tessellation.is_finite() {
-        view.tessellation.clamp(*View3d::TESSELLATION.start(), *View3d::TESSELLATION.end())
-    } else {
-        *View3d::TESSELLATION.start()
-    };
+    let tessellation = View3d::nearest_tessellation(view.tessellation);
     (VIEW_TRIANGLES as f32 * tessellation / TESSELLATION_AT_VIEW_BUDGET) as usize
 }
 
@@ -161,7 +157,14 @@ mod tests {
         assert_eq!(uv_repeats(&View3d { tiling: 2.0, uv_scale: [1.0, 3.0], ..view.clone() }), [2.0, 6.0]);
         assert_eq!(relief_triangles(&View3d { tessellation: 4.0, ..view.clone() }), VIEW_TRIANGLES);
         assert_eq!(relief_triangles(&View3d { tessellation: 1.0, ..view.clone() }), VIEW_TRIANGLES / 4);
-        assert_eq!(relief_triangles(&View3d { tessellation: f32::NAN, ..view.clone() }), relief_triangles(&view));
+
+        let legacy = View3d { tessellation: 16.0, ..view.clone() }.sanitized();
+        assert_eq!(legacy.tessellation, 8.0);
+        assert_eq!(relief_triangles(&legacy), crate::MAX_RELIEF_TRIANGLES);
+
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(relief_triangles(&View3d { tessellation: invalid, ..view.clone() }), relief_triangles(&view));
+        }
     }
 
     #[test]

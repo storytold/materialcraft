@@ -13,6 +13,8 @@ pub(crate) enum CliError {
     /// The engine's commands take paths as JSON text, which holds only Unicode.
     #[error("{}: the path is not valid Unicode", .0.display())]
     NotUnicode(PathBuf),
+    #[error("{} already exists: export selected MaterialX outputs to a separate directory or omit --output-id to replace the whole material", .0.display())]
+    ExistingMaterial(PathBuf),
     #[error("{}: {source}", path.display())]
     File { path: PathBuf, source: std::io::Error },
     /// A result the command could not write, other than to a closed pipe

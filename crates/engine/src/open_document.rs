@@ -38,6 +38,11 @@ impl OpenDocument {
         }
     }
 
+    fn restore_history(&mut self, mut snapshot: Snapshot) {
+        snapshot.pkg.format_version = self.pkg.format_version.take();
+        self.restore(snapshot);
+    }
+
     fn restore(&mut self, snapshot: Snapshot) {
         self.pkg = snapshot.pkg;
         self.graph = snapshot.graph.min(self.pkg.graphs.len().saturating_sub(1));
@@ -65,7 +70,7 @@ impl OpenDocument {
     /// Rolls back the gesture still open on this document; false when none is.
     pub(crate) fn cancel_edit(&mut self) -> bool {
         let Some(snapshot) = self.history.cancel() else { return false };
-        self.restore(snapshot);
+        self.restore_history(snapshot);
         true
     }
 
@@ -76,7 +81,7 @@ impl OpenDocument {
 
         let snapshot = self.history.undo(self.snapshot(""), limit)?;
         let label = snapshot.label.clone();
-        self.restore(snapshot);
+        self.restore_history(snapshot);
         Some(label)
     }
 
@@ -87,7 +92,7 @@ impl OpenDocument {
 
         let snapshot = self.history.redo(self.snapshot(""), limit)?;
         let label = snapshot.label.clone();
-        self.restore(snapshot);
+        self.restore_history(snapshot);
         Some(label)
     }
 

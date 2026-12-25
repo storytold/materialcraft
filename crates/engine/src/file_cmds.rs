@@ -2,6 +2,7 @@ pub use crate::Exported;
 pub use crate::linked_resource::reader as linked_files;
 
 use serde_json::{Value as J, json};
+use std::collections::BTreeMap;
 
 use materialcraft_core::{Graph, Package, Resource, ResourceBytes};
 use materialcraft_formats::{Depth, encode, output_name};
@@ -196,7 +197,7 @@ pub fn open_bytes_linked(session: &mut Session, bytes: &[u8], name: Option<Strin
 /// Resolve every external graph and its assets through the caller's read capability.
 pub fn open_bytes_scoped(session: &mut Session, bytes: &[u8], path: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<()> {
     let assets = |reference: &str| read(&crate::document_path::resolve(path, reference));
-    open_resolved(session, bytes, Some(path.into()), &assets, |_, pkg| crate::linked_files::load_scoped(pkg, read))
+    open_resolved(session, bytes, Some(path.into()), &assets, |_, pkg, owner| crate::linked_files::load_scoped(pkg, owner, read))
 }
 
 fn open_resolved(
@@ -204,7 +205,7 @@ fn open_resolved(
     bytes: &[u8],
     name: Option<String>,
     linked: &dyn Fn(&str) -> Option<Vec<u8>>,
-    load: impl FnOnce(&mut Session, &mut Package) -> Vec<String>,
+    load: impl FnOnce(&mut Session, &mut Package, Option<&str>) -> Vec<String>,
 ) -> Result<()> {
     // Headless opens bypass command dispatch, so publish the tab after choosing the entry graph
     let opened = open_package_bytes(session, bytes, name, linked, load);
@@ -217,7 +218,7 @@ fn open_package_bytes(
     bytes: &[u8],
     name: Option<String>,
     linked: &dyn Fn(&str) -> Option<Vec<u8>>,
-    load: impl FnOnce(&mut Session, &mut Package) -> Vec<String>,
+    load: impl FnOnce(&mut Session, &mut Package, Option<&str>) -> Vec<String>,
 ) -> Result<()> {
     let name = name.map(|path| crate::document_path::normalize(&path));
     if let Some(name) = &name
@@ -234,20 +235,23 @@ fn open_package_bytes(
         return Ok(());
     }
 
-    let mut read = read_package_bytes(bytes, name.as_deref().unwrap_or(""), linked)?;
-    for (path, source) in &session.pkg.dependencies {
-        read.pkg.dependencies.entry(path.clone()).or_insert_with(|| source.clone());
-    }
+    // Link resolution can replace private members in the shared registry
+    session.check_open_capacity()?;
 
-    let link_warnings = load(session, &mut read.pkg);
+    let mut read = read_package_bytes(bytes, name.as_deref().unwrap_or(""), linked)?;
+    let recovery_namespace = name.as_deref().and_then(|owner| isolate_recovered_archive(&mut read, bytes, owner));
+    session.seed_file_links(&mut read.pkg, recovery_namespace.as_deref().or(name.as_deref()));
+    let link_warnings = load(session, &mut read.pkg, name.as_deref());
     let (path, recovery_origin) = if read.warnings.is_empty() { (name, None) } else { (None, name) };
     read.warnings.extend(link_warnings);
+
     session.open_package(read.pkg, path)?;
     session.recovery_origin = recovery_origin;
     for warning in &read.warnings {
         session.warn(warning.clone());
     }
     session.load_warnings = read.warnings;
+
     Ok(())
 }
 
@@ -257,12 +261,26 @@ pub(crate) fn read_package_bytes(bytes: &[u8], name: &str, linked: &dyn Fn(&str)
         return Ok(materialcraft_formats::project::read(bytes, name)?);
     }
 
-    let mut read = materialcraft_formats::sbs::read_sbs(bytes, name, linked)?;
+    let mut read = crate::linked_resource::read_with_recovery(bytes, name, linked)?;
     if !name.is_empty() {
         crate::linked_files::normalize_references(&mut read.pkg, name);
     }
 
     Ok(read)
+}
+
+pub(crate) fn isolate_recovered_archive(read: &mut materialcraft_formats::sbs::SbsRead, bytes: &[u8], owner: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+
+    if read.warnings.is_empty() || !materialcraft_formats::project::is_archive(bytes) {
+        return None;
+    }
+
+    // A recovered root has no saved path, so its private members must not replace the saved namespace
+    // Identical recovery inputs reuse the same namespace when reopened
+    let identity = format!("recovery://{:x}/{owner}", Sha256::digest(bytes));
+    materialcraft_formats::project::rebase_archive_members(&mut read.pkg, owner, &identity);
+    Some(identity)
 }
 
 pub fn save_bytes(session: &Session) -> Result<Vec<u8>> {
@@ -397,19 +415,26 @@ fn verified_library_reference(session: &Session, root: &std::path::Path, source:
 }
 
 pub fn save_files_at(session: &Session, path: &str) -> Result<materialcraft_formats::project::ProjectFiles> {
+    save_files_with_dependency_paths_at(session, path).map(|(files, _)| files)
+}
+
+/// Keep the writer's dependency filenames available for publishing a successful save to the registry.
+pub fn save_files_with_dependency_paths_at(session: &Session, path: &str) -> Result<(materialcraft_formats::project::ProjectFiles, BTreeMap<String, String>)> {
+    use materialcraft_formats::project::ProjectFiles;
+
     let active_package = session.package(session.document_id)?;
     let filename = std::path::Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or("package.sbs");
     if is_mcraft(path) {
-        return Ok(materialcraft_formats::project::ProjectFiles::build(active_package, filename, true)?);
+        return Ok(ProjectFiles::build_with_dependency_paths(active_package, filename, true, false)?);
     }
 
     let package = package_for_save(session, Some(path));
     #[cfg(not(target_arch = "wasm32"))]
     if materialcraft_formats::sbs::library::contains_file(std::path::Path::new(path)) {
-        return Ok(materialcraft_formats::project::ProjectFiles::build_linked(&package, filename)?);
+        return Ok(ProjectFiles::build_with_dependency_paths(&package, filename, false, true)?);
     }
 
-    Ok(materialcraft_formats::project::ProjectFiles::build(&package, filename, false)?)
+    Ok(ProjectFiles::build_with_dependency_paths(&package, filename, false, false)?)
 }
 
 /// Check the resolved package destination before writing the document or its sidecars.
@@ -428,15 +453,22 @@ pub fn check_save_path(path: &str) -> Result<()> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_package_at(session: &Session, path: &str) -> Result<usize> {
-    check_save_path(path)?;
-    let files = save_files_at(session, path)?;
+    write_package_with_dependency_paths_at(session, path).map(|(bytes, _)| bytes)
+}
 
-    if is_mcraft(path) {
-        Ok(files.write_archive(std::path::Path::new(path))?)
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_package_with_dependency_paths_at(session: &Session, path: &str) -> Result<(usize, BTreeMap<String, String>)> {
+    check_save_path(path)?;
+    let (files, dependency_paths) = save_files_with_dependency_paths_at(session, path)?;
+
+    let bytes = if is_mcraft(path) {
+        files.write_archive(std::path::Path::new(path))?
     } else {
         materialcraft_formats::project::write_files(std::path::Path::new(path), &files)?;
-        Ok(files.xml()?.len())
-    }
+        files.xml()?.len()
+    };
+
+    Ok((bytes, dependency_paths))
 }
 
 /// Open the package file at `path` (native), with the bitmaps an SBS package keeps next to it
@@ -489,12 +521,13 @@ pub(crate) fn save_to_path(s: &mut Session, path: &str) -> Result<J> {
         return Err(bad("file.save", "another open package already uses this file"));
     }
 
-    let bytes = write_package_at(s, &path)?;
+    let (bytes, dependency_paths) = write_package_with_dependency_paths_at(s, &path)?;
+    let reply = save_result(s, &path, bytes);
     s.path = Some(path.clone());
-    s.refresh_saved_links(&path);
+    s.refresh_saved_links(&path, dependency_paths);
     s.modified = false;
 
-    Ok(save_result(s, &path, bytes))
+    Ok(reply)
 }
 
 /// Compatibility notice for SBS sharing; a MaterialCraft project retains the built-in font.
@@ -530,7 +563,7 @@ fn save(_: &mut Session, _: &J) -> Result<J> {
 /// Cook the requested graph at full size and encode its requested outputs (`pattern` names files)
 pub fn export_outputs(s: &Session, request: &ExportRequest) -> Result<Vec<Exported>> {
     let options = crate::MaterialOptions { size: request.size, ..Default::default() };
-    let cooked = options.cook_outputs(s, request.graph, request.outputs.as_deref())?;
+    let cooked = options.cook_outputs(s, request)?;
     let mut files = Vec::new();
     encode_outputs(s.pkg.graph(request.graph)?, &cooked, request, &mut |file| {
         files.push(file);
@@ -545,15 +578,32 @@ pub(crate) fn encode_outputs(
     request: &ExportRequest,
     emit: &mut dyn FnMut(Exported) -> Result<()>,
 ) -> Result<()> {
-    let mut names = std::collections::HashSet::new();
+    let mut names = std::collections::HashMap::new();
+    let mut planned = Vec::new();
     for (id, usage, identifier, image) in materialcraft_eval::outputs(graph, cooked) {
-        let Some(image) = image.filter(|_| request.includes(&identifier)) else { continue };
+        let Some(image) = image else { continue };
 
         let file = format!("{}.{}", output_name(&request.pattern, &graph.name, &identifier, usage), request.format);
-        if !names.insert(file.to_lowercase()) {
-            return Err(bad("file.export", format!("duplicate export filename `{file}`: use unique output identifiers or a different filename pattern")));
+        let selected = request.includes(&identifier);
+        if let Some((other, included)) = names.insert(file.to_lowercase(), (identifier.clone(), selected))
+            && (selected || included)
+        {
+            return Err(bad(
+                "file.export",
+                format!("duplicate export filename `{file}` for `{other}` and `{identifier}`: use unique identifiers or a different pattern"),
+            ));
         }
+        if selected {
+            planned.push((id, usage, identifier, image, file));
+        }
+    }
 
+    if planned.is_empty() {
+        let reason = if request.outputs.is_some() { "the selected outputs are not connected" } else { "the graph has no connected output nodes" };
+        return Err(bad("file.export", reason));
+    }
+
+    for (id, usage, identifier, image, file) in planned {
         let depth = request.depth.unwrap_or_else(|| Depth::from_format(cooked.nodes.get(&id).map_or(graph.format, |result| result.base.format)));
 
         // Keep grayscale float exports scene-linear unless the caller picks a color space
@@ -563,11 +613,6 @@ pub(crate) fn encode_outputs(
                 && !request.color_spaces.contains_key(&identifier));
         let bytes = encode(image, &request.format, depth, srgb)?;
         emit(Exported { file, bytes })?;
-    }
-
-    if names.is_empty() {
-        let reason = if request.outputs.is_some() { "the selected outputs are not connected" } else { "the graph has no connected output nodes" };
-        return Err(bad("file.export", reason));
     }
 
     Ok(())
@@ -590,12 +635,21 @@ fn export(s: &mut Session, p: &J) -> Result<J> {
                 format!("duplicate export filename `{}`: use unique output identifiers or a different filename pattern", file.file),
             ));
         }
-        staged.push((path.display().to_string(), materialcraft_formats::StagedFile::write(&path, &file.bytes)?));
+        let selected = crate::material_bake::selected_materialx_document(p, &file.file);
+        let output = materialcraft_formats::StagedFile::write(&path, &file.bytes)?;
+        if selected {
+            output.check_new()?;
+        }
+        staged.push((path.display().to_string(), output, selected));
         Ok(())
     })?;
     let mut written = Vec::new();
-    for (name, file) in staged {
-        file.publish(replace)?;
+    for (name, file, selected) in staged {
+        if selected {
+            file.publish_new().map_err(|error| bad("file.export", format!("{error}. Textures already published by this export: {}", json!(written))))?;
+        } else {
+            file.publish(replace)?;
+        }
         written.push(name);
     }
     s.log(format!("Exported {} files to {dir}", written.len()));

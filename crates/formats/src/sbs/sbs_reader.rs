@@ -28,7 +28,8 @@ pub(super) struct SbsReader<'text, 'warnings> {
     pub(super) text: &'text str,
     pub(super) warnings: &'warnings mut Warnings,
     pub(super) dependencies: HashMap<String, String>,
-    pub(super) graph_names: HashMap<String, String>,
+    pub(super) graph_names: HashSet<String>,
+    pub(super) unique_materials: HashMap<String, Option<String>>,
     pub(super) resource_names: HashMap<String, String>,
     pub(super) external_resource_names: HashMap<(String, String), String>,
     pub(super) direct_resource_names: HashMap<String, String>,
@@ -629,7 +630,8 @@ impl<'text> SbsReader<'text, '_> {
 
     pub(super) fn read_instance(&mut self, graph: &mut Graph, implementation: XmlNode<'_, 'text>, pos: [f32; 2], output_uids: &[(String, bool)]) -> ReadNode {
         let graph_name = graph.name.clone();
-        let (path, dependency) = self.resolve_reference(child_value(implementation, "path").unwrap_or(""));
+        let url = child_value(implementation, "path").unwrap_or("");
+        let (mut path, dependency) = self.resolve_reference(url);
         let params = child_element(implementation, "parameters");
         let bridgings: Vec<(String, String)> = child_element(implementation, "outputBridgings")
             .into_iter()
@@ -639,12 +641,21 @@ impl<'text> SbsReader<'text, '_> {
         let instance_params =
             || params.into_iter().flat_map(|p| children_named(p, "parameter")).filter(|p| !BASE_PARAMS.contains(&child_value(*p, "name").unwrap_or("")));
 
-        let own_graph = dependency.as_deref().is_none_or(|d| d == SELF_DEPENDENCY).then(|| self.graph_names.get(&path).cloned()).flatten();
+        // A missing dependency declaration must not bind an external instance to an unrelated local graph
+        let local = dependency.as_deref().map_or_else(|| !url.contains("dependency="), |file| file == SELF_DEPENDENCY);
+        if local
+            && !self.graph_names.contains(&path)
+            && let Some(name) = path.rsplit('/').next()
+            && let Some(Some(moved)) = self.unique_materials.get(name)
+        {
+            path.clone_from(moved);
+        }
+        let own_graph = local && self.graph_names.contains(&path);
         let external = dependency.as_deref().filter(|file| {
             *file != SELF_DEPENDENCY
                 && file.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("sbs") || ext.eq_ignore_ascii_case(crate::project::EXT))
         });
-        if own_graph.is_some() || external.is_some() {
+        if own_graph || external.is_some() {
             let (id, index, node) = push_node(graph, "graph_instance", pos);
             if let Some(node) = node {
                 let interface = super::instance_interface::read(implementation);
@@ -656,10 +667,10 @@ impl<'text> SbsReader<'text, '_> {
                         Vec::new()
                     }
                 };
-                if let Some(sub_graph) = &own_graph {
-                    node.params.insert("graph".into(), Value::Text(sub_graph.clone()));
+                if own_graph {
+                    node.params.insert("graph".into(), Value::Text(path.clone()));
                 }
-                if own_graph.is_none() || has_interface {
+                if !own_graph || has_interface {
                     let comp_node = implementation.parent().and_then(|parent| parent.parent());
                     let types: HashMap<_, _> = comp_node
                         .and_then(|node| child_element(node, "compOutputs"))

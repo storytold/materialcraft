@@ -74,6 +74,21 @@ impl StagedFile {
         })
     }
 
+    /// Detect an existing destination before publishing any other file in a batch.
+    /// The final publish must still use exclusive creation.
+    pub fn check_new(&self) -> Result<()> {
+        match std::fs::symlink_metadata(&self.destination) {
+            Ok(_) => Err(FormatError::Io(format!("{} already exists", self.destination.display()))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(FormatError::Io(format!("{}: {error}", self.destination.display()))),
+        }
+    }
+
+    /// Expose only a complete new file. Fail if the filesystem would require copying into the final name.
+    pub fn publish_new(self) -> Result<()> {
+        self.temporary.persist_noclobber(&self.destination).map_err(|e| FormatError::Io(format!("{}: {}", self.destination.display(), e.error)))
+    }
+
     pub fn publish(self, replace: bool) -> Result<()> {
         #[cfg(unix)]
         if replace {
