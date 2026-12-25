@@ -602,15 +602,15 @@ mod tests {
             }
 
             let face = |bounds: egui::Rect, fill| {
-                fill == ink(surface.chrome) && bounds.contains(rect.center()) && bounds.contains(active_close.center()) && !bounds.contains(other.center())
+                fill == ink(surface.background) && bounds.contains(rect.center()) && bounds.contains(active_close.center()) && !bounds.contains(other.center())
             };
 
             let rail = |bounds: egui::Rect, fill| {
-                fill == ink(surface.background) && bounds.height() <= group.height() + 1.0 && bounds.contains_rect(group.shrink(1.0))
+                fill == ink(crate::appearance::dock_title_fill(&env)) && bounds.height() <= group.height() + 1.0 && bounds.contains_rect(group.shrink(1.0))
             };
 
             assert!(h.output().shapes.iter().any(|s| painted(&s.shape, s.clip_rect, &face).is_some()), "one selected face spans the title and its actions");
-            assert!(h.output().shapes.iter().any(|s| painted(&s.shape, s.clip_rect, &rail).is_some()), "the panel background fills the document tab rail");
+            assert!(h.output().shapes.iter().any(|s| painted(&s.shape, s.clip_rect, &rail).is_some()), "the dock title fill spans the document tab rail");
             let (first, second) = if rect.left() < other.left() { (current, other) } else { (background, rect) };
             let close = h.get(By::new().role(Role::Button).label(&control("Close {title}", first))).rect();
 

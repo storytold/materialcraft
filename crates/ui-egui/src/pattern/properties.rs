@@ -59,13 +59,17 @@ pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: materialc
             .or_else(|| definition.params.iter().find(|other| other.id == "patterntype").map(|other| &other.default))
             .and_then(Value::as_i32);
 
-        for parameter in &definition.params {
+        for (index, parameter) in definition.params.iter().enumerate() {
             let value = node.parameters.get(parameter.id).unwrap_or(&parameter.default);
             if !active {
                 crate::properties::display_value(ui, parameter.label, value);
                 continue;
             }
 
+            // Each editable pattern parameter has its own function control.
+            if index > 0 {
+                craft_ui::display::Divider::horizontal().show(ui);
+            }
             let unsaved = saved.as_ref().is_some_and(|saved| saved.get(parameter.id).unwrap_or(&parameter.default) != value);
             let function = matches!(value, Value::Function(_));
             let (mut to_function, mut open, mut reset) = (false, false, false);

@@ -138,7 +138,12 @@ pub fn title(app: &MaterialCraftApp) -> String {
 /// `salt` tells one target's controls from another's.
 pub(crate) fn inspect(app: &mut MaterialCraftApp, ui: &mut Ui, salt: impl egui::AsIdSalt, mut body: impl FnMut(&mut MaterialCraftApp, &mut Ui)) {
     let title = title(app);
-    let _ = Panel::new(title).pad(craft_ui::contract::Pad::None).labels(LabelScheme::Inspector).id_salt(salt).show(ui, |ui, _| body(app, ui));
+    let _ = Panel::new(title)
+        .surface(craft_ui::style::SurfaceKind::Chrome)
+        .pad(craft_ui::contract::Pad::None)
+        .labels(LabelScheme::Inspector)
+        .id_salt(salt)
+        .show(ui, |ui, _| body(app, ui));
 }
 
 /// The Properties panel. Its values read as plain end-aligned text beside their sliders, boxed only while edited, as
@@ -150,8 +155,8 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             scope.values.set(NumberLook::Plain);
         },
         |ui| {
-            let theme = crate::appearance::inspector_theme(ui, &app.ui.prefs);
-            let _ = craft_ui::layout_components::Stack::new().fill().theme(theme).show(ui, |ui, _| shown(app, ui));
+            let themes = crate::appearance::inspector_themes(ui, &app.ui.prefs);
+            section::themed(ui, themes, |ui| shown(app, ui));
         },
     );
 }

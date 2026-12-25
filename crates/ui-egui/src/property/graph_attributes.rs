@@ -48,7 +48,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
             super::graph::physical_size(app, ui, target);
             show_type(app, ui, target, current.clone());
         }
-        crate::properties::caption::divider(ui);
         let events = crate::properties::caption::checkbox(ui, tr("Include in Library scans"), listed, true);
         let _ = crate::edit_commit::send(
             app,

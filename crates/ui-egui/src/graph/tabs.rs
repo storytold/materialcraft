@@ -49,10 +49,10 @@ pub(crate) fn strip(app: &mut MaterialCraftApp, ui: &mut Ui, views: &[(usize, St
     let native = ui.ctx().viewport_id() != egui::ViewportId::ROOT && view_tabs::is_floating(app, selected);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), if native { egui::Sense::drag() } else { egui::Sense::hover() });
     let rect = title_controls::pixel_rect(ui, ui.layer_id(), rect);
-    let rail = craft_ui::style::rgba_color(env.tokens.color.surface.background);
+    let rail = craft_ui::style::rgba_color(crate::appearance::dock_title_fill(&env));
 
-    // Match the graph toolbar surface below the breadcrumb
-    let selected_fill = craft_ui::style::rgba_color(env.tokens.color.surface.chrome);
+    // Distinguish the selected document from the graphite rail when multiple graphs share it.
+    let selected_fill = craft_ui::style::rgba_color(env.tokens.color.surface.background);
     ui.painter().rect_filled(rect, 0.0, rail);
     if native && response.drag_started_by(egui::PointerButton::Primary) {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);

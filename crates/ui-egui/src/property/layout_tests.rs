@@ -79,6 +79,95 @@ fn node_of(def: &str) -> Harness<'static, MaterialCraftApp> {
 }
 
 #[test]
+fn section_bands_keep_titles_and_disclosures_readable_in_each_theme() {
+    use craft_ui::contract::ShowContainer as _;
+    use craft_ui::layout_components::Stack;
+    use craft_ui::runtime::env::Env;
+
+    let ctx = egui::Context::default();
+    MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    for (pair, mode) in crate::appearance::brightness_choices() {
+        app.ui.prefs.appearance.theme = Some(pair);
+        app.ui.prefs.appearance.mode = Some(mode);
+        eframe::App::raw_input_hook(&mut app, &ctx, &mut egui::RawInput::default());
+        let mut ratios = None;
+        // The token check has no renderer to consume the font atlas upload.
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let themes = crate::appearance::inspector_themes(ui, &app.ui.prefs);
+            Stack::new().theme(themes.header).show(ui, |ui, _| {
+                let env = Env::of(ui);
+                let colors = &env.tokens.color;
+                let contrast = |ink| craft_theme::contrast_ratio(ink, colors.surface.background);
+                let dock = craft_theme::contrast_ratio(colors.text.normal, crate::appearance::dock_title_fill(&env));
+                ratios = Some((dock, contrast(colors.text.normal), contrast(colors.text.muted)));
+            });
+        })
+        .textures_delta
+        .clear();
+        let (dock, title, disclosure) = ratios.unwrap();
+        assert!(dock >= 4.5 && title >= 4.5 && disclosure >= 3.0, "{mode:?} dock {dock}, title {title}, disclosure {disclosure}");
+    }
+}
+
+fn divider_rows(h: &Harness<'_, MaterialCraftApp>, bounds: egui::Rect) -> Vec<f32> {
+    fn rules(shape: &egui::Shape, width: f32, rows: &mut Vec<f32>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| rules(shape, width, rows)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().for_each(|part| rules(&part.shape, width, rows)),
+            egui::Shape::LineSegment { points: [a, b], .. } if a.y == b.y && (a.x - b.x).abs() > width * 0.8 => rows.push(a.y),
+            _ => {}
+        }
+    }
+
+    let mut rows = Vec::new();
+    for part in &h.output().shapes {
+        rules(&part.shape, bounds.width(), &mut rows);
+    }
+    rows.retain(|y| bounds.y_range().contains(*y));
+    rows
+}
+
+#[test]
+fn graph_attributes_have_space_before_physical_size_and_no_variable_dividers() {
+    let h = panel(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), "attributes");
+    let attributes = h.get_by_role_and_label(Role::Group, "Attributes").rect();
+    let group = h.get_by_role_and_label(Role::TextInput, "Group").rect();
+    let physical = h.get_by_role_and_label(Role::Heading, "PHYSICAL SIZE (CM)").rect();
+    let last_axis = h.get_by_role_and_label(Role::Slider, "Z physical size").rect();
+    assert!(physical.top() > group.bottom());
+    assert!(attributes.contains(last_axis.center()));
+    assert!(divider_rows(&h, attributes).is_empty());
+}
+
+#[test]
+fn section_bands_touch_and_only_adjacent_variables_have_dividers() {
+    let h = node_of("normal");
+    let base = h.get_by_role_and_label(Role::Group, "Base parameters").rect();
+    assert!(h.get_by_role_and_label(Role::Button, "BASE PARAMETERS").rect().left() > base.left());
+    let specific = h.get_by_role_and_label(Role::Group, "Specific parameters").rect();
+    let inputs = h.get_by_role_and_label(Role::Group, "Value inputs").rect();
+    let header = |name| h.get_by_role_and_label(Role::Heading, name).rect();
+    let dock_height = craft_ui::style::StyleCx::with_root(&h.ctx, |cx| cx.tokens.size.panel_header);
+    for (top, title) in [(base.top(), "BASE PARAMETERS"), (base.bottom(), "SPECIFIC PARAMETERS"), (specific.bottom(), "VALUE INPUTS")] {
+        let band = header(title);
+        assert!((band.top() - top).abs() < 1.0, "{title} starts at {}, expected {top}", band.top());
+        assert!((band.height() - dock_height).abs() < 1.0, "{title} height differs from the dock title");
+    }
+
+    let base_lines = divider_rows(&h, base);
+    let specific_lines = divider_rows(&h, specific);
+    assert_eq!(base_lines.len(), 5, "six base variables, including two with paired axes");
+    assert_eq!(specific_lines.len(), 2, "three specific variables");
+    assert!(divider_rows(&h, inputs).is_empty());
+    let intensity = h.get_by_role_and_label(Role::Slider, "Intensity").rect();
+    let next = h.get_by_role_and_label(Role::Button, "Parameter actions: Normal format").rect();
+    let space_above = specific_lines[0] - intensity.bottom();
+    let space_below = next.top() - specific_lines[0];
+    assert!(space_above > 0.0 && (space_above - space_below).abs() < 1.0);
+}
+
+#[test]
 fn a_missing_function_result_is_announced_from_the_base_header_until_recooked() {
     use materialcraft_engine::core::{FunctionGraph, Value};
 

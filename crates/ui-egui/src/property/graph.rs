@@ -14,7 +14,6 @@ use craft_ui::layout_components::Row;
 use craft_ui::list::{List, ListRow};
 use craft_ui::pickers::Select;
 use craft_ui::primitives::IconSpec;
-use craft_ui::sections::Section;
 use craft_ui::style::TypeRole;
 use craft_ui::text::TextField;
 use egui::Ui;
@@ -186,6 +185,7 @@ fn input_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget
         let mut last_group: Option<&str> = None;
         for ((exposed, current), changed) in snapshot.exposed.iter().zip(unsaved.iter().copied()) {
             if last_group != Some(exposed.group.as_str()) && !exposed.group.is_empty() {
+                super::caption::break_group(ui);
                 let _ = Text::new(exposed.group.clone()).role(TypeRole::SectionCaption).shade(Shade::Muted).show(ui);
             }
             last_group = Some(exposed.group.as_str());
@@ -214,7 +214,7 @@ fn input_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget
 fn ports(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, key: &str, title: &str, entries: &[(NodeId, String)]) {
     section(ui, key, title, |ui| {
         for (node, label) in entries {
-            let _ = Section::new(label.clone()).id_salt((target, *node)).initially_open(false).show(ui, |ui, _| {
+            super::section::port(ui, label, (target, *node), |ui| {
                 super::graph_port::details(app, ui, *node);
             });
         }

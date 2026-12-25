@@ -148,7 +148,6 @@ pub(crate) fn default_value(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node
             let events = field.show(ui).edit.events;
             let _ = edit_commit::send(app, &events, "graph.node.input_setting", |v| json!({"id":node.id.0,"setting":key,"value":v}));
         }
-        crate::properties::caption::divider(ui);
         let events = crate::properties::caption::checkbox(ui, tr("Clamp"), input.clamp, true);
         let _ = edit_commit::send(app, &events, "graph.node.input_setting", |v| json!({"id":node.id.0,"setting":"clamp","value":v}));
     }

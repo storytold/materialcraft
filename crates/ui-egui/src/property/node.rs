@@ -245,6 +245,7 @@ pub(super) fn specific_row(
             param_row(app, ui, node.id, &node.def, parameter, current.clone(), changed, actions)
         });
     } else {
+        super::caption::break_group(ui);
         param_row(app, ui, node.id, &node.def, parameter, current, changed, &mut |_| {});
     }
 }
@@ -474,6 +475,7 @@ fn instance_param(
     {
         super::parameter_control::row(app, ui, node, &descriptor, None, literal);
     } else {
+        super::caption::break_group(ui);
         literal(app, ui, &mut |_| {});
     }
 }

@@ -92,7 +92,7 @@ pub(crate) fn caption(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: Pan
     bar.set_clip_rect(rect);
     let env = Env::of(&bar);
     let pad = env.tokens.space.pad.control;
-    bar.painter().rect_filled(rect, 0.0, craft_ui::style::rgba_color(env.tokens.color.surface.background));
+    bar.painter().rect_filled(rect, 0.0, craft_ui::style::rgba_color(crate::appearance::dock_title_fill(&env)));
     let (action, edge) = trailing(app, &mut bar, target, title, rect);
     let face = egui::Rect::from_min_max(rect.min + egui::vec2(pad, 0.0), egui::pos2(edge - pad, rect.bottom()));
     heading(&bar, bar.painter(), target, title, face, true);
@@ -111,11 +111,11 @@ pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: Panel
     let colors = &env.tokens.color;
     let hovered = ui.ctx().rect_contains_pointer(layer, rect);
     let fill = if active {
-        colors.surface.chrome
+        colors.surface.background
     } else if hovered {
         colors.surface.control
     } else {
-        colors.surface.background
+        crate::appearance::dock_title_fill(&env)
     };
 
     // Cover the native selection stroke without replacing the dock’s hit targets

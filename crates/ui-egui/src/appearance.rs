@@ -64,41 +64,88 @@ fn selection(prefs: &Prefs) -> (ThemeId, ModeChoice, Size) {
     (id, mode, choice.size.unwrap_or(defaults.size))
 }
 
-/// The inspector's text wells, closed pickers and field dividers use the graph surface. Keep Craft's
-/// disabled, hover, focus, error and high-contrast states, including user accents.
-pub(crate) fn inspector_theme(ui: &egui::Ui, prefs: &Prefs) -> craft_ui::contract::ThemeScope {
+/// Keep the disclosure accent local to section headings. Muted text in the controls keeps its usual ink.
+#[derive(Clone, Default)]
+pub(crate) struct InspectorThemes {
+    pub body: craft_ui::contract::ThemeScope,
+    pub header: craft_ui::contract::ThemeScope,
+}
+
+/// All dock captions share the graphite surface, including detached graph windows.
+pub(crate) fn dock_title_fill(env: &craft_ui::runtime::env::Env) -> craft_theme::Rgba {
+    let canvas = env.tokens.color.surface.canvas;
+    if env.view().mode() == craft_theme::Mode::Dark && env.view().contrast() == craft_theme::Contrast::Standard {
+        const GRAPHITE_LIGHTNESS: f64 = 0.92;
+        let mut shade = canvas.to_oklch();
+        shade.l *= GRAPHITE_LIGHTNESS;
+        shade.to_rgba()
+    } else {
+        canvas
+    }
+}
+
+/// Let the single gap between groups show through. A frame around each group would add
+/// two more edges to the same split. Restore the original theme inside each panel.
+pub(crate) fn dock_themes(ui: &egui::Ui, prefs: &Prefs) -> (craft_ui::contract::ThemeScope, craft_ui::contract::ThemeScope) {
+    use craft_ui::contract::ThemeScope;
+    let (id, _, _) = selection(prefs);
+    let mode = craft_ui::runtime::env::Env::of(ui).view().mode();
+    let key = egui::Id::unique(("dock-surfaces", &id, mode));
+    ui.data_mut(|data| {
+        if let Some(scopes) = data.get_temp::<(ThemeScope, ThemeScope)>(key) {
+            return Some(scopes);
+        }
+        let theme = craft_theme::builtins().iter().find(|theme| theme.id == id)?;
+        let mut shell = theme.clone();
+        shell.pins.get_mut(mode).colors.insert(craft_theme::ColorToken::LineBorder, craft_theme::Rgba::TRANSPARENT);
+        let scopes = (ThemeScope::new().theme(Arc::new(shell)), ThemeScope::new().theme(Arc::new(theme.clone())));
+        data.insert_temp(key, scopes.clone());
+        Some(scopes)
+    })
+    .unwrap_or_default()
+}
+
+/// Match the toolbar's field wells. Keep the disclosure accent and stronger rules local to Properties.
+pub(crate) fn inspector_themes(ui: &egui::Ui, prefs: &Prefs) -> InspectorThemes {
     use craft_theme::{ColorToken, ThemeDef};
+    use craft_ui::contract::ThemeScope;
     use craft_ui::runtime::env::Env;
-    let scope = craft_ui::contract::ThemeScope::new();
     let env = Env::of(ui);
     let colors = &env.tokens.color;
     let canvas = colors.surface.canvas;
     let divider = colors.line.divider;
-    let background = colors.surface.background;
+    let background = colors.surface.chrome;
+    let band = colors.surface.background;
     // Keep a stronger theme rule, including high-contrast dividers.
     let darken = craft_theme::relative_luminance(canvas) < craft_theme::relative_luminance(divider)
         && craft_theme::contrast_ratio(canvas, background) > craft_theme::contrast_ratio(divider, background);
-    if canvas == colors.surface.sunken && !darken {
-        return scope;
-    }
     let (id, _, _) = selection(prefs);
-    let mode = craft_ui::style::StyleCx::of_env(ui.ctx(), &env).mode();
-    let key = egui::Id::unique(("properties-theme", &id, mode, canvas.0, darken));
-    let theme = ui.data_mut(|data| {
-        if let Some(theme) = data.get_temp::<Arc<ThemeDef>>(key) {
-            return Some(theme);
+    let cx = craft_ui::style::StyleCx::of_env(ui.ctx(), &env);
+    let (mode, contrast) = (cx.mode(), cx.contrast());
+    let accent = colors.accent.indicator;
+    let key = egui::Id::unique(("properties-theme", &id, mode, contrast, canvas, darken, accent, colors.text.normal, band, colors.surface.sunken));
+    ui.data_mut(|data| {
+        if let Some(themes) = data.get_temp::<InspectorThemes>(key) {
+            return Some(themes);
         }
-        let mut theme = craft_theme::builtins().iter().find(|theme| theme.id == id)?.clone();
+        let mut theme: ThemeDef = craft_theme::builtins().iter().find(|theme| theme.id == id)?.clone();
         let pins = &mut theme.pins.get_mut(mode).colors;
-        pins.insert(ColorToken::SurfaceSunken, canvas);
+        if contrast == craft_theme::Contrast::Standard {
+            pins.insert(ColorToken::StateDisabledFill, colors.surface.sunken);
+        }
         if darken {
             pins.insert(ColorToken::LineDivider, canvas);
         }
-        let theme = Arc::new(theme);
-        data.insert_temp(key, theme.clone());
-        Some(theme)
-    });
-    theme.map_or_else(Default::default, |theme| scope.theme(theme))
+        let body = ThemeScope::new().theme(Arc::new(theme.clone()));
+
+        let pins = &mut theme.pins.get_mut(mode).colors;
+        pins.insert(ColorToken::TextNormal, craft_theme::ensure_contrast(colors.text.normal, band, craft_theme::text_contrast_min(contrast)));
+        pins.insert(ColorToken::TextMuted, craft_theme::ensure_contrast(accent, band, craft_theme::non_text_contrast_min(contrast)));
+        let themes = InspectorThemes { body, header: ThemeScope::new().theme(Arc::new(theme)) };
+        data.insert_temp(key, themes.clone());
+        Some(themes)
+    })
+    .unwrap_or_default()
 }
 
 /// The root environment each frame, including the app's repeating shortcuts and number fields that keep Enter.
@@ -110,6 +157,7 @@ pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     root.shortcuts_repeat = true;
     // Enter in a number field commits it and leaves the window open, as production's windows never closed on Enter.
     root.values.set(craft_ui::text::NumberEnter::Commits);
+    root.values.set(craft_ui::style::ScrollBarRest::Solid);
     root
 }
 

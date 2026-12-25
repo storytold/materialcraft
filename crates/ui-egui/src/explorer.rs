@@ -392,7 +392,11 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let mut output = None;
     Stack::new().fill().show(ui, |ui, _| {
         toolbar(app, ui);
-        output = crate::docking::list_body().command_scope(crate::commands::EXPLORER_SCOPE).show(ui, |ui, _| explorer_tree::show(app, ui)).inner;
+        output = Stack::new()
+            .fill()
+            .command_scope(crate::commands::EXPLORER_SCOPE)
+            .show(ui, |ui, _| crate::docking::list_body(ui, |ui| explorer_tree::show(app, ui)))
+            .inner;
         strip(ui);
     });
 

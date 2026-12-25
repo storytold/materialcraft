@@ -148,6 +148,7 @@ pub(super) fn row(
     base: Option<(BaseParameter, bool)>,
     mut literal: impl FnMut(&mut MaterialCraftApp, &mut Ui, super::parameter::Actions<'_>),
 ) -> bool {
+    super::caption::function_parameter(ui);
     let accepts_input = base.is_some_and(|(_, accepts)| accepts);
     let base = base.map(|(parameter, _)| parameter);
     let (function, bound) = {

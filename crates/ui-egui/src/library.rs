@@ -248,8 +248,8 @@ fn pane_minimums(ui: &Ui, icons: LibraryIcons, labels: bool) -> (f32, f32) {
     let env = Env::of(ui);
     let cx = StyleCx::of_env(ui.ctx(), &env);
     let size = picture_size(icons, labels, cx.tokens.size.thumb.lg);
-    let padding = 2.0 * craft_ui::contract::pad_of(&env.tokens, crate::docking::PANEL_INSET);
-    (cx.control().height + padding, tile_grid(icons, labels, size).column_width(ui) + padding)
+    let bar = cx.scroll_bar().thickness;
+    (cx.control().height + bar, tile_grid(icons, labels, size).column_width(ui) + bar)
 }
 
 /// Draw the shared library tree and search results for the active editor, with the editor strip of the selected row
@@ -296,11 +296,9 @@ fn panes(app: &mut MaterialCraftApp, ui: &mut Ui, all: &Arc<Vec<LibraryEntry>>, 
         .divider_label(tr("Library divider"))
         .show(ui, |ui, body| {
             for (pane, rect) in body.group_frames::<LibraryPane>() {
-                Stack::new().show_at(ui, rect, |ui, _| match pane {
+                Stack::new().surface(SurfaceKind::Canvas).gap(Gap::None).show_at(ui, rect, |ui, _| match pane {
                     LibraryPane::Tree => {
                         tree_actions::toolbar(app, ui);
-                        Divider::horizontal().show(ui);
-
                         // Widget IDs retain a debug description of every distinct filter revision
                         let version = egui::util::hash((
                             app.session.document_id,
@@ -314,15 +312,16 @@ fn panes(app: &mut MaterialCraftApp, ui: &mut Ui, all: &Arc<Vec<LibraryEntry>>, 
                             &app.ui.library_reveal,
                             &app.ui.prefs.language,
                         ));
-                        crate::docking::list_body().show(ui, |ui, _| {
-                            let tree = CategoryTree { version, app, entries: all };
-                            craft_ui::contract::MemoView::new("library-categories", tree, |tree, ui| category_tree(tree.app, ui, tree.entries)).show(ui);
+                        Stack::new().fill().show(ui, |ui, _| {
+                            crate::docking::list_body(ui, |ui| {
+                                let tree = CategoryTree { version, app, entries: all };
+                                craft_ui::contract::MemoView::new("library-categories", tree, |tree, ui| category_tree(tree.app, ui, tree.entries)).show(ui);
+                            });
                         });
                     }
                     LibraryPane::Tiles => {
                         search_row(app, ui, target);
-                        Divider::horizontal().show(ui);
-                        crate::docking::list_body().surface(SurfaceKind::Sunken).show(ui, |ui, _| items(app, ui, all, target));
+                        Stack::new().fill().show(ui, |ui, _| crate::docking::list_body(ui, |ui| items(app, ui, all, target)));
                     }
                 });
             }

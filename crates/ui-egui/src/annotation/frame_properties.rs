@@ -26,7 +26,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, frame: &materialcraf
     let id = frame.id;
 
     crate::properties::section(ui, "frame-parameters", tr("Parameters"), |ui| {
-        crate::properties::caption::divider(ui);
         let events = crate::properties::caption::checkbox(ui, tr("Title Visible"), frame.title_visible, true);
         let _ = crate::edit_commit::send(app, &events, "graph.frame.edit", |v| json!({"id": id, "titleVisible": v}));
 

@@ -83,7 +83,6 @@ fn set<T: serde::Serialize>(app: &mut MaterialCraftApp, parameter: &str, events:
 
 /// A check box and its edits
 fn checkbox(ui: &mut Ui, label: &'static str, on: bool, enabled: bool) -> EditEvents<bool> {
-    caption::divider(ui);
     caption::checkbox(ui, tr(label), on, enabled)
 }
 
@@ -278,8 +277,7 @@ fn environment(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     set(app, "envEnabled", &checkbox(ui, "Enabled", env_enabled, true));
     set(app, "exposure", &slider(ui, "Exposure", exposure, View3d::EXPOSURE, None, 2, true));
-    caption::divider(ui);
-    caption::caption(ui, tr("Rotation Angle"), false);
+    caption::variable(ui, tr("Rotation Angle"), false);
     Row::new().show(ui, |ui, _| {
         // The panorama starts a quarter turn before the dial’s noon position
         let degrees = f64::from(env_rotation);

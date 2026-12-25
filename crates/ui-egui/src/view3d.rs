@@ -55,7 +55,7 @@ mod view3d_state;
 mod viewport_job;
 
 use craft_behavior::GesturePhase;
-use craft_ui::canvas::{Canvas, NavigationOptions, PasteboardColor, ToolHost, tool_pass};
+use craft_ui::canvas::{Canvas, NavigationOptions, ToolHost, tool_pass};
 use craft_ui::contract::{Gap, LeastWidth, Pad, PadEdges, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::{Picture, PictureSize};
 use craft_ui::layout_components::{Row, Stack};
@@ -223,7 +223,7 @@ fn picture_with_graph_drop(app: &mut MaterialCraftApp, ui: &mut Ui, accepting_en
     let _ = Stack::new().sizing(Sizing::Fill).command_scope(VIEW3D_SCOPE).show(ui, |ui, _| {
         let slot = DropAction::new(|_: &GraphDragPayload| true).sizing(Sizing::Fill).show(ui, |ui, _| {
             let accepting = DropAction::<GraphDragPayload>::accepting(ui);
-            let canvas = Canvas::new(tr("3D view")).pasteboard(PasteboardColor::DarkGray).navigation(navigation).show(ui, |ui, body| {
+            let canvas = Canvas::new(tr("3D view")).pasteboard(crate::data_colors::pasteboard(ui)).navigation(navigation).show(ui, |ui, body| {
                 // Only the drawing pass has a tool host
                 let Some(pass) = tool_pass(&body.env) else { return };
                 let ctx = ui.ctx().clone();

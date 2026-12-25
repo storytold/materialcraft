@@ -18,7 +18,7 @@ use craft_behavior::Axis as SplitAxis;
 use craft_behavior::dock::{Action, DockPlacement, DockSide, Layout, Location, Node, PanelState, Permissions, SplitSize};
 use craft_host::target::WindowKind;
 use craft_tracked::Tracked;
-use craft_ui::contract::{Bind, BodyCx, Pad, PadEdges, SizeLimits};
+use craft_ui::contract::{Bind, BodyCx, ShowContainer as _, SizeLimits, ThemeScope};
 use craft_ui::docking::{DockConfig, DockPanels, DockSource, GroupAt, HeaderPlace, PanelSpec, PanelSpecs, SourceKind};
 use craft_ui::layout_components::Stack;
 use craft_ui::patterns::dock::DockArea;
@@ -504,6 +504,15 @@ fn sync_image_panels(app: &mut MaterialCraftApp) {
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     sync_image_panels(app);
     title_controls::keyboard_navigation(ui.ctx());
+    let (frame, body) = crate::appearance::dock_themes(ui, &app.ui.prefs);
+    let room = ui.available_rect_before_wrap();
+    Stack::new().surface(craft_ui::style::SurfaceKind::Background).theme(frame).show_at_taking_room(ui, room, |ui, _| {
+        workspace(app, ui, body.clone());
+    });
+    crate::graph::tabs::floating(app, ui);
+}
+
+fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope) {
     let labels = Panel::ALL.map(|panel| logical_label(app, panel));
     let inactive = Panel::ALL.map(|panel| app.ui.dock.workspace.layout().panel_state(&panel) == PanelState::Open);
     if app.ui.dock.specs.labels != labels || app.ui.dock.specs.inactive != inactive {
@@ -535,7 +544,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         .filter(|(id, _, _)| !crate::graph::view_tabs::is_floating(app, *id))
         .map(|(id, label, _)| (id, label))
         .collect();
-    let mut panels = Panels { app: &mut *app, docked_graphs, caption: None, grouped: Vec::new() };
+    let mut panels = Panels { app: &mut *app, body_theme, docked_graphs, caption: None, grouped: Vec::new() };
     let mut area = DockArea::new(tr("Panels"), Bind::given(Arc::clone(&shown)), &specs, &mut panels, config);
     if let Some(panel) = focus {
         area = area.focus(panel);
@@ -570,12 +579,12 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             app.run("view.2d", serde_json::json!({key: false}));
         }
     }
-    crate::graph::tabs::floating(app, ui);
 }
 
 /// The panels' bodies for the dock area.
 struct Panels<'a> {
     app: &'a mut MaterialCraftApp,
+    body_theme: ThemeScope,
     docked_graphs: Vec<(usize, String)>,
     caption: Option<(Panel, egui::Rect)>,
     grouped: Vec<(Panel, egui::LayerId, bool)>,
@@ -700,7 +709,7 @@ impl DockPanels<Panel> for Panels<'_> {
             app.ui.dock.hovered = Some(*panel);
         }
 
-        match panel {
+        Stack::new().theme(self.body_theme.clone()).show_at(ui, ui.max_rect(), |ui, _| match panel {
             Panel::Graph => {
                 if let Some(id) = crate::graph::view_tabs::docked_id(app) {
                     crate::graph::tabs::canvas(app, ui, id);
@@ -715,7 +724,7 @@ impl DockPanels<Panel> for Panels<'_> {
             Panel::Properties => crate::properties::show(app, ui),
             Panel::Console => crate::windows::console(app, ui),
             Panel::History => crate::windows::history(app, ui),
-        }
+        });
     }
 
     fn footer(&mut self, panel: &Panel, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
@@ -725,12 +734,33 @@ impl DockPanels<Panel> for Panels<'_> {
     }
 }
 
-/// Hosted panels supply their own padding. Use the dock's regular body inset for
-/// Explorer, both Library panes and Properties to keep scrollbars clear of splitters.
-pub(crate) const PANEL_INSET: Pad = Pad::Regular;
-
-pub(crate) fn list_body() -> Stack<'static> {
-    Stack::new().fill().pad(PANEL_INSET).pad_edges(PadEdges::Inline)
+/// The splitter's generous drag target overlaps its neighbours. Give the collection its own
+/// clipped layer so a press on the edge of its scrollbar belongs to the collection. Keep the
+/// parent UI for command scope, focus, theme and accessibility.
+pub(crate) fn list_body<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let rect = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+    if !rect.is_positive() || craft_ui::runtime::measure::active(ui.ctx()) {
+        return contents(ui);
+    }
+    let parent = ui.layer_id();
+    let id = ui.scope_id().with("dock collection");
+    let layer = egui::LayerId::new(parent.order, id);
+    let ctx = ui.ctx().clone();
+    ctx.set_sublayer(parent, layer);
+    egui::Area::new(id)
+        .order(parent.order)
+        .fixed_pos(rect.min)
+        .default_size(rect.size())
+        .constrain(false)
+        .movable(false)
+        .sense(egui::Sense::hover())
+        .show(&ctx, |area| {
+            area.set_min_size(rect.size());
+            let mut list = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(rect));
+            list.shrink_clip_rect(rect);
+            contents(&mut list)
+        })
+        .inner
 }
 
 #[cfg(test)]
@@ -754,18 +784,18 @@ mod tests {
         h
     }
 
-    // Find the thin resting thumb in the actual panel, independent of its toolbar height and row count
+    // Find the full resting thumb at the current density, independent of toolbar height and row count
     fn idle_thumb(h: &egui_kittest::Harness<'_, MaterialCraftApp>, body: egui::Rect) -> egui::Rect {
-        fn find(shape: &egui::Shape, body: egui::Rect) -> Option<egui::Rect> {
+        fn find(shape: &egui::Shape, body: egui::Rect, thickness: f32) -> Option<egui::Rect> {
             match shape {
-                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, body)),
-                egui::Shape::PaintChunk(shapes) => shapes.iter().find_map(|s| find(&s.shape, body)),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, body, thickness)),
+                egui::Shape::PaintChunk(shapes) => shapes.iter().find_map(|s| find(&s.shape, body, thickness)),
                 egui::Shape::Rect(r) => {
                     let rect = r.rect;
                     let edge = body.right() - rect.right();
                     (body.contains(rect.center())
                         && (-0.5..=8.0).contains(&edge)
-                        && (rect.width() - 2.0).abs() < 0.1
+                        && (rect.width() - thickness).abs() < 0.1
                         && rect.height() >= 15.0
                         && rect.height() < body.height() * 0.65
                         && r.fill.a() > 0)
@@ -774,7 +804,8 @@ mod tests {
                 _ => None,
             }
         }
-        h.output().shapes.iter().find_map(|s| find(&s.shape, body)).unwrap_or_else(|| panic!("No resting thumb in {body:?}"))
+        let thickness = craft_ui::style::StyleCx::with_root(&h.ctx, |cx| cx.scroll_bar().thickness);
+        h.output().shapes.iter().find_map(|s| find(&s.shape, body, thickness)).unwrap_or_else(|| panic!("No resting thumb in {body:?}"))
     }
 
     fn drag_in_dock(h: &mut egui_kittest::Harness<'_, MaterialCraftApp>, from: egui::Pos2) {
@@ -801,7 +832,9 @@ mod tests {
     ) {
         let before = bounds(h);
         let thumb = idle_thumb(h, before);
-        let press = thumb.center() - vec2(inset, 0.0);
+        // Probe the same track locations regardless of the resting thumb width.
+        let press = thumb.right_center() - vec2(1.0 + inset, 0.0);
+        assert!(thumb.contains(press), "Press at {press:?} missed the visible thumb {thumb:?}");
         drag_in_dock(h, press);
         let after = bounds(h);
 
@@ -880,7 +913,9 @@ mod tests {
     fn left_divider_resizes_the_panel() {
         let mut h = overflow_window(1.0);
         let before = h.state().ui.dock.body_rect(Panel::Explorer).unwrap();
-        drag_in_dock(&mut h, egui::pos2(before.right() + 1.0, before.center().y));
+        let graph = h.state().ui.dock.body_rect(Panel::Graph).unwrap();
+        assert!(graph.left() > before.right(), "No room for a divider between {before:?} and {graph:?}");
+        drag_in_dock(&mut h, egui::pos2((before.right() + graph.left()) * 0.5, before.center().y));
         let after = h.state().ui.dock.body_rect(Panel::Explorer).unwrap();
 
         assert!(after.width() > before.width() + 5.0, "{before:?} -> {after:?}");
