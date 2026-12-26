@@ -5,10 +5,9 @@ use craft_color_ui::ui::{AreaMode, ChannelRow, ChannelRule, ColorArea, ColorStri
 use craft_theme::{ModelValues, Srgba};
 use craft_ui::buttons::IconButton;
 use craft_ui::choice::{Checkbox, SwatchFace};
-use craft_ui::contract::{Bind, FieldLayout, Gap, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Gap, Props as _, Show as _, ShowContainer as _};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::{Picture, PictureSize};
-use craft_ui::form::Field;
 use craft_ui::layout_components::{Grid, Row, Stack};
 use craft_ui::list::{ThumbAspect, ThumbSize};
 use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
@@ -52,7 +51,7 @@ pub(super) fn row(app: &mut MaterialCraftApp, ui: &mut Ui, target: ColorTarget) 
     let mut modes = app.view3d.property_colors.modes[target as usize];
     let label = tr(if target == ColorTarget::CameraBackground { "Background Color" } else { "Color" });
     let mut control = ColorControl::new(egui::Id::unique((app.session.document_id, target)), color, Channels::Swatch, false);
-    Field::new(label).layout(FieldLayout::Above).id_salt(target.key()).enabled(enabled).show(ui, |ui, _| {
+    crate::properties::caption::compound_field(ui, label).id_salt(target.key()).enabled(enabled).show(ui, |ui, _| {
         if control.row(app, ui, label, &mut modes) {
             app.view3d.property_colors.editor = Some((app.session.document_id, target));
             app.view3d.property_colors.material_editor = None;
@@ -88,8 +87,11 @@ fn input(
             app.view3d.property_colors.material_editor = Some(id);
             app.view3d.property_colors.editor = None;
         }
-        if let Some(sample) = app.view3d.property_colors.pick.take(id) {
-            control.set(control.sampled(sample, &modes).with_alpha(color.a));
+        // A measurement pass must not consume the pick before the real editor can apply it.
+        if craft_ui::runtime::measure::effect(ui.ctx(), "Property color sample")
+            && let Some(sample) = app.view3d.property_colors.pick.take(id)
+        {
+            control.set(control.picked(sample, &modes));
         }
         if app.view3d.property_colors.material_editor == Some(id) {
             let mut open = true;
@@ -133,37 +135,37 @@ pub(crate) fn display_input(
     input(app, ui, owner, label, color, channels, false)
 }
 
-fn mode_checkbox<'a>(name: &'static str, value: Bind<'a, bool>) -> Checkbox<'a> {
-    Checkbox::new(value).label(tr(name))
-}
-
 fn mode_checkboxes(ui: &mut Ui, modes: &mut ColorModes, stacked: bool) {
     // Measure the body caption separately from the checkbox indicator
-    let indicator = Checkbox::new(Bind::given(false)).measure_in(ui, Proposal::Ideal).x;
-    let gap = Env::of(ui).tokens.space.gap.inline;
+    let env = Env::of(ui);
+    let indicator =
+        if crate::appearance::is_graphite(&env) { env.tokens.size.control.sm } else { Checkbox::new(Bind::given(false)).measure_in(ui, Proposal::Ideal).x };
+    let gap = env.tokens.space.gap.inline;
     let caption = ["sRGB", "Float", "HSV"]
         .into_iter()
         .map(|name| craft_ui::display::Text::new(tr(name)).role(craft_ui::style::TypeRole::Body).measure_in(ui, Proposal::Ideal).x)
         .fold(0.0, f32::max);
     let width = indicator.ceil() + gap + caption.ceil() + gap;
     let columns = vec![ColumnWidth::Fixed(width.ceil()); if stacked { 1 } else { 2 }];
-    Grid::of_columns(columns).gap(if stacked { Gap::None } else { Gap::Row }).show(ui, |ui, _| {
-        toggle(ui, "sRGB", &mut modes.srgb);
-        toggle(ui, "Float", &mut modes.float);
+    Grid::of_columns(columns).gap(if stacked { Gap::Tight } else { Gap::Row }).show(ui, |ui, _| {
+        crate::toolbar::checkbox::bound(ui, tr("sRGB"), &mut modes.srgb);
+        crate::toolbar::checkbox::bound(ui, tr("Float"), &mut modes.float);
         if stacked {
-            toggle(ui, "HSV", &mut modes.hsv);
+            crate::toolbar::checkbox::bound(ui, tr("HSV"), &mut modes.hsv);
         }
     });
 }
 
-fn toggle(ui: &mut Ui, name: &'static str, on: &mut bool) {
-    mode_checkbox(name, Bind::bound(on)).show(ui);
+/// A screen or spectrum pick must be visible even when the previous swatch was clear.
+/// Keep intentional translucency such as a frame's default opacity.
+fn pick_alpha(color: Srgba) -> f32 {
+    if color.a > 0.0 { color.a } else { 1.0 }
 }
 
 fn eyedropper(app: &mut MaterialCraftApp, ui: &mut Ui, target: egui::Id) {
     let pick = &mut app.view3d.property_colors.pick;
     let available = pick.available(Env::of(ui).view().shell().caps);
-    if IconButton::new(IconId::new("eyedropper"))
+    if IconButton::new(IconId::new("mc-picker"))
         .label(tr("Pick color from screen"))
         .tooltip(tr("Pick color from screen"))
         .enabled(available && !pick.busy())
@@ -210,6 +212,7 @@ fn gray_channel(control: &mut ColorControl, ui: &mut Ui, modes: &ColorModes) {
     let shown = f64::from(if control.graph_channels || modes.srgb { control.color.r } else { srgb_to_linear(control.color.r) }) * max;
     let shown = if modes.float { shown } else { shown.round() };
     if let Some(row) = ChannelRow::new(tr("Grayscale"), Bind::given(shown), rule).short("L").track(vec![Srgba::BLACK, Srgba::WHITE]).show(ui) {
+        crate::properties::slider_underline(ui, row.response.id);
         control.events.extend(row.events.map(|v| {
             let level = (v / max) as f32;
             Srgba::from_rgb_array([if control.graph_channels || modes.srgb { level } else { linear_to_srgb(level) }; 3])
@@ -264,6 +267,7 @@ fn channels(control: &mut ColorControl, ui: &mut Ui, modes: &mut ColorModes, hsv
         let stops = (0..=count).map(|i| control.preview(replace(color, base, hsv, index, i as f32 / count as f32, hue_span), modes)).collect();
         let row = ChannelRow::new(tr(name), Bind::given(shown), rule).short(short).track(stops).checker(index == 3);
         if let Some(edit) = row.show(ui) {
+            crate::properties::slider_underline(ui, edit.response.id);
             if let Some(value) = edit.events.value()
                 && hsv
             {
@@ -292,7 +296,7 @@ pub(crate) fn windows(app: &mut MaterialCraftApp, ui: &mut Ui) {
         if let Some(sample) = app.view3d.property_colors.pick.take(egui::Id::unique((document, target))) {
             let (enabled, current) = target.read(app);
             if enabled {
-                target.set(app, sample.with_alpha(current.a));
+                target.set(app, sample.with_alpha(pick_alpha(current)));
             }
         }
     }
@@ -348,7 +352,7 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, m
             control.events.extend(edit.events.map(|v| AreaMode::Hue.model().to_srgb(&v.values).with_alpha(color.a)));
         }
         Stack::new().show(ui, |ui, _| {
-            let face = SwatchFace::new(control.preview(color, modes));
+            let face = SwatchFace::new(control.preview(color, modes).with_alpha(1.0));
             Picture::painter(tr("Color preview"), ThumbAspect::new(1, 1), move |p, rect| face.paint(p, rect))
                 .extent(PictureSize::Thumb(ThumbSize::Medium))
                 .description(color.to_hex())
@@ -407,6 +411,27 @@ fn icon(ui: &mut Ui, glyph: &'static str, name: &'static str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn picking_from_clear_shows_the_sample_and_preserves_partial_frame_opacity() {
+        let modes = ColorModes::default();
+        let sample = Srgba::rgb(0.25, 0.75, 0.6);
+        for graph in [false, true] {
+            for alpha in [0.0, 0.25] {
+                let old = Srgba::new(0.0, 0.0, 0.0, alpha);
+                let control = ColorControl::new(egui::Id::NULL, old, Channels::Rgba, graph);
+                let picked = control.picked(sample, &modes);
+                let shown = control.preview(picked, &modes);
+                assert!(shown.a > 0.0);
+                if alpha > 0.0 {
+                    assert_eq!(shown.a, old.a);
+                }
+                for (actual, wanted) in shown.to_rgb_array().into_iter().zip(sample.to_rgb_array()) {
+                    assert!((actual - wanted).abs() < 1e-5);
+                }
+            }
+        }
+    }
 
     #[test]
     fn closing_a_background_package_releases_only_its_color_modes() {

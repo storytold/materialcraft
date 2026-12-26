@@ -223,6 +223,8 @@ impl<'text> SbsReader<'text, '_> {
         graph.seed = base.seed;
         graph.seed_mode = base.seed_mode;
         graph.seed_function = base.functions.remove(&BaseParameter::RandomSeed);
+        graph.pixel_size = base.pixel_size;
+        graph.pixel_size_mode = base.pixel_size_mode;
         graph.pixel_ratio = base.pixel_ratio;
         graph.pixel_ratio_mode = base.pixel_ratio_mode;
         graph.tiling = base.tiling;

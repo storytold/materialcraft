@@ -126,25 +126,38 @@ pub(crate) const EXPLORER_GRAPH: &[Row] = &[
     it(GRAPH, "Export material...", EXPLORER_EXPORT_MATERIAL, None),
 ];
 
-/// The menu catalog (the target menu tree with our ids)
-pub const CATALOG: &[Row] = &[
+const FILE_OPEN: &[Row] = &[
     sub("File", "New", "Graph...", "ui.newGraph", Some("Ctrl+N")),
     sub("File", "New", "Function graph", "ui.newFunctionGraph", None),
     sub("File", "New", "Empty package", "file.newPackage", None),
+    #[cfg(not(target_arch = "wasm32"))]
+    sep("File"),
     it("File", "Open...", "file.open", Some("Ctrl+O")),
     sep("File"),
-    it("File", "Save", "file.save", Some("Ctrl+S")),
-    it("File", "Save as...", "file.saveAs", None),
+];
+
+pub(crate) const SAVES: &[Row] = &[it("File", "Save", "file.save", Some("Ctrl+S")), it("File", "Save as...", "file.saveAs", None)];
+
+const FILE_CLOSE: &[Row] = &[
     #[cfg(not(target_arch = "wasm32"))]
     it("File", "Save all", "file.saveAll", Some("Ctrl+Shift+S")),
+    #[cfg(not(target_arch = "wasm32"))]
+    sep("File"),
     it("File", "Close all", "ui.closeAll", None),
     sep("File"),
+];
+
+const TRANSFERS: &[Row] = &[
     it("File", "Import bitmap...", "file.importBitmap", None),
     it("File", "Import vector graphics...", "file.importVector", None),
     it("File", "Export outputs...", "ui.export", Some("Ctrl+B")),
     it("File", "Export material...", "file.exportMaterial", None),
     it("File", "Send to TextureCraft", "file.sendToTextureCraft", None),
+    #[cfg(target_arch = "wasm32")]
     sep("File"),
+];
+
+const MAIN: &[Row] = &[
     it("File", "Reload resources", "ui.reloadResources", None),
     sep("File"),
     it("File", "Exit", "ui.quit", None),
@@ -164,19 +177,6 @@ pub const CATALOG: &[Row] = &[
     it("Edit", "Preferences...", "ui.preferences", None),
     it("Tools", "Cancel rendering", "ui.cook.cancel", Some("Escape")),
     it("Tools", "Suspend engine", "ui.cook.suspend", Some("Shift+Escape")),
-    sep("Tools"),
-    it("Tools", "Compute graph", "graph.cook", None),
-    it("Tools", "Snap to grid", "ui.graph.snapToGrid", None),
-    it("Tools", "Compute nodes thumbnails", "ui.graph.computeThumbnails", None),
-    it("Tools", "Rebuild node thumbnails", "ui.graph.clearThumbnails", None),
-    it("Tools", "Previous pin", "ui.graph.previousPin", None),
-    it("Tools", "Next pin", "ui.graph.nextPin", Some("F2")),
-    it("Tools", "View outputs in 3D view", "ui.graph.viewOutputs", None),
-    it("Tools", "Reset and view outputs in 3D view", "ui.graph.resetViewOutputs", None),
-    it("Tools", "Clear cache", "ui.clearCache", Some("F5")),
-    it("Tools", "Create graph from selection", "graph.createFromSelection", None),
-    sep("Tools"),
-    it("Tools", "Plugin Manager...", "ui.pluginManager", None),
     it("Windows", "Maximize panel", "ui.maximizePanel", Some("Shift+Space")),
     it("Windows", "Reset layout", "ui.resetLayout", None),
     sep("Windows"),
@@ -188,8 +188,6 @@ pub const CATALOG: &[Row] = &[
     it("Windows", "2D View", "ui.view.2d", None),
     it("Windows", "Library", "ui.view.library", None),
     it("Windows", "History", "ui.view.history", None),
-    sep("Windows"),
-    it("Windows", "Main toolbar", "ui.view.toolbar", None),
     it("Help", "Tutorials...", "ui.help.tutorials", None),
     it("Help", "Release notes...", "ui.help.releaseNotes", None),
     it("Help", "Technical requirements...", "ui.help.requirements", None),
@@ -214,6 +212,43 @@ pub const CATALOG: &[Row] = &[
     it("Help", "Check for updates...", "ui.help.checkForUpdates", None),
     it("Help", "About MaterialCraft...", "ui.about", None),
 ];
+
+// The browser relies on individual saves and transfers in File. On desktop these
+// operations are available from Explorer and their keyboard shortcuts.
+const BAR_PARTS: &[&[Row]] = &[
+    FILE_OPEN,
+    #[cfg(target_arch = "wasm32")]
+    SAVES,
+    FILE_CLOSE,
+    #[cfg(target_arch = "wasm32")]
+    TRANSFERS,
+    MAIN,
+];
+
+/// The visible bar and the rows reported by ui.menu.list.
+pub(crate) const BAR: &[Row] = &joined::<{ total(BAR_PARTS) }>(BAR_PARTS);
+
+// Keep the graph and package actions registered even without a menu bar entry.
+// Their shortcuts, command state and context menus use the same definitions.
+const GRAPH_ACTIONS: &[Row] = &[
+    it("Graph", "Compute graph", "graph.cook", None),
+    it("Graph", "Snap to grid", "ui.graph.snapToGrid", None),
+    it("Graph", "Compute nodes thumbnails", "ui.graph.computeThumbnails", None),
+    it("Graph", "Rebuild node thumbnails", "ui.graph.clearThumbnails", None),
+    it("Graph", "Previous pin", "ui.graph.previousPin", None),
+    it("Graph", "Next pin", "ui.graph.nextPin", Some("F2")),
+    it("Graph", "View outputs in 3D view", "ui.graph.viewOutputs", None),
+    it("Graph", "Reset and view outputs in 3D view", "ui.graph.resetViewOutputs", None),
+    it("Graph", "Clear cache", "ui.clearCache", Some("F5")),
+    it("Graph", "Create graph from selection", "graph.createFromSelection", None),
+];
+
+// Preferences lists commands in catalog order. Keep all File actions together
+// even where the desktop bar leaves individual saves and transfers to Explorer.
+const COMMAND_PARTS: &[&[Row]] = &[FILE_OPEN, SAVES, FILE_CLOSE, TRANSFERS, MAIN, GRAPH_ACTIONS];
+
+/// All actions registered with the command board, including those outside the bar.
+pub const CATALOG: &[Row] = &joined::<{ total(COMMAND_PARTS) }>(COMMAND_PARTS);
 
 fn is_ui(id: &str) -> bool {
     id.starts_with("ui.")
@@ -348,7 +383,7 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
         "ui.preferences" => app.ui.windows.preferences = true,
         "ui.view.graph" => crate::graph::view_tabs::reveal(app),
         "ui.maximizePanel" => app.ui.dock.toggle_maximized(),
-        "ui.resetLayout" => app.ui.dock.reset(),
+        "ui.resetLayout" => reset_layout(app),
         "ui.closeAll" => crate::unsaved::guard(app, crate::unsaved::Guarded::Menu { id: id.to_string() }),
         "file.newPackage" => {
             app.run("file.newPackage", serde_json::json!({}));
@@ -376,8 +411,6 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
         "ui.cook.cancel" => crate::cook::cancel(app),
         "ui.cook.suspend" => crate::cook::toggle_suspended(app),
         "graph.cook" if app.cooker.suspended => {}
-        "ui.pluginManager" => app.ui.windows.plugin_manager = true,
-        "ui.view.toolbar" => app.ui.prefs.show_toolbar = !app.ui.prefs.show_toolbar,
         #[cfg(not(target_arch = "wasm32"))]
         "ui.help.exportLog" => crate::native_dialogs::export_log(app),
         _ => {
@@ -425,12 +458,29 @@ pub fn shortcut_of(id: &str) -> Option<&'static str> {
     CATALOG.iter().find(|i| i.id == id).and_then(|i| i.shortcut).or_else(|| materialcraft_engine::find(id).and_then(|c| c.shortcut))
 }
 
+/// The dock owns the panel splits. Graph windows, image tools and toolbar placements live outside it.
+fn reset_layout(app: &mut MaterialCraftApp) {
+    crate::graph::view_tabs::dock_all(app);
+    app.ui.dock.reset();
+    app.ui.graph_toolbars = Default::default();
+    app.ui.function_toolbars = Default::default();
+    app.ui.view_toolbars = Default::default();
+    app.ui.library_tree_width = 0.0;
+
+    // The 2D view would otherwise reopen these panels when the dock next draws.
+    if (app.session.view2d.information || app.session.view2d.histogram)
+        && app.run("view.2d", serde_json::json!({"information": false, "histogram": false})).is_none()
+    {
+        return;
+    }
+    app.toast(crate::i18n::tr("Layout reset"), false);
+}
+
 /// Menu items for `ui.menu.list`
 pub fn list(app: &MaterialCraftApp, ctx: &egui::Context) -> Value {
     let modality = crate::shell::modality::Modality::capture(app, ctx);
     Value::Array(
-        CATALOG
-            .iter()
+        BAR.iter()
             .filter(|i| i.label != "-")
             .map(|i| {
                 let key = if i.id == "ui.quit" { "window.quit" } else { i.id };

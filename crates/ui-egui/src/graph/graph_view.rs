@@ -22,6 +22,8 @@ pub struct GraphView {
     pub rects: Vec<(NodeId, Rect)>,
     /// Ports on screen last frame, each node's in its kind's port order
     pub ports: Vec<PortHit>,
+    /// Visible connector radius in screen coordinates, updated with the canvas transform.
+    pub(crate) port_radius: f32,
     pub frames: Vec<(u64, Rect)>,
     pub comments: Vec<(u64, Rect)>,
     pub pins: Vec<(u64, Rect)>,
@@ -171,8 +173,7 @@ impl GraphView {
     }
 
     pub(super) fn hits_port(&self, pos: Pos2) -> bool {
-        const PORT_RADIUS: f32 = 6.0;
-        self.ports.iter().any(|port| port.pos.distance_sq(pos) <= PORT_RADIUS * PORT_RADIUS)
+        self.ports.iter().any(|port| port.pos.distance_sq(pos) <= self.port_radius * self.port_radius)
     }
 
     /// Older NodeGraph releases use epsilon for the marquee inverse. At those scales pick the
@@ -310,6 +311,7 @@ impl Default for GraphView {
             search: None,
             rects: Vec::new(),
             ports: Vec::new(),
+            port_radius: 0.0,
             frames: Vec::new(),
             comments: Vec::new(),
             pins: Vec::new(),

@@ -21,7 +21,7 @@ use crate::MaterialCraftApp;
 use crate::i18n::tr;
 
 /// Draws every open dialog and window of the main window, in a fixed order: New graph, Export, Preferences, About,
-/// Shortcuts, Home, Plug-in manager, the unsaved-changes prompt, Expose parameter, then the browser's Save package
+/// Shortcuts, Home, the unsaved-changes prompt, Expose parameter, then the browser's Save package
 /// dialog or the update dialogs
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     crate::view3d::property_colors::windows(app, ui);
@@ -52,9 +52,6 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         crate::home_screen::show(app, ui);
     }
 
-    if app.ui.windows.plugin_manager {
-        crate::plugin_manager::show(app, ui);
-    }
     crate::graph::psd_exporter::show(app, ui);
     crate::unsaved::show(app, ui);
     crate::properties::ExposeParameterDialog::show(app, ui);

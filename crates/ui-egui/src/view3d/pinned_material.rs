@@ -1,7 +1,11 @@
 use crate::MaterialCraftApp;
-use materialcraft_engine::{GraphTab, GraphTarget, MaterialPreview, MaterialSource, Session, core::MaterialChannel, eval::NodeOutput};
+use materialcraft_engine::{
+    GraphTab, GraphTarget, MaterialPreview, MaterialSource, Session,
+    core::{MaterialChannel, NodeId},
+    eval::NodeOutput,
+};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     hash::{DefaultHasher, Hash, Hasher},
 };
 
@@ -66,6 +70,18 @@ pub(super) fn height_key(app: &MaterialCraftApp) -> Option<u64> {
 
 pub(crate) fn is_pinned(app: &MaterialCraftApp) -> bool {
     app.view3d.pinned.is_some()
+}
+
+/// The active graph can share node IDs with another graph or package retained by the pinned view.
+pub(crate) fn active_material_nodes(app: &MaterialCraftApp) -> BTreeSet<NodeId> {
+    let session = &app.session;
+    match &app.view3d.pinned {
+        None => session.material_source_nodes(session.graph),
+        Some(pin) if pin.document == session.document_id => {
+            pin.sources.values().filter(|source| source.graph == session.graph).map(|source| source.node).collect()
+        }
+        Some(_) => BTreeSet::new(),
+    }
 }
 
 pub(crate) fn toggle_pin(app: &mut MaterialCraftApp) -> bool {

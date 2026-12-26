@@ -3,6 +3,7 @@
 //! and push it into the session, Cancel (or closing the window) drops it. Language, theme and scale take effect on
 //! Apply, never as a preview.
 
+mod classic;
 mod general_page;
 mod gesture_rows;
 mod graph_page;
@@ -19,9 +20,12 @@ mod view3d_page;
 
 use std::ops::RangeInclusive;
 
-use craft_ui::contract::{Bind, Show as _};
+use craft_ui::contract::Bind;
+use craft_ui::dialog::DialogHeaderLook;
 use craft_ui::form::{SliderField, SliderFieldLayout};
-use craft_ui::patterns::preferences::{PageSpec, PrefValue, PreferencesDraft, PreferencesMode, PreferencesModel, PreferencesWindow};
+use craft_ui::patterns::preferences::{PageSpec, PrefValue, PreferencesDraft, PreferencesModel};
+use craft_ui::runtime::env::with_env;
+use craft_ui::style::ModalBackdrop;
 use egui::Ui;
 
 #[cfg(any(target_os = "macos", test))]
@@ -45,15 +49,22 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     // The window's state is out of `app` for the call, so its binding and the model's `&mut app` do not overlap
     let mut window = std::mem::take(&mut app.ui.preferences.window);
     window.selected = app.ui.preferences_page.clone();
-    let mut model = PrefsDraft::new(app, ui.ctx());
-    let output = PreferencesWindow::new(Bind::bound(&mut window)).mode(PreferencesMode::Staged).embedded().show(ui, &mut model);
+    let model = PrefsDraft::new(app, ui.ctx());
+    let closed = with_env(
+        ui,
+        |scope| {
+            scope.values.set(DialogHeaderLook::Flat);
+            scope.values.set(ModalBackdrop::Clear);
+        },
+        |ui| classic::show(ui, &mut window, model),
+    );
     if window.selected != app.ui.preferences_page {
         app.ui.preferences.capturing = None;
         app.ui.preferences_page = window.selected.clone();
     }
     app.ui.preferences.window = window;
 
-    if output.closed.is_some() {
+    if closed {
         app.ui.windows.preferences = false;
         discard(app);
     }
@@ -217,7 +228,8 @@ impl PreferencesDraft for PrefsDraft<'_> {
 /// value changed this pass.
 pub(super) fn slider(ui: &mut Ui, label: &str, value: &mut f64, range: RangeInclusive<f64>, step: f64, decimals: usize) -> bool {
     let before = *value;
-    let _ = SliderField::new(label.to_owned(), Bind::bound(value), range).layout(SliderFieldLayout::Inline).step(step).typed_decimals(decimals).show(ui);
+    let field = SliderField::new(label.to_owned(), Bind::bound(value), range).layout(SliderFieldLayout::Inline).step(step).typed_decimals(decimals);
+    let _ = crate::properties::show_slider(ui, field);
     *value != before
 }
 

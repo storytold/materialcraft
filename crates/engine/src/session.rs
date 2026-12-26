@@ -578,7 +578,9 @@ impl Session {
     fn retire_intermediates(&mut self, previous: Option<&Package>) {
         let retire = |index: usize, cooked: &mut Cooked| {
             if let Some(previous) = previous {
-                let context = |package: &Package| package.graphs.get(index).map(|g| (g.size, g.seed, g.seed_mode));
+                let context = |package: &Package| {
+                    package.graphs.get(index).map(|g| (g.size, g.output_size_setting(), g.seed, g.seed_mode, g.pixel_size, g.pixel_size_mode))
+                };
                 if context(&self.pkg) == context(previous) {
                     return;
                 }

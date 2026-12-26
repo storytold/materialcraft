@@ -1,13 +1,13 @@
-use super::{input::input_editor, section};
+use super::{input::input_editor, section, section_closed};
 use crate::edit_commit;
-use crate::{MaterialCraftApp, i18n::tr};
+use crate::{
+    MaterialCraftApp,
+    i18n::{tr, trf},
+};
 use craft_behavior::{EditEvent, IconId, Selection};
 use craft_ui::buttons::IconButton;
-use craft_ui::contract::{
-    ActivateOn, Bind, CollectionEvent, Entry, FieldLayout, ItemCx, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
-};
+use craft_ui::contract::{ActivateOn, Bind, CollectionEvent, Entry, ItemCx, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
 use craft_ui::display::{Shade, Text};
-use craft_ui::form::Field;
 use craft_ui::layout_components::Row;
 use craft_ui::list::{List, ListRow};
 use craft_ui::pickers::Select;
@@ -16,7 +16,7 @@ use craft_ui::style::TypeRole;
 use craft_ui::text::TextField;
 use egui::Ui;
 use materialcraft_engine::GraphTarget;
-use materialcraft_engine::core::{ExposedParameter, Graph, MAX_SIZE_LOG2, MIN_SIZE_LOG2, NodeId, OutputFormat, ParameterInheritance, Value};
+use materialcraft_engine::core::{ExposedParameter, Graph, MAX_SIZE_LOG2, MIN_SIZE_LOG2, NodeId, OutputFormat, ParameterInheritance, SizeMode, Value};
 use serde_json::{Value as JsonValue, json};
 
 /// The command parameters for `target`: every graph command carries the document and graph it edits.
@@ -29,13 +29,15 @@ fn params(target: GraphTarget, mut parameters: JsonValue) -> JsonValue {
 /// What the inspector reads of a graph, copied once per pass so the controls can take the app mutably without
 /// cloning the graph's nodes.
 struct Snapshot {
-    size: [u32; 2],
+    output_size: Option<(SizeMode, [i32; 2])>,
     seed: f64,
+    seed_driven: bool,
     seed_mode: ParameterInheritance,
     format: OutputFormat,
     /// The exposed inputs in first-appearance group order, each with its current value.
     exposed: Vec<(ExposedParameter, Value)>,
     presets: Vec<String>,
+    inputs: Vec<(NodeId, String)>,
     outputs: Vec<(NodeId, String)>,
     /// Each image input's identifier and the resource bound to it.
     images: Vec<(String, Option<String>)>,
@@ -70,20 +72,21 @@ impl Snapshot {
             .map(|input| (input.identifier.clone(), graph.input_images.get(&input.identifier).cloned()))
             .collect();
         Snapshot {
-            size: graph.size,
+            output_size: graph.output_size_function.is_none().then(|| graph.output_size_setting()),
             seed: graph.seed as f64,
+            seed_driven: graph.seed_function.is_some(),
             seed_mode: graph.seed_mode,
             format: graph.format,
             exposed,
             presets: graph.presets.iter().map(|preset| preset.name.clone()).collect(),
+            inputs: graph.nodes.iter().filter(|n| n.is_graph_port() && n.def != "output").map(|n| (n.id, materialcraft_engine::eval::identifier(n))).collect(),
             outputs,
             images,
         }
     }
 }
 
-/// The inspector of a graph: attributes, and for a material graph its base parameters, and for the active one its
-/// inputs, input previews and outputs.
+/// Graph attributes and base parameters can be inspected independently of the canvas.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
     let Ok(graph) = target.get(&app.session) else {
         let _ = Text::new(tr("No graph is open")).show(ui);
@@ -101,14 +104,54 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
 
     // Attributes follow the base parameters, as on a node
     super::graph_attributes::show(app, ui, target);
-    physical_size(app, ui, target);
-    if target != GraphTarget::active(&app.session) {
-        return;
+    let active = target == GraphTarget::active(&app.session);
+    if active || !snapshot.exposed.is_empty() {
+        input_parameters(app, ui, target, &snapshot, &name, active);
     }
+    if active {
+        ports(app, ui, target, "graph-ports-in", tr("Inputs"), &snapshot.inputs);
+        ports(app, ui, target, "graph-outputs", tr("Outputs"), &snapshot.outputs);
+    }
+    parent_size(app, ui, target);
+}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum InputTab {
+    Parameters,
+    Preview,
+    Presets,
+}
+
+fn input_tab(ui: &mut Ui, target: GraphTarget, graph: &Snapshot) -> InputTab {
+    let id = egui::Id::unique(("materialcraft.properties.input-tab", target));
+    let previous = ui.data(|data| data.get_temp::<InputTab>(id)).unwrap_or(InputTab::Parameters);
+    let preview = !graph.exposed.is_empty() || !graph.outputs.is_empty() || !graph.images.is_empty();
+    let mut tab = match previous {
+        InputTab::Presets if graph.exposed.is_empty() => InputTab::Parameters,
+        InputTab::Preview if !preview => InputTab::Parameters,
+        _ => previous,
+    };
+    let tabs = [
+        Entry::new(InputTab::Parameters, tr("Parameters")),
+        Entry::new(InputTab::Preview, tr("Preview")).enabled(preview),
+        Entry::new(InputTab::Presets, tr("Presets")).enabled(!graph.exposed.is_empty()),
+    ];
+    let _ = super::input::button_choices(ui, tr("Input parameters"), Bind::bound(&mut tab), &tabs);
+    if tab != previous {
+        ui.data_mut(|data| data.insert_temp(id, tab));
+    }
+    tab
+}
+
+fn input_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, snapshot: &Snapshot, name: &str, active: bool) {
     // Compare only exposed values before the controls borrow the app mutably
     let unsaved: Vec<bool> = {
-        let saved = app.session.saved_package().and_then(|saved| saved.graphs.get(app.session.graph)).filter(|saved| saved.name == name);
+        let saved = app
+            .session
+            .saved_package()
+            .filter(|_| target.document == app.session.document_id)
+            .and_then(|saved| saved.graphs.get(target.graph))
+            .filter(|saved| saved.name == name);
 
         // As in Graph::input_value, the first declaration supplies the default
         let values: std::collections::HashMap<_, _> = saved
@@ -121,21 +164,37 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
     let any = unsaved.contains(&true);
 
     section(ui, "graph-inputs", &super::caption::marked(tr("Input parameters"), any), |ui| {
-        if snapshot.exposed.is_empty() {
-            let _ = Text::new(tr("Right-click a node parameter > Expose as graph input")).shade(Shade::Muted).show(ui);
-        } else {
-            presets_bar(app, ui, target, &snapshot);
+        // Presets, deleting a parameter and image binding operate only on the active graph. Setting
+        // an exposed value accepts an explicit document and graph, including a pinned target.
+        let tab = if active { input_tab(ui, target, snapshot) } else { InputTab::Parameters };
+        match tab {
+            InputTab::Parameters if snapshot.exposed.is_empty() => {
+                let _ = Text::new(tr("Right-click a node parameter > Expose as graph input")).shade(Shade::Muted).show(ui);
+            }
+            InputTab::Preview => {
+                input_previews(app, ui, target, snapshot);
+                if !snapshot.outputs.is_empty() {
+                    output_previews(app, ui, snapshot);
+                }
+            }
+            InputTab::Presets => presets_bar(app, ui, target, snapshot),
+            _ => {}
         }
         let mut last_group: Option<&str> = None;
         for ((exposed, current), changed) in snapshot.exposed.iter().zip(unsaved.iter().copied()) {
             if last_group != Some(exposed.group.as_str()) && !exposed.group.is_empty() {
+                super::caption::break_group(ui);
                 let _ = Text::new(exposed.group.clone()).role(TypeRole::SectionCaption).shade(Shade::Muted).show(ui);
             }
             last_group = Some(exposed.group.as_str());
 
             // Delete ends the caption line, so the control takes the panel's width as every other row's does
             let mut delete = false;
-            let mut actions = |ui: &mut Ui| delete |= IconButton::new(IconId::new("close")).label(tr("Delete input")).show(ui).clicked();
+            let mut actions = |ui: &mut Ui| {
+                if active && tab == InputTab::Parameters {
+                    delete |= IconButton::new(IconId::new("mc-close")).label(tr("Delete input")).show(ui).clicked();
+                }
+            };
             ui.push_id(target, |ui| {
                 input_editor(app, ui, exposed, current, changed, &mut actions, |app, events| {
                     let _ = edit_commit::send(app, events, "graph.exposed.set", |value| {
@@ -148,15 +207,26 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
             }
         }
     });
+}
 
-    input_previews(app, ui, target, &snapshot);
+fn ports(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, key: &str, title: &str, entries: &[(NodeId, String)]) {
+    section(ui, key, title, |ui| {
+        for (node, label) in entries {
+            super::section::port(ui, label, (target, *node), |ui| {
+                super::graph_port::details(app, ui, *node);
+            });
+        }
+    });
+}
 
+fn output_previews(app: &mut MaterialCraftApp, ui: &mut Ui, snapshot: &Snapshot) {
     let shown = app.session.view2d.node;
-    section(ui, "graph-outputs", tr("Outputs"), |ui| {
+    section(ui, "graph-output-previews", tr("Output previews"), |ui| {
         let order: Vec<usize> = (0..snapshot.outputs.len()).collect();
         let selection = snapshot.outputs.iter().position(|(node, _)| Some(*node) == shown).map_or_else(Selection::default, Selection::single);
-        let mut item =
-            |index: &usize, _cx: &mut ItemCx<'_, '_, usize>| ListRow::new(snapshot.outputs[*index].1.clone()).icon(IconSpec::svg(IconId::new("sign-out")));
+        let mut item = |index: &usize, _cx: &mut ItemCx<'_, '_, usize>| {
+            ListRow::new(snapshot.outputs[*index].1.clone()).icon(IconSpec::svg(IconId::new("mc-node-output")))
+        };
 
         // The outer panel handles scrolling
         let response = List::new(tr("Outputs"))
@@ -175,46 +245,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
     });
 }
 
-/// The open material graph's physical size in centimetres: three sliders, x, y and z. Zero means none.
-fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
-    const TRACK_LENGTH_CM: f64 = 100.0;
-
-    section(ui, "graph-physical-size", tr("Physical size (cm)"), |ui| {
-        for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
-            // Read for each axis, so an edit committed by an earlier axis in this frame is kept
-            let Ok(size) = target.get(&app.session).map(|graph| graph.physical_size) else { return };
-            let value = f64::from(size[axis]);
-
-            // Typed physical sizes may exceed the one-metre track
-            super::caption::caption(ui, label, false);
-            let name = format!("{label} {}", tr("physical size"));
-
-            // Preserve typed precision even for values below the track step
-            let field = super::parameter::slider(&name, value, 0.0..=value.max(TRACK_LENGTH_CM), 2)
-                .typed_range(0.0..=f64::from(f32::MAX))
-                .typed_decimals(6)
-                // The number shows what typing kept, up to those six decimals, not the track step's two
-                .field_decimals(craft_ui::form::FieldDecimals::Look);
-            let events = field.show(ui).edit.events;
-            let _ = edit_commit::send(app, &events, "graph.context", |shown| {
-                let mut edited = size;
-                edited[axis] = *shown as f32;
-                params(target, json!({"physicalSize": edited}))
-            });
-        }
-    });
-}
-
-/// Width, height, output format and random seed.
-fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot) {
-    let size = graph.size;
-    let seed = graph.seed;
-    let formats = [(OutputFormat::U8, "u8"), (OutputFormat::U16, "u16"), (OutputFormat::F16, "f16"), (OutputFormat::F32, "f32")];
-    let entries: Vec<Entry<&'static str>> = formats.iter().map(|(format, key)| Entry::new(*key, tr(format.label()).to_owned())).collect();
-    let current = formats.iter().find(|(format, _)| *format == graph.format).map_or("u8", |(_, key)| *key);
-    section(ui, "graph-base", tr("Base parameters"), |ui| {
-        for (axis, label) in [(0usize, "Width"), (1, "Height")] {
-            // A size read from a file may lie past the slider's end; it shows at the end
+/// The document's preview dimensions are independent of its local output offsets. Keep them reachable
+/// even for an inspected graph whose toolbar belongs to a different document.
+fn parent_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
+    section_closed(ui, "graph-parent-size", tr("Parent size"), |ui| {
+        for (axis, label) in [(0usize, "Parent width"), (1, "Parent height")] {
+            let Ok(size) = target.get(&app.session).map(|graph| graph.size) else { return };
             let exponent = size[axis].min(MAX_SIZE_LOG2);
             let caption = format!("{}  {} px", tr(label), 1u32 << exponent);
             let range = f64::from(MIN_SIZE_LOG2)..=f64::from(MAX_SIZE_LOG2);
@@ -225,24 +261,178 @@ fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
                 params(target, json!({"log2": edited}))
             });
         }
-        super::caption::caption(ui, tr("Output format"), false);
-        let events = Select::new(tr("Output format"), Bind::given(current), &entries).sizing(Sizing::FillWidth).show(ui).events;
-        let _ = edit_commit::send(app, &events, "graph.format", |format| params(target, json!({"format": format})));
-        // The inheritance menu ends the caption line, as a node parameter's actions do.
+    });
+}
+
+/// The open material graph's physical size in centimetres: three sliders, x, y and z. Zero means none.
+pub(super) fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
+    const TRACK_LENGTH_CM: f64 = 100.0;
+
+    section(ui, "graph-physical-size", tr("Physical size (cm)"), |ui| {
+        for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
+            // Read for each axis, so an edit committed by an earlier axis in this frame is kept
+            let Ok(size) = target.get(&app.session).map(|graph| graph.physical_size) else { return };
+            let value = f64::from(size[axis]);
+
+            // Typed physical sizes may exceed the one-metre track
+            super::caption::variable(ui, label, false);
+            let name = format!("{label} {}", tr("physical size"));
+
+            // Preserve typed precision even for values below the track step
+            let field = super::parameter::slider(&name, value, 0.0..=value.max(TRACK_LENGTH_CM), 2)
+                .typed_range(0.0..=f64::from(f32::MAX))
+                .typed_decimals(6)
+                // The number shows what typing kept, up to those six decimals, not the track step's two
+                .field_decimals(craft_ui::form::FieldDecimals::Look);
+            let events = super::slider_events(ui, |ui| field.show(ui));
+            let _ = edit_commit::send(app, &events, "graph.context", |shown| {
+                let mut edited = size;
+                edited[axis] = *shown as f32;
+                params(target, json!({"physicalSize": edited}))
+            });
+        }
+    });
+}
+
+/// Graph-local exponents are independent of the toolbar's parent resolution and axis lock.
+fn output_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot) {
+    let label = tr("Output size");
+    let Some((mode, size)) = graph.output_size else {
+        super::caption::variable(ui, label, false);
+        Text::new(tr("Controlled by a function")).shade(Shade::Muted).show(ui);
+        return;
+    };
+
+    // A graph without an image input resolves its implicit input mode against the parent
+    let (current, effective) = match mode {
+        SizeMode::Absolute => (ParameterInheritance::Absolute, SizeMode::Absolute),
+        _ => (ParameterInheritance::RelativeToParent, SizeMode::RelativeToParent),
+    };
+    if let Some(mode) = inheritance(ui, label, current) {
+        let value = super::output_size::initial(mode);
+        edit_commit::run_alone(app, "graph.outputSize", params(target, json!({"inheritance": mode, "value": value})));
+    }
+
+    let id = egui::Id::unique(("materialcraft.properties.output-size-link", target));
+    let linked = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(size[0] == size[1]);
+    let next = super::output_size::show(app, ui, size, effective, linked, "graph.outputSize", |value| params(target, json!({"value": value})));
+    if next != linked {
+        ui.data_mut(|data| data.insert_temp(id, next));
+    }
+}
+
+fn inheritance(ui: &mut Ui, label: &str, current: ParameterInheritance) -> Option<ParameterInheritance> {
+    let mut picked = None;
+    super::caption::line(
+        ui,
+        |ui| super::caption::caption(ui, label, false),
+        |ui| {
+            if let Some(mode) = super::parameter_control::inheritance_menu(ui, label, current, false, None).picked {
+                picked = Some(mode);
+            }
+        },
+    );
+    picked
+}
+
+fn output_format(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, format: OutputFormat) {
+    let label = tr("Output format");
+    let inherited = format == OutputFormat::Inherit;
+    let mode = if inherited { ParameterInheritance::RelativeToParent } else { ParameterInheritance::Absolute };
+    if let Some(picked) = inheritance(ui, label, mode) {
+        // Establish the same precision the evaluator uses for a top-level graph without a parent
+        let format = if picked == ParameterInheritance::Absolute { "u16" } else { "inherit" };
+        edit_commit::run_alone(app, "graph.format", params(target, json!({"format": format})));
+    }
+
+    let entries: Vec<_> =
+        OutputFormat::ALL.into_iter().filter(|format| *format != OutputFormat::Inherit).map(|format| Entry::new(format, tr(format.label()))).collect();
+    let events = super::picker(ui, || Select::new(label, Bind::given(format), &entries).placeholder(tr("Relative to parent")).enabled(!inherited));
+    let _ = edit_commit::send(app, &events, "graph.format", |format| params(target, json!({"format": format})));
+}
+
+fn pixel_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
+    let Ok(graph) = target.get(&app.session) else { return };
+    let current = graph.pixel_size_mode;
+    if let Some(mode) = inheritance(ui, tr("Pixel size"), current) {
+        edit_commit::run_alone(app, "graph.context", params(target, json!({"pixelSizeMode": mode})));
+    }
+
+    // A relative setting is an editable multiplier. Keep its mode when the user edits either axis
+    let Ok(graph) = target.get(&app.session) else { return };
+    let mode = match graph.pixel_size_mode {
+        ParameterInheritance::Absolute => ParameterInheritance::Absolute,
+        _ => ParameterInheritance::RelativeToParent,
+    };
+    let events = super::node::pixel_size(ui, graph.pixel_size).map(|value| match value {
+        Value::Float2(size) => size,
+        _ => graph.pixel_size,
+    });
+    let _ = edit_commit::send(app, &events, "graph.context", |size| params(target, json!({"pixelSize": size, "pixelSizeMode": mode})));
+}
+
+/// Edits only the supplied field, so a ratio edit cannot reset inherited tiling or physical dimensions.
+fn image_context(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
+    use materialcraft_engine::core::BaseParameter;
+    let Ok(graph) = target.get(&app.session) else { return };
+    let tiling = i32::from(graph.tiling[0]) | (i32::from(graph.tiling[1]) << 1);
+    let fields = [
+        (BaseParameter::PixelRatio, graph.pixel_ratio, graph.pixel_ratio_mode, "pixelRatioMode"),
+        (BaseParameter::Tiling, tiling, graph.tiling_mode, "tilingMode"),
+    ];
+    for (parameter, literal, mode, key) in fields {
+        let label = tr(parameter.label());
+        if let Some(next) = inheritance(ui, label, mode) {
+            edit_commit::run_alone(app, "graph.context", params(target, json!({(key): next})));
+        }
+
+        let descriptor = materialcraft_engine::nodes::ParameterDescriptor::base(parameter);
+        let entries: Vec<_> = descriptor.options.iter().enumerate().map(|(i, name)| Entry::new(i as i32, tr(name).to_owned())).collect();
+        let absolute = mode == ParameterInheritance::Absolute;
+        // The root graph inherits square pixels when no parent supplies the ratio.
+        let shown = if !absolute && parameter == BaseParameter::PixelRatio { 1 } else { literal };
+        let events = super::picker(ui, || Select::new(label, Bind::given(shown), &entries).enabled(absolute));
+        let _ = edit_commit::send(app, &events, "graph.context", |value| {
+            let patch = if parameter == BaseParameter::Tiling { json!({"tiling": [value & 1 != 0, value & 2 != 0]}) } else { json!({"pixelRatio": value}) };
+            params(target, patch)
+        });
+    }
+}
+
+/// The local settings inherited by the graph's nodes.
+fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot) {
+    section(ui, "graph-base", tr("Base parameters"), |ui| {
+        output_size(app, ui, target, graph);
+        output_format(app, ui, target, graph.format);
+        pixel_size(app, ui, target);
+        image_context(app, ui, target);
+        let mut randomize = false;
         let mut picked = None;
         super::caption::line(
             ui,
             |ui| super::caption::caption(ui, tr("Random seed"), false),
             |ui| {
-                if let Some(mode) = super::parameter_control::inheritance_menu(ui, tr("Random seed"), graph.seed_mode, None).picked {
+                if !graph.seed_driven {
+                    randomize |= super::parameter_control::randomize_button(ui);
+                }
+                if let Some(mode) = super::parameter_control::inheritance_menu(ui, tr("Random seed"), graph.seed_mode, false, None).picked {
                     picked = Some(mode);
                 }
             },
         );
         if let Some(mode) = picked {
-            app.run("graph.seed", params(target, json!({"inheritance": mode})));
+            edit_commit::run_alone(app, "graph.seed", params(target, json!({"inheritance": mode})));
         }
-        let events = super::parameter::slider(tr("Random seed"), seed, 0.0..=1000.0, 0).show(ui).edit.events;
+        if graph.seed_driven {
+            Text::new(tr("Controlled by a function")).shade(Shade::Muted).show(ui);
+            return;
+        }
+
+        if randomize {
+            let seed = super::parameter_control::random_seed(target.document);
+            edit_commit::run_alone(app, "graph.seed", params(target, json!({"seed": seed})));
+        }
+        let events = super::node::seed_slider(ui, graph.seed, 0);
         let _ = edit_commit::send(app, &events, "graph.seed", |value| params(target, json!({"seed": value.round() as i64})));
     });
 }
@@ -261,12 +451,16 @@ fn input_previews(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, 
 }
 
 pub(super) fn input_preview(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, id: &str, bound: Option<&String>, label: &str) {
+    // Input binding currently edits the active graph only.
+    if target != GraphTarget::active(&app.session) {
+        return;
+    }
     let resources: Vec<String> = app.session.pkg.resources.iter().map(|resource| resource.name.clone()).collect();
     let mut entries: Vec<Entry<Option<String>>> = vec![Entry::new(None, tr("None").to_owned())];
     entries.extend(resources.iter().map(|name| Entry::new(Some(name.clone()), name.clone())));
-    let _ = Field::new(label.to_owned()).layout(FieldLayout::Above).id_salt(id).show(ui, |ui, _| {
+    let _ = crate::properties::caption::field(ui, label.to_owned()).id_salt(id).show(ui, |ui, _| {
         Row::new().show(ui, |ui, _| {
-            let events = Select::new(label.to_owned(), Bind::given(bound.cloned()), &entries).sizing(Sizing::FillWidth).show(ui).events;
+            let events = super::picker(ui, || Select::new(label.to_owned(), Bind::given(bound.cloned()), &entries));
             for event in events.iter() {
                 if let EditEvent::Set { after, .. } | EditEvent::Commit { after, .. } = event {
                     match after {
@@ -276,12 +470,31 @@ pub(super) fn input_preview(app: &mut MaterialCraftApp, ui: &mut Ui, target: Gra
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            if IconButton::new(IconId::new("folder_open")).label(tr("Pick an image file (a mesh map baked in TextureCraft)")).show(ui).clicked() {
+            if IconButton::new(IconId::new("mc-folder")).label(tr("Pick an image file (a mesh map baked in TextureCraft)")).show(ui).clicked() {
                 let request = craft_host::PickRequest::open("import").filter("Images", materialcraft_engine::formats::IMAGE_EXTENSIONS);
                 let then = crate::native_dialogs::Then::BindInput(json!({"identifier": id}), crate::native_dialogs::GraphRef::active(app));
                 crate::native_dialogs::ask(app, request, then);
             }
         });
+    });
+
+    // Read the current binding after the picker. A change of color space must keep the selected resource.
+    let Ok(graph) = target.get(&app.session) else { return };
+    let Some(resource) = graph.input_images.get(id).filter(|name| app.session.pkg.resource(name).is_some()).cloned() else { return };
+    let current = (!graph.input_images_from_file.contains(id)).then(|| graph.input_images_linear.contains(id));
+    let entries = [Entry::new(None, tr("From file")), Entry::new(Some(false), "sRGB"), Entry::new(Some(true), tr("Linear"))];
+    let label = trf("Color space for {input}", &[("input", &id)]);
+    let events = super::picker_field(
+        ui,
+        |ui| super::caption::field(ui, tr("Color space")).id_salt(("input-color-space", id)),
+        || Select::new(label.clone(), Bind::given(current), &entries),
+    );
+    let _ = edit_commit::send(app, &events, "graph.input.bind", |linear| {
+        let mut payload = params(target, json!({"identifier": id, "resource": resource}));
+        if let Some(linear) = linear {
+            payload["linear"] = json!(linear);
+        }
+        payload
     });
 }
 
@@ -290,7 +503,8 @@ fn presets_bar(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, gra
     let entries: Vec<Entry<Option<usize>>> = graph.presets.iter().enumerate().map(|(index, name)| Entry::new(Some(index), name.clone())).collect();
     Row::new().show(ui, |ui, _| {
         let placeholder = if entries.is_empty() { tr("No presets yet") } else { tr("Presets") };
-        let events = Select::new(tr("Presets"), Bind::given(None), &entries).placeholder(placeholder).enabled(!entries.is_empty()).show(ui).events;
+        let select = Select::new(tr("Presets"), Bind::given(None), &entries).placeholder(placeholder).enabled(!entries.is_empty());
+        let events = super::section::picker_events(ui, select);
         for event in events.iter() {
             if let EditEvent::Set { after, .. } | EditEvent::Commit { after, .. } = event
                 && let Some(name) = after.and_then(|index| graph.presets.get(index))
@@ -300,10 +514,10 @@ fn presets_bar(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, gra
         }
         let _ = TextField::new(tr("Preset name"), Bind::bound(&mut app.preset_name)).placeholder(tr("Preset name")).show(ui);
         let named = !app.preset_name.trim().is_empty();
-        if IconButton::new(IconId::new("save")).label(tr("Save preset")).enabled(named).show(ui).clicked() {
+        if IconButton::new(IconId::new("mc-save")).label(tr("Save preset")).enabled(named).show(ui).clicked() {
             app.run("graph.preset.save", params(target, json!({"name": app.preset_name})));
         }
-        if IconButton::new(IconId::new("close")).label(tr("Delete preset")).enabled(named).show(ui).clicked() {
+        if IconButton::new(IconId::new("mc-close")).label(tr("Delete preset")).enabled(named).show(ui).clicked() {
             app.run("graph.preset.delete", params(target, json!({"name": app.preset_name})));
         }
     });
@@ -315,9 +529,156 @@ mod tests {
     use egui::{Event, Modifiers, PointerButton, accesskit::Role};
     use egui_kittest::{
         Harness,
-        kittest::{By, Queryable},
+        kittest::{By, NodeT as _, Queryable},
     };
     use serde_json::json;
+
+    #[test]
+    fn pinned_inputs_keep_their_values_editable_but_limit_presets_to_their_canvas() {
+        use materialcraft_engine::{
+            GraphTarget,
+            core::{ExposedParameter, Value},
+        };
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let target = GraphTarget::active(&app.session);
+        let parameter = ExposedParameter::new("Polished", Value::Bool(false));
+        app.session.graph_mut().unwrap().exposed.push(parameter.clone());
+        app.session.reset_history();
+        app.inspected_graph = Some(target);
+        assert!(crate::properties::toggle_pin(&mut app));
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 1800.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(move |ui, app: &mut MaterialCraftApp| super::show(app, ui, target), app);
+
+        harness.run();
+        harness.get_by_label("Presets").click();
+        harness.run();
+        assert!(harness.query_by_role_and_label(Role::TextInput, "Preset name").is_some());
+
+        harness.state_mut().run("file.newPackage", json!({"name": "Canvas"})).unwrap();
+        harness.state_mut().session.graph_mut().unwrap().exposed.push(parameter);
+        harness.run();
+        assert!(harness.query_by_role_and_label(Role::TextInput, "Preset name").is_none());
+        assert!(harness.query_by_role_and_label(Role::Button, "Delete input").is_none());
+        harness.get_by_role_and_label(Role::CheckBox, "Polished").click();
+        harness.run();
+
+        let session = &harness.state().session;
+        assert_eq!(target.get(session).unwrap().input_value("Polished"), Some(&Value::Bool(true)));
+        assert_eq!(session.graph().unwrap().input_value("Polished"), Some(&Value::Bool(false)));
+        harness.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(target.get(&harness.state().session).unwrap().input_value("Polished"), Some(&Value::Bool(false)));
+        harness.state_mut().run("package.activate", json!({"document": target.document})).unwrap();
+        harness.run();
+        assert!(harness.query_by_role_and_label(Role::TextInput, "Preset name").is_some());
+    }
+
+    #[test]
+    fn pinned_pixel_width_edits_the_graph_multiplier_and_undo_keeps_the_active_document() {
+        use materialcraft_engine::{GraphTarget, core::ParameterInheritance};
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let target = GraphTarget::active(&app.session);
+        app.inspected_graph = Some(target);
+        assert!(crate::properties::toggle_pin(&mut app));
+        app.run("file.newPackage", json!({"name": "Canvas"})).unwrap();
+        let canvas = GraphTarget::active(&app.session);
+        let original = target.get(&app.session).unwrap().pixel_size;
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 900.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(move |ui, app: &mut MaterialCraftApp| super::show(app, ui, target), app);
+
+        harness.run();
+        harness.get_by_role_and_label(Role::SpinButton, "Pixel width").click();
+        harness.run();
+        harness.key_press_modifiers(Modifiers::COMMAND, egui::Key::A);
+        harness.event(Event::Text("2".into()));
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+
+        let session = &harness.state().session;
+        let graph = target.get(session).unwrap();
+        assert_eq!(graph.pixel_size, [2.0, original[1]]);
+        assert_eq!(graph.pixel_size_mode, ParameterInheritance::RelativeToParent);
+        assert_eq!(canvas.get(session).unwrap().pixel_size, original);
+        harness.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(target.get(&harness.state().session).unwrap().pixel_size, original);
+        assert_eq!(GraphTarget::active(&harness.state().session), canvas);
+    }
+
+    #[test]
+    fn local_link_on_an_inactive_graph_couples_offsets_and_preserves_parent_dimensions() {
+        use materialcraft_engine::{GraphTarget, core::GraphSizeOffset};
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let target = GraphTarget::active(&app.session);
+        let graph = app.session.graph_mut().unwrap();
+        graph.size = [6, 5];
+        graph.relative_output_size = Some(GraphSizeOffset::Parent([-1, 0]));
+        app.session.reset_history();
+        app.inspected_graph = Some(target);
+        assert!(crate::properties::toggle_pin(&mut app));
+        app.run("file.newPackage", json!({"name": "Canvas"})).unwrap();
+        let active = app.session.document_id;
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 900.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(move |ui, app: &mut MaterialCraftApp| super::show(app, ui, target), app);
+
+        harness.run();
+        harness.get_by_role_and_label(Role::Button, "Link width and height").click();
+        harness.run();
+        assert_eq!(target.get(&harness.state().session).unwrap().size_px(), [32, 16]);
+        assert!(harness.get_by_role_and_label(Role::Slider, "Height").accesskit_node().is_disabled());
+        harness.get_by_role_and_label(Role::SpinButton, "Width").click();
+        harness.run();
+        harness.key_press_modifiers(Modifiers::COMMAND, egui::Key::A);
+        harness.event(Event::Text("1".into()));
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+
+        let graph = target.get(&harness.state().session).unwrap();
+        assert_eq!(graph.parent_size_px(), [64, 32]);
+        assert_eq!(graph.size_px(), [128, 64]);
+        assert_eq!(harness.state().session.document_id, active);
+        harness.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(target.get(&harness.state().session).unwrap().size_px(), [32, 16]);
+        harness.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(target.get(&harness.state().session).unwrap().size_px(), [32, 32]);
+    }
+
+    #[test]
+    fn graph_seed_accepts_typed_values_beyond_the_track_and_undo_restores_the_previous_value() {
+        let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let original = app.session.graph().unwrap().seed;
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 700.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(|ui, app: &mut MaterialCraftApp| super::show(app, ui, materialcraft_engine::GraphTarget::active(&app.session)), app);
+
+        harness.run();
+        harness.get_by_role_and_label(Role::SpinButton, "Random seed").click();
+        harness.run();
+        harness.key_press_modifiers(Modifiers::COMMAND, egui::Key::A);
+        harness.event(Event::Text("123456".into()));
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+
+        assert_eq!(harness.state().session.graph().unwrap().seed, 123456);
+        harness.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(harness.state().session.graph().unwrap().seed, original);
+    }
 
     #[test]
     fn one_physical_width_drag_undoes_in_one_step_without_changing_height_or_depth() {

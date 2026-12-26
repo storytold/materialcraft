@@ -5,8 +5,7 @@ use std::cell::RefCell;
 use craft_ui::contract::{Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::Divider;
 use craft_ui::list::ListRow;
-use craft_ui::menu::{Menu, MenuBar, MenuItem, MenuShortcutType, MenuTitle};
-use craft_ui::runtime::env::with_env;
+use craft_ui::menu::{Menu, MenuBar, MenuItem, MenuTitle};
 use craft_ui::style::TypeRole;
 use egui::Ui;
 use materialcraft_engine::Viewpoint;
@@ -31,26 +30,21 @@ const MENUS: &[(&str, MenuBody)] = &[
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let app = &RefCell::new(app);
-    let titles = MENUS.iter().map(|&(label, body)| MenuTitle::new(tr(label), move |ui| menu_body(&mut app.borrow_mut(), ui, body))).collect();
-    MenuBar::new(tr("3D view menu"), titles).in_view(true).keyboard(false).show(ui);
+    let titles = MENUS.iter().map(|&(label, body)| MenuTitle::new(tr(label), move |ui| body(&mut app.borrow_mut(), ui))).collect();
+    // Share the section height with the fixed 2D row, keeping the menu's overflow behavior.
+    let height = craft_ui::runtime::env::Env::of(ui).tokens.size.bar.options;
+    let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    let fill = craft_ui::runtime::env::Env::of(ui).tokens.color.surface.background;
+    ui.painter().rect_filled(row, 0.0, craft_ui::style::rgba_color(fill));
+    MenuBar::new(tr("3D view menu"), titles).in_view(true).keyboard(false).show_at(ui, row);
 }
 
 pub(super) fn context(app: &mut MaterialCraftApp, ui: &mut Ui, opener: &egui::Response) {
     Menu::context(tr("3D view menu"), opener).show(ui, |ui, _| {
         for &(label, body) in MENUS {
-            Menu::submenu_row(ui, tr(label), |ui, _| menu_body(app, ui, body));
+            Menu::submenu_row(ui, tr(label), |ui, _| body(app, ui));
         }
     });
-}
-
-fn menu_body(app: &mut MaterialCraftApp, ui: &mut Ui, body: MenuBody) {
-    with_env(
-        ui,
-        |scope| {
-            scope.values.set(MenuShortcutType::Label);
-        },
-        |ui| body(app, ui),
-    );
 }
 
 /// A noninteractive heading in the same type as the menu choices

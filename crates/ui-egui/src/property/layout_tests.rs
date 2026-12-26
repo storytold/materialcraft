@@ -78,6 +78,357 @@ fn node_of(def: &str) -> Harness<'static, MaterialCraftApp> {
     panel(app, def)
 }
 
+/// The real dock shares pointer handling among its controls. A standalone panel misses the
+/// brief popup on the first pressed frame, as does checking only after the button comes up.
+#[test]
+fn inherited_dropdowns_stay_closed_on_press_and_allow_picks_once_absolute() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    app.ui.windows.home = false;
+    let id = app.run("graph.node.add", json!({"def":"bitmap"})).unwrap()["id"].as_u64().unwrap();
+    app.run("graph.select", json!({"ids": [id]})).unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 1440.0)).build_eframe(move |cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+        app
+    });
+    h.run_steps(6);
+    // The first three are inherited. The bitmap's Stretch resize mode disables the entire Alignment row.
+    for label in ["Output format", "Pixel ratio", "Tiling mode", "Alignment"] {
+        let field = h.get_by_role_and_label(Role::ComboBox, label);
+        assert!(field.accesskit_node().is_disabled(), "{label} should be disabled");
+        let pos = field.rect().center();
+        h.event(egui::Event::PointerMoved(pos));
+        h.step();
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+            h.step();
+            assert!(h.query_by_role_and_label(Role::ListBox, label).is_none(), "{label} opened while disabled");
+        }
+    }
+
+    h.get_by_role_and_label(Role::Button, "Tiling mode inheritance: Relative to parent").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::MenuItemRadio, "Absolute").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::ComboBox, "Tiling mode").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::ListBoxOption, "No tiling").click();
+    h.run_steps(3);
+    assert_eq!(h.state().session.graph().unwrap().node(materialcraft_engine::core::NodeId(id)).unwrap().base.tiling, [false, false]);
+}
+
+#[test]
+fn section_bands_keep_titles_and_disclosures_readable_in_each_theme() {
+    use craft_ui::contract::ShowContainer as _;
+    use craft_ui::layout_components::Stack;
+    use craft_ui::runtime::env::Env;
+
+    let ctx = egui::Context::default();
+    MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    for (pair, mode) in crate::appearance::brightness_choices() {
+        app.ui.prefs.appearance.theme = Some(pair);
+        app.ui.prefs.appearance.mode = Some(mode);
+        eframe::App::raw_input_hook(&mut app, &ctx, &mut egui::RawInput::default());
+        let mut ratios = None;
+        // The token check has no renderer to consume the font atlas upload.
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let themes = crate::appearance::inspector_themes(ui, &app.ui.prefs);
+            Stack::new().theme(themes.header).show(ui, |ui, _| {
+                let env = Env::of(ui);
+                let colors = &env.tokens.color;
+                let contrast = |ink| craft_theme::contrast_ratio(ink, colors.surface.background);
+                let dock = craft_theme::contrast_ratio(colors.text.normal, crate::appearance::dock_title_fill(&env));
+                ratios = Some((dock, contrast(colors.text.normal), contrast(colors.text.muted)));
+            });
+        })
+        .textures_delta
+        .clear();
+        let (dock, title, disclosure) = ratios.unwrap();
+        assert!(dock >= 4.5 && title >= 4.5 && disclosure >= 3.0, "{mode:?} dock {dock}, title {title}, disclosure {disclosure}");
+    }
+}
+
+fn divider_rows(h: &Harness<'_, MaterialCraftApp>, bounds: egui::Rect) -> Vec<f32> {
+    fn rules(shape: &egui::Shape, width: f32, rows: &mut Vec<f32>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| rules(shape, width, rows)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().for_each(|part| rules(&part.shape, width, rows)),
+            egui::Shape::LineSegment { points: [a, b], .. } if a.y == b.y && (a.x - b.x).abs() > width * 0.8 => rows.push(a.y),
+            _ => {}
+        }
+    }
+
+    let mut rows = Vec::new();
+    for part in &h.output().shapes {
+        rules(&part.shape, bounds.width(), &mut rows);
+    }
+    rows.retain(|y| bounds.y_range().contains(*y));
+    rows
+}
+
+fn graphite_blur() -> Harness<'static, MaterialCraftApp> {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.run("graph.node.add", json!({"def": "blur"})).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(WIDTH, 1200.0))
+        .with_context_setup(|ctx| {
+            MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+            craft_ui::shell::embed::before_input(ctx, |_| craft_ui::runtime::frame::FrameInput::new(crate::appearance::root_env(&Default::default())));
+        })
+        .build_ui_state(|ui, app: &mut MaterialCraftApp| super::show(app, ui), app);
+    h.run();
+    h
+}
+
+fn slider_marks(h: &Harness<'_, MaterialCraftApp>, bounds: egui::Rect) -> Vec<(egui::Rect, egui::Color32)> {
+    fn collect(shape: &egui::Shape, bounds: egui::Rect, out: &mut Vec<(egui::Rect, egui::Color32)>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|part| collect(part, bounds, out)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().for_each(|part| collect(&part.shape, bounds, out)),
+            egui::Shape::Rect(r) if bounds.contains(r.rect.center()) && (r.rect.width() - r.rect.height()).abs() <= 1.0 => {
+                out.push((r.rect, r.fill));
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for entry in &h.output().shapes {
+        collect(&entry.shape, bounds, &mut out);
+    }
+    out
+}
+
+#[test]
+fn a_slider_readout_uses_the_numeric_face_at_rest() {
+    fn readout(shape: &egui::Shape, field: egui::Rect) -> Option<&egui::epaint::TextShape> {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|part| readout(part, field)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().find_map(|part| readout(&part.shape, field)),
+            egui::Shape::Text(text) if field.contains(text.galley.rect.translate(text.pos.to_vec2()).center()) => Some(text),
+            _ => None,
+        }
+    }
+    let h = graphite_blur();
+    let field = h.get_by_role_and_label(Role::SpinButton, "Intensity").rect();
+    let number = h.output().shapes.iter().find_map(|entry| readout(&entry.shape, field)).expect("painted value");
+    assert!(number.galley.job.sections.iter().all(|part| part.format.font_id.family == egui::FontFamily::Monospace));
+}
+
+#[test]
+fn a_slider_loses_its_accent_while_linked() {
+    let mut h = graphite_blur();
+    let height = h.get_by_role_and_label(Role::Slider, "Height");
+    assert!(height.accesskit_node().is_disabled());
+    let thumb =
+        |h: &Harness<'_, MaterialCraftApp>, bounds| slider_marks(h, bounds).into_iter().map(|(_, ink)| ink).find(|ink| ink.a() == u8::MAX).expect("thumb");
+    let linked = thumb(&h, height.rect());
+    h.get_by_role_and_label(Role::Button, "Link width and height").click();
+    h.run();
+    let height = h.get_by_role_and_label(Role::Slider, "Height");
+    assert!(!height.accesskit_node().is_disabled());
+    let unlocked = thumb(&h, height.rect());
+    assert!(unlocked.b() > unlocked.r());
+    assert!(linked.r().abs_diff(linked.b()) < unlocked.r().abs_diff(unlocked.b()) / 4);
+}
+
+#[test]
+fn hovering_a_slider_changes_the_thumb_fill_without_adding_a_ring() {
+    let mut h = graphite_blur();
+    let slider = h.get_by_role_and_label(Role::Slider, "Intensity");
+    let bounds = slider.rect();
+    let idle = slider_marks(&h, bounds);
+    slider.hover();
+    h.run();
+    let hovered = slider_marks(&h, bounds);
+    assert_eq!(idle.len(), hovered.len(), "hover added an extra mark");
+    assert!(idle.iter().zip(&hovered).any(|((a, old), (b, new))| a == b && old != new && *new == egui::Color32::WHITE));
+
+    h.event(egui::Event::PointerButton { pos: bounds.center(), button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    h.step();
+    let pressed = slider_marks(&h, bounds);
+    assert_eq!(idle.len(), pressed.len());
+    assert!(pressed.iter().any(|(_, ink)| *ink == egui::Color32::WHITE));
+}
+
+#[test]
+fn focusing_a_slider_number_replaces_its_underline_without_moving_the_control() {
+    let mut h = graphite_blur();
+    let field = h.get_by_role_and_label(Role::SpinButton, "Intensity");
+    let bounds = field.rect();
+    let underline = bounds.with_min_y(bounds.center().y + bounds.height() / 4.0);
+    assert!(!divider_rows(&h, underline).is_empty());
+
+    field.focus();
+    h.run();
+
+    let focused = h.get_all(By::new().label("Intensity")).find(|node| matches!(node.accesskit_node().role(), Role::SpinButton | Role::TextInput)).unwrap();
+    assert!(focused.is_focused());
+    assert_eq!(focused.rect(), bounds);
+    assert!(divider_rows(&h, underline).is_empty());
+}
+
+#[test]
+fn graph_attributes_have_space_before_physical_size_and_no_variable_dividers() {
+    let h = panel(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), "attributes");
+    let attributes = h.get_by_role_and_label(Role::Group, "Attributes").rect();
+    let group = h.get_by_role_and_label(Role::TextInput, "Group").rect();
+    let physical = h.get_by_role_and_label(Role::Heading, "PHYSICAL SIZE (CM)").rect();
+    let last_axis = h.get_by_role_and_label(Role::Slider, "Z physical size").rect();
+    assert!(physical.top() > group.bottom());
+    assert!(attributes.contains(last_axis.center()));
+    assert!(divider_rows(&h, attributes).is_empty());
+}
+
+#[test]
+fn section_bands_touch_and_only_adjacent_variables_have_dividers() {
+    let h = node_of("normal");
+    let base = h.get_by_role_and_label(Role::Group, "Base parameters").rect();
+    assert!(h.get_by_role_and_label(Role::Button, "BASE PARAMETERS").rect().left() > base.left());
+    let specific = h.get_by_role_and_label(Role::Group, "Specific parameters").rect();
+    let inputs = h.get_by_role_and_label(Role::Group, "Value inputs").rect();
+    let header = |name| h.get_by_role_and_label(Role::Heading, name).rect();
+    let dock_height = craft_ui::style::StyleCx::with_root(&h.ctx, |cx| cx.tokens.size.panel_header);
+    for (top, title) in [(base.top(), "BASE PARAMETERS"), (base.bottom(), "SPECIFIC PARAMETERS"), (specific.bottom(), "VALUE INPUTS")] {
+        let band = header(title);
+        assert!((band.top() - top).abs() < 1.0, "{title} starts at {}, expected {top}", band.top());
+        assert!((band.height() - dock_height).abs() < 1.0, "{title} height differs from the dock title");
+    }
+
+    let base_lines = divider_rows(&h, base);
+    let specific_lines = divider_rows(&h, specific);
+    assert_eq!(base_lines.len(), 5, "six base variables, including two with paired axes");
+    assert_eq!(specific_lines.len(), 2, "three specific variables");
+    assert!(divider_rows(&h, inputs).is_empty());
+    let intensity = h.get_by_role_and_label(Role::Slider, "Intensity").rect();
+    let next = h.get_by_role_and_label(Role::Button, "Parameter actions: Normal format").rect();
+    let space_above = specific_lines[0] - intensity.bottom();
+    let space_below = next.top() - specific_lines[0];
+    assert!(space_above > 0.0 && (space_above - space_below).abs() < 1.0);
+}
+
+#[test]
+fn a_missing_function_result_is_announced_from_the_base_header_until_recooked() {
+    use materialcraft_engine::core::{FunctionGraph, Value};
+
+    let mut h = node_of("value_processor");
+    let id = h.state().session.selection[0];
+    h.state_mut().session.cook();
+    h.run();
+    let warning = h.state().session.cooked.nodes[&id].error.clone().unwrap();
+    let warning = crate::i18n::tr(&warning);
+    let base = h.get_by_role_and_label(Role::Group, "Base parameters");
+    let button = base.get_by_role_and_label(Role::Button, warning);
+    assert!(button.rect().center().x > base.rect().center().x);
+    button.focus();
+    h.run();
+    assert!(h.get_by_role_and_label(Role::Button, warning).is_focused());
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(h.state().status, warning);
+
+    let target = json!({"kind": "parameter", "node": id, "parameter": "function"});
+    let function = FunctionGraph::constant(Value::Int(1));
+    h.state_mut().run("graph.function.set", json!({"target": target, "function": function})).unwrap();
+    h.state_mut().session.cook();
+    h.run();
+    assert!(h.state().session.cooked.nodes[&id].error.is_none());
+    assert!(h.query_by_role_and_label(Role::Button, warning).is_none());
+}
+
+#[test]
+fn composite_editors_include_their_color_alpha_and_interpolation_controls() {
+    let mut blend = node_of("blend");
+    let id = blend.state().session.selection[0];
+    let alpha = |app: &MaterialCraftApp| app.session.graph().unwrap().node(id).unwrap().params.get("alpha").and_then(|v| v.as_bool()).unwrap_or(true);
+    let original = alpha(blend.state());
+    blend.get_by_role_and_label(Role::CheckBox, "Alpha blending").click();
+    blend.run();
+    assert_ne!(alpha(blend.state()), original);
+    blend.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(alpha(blend.state()), original);
+
+    for (def, name) in [("bitmap", "Color space"), ("gradient_map", "Interpolation")] {
+        let panel = node_of(def);
+        let option = panel.get_by_role_and_label(Role::ComboBox, name);
+        assert!(!option.accesskit_node().is_disabled(), "{def} needs an editable {name}");
+    }
+}
+
+#[test]
+fn a_node_header_can_add_a_typed_input_or_prepare_an_exposure_without_committing_it() {
+    use materialcraft_engine::core::ValueType;
+
+    let mut h = node_of("blur");
+    let id = h.state().session.selection[0];
+    h.get_by_role_and_label(Role::Button, "Add value input").focus();
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    h.get_by_role_and_label(Role::MenuItem, "Float2").click();
+    h.run();
+    assert!(h.state().session.graph().unwrap().node(id).unwrap().input_values.values().any(|kind| *kind == ValueType::Float2));
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    h.run();
+    assert!(h.state().session.graph().unwrap().node(id).unwrap().input_values.is_empty());
+
+    h.get_by_role_and_label(Role::Button, "Expose as new graph input").click();
+    h.run();
+    h.get_by_role_and_label(Role::MenuItem, "Intensity").click();
+    h.run();
+    assert!(h.state().expose_parameter_dialog.is_some());
+    assert!(h.state().session.graph().unwrap().exposed.is_empty());
+}
+
+#[test]
+fn both_gradient_editors_set_the_same_addressing_flag() {
+    for def in ["gradient_map", "gradient_dynamic"] {
+        let mut h = node_of(def);
+        let id = h.state().session.selection[0];
+        for (label, repeat) in [("Repeat", true), ("Clamp", false)] {
+            h.get_by_label(label).click();
+            h.run();
+            let node = h.state().session.graph().unwrap().node(id).unwrap();
+            assert_eq!(node.params["repeat"].as_bool(), Some(repeat), "{def} {label}");
+        }
+    }
+}
+
+#[test]
+fn editing_node_pixel_height_preserves_pixel_width_and_output_dimensions() {
+    let mut h = node_of("uniform");
+    let id = h.state().session.selection[0];
+    let base = |app: &MaterialCraftApp| app.session.graph().unwrap().node(id).unwrap().base.clone();
+    let before = base(h.state());
+    h.get_by_role_and_label(Role::SpinButton, "Pixel height").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("2.375".into()));
+    h.key_press(egui::Key::Enter);
+    h.run();
+
+    let after = base(h.state());
+    assert_eq!(after.pixel_size, [before.pixel_size[0], 2.375]);
+    assert_eq!(after.size, before.size);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(base(h.state()), before);
+}
+
+#[test]
+fn combined_grayscale_weights_replace_the_overridden_channel_sliders_until_reset() {
+    use materialcraft_engine::core::{FunctionGraph, Value};
+    let mut h = node_of("grayscale_conversion");
+    let id = h.state().session.selection[0];
+    let function = FunctionGraph::constant(Value::Float4([0.3, 0.2, 0.4, 0.1]));
+    h.state_mut().run("graph.node.function", json!({"id": id.0, "param": "weights", "function": function})).unwrap();
+    h.run();
+    assert!(h.query_by_role_and_label(Role::Button, "Parameter actions: RGBA weights").is_some());
+    assert!(h.query_by_role_and_label(Role::Slider, "Red weight").is_none());
+
+    h.state_mut().run("graph.node.reset", json!({"id": id.0, "param": "weights"})).unwrap();
+    h.run();
+    assert!(h.query_by_role_and_label(Role::Slider, "Red weight").is_some());
+}
+
 #[test]
 fn curve_drag_through_a_rounded_level_updates_live_and_undoes_once() {
     use materialcraft_engine::core::{Curve, CurvePoint, NodeId, Value};
@@ -126,6 +477,23 @@ fn the_value_input_shows_its_default_in_a_group_without_an_image_usage() {
     assert_eq!((track.accesskit_node().min_numeric_value(), track.accesskit_node().max_numeric_value()), (Some(0.0), Some(1.0)));
     assert!(harness.query_all_by_label("Component Usage").count() == 0, "an image usage does not apply to a value");
     assert!(harness.query_by_role_and_label(Role::TextInput, "Identifier").is_some(), "the Attributes group exposes the port identifier");
+}
+
+#[test]
+fn a_value_input_can_switch_to_text_and_undo_to_its_numeric_widget() {
+    let mut h = node_of("input_value");
+    let id = h.state().session.selection[0];
+    h.get_by_role_and_label(Role::ComboBox, "Value type").click();
+    h.run();
+    h.get_by_role_and_label(Role::ListBoxOption, "String").click();
+    h.run();
+
+    let node = h.state().session.graph().unwrap().node(id).unwrap();
+    assert!(matches!(node.params.get("default"), Some(materialcraft_engine::core::Value::Text(_))));
+    assert!(h.query_by_role_and_label(Role::TextInput, "Value").is_some());
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    h.run();
+    assert!(h.query_by_role_and_label(Role::Slider, "Value").is_some());
 }
 
 #[test]
@@ -245,7 +613,7 @@ fn uniform_base_parameters_show_each_caption_once_and_the_parent_scale_for_both_
 fn port_table_titles_are_plain_text_and_the_metadata_action_fits_the_section_band() {
     let mut h = node_of("output");
     let add = h.get_by_role_and_label(Role::Button, "Add metadata");
-    let band = h.get_by_role_and_label(Role::Heading, "Conditions").rect();
+    let band = h.get_by_role_and_label(Role::Heading, "CONDITIONS").rect();
 
     assert!(add.rect().height() <= band.height() + 1.0, "add {:?}, band {band:?}", add.rect());
     add.click();
@@ -358,4 +726,16 @@ fn atomic_material_inspectors_show_the_groups_their_node_uses() {
         }
         assert!(!shown("Node label"), "{}", def.id);
     }
+}
+
+#[test]
+fn reference_properties_open_with_parameters_and_keep_the_reference_name() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let reference = app.run("graph.instance.add", json!({"package":"sbs://materials/pbr/bricks_001.sbs","graph":"bricks_001"})).unwrap();
+    app.run("graph.select", json!({"ids":[reference["id"]]})).unwrap();
+    let h = panel(app, "reference");
+    assert!(h.query_by_role_and_label(Role::TextInput, "Node label").is_none());
+    assert!(h.query_by_role_and_label(Role::Group, "BASE PARAMETERS").is_some());
+    assert!(h.query_by_role_and_label(Role::Button, "Open graph").is_some());
+    assert!(super::title(h.state()).contains("Bricks"));
 }

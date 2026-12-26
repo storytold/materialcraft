@@ -6,12 +6,12 @@ use crate::{MaterialCraftApp, graph_drag_payload::GraphDragPayload, i18n::tr};
 use craft_behavior::{DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
 use craft_theme::variant::Tone;
 use craft_ui::{
-    contract::{
-        Bind, CollectionEvent, DropAt, DropKind, DropPlace, HoverKeys, LeadSource, ListDrag, Props as _, SelectMode, ShowCollection as _, ShowContainer as _,
-    },
+    contract::{Bind, CollectionEvent, DropAt, DropKind, DropPlace, HoverKeys, LeadSource, ListDrag, Props as _, SelectMode, ShowContainer as _, ShownRow},
     list::{List, ListRow},
     menu::Menu,
     primitives::IconSpec,
+    runtime::env::Env,
+    style::{StyleCx, rgba_color},
 };
 use egui::Ui;
 use materialcraft_engine::{
@@ -40,6 +40,8 @@ pub(super) struct Output {
     pub picked_node: Option<(u64, usize, NodeId)>,
     /// A folder row was picked: its document and path.
     pub inspected_folder: Option<(u64, String)>,
+    /// A resource name is unique within its document, even when moved to another folder.
+    pub inspected_resource: Option<(u64, String)>,
     /// A rename the in-place editor committed.
     pub renamed: Option<(ExplorerTarget, String)>,
 }
@@ -57,6 +59,13 @@ struct Row {
     path: Option<String>,
     /// The package has unsaved changes.
     modified: bool,
+}
+
+/// Links between visible tree rows, including siblings separated by an expanded subtree.
+#[derive(Clone, Copy, Default)]
+struct Branch {
+    parent: Option<usize>,
+    continues: bool,
 }
 
 /// The rows of every open package, in display order; rebuilt each pass from the session.
@@ -108,7 +117,7 @@ impl ExplorerRows {
             let open = !closed.contains(&target);
             let has_children = walk.children(&mut children, open);
 
-            rows.push(Row { target, name, icon: "package", depth: 0, has_children, open, warning: package_warning, path: path.map(str::to_string), modified });
+            rows.push(Row { target, name, icon: "mc-cube", depth: 0, has_children, open, warning: package_warning, path: path.map(str::to_string), modified });
             rows.append(&mut children);
         }
 
@@ -116,10 +125,17 @@ impl ExplorerRows {
         ExplorerRows { rows, index, graph_paths: Arc::new(graph_paths) }
     }
 
-    fn row(&self, key: &ExplorerTarget, ctx: &egui::Context) -> ListRow<'static> {
+    fn row(&self, key: &ExplorerTarget, ctx: &egui::Context, graphite: bool) -> ListRow<'static> {
         let Some(row) = self.index.get(key).and_then(|at| self.rows.get(*at)) else { return ListRow::spacer() };
 
-        let line = ListRow::new(row.name.clone()).depth(row.depth).icon(IconSpec::svg(IconId::new(row.icon)));
+        // The image used on a node has extra padding. Use the full icon slot in the Explorer.
+        let icon = match (&row.target, row.icon) {
+            (ExplorerTarget::Package { .. }, _) if graphite => "package",
+            (_, "mc-node-bitmap") if graphite => "image-bold",
+            (_, "mc-node-input-value") if graphite => "wave-sine-bold",
+            _ => row.icon,
+        };
+        let line = ListRow::new(row.name.clone()).depth(row.depth).icon(IconSpec::svg(IconId::new(icon)));
         let line = if matches!(row.target, ExplorerTarget::Package { .. }) { line.strong(true).italic(row.modified) } else { line };
         let line = if row.has_children { line.group(row.open) } else { line };
 
@@ -132,7 +148,67 @@ impl ExplorerRows {
             None => line,
         };
 
-        if row.warning.is_empty() { line } else { line.trailing_icon(IconSpec::svg(IconId::new("warning")), row.warning.clone()).trailing_tone(Tone::Warn) }
+        if row.warning.is_empty() { line } else { line.trailing_icon(IconSpec::svg(IconId::new("mc-warning")), row.warning.clone()).trailing_tone(Tone::Warn) }
+    }
+
+    /// Keep the last row at each depth on the current path. A peer continues its branch
+    /// through the preceding subtree, even if those descendants are scrolled out of view.
+    fn branch_links(&self) -> Vec<Branch> {
+        let mut links = vec![Branch::default(); self.rows.len()];
+        let mut path: Vec<usize> = Vec::new();
+        for (at, row) in self.rows.iter().enumerate() {
+            if let Some(&peer) = path.get(row.depth) {
+                links[peer].continues = true;
+            }
+            path.truncate(row.depth);
+            links[at].parent = path.last().copied();
+            path.push(at);
+        }
+        links
+    }
+
+    /// Keep the elbow to the left of the disclosure, at the same column for every sibling.
+    /// The list retains all hit areas, focus and drag handling.
+    fn branches(&self, ui: &Ui, env: &Env, shown: &[ShownRow<ExplorerTarget>], selection: &Selection<ExplorerTarget>) {
+        let control = StyleCx::of_env(ui.ctx(), env).control();
+        let colors = &env.tokens.color;
+        let rtl = env.view().direction().is_rtl();
+        let links = self.branch_links();
+        for item in shown {
+            let Some(&at) = self.index.get(&item.key) else { continue };
+            let row = &self.rows[at];
+            if row.depth == 0 || !item.visible_rect.is_positive() {
+                continue;
+            }
+
+            // A deep tree gives up its indent before the icon and label. Leave compressed rows clear.
+            let disclosure = control.pad_x + (row.depth as f32 + 0.5) * control.icon;
+            let label = env.tokens.size.control.sm;
+            if disclosure + 1.5 * control.icon + control.gap + label + control.pad_x > item.rect.width() {
+                continue;
+            }
+            let painter = ui.painter().with_clip_rect(item.visible_rect);
+            let column = |depth: usize| {
+                let offset = control.pad_x + (depth as f32 - 0.5) * control.icon;
+                if rtl { item.rect.right() - offset } else { item.rect.left() + offset }
+            };
+            let x = column(row.depth);
+            let y = item.rect.center().y;
+            let end = if links[at].continues { item.rect.bottom() } else { y };
+            let ink = if selection.contains(&item.key) { colors.text.on_selected } else { colors.line.control_edge };
+            let stroke = egui::Stroke::new(env.tokens.stroke.thin, rgba_color(ink));
+            let mut parent = links[at].parent;
+            while let Some(ancestor) = parent {
+                let depth = self.rows[ancestor].depth;
+                if depth > 0 && links[ancestor].continues {
+                    painter.vline(column(depth), item.rect.y_range(), stroke);
+                }
+                parent = links[ancestor].parent;
+            }
+            let arm = control.icon * if row.has_children { 0.4 } else { 1.4 };
+            painter.vline(x, item.rect.top()..=end, stroke);
+            painter.hline(if rtl { x - arm..=x } else { x..=x + arm }, y, stroke);
+        }
     }
 }
 
@@ -179,7 +255,7 @@ impl Walk<'_> {
                     rows.push(Row {
                         name: path.rsplit('/').next().unwrap_or(path).to_string(),
                         target,
-                        icon: "folder",
+                        icon: "mc-folder",
                         depth,
                         has_children: !contents.is_empty(),
                         open,
@@ -194,7 +270,7 @@ impl Walk<'_> {
                 PackageItem::Resource(resource) => rows.push(Row {
                     target: ExplorerTarget::Resource { document, name: resource.name.clone() },
                     name: resource.name.clone(),
-                    icon: if resource.is_mesh() { "cube-transparent" } else { "image" },
+                    icon: if resource.is_mesh() { "mc-cube" } else { "mc-node-bitmap" },
                     depth,
                     has_children: false,
                     open: false,
@@ -217,7 +293,7 @@ impl Walk<'_> {
 
         rows.push(Row {
             name: graph.name.clone(),
-            icon: if graph.function.is_some() { "function" } else { "tree-structure" },
+            icon: if graph.function.is_some() { "mc-function-graph" } else { "mc-graph" },
             depth,
             has_children,
             open,
@@ -231,7 +307,7 @@ impl Walk<'_> {
             rows.extend(ports.map(|node| Row {
                 target: ExplorerTarget::Node { document, graph: index, node: node.id },
                 name: crate::graph::node_label(node),
-                icon: if node.def == "input_value" { "function" } else { "image" },
+                icon: if node.def == "input_value" { "mc-node-input-value" } else { "mc-node-bitmap" },
                 depth: depth + 1,
                 has_children: false,
                 open: false,
@@ -272,14 +348,14 @@ impl DisplayOrder<ExplorerTarget> for ExplorerRows {
 
 impl ItemSource<ExplorerTarget> for ExplorerRows {}
 
-/// Records a click on a row: it is selected, and a package, graph or folder row is inspected, a port row selected.
+/// Record a row pick for inspection or port selection.
 fn pick(state: &mut ExplorerState, out: &mut Output, target: ExplorerTarget) {
     match &target {
         ExplorerTarget::Graph { document, index } => out.inspected_graph = Some(GraphTarget { document: *document, graph: *index }),
         ExplorerTarget::Folder { document, path } => out.inspected_folder = Some((*document, path.clone())),
         ExplorerTarget::Package { document } => out.inspected_package = Some(*document),
         ExplorerTarget::Node { document, graph, node } => out.picked_node = Some((*document, *graph, *node)),
-        _ => {}
+        ExplorerTarget::Resource { document, name } => out.inspected_resource = Some((*document, name.clone())),
     }
     state.selected = Some(target);
 }
@@ -328,7 +404,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
         let mut selection = selected.map_or_else(Selection::default, Selection::single);
         let paths = Arc::clone(&rows.graph_paths);
         let ctx = ui.ctx().clone();
-        List::<ExplorerTarget>::new(tr("Explorer"))
+        let list = List::<ExplorerTarget>::new(tr("Explorer"))
             .id(list_id())
             .select(SelectMode::Single)
             .tree(true)
@@ -355,8 +431,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
             .takes_drop(DropKind::new(DropPlace::Onto, |payload: &ExplorerTarget, at: &DropAt<ExplorerTarget>| {
                 matches!(at, DropAt::Onto(target) if takes_drops(target) && target.document() == payload.document())
             }))
-            .selection(Bind::bound(&mut selection))
-            .show_items(ui, &rows, &mut |key, _| rows.row(key, &ctx))
+            .selection(Bind::bound(&mut selection));
+        let env = Env::of(ui);
+        let graphite = crate::appearance::is_graphite(&env);
+        let response = crate::sidebar::tree(ui, list, &rows, |key| rows.row(key, &ctx, graphite));
+        if graphite {
+            rows.branches(ui, &env, &response.shown, &selection);
+        }
+        response
     };
 
     let (session, state) = (&app.session, &mut app.ui.explorer);
@@ -383,10 +465,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                 ExplorerTarget::Package { .. } | ExplorerTarget::Folder { .. } => out.action = Some((target, "activate")),
                 ExplorerTarget::Node { document, graph, node } => out.opened_node = Some((document, graph, node)),
 
-                // A 3D resource shows in the 3D view; an image has no double-click action
+                // Enter also inspects images. Activating a mesh still opens it in the 3D view
                 ExplorerTarget::Resource { document, ref name } => {
                     if session.package(document).is_ok_and(|package| package.resource(name).is_some_and(materialcraft_engine::core::Resource::is_mesh)) {
                         out.action = Some((target, "view.3d.useResource"));
+                    } else {
+                        pick(state, &mut out, target);
                     }
                 }
             },
@@ -448,6 +532,28 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_function_graph_continues_the_package_branch_past_material_outputs() {
+        let mut material = Graph::new("Material");
+        let node = material.add_node("output", [0.0; 2]);
+        let mut function = Graph::new("Function");
+        function.function = Some(Default::default());
+        let mut package = Package::new("Graphs");
+        package.graphs.extend([material, function]);
+        let session = Session::new(package);
+        let document = session.document_id;
+        let rows = ExplorerRows::new(&session, &HashSet::new());
+        let links = rows.branch_links();
+        let graph = rows.index[&ExplorerTarget::Graph { document, index: 0 }];
+        let function = rows.index[&ExplorerTarget::Graph { document, index: 1 }];
+        let output = rows.index[&ExplorerTarget::Node { document, graph: 0, node }];
+
+        assert_eq!(links[graph].parent, links[function].parent);
+        assert_eq!(links[output].parent, Some(graph));
+        assert!(links[graph].continues);
+        assert!(!links[output].continues && !links[function].continues);
+    }
 
     #[test]
     fn a_deeply_filed_graph_and_its_ports_remain_reachable_when_expanded() {

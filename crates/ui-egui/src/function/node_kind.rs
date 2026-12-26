@@ -1,10 +1,10 @@
 //! The Function graph's node kind: the card the framework node graph draws for a Function node.
 
 use craft_ui::graph::{NodeHeader, NodeKind, NodeShape, PortDirection};
-use craft_ui::primitives::{Draw, HAlign, PaintShape, TextRun};
+use craft_ui::primitives::{Draw, HAlign, IconSpec, PaintShape, TextRun};
 use craft_ui::style::{DataColor, StyleCx, TypeRole, rgba_color};
 use egui::{CornerRadius, Rect, Vec2, pos2, vec2};
-use materialcraft_engine::core::FunctionNode;
+use materialcraft_engine::core::{FunctionNode, ValueType};
 use materialcraft_engine::nodes::function as functions;
 
 use super::node_face::{self, PADDING};
@@ -14,11 +14,12 @@ use crate::graph::{NODE_W, port_y};
 use crate::graph::{NodePalette, NodeType};
 
 /// The side of a Dot, centred on its position.
-const DOT_SIDE: f32 = 14.0;
+const DOT_SIDE: f32 = materialcraft_engine::DOT_NODE_DIAMETER;
 
-/// A Function node as the framework node graph draws it: a square card that shows its value or its operation's
+/// A Function node as the framework node graph draws it: a card that shows its value or its operation's
 /// symbol. Values are edited in the Properties panel, not on the node.
 pub(crate) struct FunctionKind<'a> {
+    pub(super) face: crate::graph::CardFace,
     node: &'a FunctionNode,
     inputs: Vec<&'a str>,
     /// The node is the graph's output node: its body takes the output colour.
@@ -28,17 +29,17 @@ pub(crate) struct FunctionKind<'a> {
 impl<'a> FunctionKind<'a> {
     /// The kind of `node`; `output` when it is its graph's output node.
     pub(super) fn new(node: &'a FunctionNode, output: bool) -> Self {
-        FunctionKind { node, inputs: functions::input_identifiers(node).collect(), output }
+        FunctionKind { face: crate::graph::CardFace::default(), node, inputs: functions::input_identifiers(node).collect(), output }
     }
 
-    /// The card of `node` at `pos`, in graph units: the `NODE_W` square every graph's cards share, or a small circle
-    /// centred on `pos` for a Dot.
+    /// A card fits its inputs and single result. A Dot is centred on `pos`.
     pub(super) fn rect(node: &FunctionNode, pos: [f32; 2]) -> Rect {
         let pos = pos2(pos[0], pos[1]);
         if is_dot(node) {
             return Rect::from_center_size(pos, Vec2::splat(DOT_SIDE));
         }
-        Rect::from_min_size(pos, Vec2::splat(NODE_W))
+        let height = materialcraft_engine::node_card_height(Self::output_port_of(node), 1);
+        Rect::from_min_size(pos, vec2(NODE_W, height))
     }
 
     fn dot(&self) -> bool {
@@ -83,7 +84,8 @@ impl NodeKind<()> for FunctionKind<'_> {
         let output = port == self.output_port();
         let x = if output { node_size.x } else { 0.0 };
         if self.dot() {
-            return vec2(x, node_size.y / 2.0);
+            let gap = crate::graph::DOT_PORT_OFFSET;
+            return vec2(if output { x + gap } else { -gap }, node_size.y / 2.0);
         }
         let (index, count) = if output { (0, 1) } else { (port, self.inputs.len()) };
         vec2(x, port_y(index, count, node_size.y))
@@ -100,8 +102,7 @@ impl NodeKind<()> for FunctionKind<'_> {
 
     fn paint_body(&self, draw: &Draw<'_>, rect: Rect, cx: &StyleCx<'_>) {
         if self.dot() {
-            let tone = NodePalette::from_style(cx).tone(NodeType::Function(&self.node.op));
-            crate::graph::paint_dot(draw, rect, tone);
+            crate::graph::paint_dot(draw, rect, &self.face, cx);
             return;
         }
 
@@ -120,6 +121,13 @@ impl NodeKind<()> for FunctionKind<'_> {
             Some(crate::graph::value_text::value_text(value))
         } else if self.node.instance.is_some() {
             Some("ƒ".to_owned())
+        } else if let Some(id) = crate::app_icons::operation(&self.node.op) {
+            let operation = node_face::OperationGlyph(craft_behavior::IconId::new(id));
+            let glyph = IconSpec::glyph(&operation);
+            let glyph = if let Some(ink) = ink { glyph.color(ink) } else { glyph };
+            let side = cx.tokens.size.control.md.min(body.width()).min(body.height());
+            draw.icon(Rect::from_center_size(body.center(), Vec2::splat(side)), &glyph);
+            None
         } else {
             Some(node_face::symbol(&self.node.op).to_owned())
         };
@@ -145,12 +153,27 @@ impl NodeKind<()> for FunctionKind<'_> {
     }
 
     fn controls(&self, ui: &mut craft_ui::contract::PaintUi<'_>, rect: Rect) -> Option<()> {
+        self.face.finish(ui, rect, self);
         crate::graph::paint_title(ui, rect, self.title(), None, |cx| cx.token_group::<NodeColors>().header_title());
         None
     }
 
-    fn port_tone(&self, _port: usize, cx: &StyleCx<'_>) -> Option<DataColor> {
-        Some(DataColor::new(rgba_color(cx.token_group::<NodeColors>().port(materialcraft_engine::nodes::PortKind::Value))))
+    fn port_tone(&self, port: usize, cx: &StyleCx<'_>) -> Option<DataColor> {
+        let colors = cx.token_group::<NodeColors>();
+        let output = port == self.output_port();
+        let declared = self.node.instance.as_ref().and_then(|instance| if output { instance.outputs.first() } else { instance.inputs.get(port) });
+        // A variable's stored value names it, so only constants get their type from a literal.
+        let kind = if let Some(socket) = declared {
+            ValueType::from_code(socket.type_code)
+        } else if output && self.node.op.starts_with("const_") {
+            self.node.value.as_ref().and_then(ValueType::of)
+        } else if output {
+            ValueType::from_code(self.node.type_code)
+        } else {
+            None
+        };
+        let tone = colors.value_port(kind, true);
+        Some(DataColor::new(rgba_color(if self.dot() { self.face.dot_port(&colors, tone) } else { tone })))
     }
 
     fn shape(&self) -> NodeShape {

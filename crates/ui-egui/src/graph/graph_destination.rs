@@ -14,10 +14,10 @@ pub(super) enum GraphDestination {
 impl GraphDestination {
     pub(super) fn icon(&self, graph: &Graph) -> &'static str {
         match self {
-            Self::Pattern(_) => "squares-four-fill",
-            Self::Function { .. } => "function",
-            _ if graph.function.is_some() => "function",
-            _ => "tree-structure",
+            Self::Pattern(_) => "mc-node-fx-map",
+            Self::Function { .. } => "mc-function",
+            _ if graph.function.is_some() => "mc-function-graph",
+            _ => "mc-graph",
         }
     }
 

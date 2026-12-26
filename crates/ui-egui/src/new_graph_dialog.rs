@@ -1,6 +1,7 @@
 //! File ▸ New ▸ Graph: template cards by category on the left; the graph's name, size and the
 //! package it goes in on the right
 
+use crate::app_icons::link_toggle;
 use craft_ui::contract::{Bind, Entry, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::form::Field;
 use craft_ui::layout_components::Row;
@@ -9,7 +10,6 @@ use craft_ui::pickers::Select;
 use craft_ui::runtime::env::Label;
 use craft_ui::runtime::env::{Word, WordRows, WordsOverride, with_env};
 use craft_ui::shell::ThumbKey;
-use craft_ui::text::link_toggle;
 use egui::Ui;
 use materialcraft_engine::core::GraphKind;
 use serde::{Deserialize, Serialize};

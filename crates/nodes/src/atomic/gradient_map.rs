@@ -11,7 +11,8 @@ pub(super) fn definition() -> NodeDefinition {
         .gradient("gradient", "Gradient", Gradient::default())
         .choice("interpolation", "Interpolation", &["Linear", "Smooth"], 0)
         .boolean("color_mode", "Color output", true)
-        .boolean("repeat", "Repeat outside 0 to 1", false)
+        .boolean("repeat", "Addressing", false)
+        .modes(["Repeat", "Clamp"])
         .any_out()
         .cook(gradient_map)
 }

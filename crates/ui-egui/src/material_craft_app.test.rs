@@ -24,7 +24,7 @@ mod lib_tests {
 
             assert!(!app.controls_for(other).levels_values);
             app.controls_for(other).metadata_keys = (0..512).collect();
-            let data = Arc::new(craft_imaging::ui::histogram::HistogramData::tone(&[0_u32; 256], craft_imaging::ui::histogram::ChannelColor::Neutral));
+            let data = Arc::new(craft_imaging::ui::histogram::HistogramData::tone(&[0_u32; 256], craft_imaging::ui::histogram::ChannelColor::default()));
             let histogram = Arc::downgrade(&data);
             app.levels_histograms.insert((index, 0, materialcraft_engine::HistogramChannel::Red), data);
 
@@ -348,6 +348,9 @@ mod unsaved_state_tests {
         assert!(a.unsaved.is_none());
         assert!(a.session.pkg.graphs.is_empty());
         assert!(a.session.open_packages().is_empty());
+        for (panel, action) in [("properties", "pin"), ("view2d", "pin"), ("graph", "undock")] {
+            assert!(crate::docking::title_actions::request(&mut a, &serde_json::json!({"panel": panel, "action": action})).is_err());
+        }
     }
 }
 

@@ -17,6 +17,37 @@ fn harness_with(state: UiState) -> Harness<'static, MaterialCraftApp> {
     harness
 }
 
+/// The two toolbars track their pane. The right-hand actions follow Search, including after resize.
+#[test]
+fn search_and_its_actions_share_the_library_results_pane() {
+    let mut h = harness_with(UiState::default());
+    for width in [1760.0, 1280.0, 1440.0, 1600.0, 2200.0] {
+        h.set_size(vec2(width, 900.0));
+        h.run_steps(5);
+        let bar = h.get(By::new().role(Role::Toolbar).label("Library tools")).rect();
+        let tree = h.get(By::new().role(Role::Toolbar).label("Library folder tools")).rect();
+        let divider = h.get(By::new().label("Library divider")).rect();
+        let search = h.get(By::new().label("Search the library")).rect();
+        assert!(tree.right() <= divider.center().x && bar.left() >= divider.center().x);
+        assert!(bar.contains_rect(search) && search.width() > search.height());
+        assert!((tree.center().y - search.center().y).abs() < 1.0);
+        let mut left = search.right();
+        let labels: &[&str] = match width as u32 {
+            1280 => &["More library tools"],
+            1440 => &["Filter", "More library tools"],
+            1600 => &["Filter", "Add to favorites", "View modes"],
+            _ => &["Filter", "Add to favorites", "View modes", "Toggle icon label"],
+        };
+        for label in labels {
+            let action = h.get(By::new().role(Role::Button).label(label)).rect();
+            assert!(action.is_positive() && action.left() >= left && bar.contains_rect(action));
+            assert!((action.center().y - search.center().y).abs() < 1.0);
+            left = action.right();
+        }
+        assert!(h.query(By::new().role(Role::Button).label("Close editor")).is_none());
+    }
+}
+
 /// Replaces the first number of `value` that is `from` with `to`.
 fn retune(value: &mut serde_json::Value, from: f64, to: f64) -> bool {
     match value {

@@ -8,6 +8,8 @@ use crate::docking::Dock;
 pub struct UiState {
     pub dock: Dock,
     pub(crate) graph_toolbars: crate::graph::QuickLayout,
+    /// The function and processor editors have a shorter strip and independent placements.
+    pub(crate) function_toolbars: crate::graph::QuickLayout,
     pub(crate) view_toolbars: crate::viewport_toolbar::ToolbarLayout,
     pub prefs: Prefs,
     pub windows: Windows,
@@ -34,7 +36,8 @@ pub struct UiState {
     pub library_tree_width: f32,
     /// The Library's own folders and filters
     pub library_user: crate::library::LibraryUserItems,
-    /// Whether the Library's editor strip shows under its panes
+    /// Open only during an explicit folder or filter edit. Browsing never restores an editor.
+    #[serde(skip)]
     pub library_editor: bool,
     /// The graph types the Library's Filter by type keeps
     pub library_types: crate::library::LibraryTypes,
@@ -71,9 +74,6 @@ pub struct UiState {
     /// The open Preferences window's staged copy and the Shortcuts page's search
     #[serde(skip)]
     pub(crate) preferences: crate::preferences::State,
-    /// The Plugin Manager's filter text
-    #[serde(skip)]
-    pub plugin_filter: String,
     /// Frame the whole graph on the next frame
     #[serde(skip)]
     pub frame_all: bool,
@@ -91,6 +91,7 @@ impl Default for UiState {
         UiState {
             dock: Dock::default(),
             graph_toolbars: Default::default(),
+            function_toolbars: Default::default(),
             view_toolbars: Default::default(),
             prefs: Prefs::default(),
             windows: Windows::default(),
@@ -107,7 +108,7 @@ impl Default for UiState {
             library_selected: None,
             library_tree_width: 0.0,
             library_user: Default::default(),
-            library_editor: true,
+            library_editor: false,
             library_types: Default::default(),
             library_descending: false,
             library_tree_menu: None,
@@ -125,7 +126,6 @@ impl Default for UiState {
             export_tab: crate::export::ExportTab::default(),
             export_draft: None,
             preferences: Default::default(),
-            plugin_filter: String::new(),
             frame_all: true,
             preferences_page: "general".into(),
             shortcut_overrides: Default::default(),

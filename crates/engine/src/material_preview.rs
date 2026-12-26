@@ -3,7 +3,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, PoisonError, Weak};
 
 use craft_texture::Image;
-use materialcraft_core::{GraphData, MaterialChannel, Package};
+use materialcraft_core::{GraphData, MaterialChannel, NodeId, Package};
 use materialcraft_eval::NodeOutput;
 use serde::{Deserialize, Serialize};
 
@@ -198,6 +198,11 @@ impl Session {
                 Some((binding.channel.id(), cooked.image(binding.source.node, binding.port?)?))
             })
             .collect()
+    }
+
+    /// Nodes in this graph assigned to the material, including while their images are cooking.
+    pub fn material_source_nodes(&self, graph: usize) -> BTreeSet<NodeId> {
+        self.material_bindings().iter().filter(|binding| binding.source.graph == graph).map(|binding| binding.source.node).collect()
     }
 
     /// Assigned image channels without downloading any device-backed pixels

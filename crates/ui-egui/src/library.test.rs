@@ -207,6 +207,40 @@ mod panel {
         h.run_steps(3);
     }
 
+    #[test]
+    fn the_category_highlight_moves_inside_the_unchanged_tree_item() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::NodeT as _;
+
+        fn highlight(shape: &egui::Shape, row: Rect) -> bool {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().any(|shape| highlight(shape, row)),
+                egui::Shape::PaintChunk(shapes) => shapes.iter().any(|part| highlight(&part.shape, row)),
+                egui::Shape::Rect(r) => {
+                    r.fill.a() > 0
+                        && r.corner_radius.nw > 0
+                        && r.rect.contains(row.center())
+                        && r.rect.width() > row.width() / 2.0
+                        && row.contains_rect(r.rect)
+                        && r.rect.width() < row.width()
+                        && r.rect.height() < row.height()
+                }
+                _ => false,
+            }
+        }
+
+        let mut h = harness();
+        let category = By::new().role(Role::TreeItem).label("Graph items");
+        let bounds = h.get(category.clone()).rect();
+        for (label, selected) in [("Graph items", true), ("Atomic nodes", false)] {
+            click(&mut h, Role::TreeItem, label);
+            let item = h.get(category.clone());
+            assert_eq!(item.rect(), bounds);
+            assert_eq!(item.accesskit_node().is_selected(), Some(selected));
+            assert_eq!(h.output().shapes.iter().any(|part| highlight(&part.shape, bounds)), selected);
+        }
+    }
+
     /// The category tree selects a category on click, opens a closed group, and lists an open group's
     /// sub-categories.
     #[test]

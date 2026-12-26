@@ -7,14 +7,13 @@ use crate::{MaterialCraftApp, function::FunctionEditor, i18n::tr, pattern::Patte
 use craft_behavior::IconId;
 use craft_theme::{Rgba, Variant};
 use craft_ui::{
-    bars::{Bar, BarKind},
-    buttons::{ActiveLook, IconButton, ToggleButton},
-    contract::{Bind, Gap, Meta, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger},
+    buttons::{ActiveLook, ToggleButton},
+    contract::{Bind, Gap, Meta, PopupKind, Props as _, Show as _, ShowContainer as _},
     display::Divider,
     menu::{Menu, MenuItem},
     primitives::IconSpec,
     runtime::env::Env,
-    style::{GlyphRole, StyleCx},
+    style::StyleCx,
 };
 use materialcraft_engine::{GraphTarget, core::NodeId};
 
@@ -115,26 +114,35 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 
     let (mut route, active) = displayed(app);
     let mut navigation = None;
-    Bar::new(tr("Graph path"), BarKind::Tool).compact().gap(Gap::None).show(ui, |ui, _| {
+    crate::toolbar::section("Graph path").gap(Gap::None).show(ui, |ui, _| {
         let ctx = ui.ctx().clone();
         let env = Env::of(ui);
         let cx = StyleCx::of_env(&ctx, &env);
-        ui.set_min_height(cx.button_height());
+        ui.set_min_height(env.tokens.size.control.sm);
         for (index, segment) in route.iter().enumerate() {
             let Some(label) = segment.label(&app.session) else { continue };
             let Ok(graph) = segment.graph.get(&app.session) else { continue };
             ui.push_id((segment.graph.document, segment.graph.graph, index), |ui| {
                 // Paint the outline below the keyboard focus ring
                 let outline = (index == active).then(|| ui.painter().add(egui::Shape::Noop));
-                let button = ToggleButton::new(label.clone(), Bind::given(index == active))
-                    .icon(IconSpec::svg(IconId::new(segment.editor.icon(graph))))
-                    .active_look(ActiveLook::Bare)
-                    .tooltip(label.clone())
-                    .variant(BREADCRUMB_FACE)
-                    .show(ui);
+                let graphite = crate::appearance::is_graphite(&env);
+                let mut button = ToggleButton::new(label.clone(), Bind::given(index == active));
+                if !graphite {
+                    button = button.icon(IconSpec::svg(IconId::new(segment.editor.icon(graph))));
+                } else if index == active {
+                    button = button.role(craft_ui::style::TypeRole::BodyStrong);
+                }
+                let button = button.active_look(ActiveLook::Bare).tooltip(label.clone()).variant(BREADCRUMB_FACE).show(ui);
                 if let Some(outline) = outline {
-                    let rect = button.response.rect.shrink(cx.tokens.stroke.thin);
-                    ui.painter().set(outline, segment.outline(rect, index.checked_sub(1).and_then(|i| route.get(i)), &app.session, &cx));
+                    let rect = button.response.rect;
+                    let shape = if graphite {
+                        let bottom = rect.bottom() + env.tokens.space.pad.control;
+                        let line = egui::Rect::from_x_y_ranges(rect.x_range(), bottom - 2.0 * env.tokens.stroke.thin..=bottom);
+                        egui::Shape::rect_filled(line, 0.0, craft_ui::style::rgba_color(env.tokens.color.accent.fill))
+                    } else {
+                        segment.outline(rect.shrink(cx.tokens.stroke.thin), index.checked_sub(1).and_then(|i| route.get(i)), &app.session, &cx)
+                    };
+                    ui.painter().set(outline, shape);
                 }
 
                 if button.clicks > 0 {
@@ -172,14 +180,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                 }
 
                 let menu = format!("{} {label}", tr("Child graphs of"));
-                let caret = IconButton::new(IconSpec::svg(IconId::new("chevron_right")))
+                let caret = crate::toolbar::option_button(IconSpec::svg(IconId::new("chevron_right")))
+                    .glyphs(craft_ui::style::GlyphRole::ToolRail)
                     .label(menu.clone())
                     .tooltip(menu.clone())
-                    .glyphs(GlyphRole::ToolRail)
-                    .variant(Variant::GHOST)
                     .popup(PopupKind::Menu)
                     .show(ui);
-                Menu::new(menu).opened_by(&caret.response, Trigger::Press).show(ui, |ui, _| {
+                crate::toolbar::dropdown::show(ui, menu, &caret.response, |ui| {
                     for &child in &choices {
                         let Some(name) = child.label(&app.session) else { continue };
                         if MenuItem::new(name).id_salt(child).show(ui).ran {
@@ -337,7 +344,11 @@ mod tests {
             h.output().shapes.iter().find_map(|shape| icon_in(&shape.shape, bounds.intersect(shape.clip_rect))).expect("visible icon inside the child chooser");
         let env = Env::of_root(&h.ctx);
         let expected_side = env.tokens.size.icon.lg.min(bounds.width()).min(bounds.height());
-        assert!(actual.calc_bounds().height() >= expected_side - 1.0, "the chevron fills the tool-rail glyph slot");
+        assert!(
+            actual.calc_bounds().height() >= expected_side - 1.0,
+            "the chevron fills the tool-rail glyph slot, got {:?} in {bounds:?}, expected {expected_side}",
+            actual.calc_bounds()
+        );
         let layer = egui::LayerId::new(egui::Order::Debug, egui::Id::unique("expected child chevron"));
         let icon = IconSpec::svg(IconId::new("chevron_right"));
         craft_ui::primitives::paint_icon(&h.ctx.layer_painter(layer), &env.tokens, env.direction, actual.calc_bounds(), &icon);
@@ -483,6 +494,11 @@ mod tests {
 
     #[test]
     fn dock_title_actions_follow_the_selected_graph_tab_and_hold_the_properties_target() {
+        check_dock_title_actions(true);
+        check_dock_title_actions(false);
+    }
+
+    fn check_dock_title_actions(graphite: bool) {
         use crate::docking::Panel;
 
         fn painted(shape: &egui::Shape, clip: egui::Rect, matches: &impl Fn(egui::Rect, egui::Color32) -> bool) -> Option<egui::Color32> {
@@ -507,6 +523,11 @@ mod tests {
         }
 
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        if !graphite {
+            let (theme, mode) = crate::appearance::brightness_choices()[1].clone();
+            app.ui.prefs.appearance.theme = Some(theme);
+            app.ui.prefs.appearance.mode = Some(mode);
+        }
         app.run("graph.rename", json!({"name":"Surface"})).unwrap();
         app.run("file.new", json!({"name":"Detail","template":"empty"})).unwrap();
         let detail = app.session.graph;
@@ -525,6 +546,12 @@ mod tests {
         };
         let graph_close = h.get(By::new().role(Role::Button).label("Close Surface - Graph")).rect();
         let graph_sizes = sizes(&h, graph_close);
+        let save = h.get(By::new().role(Role::Button).label("Save")).rect();
+        let export = h.get(By::new().role(Role::Button).label("Export menu")).rect();
+        let maximize = h.get(By::new().role(Role::Button).label("Maximize Surface - Graph")).rect();
+        assert!((graph_close.width() - graph_close.height()).abs() < 0.01);
+        assert_eq!(graph_close.size(), save.size(), "dock actions match the toolbar");
+        assert!(((graph_close.left() - maximize.right()) - (export.left() - save.right())).abs() < 1.0 / h.ctx.pixels_per_point());
 
         for (panel, title) in [(Panel::Graph, "Surface - Graph"), (Panel::Properties, properties.as_str()), (Panel::Explorer, "Explorer")] {
             let body = h.state().ui.dock.body_rect(panel).unwrap();
@@ -546,14 +573,15 @@ mod tests {
             h.event(egui::Event::PointerMoved(button.center()));
             h.run_steps(5);
             let hover = |rect: egui::Rect, ink: egui::Color32| rect.min.distance(button.min) < 1.0 && rect.max.distance(button.max) < 1.0 && ink.a() > 0;
-            let fill = h
-                .output()
-                .shapes
-                .iter()
-                .find_map(|s| painted(&s.shape, s.clip_rect, &hover))
-                .unwrap_or_else(|| panic!("{action} in {panel} needs a hover fill"));
-
-            assert_eq!(*button_hover.get_or_insert(fill), fill, "corresponding title buttons share their hover fill");
+            let fill = h.output().shapes.iter().find_map(|s| painted(&s.shape, s.clip_rect, &hover));
+            if graphite {
+                assert!(fill.is_none(), "{action} in {panel} leaves its background unchanged");
+                let glyph = h.output().shapes.iter().find_map(|s| icon_in(&s.shape, button.intersect(s.clip_rect))).expect("hovered glyph");
+                assert!(glyph.vertices.iter().all(|v| v.color == egui::Color32::WHITE), "{action} in {panel} lights its glyph");
+            } else {
+                let fill = fill.unwrap_or_else(|| panic!("{action} in {panel} needs a hover fill"));
+                assert_eq!(*button_hover.get_or_insert(fill), fill, "corresponding title buttons share their hover fill");
+            }
             assert!(!h.output().shapes.iter().any(|s| outlined(&s.shape, button, None)), "{action} in {panel} has no hover border");
         }
 
@@ -589,21 +617,22 @@ mod tests {
             let surface = &env.tokens.color.surface;
             let ink = |color| craft_ui::style::rgba_color(color);
             for (label, area, expected) in [(current, rect, env.tokens.color.text.normal), (background, other, env.tokens.color.text.muted)] {
-                let painted = h.output().shapes.iter().find_map(|part| caption_ink(&part.shape, label, area.intersect(part.clip_rect)));
+                let painted =
+                    h.output().shapes.iter().find_map(|part| caption_ink(&part.shape, &label.replace(" - Graph", " - GRAPH"), area.intersect(part.clip_rect)));
 
                 assert_eq!(painted, Some(ink(expected)), "{label} uses the panel title foreground for its selection state");
             }
 
             let face = |bounds: egui::Rect, fill| {
-                fill == ink(surface.chrome) && bounds.contains(rect.center()) && bounds.contains(active_close.center()) && !bounds.contains(other.center())
+                fill == ink(surface.background) && bounds.contains(rect.center()) && bounds.contains(active_close.center()) && !bounds.contains(other.center())
             };
 
             let rail = |bounds: egui::Rect, fill| {
-                fill == ink(surface.background) && bounds.height() <= group.height() + 1.0 && bounds.contains_rect(group.shrink(1.0))
+                fill == ink(crate::appearance::dock_title_fill(&env)) && bounds.height() <= group.height() + 1.0 && bounds.contains_rect(group.shrink(1.0))
             };
 
             assert!(h.output().shapes.iter().any(|s| painted(&s.shape, s.clip_rect, &face).is_some()), "one selected face spans the title and its actions");
-            assert!(h.output().shapes.iter().any(|s| painted(&s.shape, s.clip_rect, &rail).is_some()), "the panel background fills the document tab rail");
+            assert!(h.output().shapes.iter().any(|s| painted(&s.shape, s.clip_rect, &rail).is_some()), "the dock title fill spans the document tab rail");
             let (first, second) = if rect.left() < other.left() { (current, other) } else { (background, rect) };
             let close = h.get(By::new().role(Role::Button).label(&control("Close {title}", first))).rect();
 
@@ -627,9 +656,10 @@ mod tests {
                         && !bounds.contains(rect.center())
                 };
 
-                assert!(
+                assert_eq!(
                     h.output().shapes.iter().any(|s| painted(&s.shape, s.clip_rect, &hovered).is_some()),
-                    "hovering {point:?} fills the entire inactive tab"
+                    !(graphite && close.contains(point)),
+                    "hovering {point:?} fills the inactive tab except over the Graphite Close button"
                 );
             }
 

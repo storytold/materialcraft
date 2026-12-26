@@ -105,6 +105,8 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
         if let Some(function) = &graph.seed_function {
             result["seedFunction"] = json!(function);
         }
+        result["pixelSize"] = json!(graph.pixel_size);
+        result["pixelSizeMode"] = json!(graph.pixel_size_mode);
         result["pixelRatio"] = json!(graph.pixel_ratio);
         result["pixelRatioMode"] = json!(graph.pixel_ratio_mode);
         result["tiling"] = json!(graph.tiling);

@@ -4,6 +4,17 @@ use materialcraft_engine::{CameraPrefs, CookResources, HistoryPrefs, LibraryCach
 
 use super::LibraryIcons;
 
+/// MaterialCraft's saved appearance. Keep the original paired theme and optional component set
+/// so preferences round-trip across versions. The shared suite stores each theme slot separately.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppearancePrefs {
+    pub theme: Option<craft_theme::ThemePair>,
+    pub mode: Option<craft_theme::ModeChoice>,
+    pub size: Option<craft_theme::Size>,
+    pub set: Option<craft_theme::ComponentSet>,
+}
+
 /// Preferences (Edit ▸ Preferences)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -47,8 +58,6 @@ pub struct Prefs {
     pub wire_drop_opens_node_search: bool,
     /// Opening a material graph shows its outputs in the 3D view
     pub view_outputs_on_open: bool,
-    /// Windows ▸ Main toolbar
-    pub show_toolbar: bool,
     /// The quick-node, annotation and Dot Node buttons of the graph toolbar's second row (Node toolbar)
     pub show_node_toolbar: bool,
     /// The parent size group of the graph toolbar's second row (Parent toolbar)
@@ -68,9 +77,11 @@ pub struct Prefs {
     pub display_node_format: bool,
     /// Information ▸ Display timings: each node's last compute time under it
     pub display_timings: bool,
+    /// Information ▸ Display node badges: mark the sources shown in the 2D and 3D views
+    pub display_node_badges: bool,
     /// The app's own theme, mode and size choice over the app's defaults (`appearance::root_env`). A file without it
     /// loads the fresh-install choice, which follows the defaults; the old `brightness` value is the migration's.
-    pub appearance: craft_theme::AppChoice,
+    pub appearance: AppearancePrefs,
     /// The accent laid over the theme (`appearance::root_env`), under the key production's files used.
     pub accent: crate::theme::Accent,
 }
@@ -114,7 +125,6 @@ impl Default for Prefs {
             edit_linked_graphs: true,
             wire_drop_opens_node_search: true,
             view_outputs_on_open: true,
-            show_toolbar: true,
             show_node_toolbar: true,
             show_parent_toolbar: true,
             show_thumbs_toolbar: false,
@@ -125,7 +135,8 @@ impl Default for Prefs {
             display_connector_names: true,
             display_node_format: true,
             display_timings: false,
-            appearance: craft_theme::AppChoice::new(None, None, None),
+            display_node_badges: true,
+            appearance: AppearancePrefs::default(),
             accent: crate::theme::Accent::default(),
         }
     }
@@ -147,11 +158,13 @@ mod tests {
         assert_eq!(old.library_cache, LibraryCachePrefs::default());
         assert_eq!(old.cook_resources, CookResources::default());
         assert_eq!((old.recent_limit, old.autosave_versions, old.invert_zoom), (10, 6, false));
-        assert!(!old.tab_opens_node_search && old.edit_linked_graphs && old.wire_drop_opens_node_search && old.view_outputs_on_open && old.show_toolbar);
+        assert!(!old.tab_opens_node_search && old.edit_linked_graphs && old.wire_drop_opens_node_search && old.view_outputs_on_open);
+        let legacy: Prefs = serde_json::from_value(serde_json::json!({"uiScale": 1.25, "showToolbar": true})).unwrap();
+        assert_eq!(legacy, old, "the retired main toolbar setting leaves the rest of the preferences intact");
         assert_eq!(old.appearance, Prefs::default().appearance);
 
         let (theme, mode) = crate::appearance::brightness_choices()[3].clone();
-        let appearance = craft_theme::AppChoice::new(Some(theme), Some(mode), Some(craft_theme::Size::Comfortable));
+        let appearance = AppearancePrefs { theme: Some(theme), mode: Some(mode), size: Some(craft_theme::Size::Comfortable), ..Default::default() };
         assert_ne!(appearance, old.appearance);
         let p = Prefs {
             camera: CameraPrefs { pan_limit: 8.0, pan_speed: 0.5 },

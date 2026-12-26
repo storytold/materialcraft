@@ -35,6 +35,13 @@ impl Default for StartOptions {
 }
 
 impl StartOptions {
+    pub fn open_settings(&self) -> craft_settings::SettingsStore<UiState> {
+        let legacy = self.legacy_settings.clone().into_iter().map(crate::settings::eframe_legacy).collect();
+        let (settings, report) = craft_settings::SettingsStore::open_with(craft_settings::OpenOptions::new(self.settings.clone()).legacy(legacy));
+        log::info!("settings loaded from {:?}", report.source);
+        settings
+    }
+
     /// The browser build's options: the settings live in localStorage under the `materialcraft/` key prefix, and
     /// eframe's `"ui"` item is imported once. `Location::Auto` resolves to memory in a browser, which saves nothing.
     pub fn browser() -> Self {
@@ -138,6 +145,7 @@ pub struct MaterialCraftApp {
     pub(crate) breadcrumb_properties: Option<crate::properties::BreadcrumbProperties>,
     pub(crate) pinned_properties: Option<crate::properties::PinnedProperties>,
     pub(crate) inspected_folder: Option<(u64, String)>,
+    pub(crate) inspected_resource: Option<(u64, String)>,
     /// The document of the package row picked in the Explorer
     pub(crate) inspected_package: Option<u64>,
     /// The selection the last frame saw, so a change to it can end an Explorer inspection
@@ -225,7 +233,7 @@ impl MaterialCraftApp {
     fn install_spec(frame: Option<craft_window::policy::Decision>, system: Arc<dyn craft_window::system::WindowSystem>, links: bool) -> craft_ui::InstallSpec {
         let shell = craft_host::target::ShellInfo::default().backend(craft_host::target::Backend::from_env());
         // Runtime defaults are the production wheel modifiers and eframe clipboard; repeats are set in root_env.
-        let mut spec = craft_ui::InstallSpec::new(shell, system).app_id(crate::os_window::app_id());
+        let mut spec = craft_ui::InstallSpec::new(shell, system).app_id(crate::os_window::app_id()).looks(crate::toolbar::looks());
         if let Some(decision) = frame {
             spec = spec.frame(decision);
         }
@@ -241,11 +249,19 @@ impl MaterialCraftApp {
     /// The app in an eframe window: installs the runtime with `options.frame`, keeps the decision, and opens the
     /// settings store at `options.settings`, importing `options.legacy_settings` once.
     pub fn new(cc: &eframe::CreationContext<'_>, session: Session, options: StartOptions) -> MaterialCraftApp {
-        let installed = Self::install_runtime(&cc.egui_ctx, options.frame.clone());
-        let legacy = options.legacy_settings.into_iter().map(crate::settings::eframe_legacy).collect();
-        let (settings, report) = craft_settings::SettingsStore::open_with(craft_settings::OpenOptions::new(options.settings).legacy(legacy));
-        log::info!("settings loaded from {:?}", report.source);
+        let settings = options.open_settings();
+        Self::with_settings(cc, session, options.frame, settings)
+    }
 
+    /// Desktop startup reads resource limits before loading the first package. Reuse that store
+    /// so legacy import and recovery run only once.
+    pub fn with_settings(
+        cc: &eframe::CreationContext<'_>,
+        session: Session,
+        frame: Option<craft_window::policy::Decision>,
+        settings: craft_settings::SettingsStore<UiState>,
+    ) -> MaterialCraftApp {
+        let installed = Self::install_runtime(&cc.egui_ctx, frame.clone());
         let mut app = Self::for_platform(session, settings.get().clone(), craft_ui::runtime::windows::os_of(&cc.egui_ctx));
 
         // The window keeps its 3D frame up while a new mesh or environment builds on a worker thread
@@ -266,7 +282,7 @@ impl MaterialCraftApp {
         }
 
         app.settings = settings;
-        app.frame = options.frame;
+        app.frame = frame;
         app.ui.windows.home = app.ui.prefs.show_home && app.session.path.is_none() && app.session.load_warnings.is_empty();
         if let Err(error) = installed {
             app.toast(crate::i18n::trf("The interface could not start completely: {error}", &[("error", &error)]), true);
@@ -316,7 +332,7 @@ impl MaterialCraftApp {
     /// translation catalog in the current language.
     fn host_builder() -> craft_host::HostBuilder {
         craft_host::Host::builder(craft_host::AppInfo { id: "materialcraft", name: "MaterialCraft", version: materialcraft_engine::VERSION })
-            .icon_png(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.materialcraft.png"))
+            .app_icon(craft_host::AppIconSource::new(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.materialcraft.png")))
             .i18n(i18n::host_i18n())
             .lang(i18n::lang())
     }
@@ -390,6 +406,7 @@ impl MaterialCraftApp {
             breadcrumb_properties: None,
             pinned_properties: None,
             inspected_folder: None,
+            inspected_resource: None,
             inspected_package: None,
             seen_selection: Vec::new(),
             seen_editor: None,
@@ -439,6 +456,8 @@ impl MaterialCraftApp {
     /// Push application preferences into the session
     pub fn apply_prefs(&mut self) {
         self.ui.prefs.cook_resources.cache_mib = self.ui.prefs.cook_resources.cache_mib.min(materialcraft_engine::CookResources::MAX_CACHE_MIB);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.ui.prefs.cook_resources.limit_to_machine();
         let resources = self.ui.prefs.cook_resources;
         if self.session.cook_resources != resources {
             let _ = materialcraft_engine::execute(&mut self.session, "session.resources", &serde_json::json!(resources));
@@ -475,6 +494,10 @@ impl MaterialCraftApp {
         if self.session.default_view3d.as_ref() != Some(&view) {
             self.session.default_view3d = Some(view);
         }
+
+        // A retired command must not reserve a shortcut or alter canvas gesture matching.
+        self.ui.shortcut_overrides.remove("ui.pluginManager");
+        self.ui.prefs.pointer_shortcuts.remove("ui.pluginManager");
 
         // A new `Arc` rebuilds the runtime's keymap, so only a change replaces it.
         if *self.overrides != self.ui.shortcut_overrides {
@@ -572,6 +595,7 @@ impl MaterialCraftApp {
         }
 
         let view_before_edit = graph::view_tabs::before_edit(self, id);
+        let pinned_before = crate::history::before_pinned_edit(self, &params);
         let previous_document = self.session.has_package().then_some(self.session.document_id);
         match view2d::with_background(self, id, &params, |session| cook::execute_guarded(session, id, &params)) {
             Ok(v) => {
@@ -597,6 +621,7 @@ impl MaterialCraftApp {
                 }
 
                 self.after_command(id, &params, previous_document, view_before_edit);
+                crate::history::after_pinned_edit(self, pinned_before);
                 self.show_pattern_selection(id, &params, &v);
                 if id == "graph.node.function.edit"
                     && let Ok(target) = serde_json::from_value::<materialcraft_engine::FunctionGraphTarget>(v["target"].clone())
@@ -633,7 +658,7 @@ impl MaterialCraftApp {
         }
 
         let current_document = self.session.has_package().then_some(self.session.document_id);
-        self.view3d.reconcile_material(id, params, self.session.view3d.materials.len(), previous_document != current_document);
+        self.view3d.reconcile_scene(id, params, &self.session.view3d, previous_document != current_document, &mut self.pinned_properties);
 
         let prefs = &mut self.ui.prefs;
         match id {
@@ -802,6 +827,7 @@ impl MaterialCraftApp {
     pub(crate) fn clear_inspection(&mut self) {
         self.inspected_graph = None;
         self.inspected_folder = None;
+        self.inspected_resource = None;
         self.inspected_package = None;
         self.seen_selection = Vec::new();
         self.seen_editor = None;
@@ -833,9 +859,9 @@ impl MaterialCraftApp {
     }
 
     /// Selecting nodes, in the material or in an embedded editor, by the canvas or a command, shows them in Properties
-    /// instead of an inspected graph, folder or package
+    /// instead of an inspected graph, folder, resource or package
     fn end_inspection_on_selection(&mut self) {
-        if self.inspected_graph.is_none() && self.inspected_folder.is_none() && self.inspected_package.is_none() {
+        if self.inspected_graph.is_none() && self.inspected_folder.is_none() && self.inspected_resource.is_none() && self.inspected_package.is_none() {
             self.clear_inspection();
             return;
         }
@@ -873,6 +899,16 @@ impl MaterialCraftApp {
 
         if self.inspected_package.is_some_and(|document| self.session.package(document).is_err()) {
             self.inspected_package = None;
+        }
+
+        if self.inspected_resource.as_ref().is_some_and(|(document, name)| !self.session.package(*document).is_ok_and(|pkg| pkg.resource(name).is_some())) {
+            self.inspected_resource = None;
+        }
+
+        if let Some(row @ crate::explorer::ExplorerTarget::Resource { .. }) = &self.ui.explorer.selected
+            && !crate::explorer::exists(self, row)
+        {
+            self.ui.explorer.selected = None;
         }
 
         if self.inspected_graph.is_some_and(|target| target.get(&self.session).is_err()) {
@@ -1097,12 +1133,11 @@ impl MaterialCraftApp {
         }
     }
 
-    /// Draw the whole window into `ui`, once per pass: the title bar with the menus, the toolbar, the dock, the status
+    /// Draw the whole window into `ui`, once per pass: the title bar with the menus, the dock, the status
     /// bar and the app's windows, under the drop veil. Files dropped in this pass are opened in this pass.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         crate::annotation::activate(self, crate::annotation::target(self));
         let t0 = now_ms();
-        let show_toolbar = self.ui.prefs.show_toolbar;
         let system_frame = matches!(craft_ui::runtime::windows::WindowHost::of(ui.ctx()).frame(), craft_ui::shell::Frame::Native);
         #[cfg(any(target_os = "macos", test))]
         let in_window = self.native_menu.is_none();
@@ -1113,27 +1148,29 @@ impl MaterialCraftApp {
             self.drop_refused = crate::shell::modality::Modality::capture(self, ui.ctx()).is_blocked();
         }
         let veil = craft_ui::popover::DropVeil::new(i18n::tr("Drop files to open")).show_with_files(ui, |ui, _| {
-            craft_ui::shell::AppShell::new(craft_ui::runtime::env::WindowKey::main())
+            let shell = craft_ui::shell::AppShell::new(craft_ui::runtime::env::WindowKey::main())
                 // The bars read session state that has no version of its own, so they run every pass.
                 .title_bar_if(
                     !system_frame || in_window,
                     |app: &MaterialCraftApp| Some(app.menu.revision().count),
                     |ui, _, app| {
-                        title_bar(ui, system_frame, in_window.then_some(&app.menu));
+                        title_bar(ui, in_window.then_some(&app.menu));
                     },
                 )
-                .options_bar(show_toolbar, |_: &MaterialCraftApp| Some(0), |ui, cx, app: &mut MaterialCraftApp| toolbar::main_toolbar(app, ui, cx))
                 .status(true, |_: &MaterialCraftApp| None, |ui, cx, app: &mut MaterialCraftApp| toolbar::status_bar(app, ui, cx))
                 .body(|ui, _, app: &mut MaterialCraftApp| docking::show(app, ui))
                 .show(ui, &mut *self);
             windows::show(self, ui);
+            shell.dropped_files
         });
         #[cfg(any(target_os = "macos", test))]
         crate::native_menu::sync(self, ui.ctx());
-        if let Some(files) = veil.output.dropped
-            && !std::mem::take(&mut self.drop_refused)
-            && !crate::shell::modality::Modality::capture(self, ui.ctx()).is_blocked()
-        {
+        // Craft delivers each drop to one target. The shell takes positioned drops before the outer veil.
+        let mut files = veil.output.dropped.unwrap_or_default();
+        if let Some(dropped) = veil.inner {
+            files.files.extend(dropped);
+        }
+        if !files.files.is_empty() && !std::mem::take(&mut self.drop_refused) && !crate::shell::modality::Modality::capture(self, ui.ctx()).is_blocked() {
             web_files::dropped(self, &files);
         }
         self.thumbs.finish_node_frame(ui.ctx());
@@ -1159,20 +1196,16 @@ fn icon_image() -> egui::ColorImage {
     }
 }
 
-/// The title bar, as the suite's other apps draw it: the app icon and the menus at its start, the app's name in the
-/// middle, the window buttons at the end where the app draws the frame. Under the system's frame the OS shows the
-/// icon and the title, so the bar shows the menus alone. Its Close asks the root window to close, so the
-/// unsaved-changes check runs as for the OS close button.
-fn title_bar(ui: &mut egui::Ui, system_frame: bool, menu: Option<&craft_tracked::Tracked<craft_menu::MenuBar>>) {
+/// Center the product name on the whole window, letting the title bar reserve
+/// the menus and caption controls and elide the name in a narrow window.
+fn title_bar(ui: &mut egui::Ui, menu: Option<&craft_tracked::Tracked<craft_menu::MenuBar>>) {
     use craft_ui::contract::Show as _;
     let name = crate::os_window::name_for(crate::os_window::identity());
-    let output = craft_ui::shell::TitleBar::new().show_titled(
+    let output = craft_ui::shell::TitleBar::new().title_when_native().show_titled(
         ui,
         craft_ui::shell::Title::new(name),
         |ui, _| {
-            if !system_frame {
-                let _ = craft_ui::display::Picture::new(name, 0, &icon_image).show(ui);
-            }
+            let _ = craft_ui::display::Picture::new(name, 0, icon_image).show(ui);
             if let Some(menu) = menu {
                 craft_menu::MenuBarUi::new(menu).show(ui);
             }

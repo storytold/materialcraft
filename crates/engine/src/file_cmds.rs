@@ -424,17 +424,21 @@ pub fn save_files_with_dependency_paths_at(session: &Session, path: &str) -> Res
 
     let active_package = session.package(session.document_id)?;
     let filename = std::path::Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or("package.sbs");
+    #[cfg(not(target_arch = "wasm32"))]
+    let workers = session.cook_resources.save_workers();
+    #[cfg(target_arch = "wasm32")]
+    let workers = 1;
     if is_mcraft(path) {
-        return Ok(ProjectFiles::build_with_dependency_paths(active_package, filename, true, false)?);
+        return Ok(ProjectFiles::build_with_workers(active_package, filename, true, false, workers)?);
     }
 
     let package = package_for_save(session, Some(path));
     #[cfg(not(target_arch = "wasm32"))]
     if materialcraft_formats::sbs::library::contains_file(std::path::Path::new(path)) {
-        return Ok(ProjectFiles::build_with_dependency_paths(&package, filename, false, true)?);
+        return Ok(ProjectFiles::build_with_workers(&package, filename, false, true, workers)?);
     }
 
-    Ok(ProjectFiles::build_with_dependency_paths(&package, filename, false, false)?)
+    Ok(ProjectFiles::build_with_workers(&package, filename, false, false, workers)?)
 }
 
 /// Check the resolved package destination before writing the document or its sidecars.

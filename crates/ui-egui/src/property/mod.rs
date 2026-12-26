@@ -8,11 +8,14 @@ mod graph_attributes;
 mod input;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod navigation_pin_tests;
 mod node;
 mod node_controls;
 pub(crate) use node::condition_number;
 pub(crate) use node_controls::NodeControls;
 mod graph_port;
+pub(crate) mod output_size;
 mod owner_properties;
 mod package;
 pub(crate) mod parameter;
@@ -21,6 +24,7 @@ mod parameter_control;
 mod pending_edit_tests;
 mod pinned_properties;
 pub(crate) mod portal;
+mod resource;
 mod section;
 mod transform_action;
 
@@ -30,22 +34,34 @@ pub(crate) use expose_parameter_dialog::ExposeParameterDialog;
 pub(crate) use input::edit_input_value;
 pub(crate) use owner_properties::{OwnerProperties, display_value};
 pub(crate) use parameter_control::expose;
-pub(crate) use pinned_properties::{PinnedProperties, is_pinned, refresh_pin, toggle_pin};
-pub(crate) use section::{section, section_closed};
+pub(crate) use pinned_properties::{PinnedProperties, is_pinned, toggle_pin};
+pub(crate) use section::{
+    enabled_fields, number_events, picker, picker_field, plain_page, section, section_closed, show_slider, slider_events, slider_underline, with_controls,
+};
+
+pub(crate) const NUMBER_UNDERLINE: craft_theme::Rgba = craft_theme::Rgba::rgb(0x0c, 0x0c, 0x0d);
 
 use crate::{MaterialCraftApp, graph::editor_target::EditorTarget, i18n::tr};
+use craft_ui::buttons::{ActiveLook, TextToggleLook};
 use craft_ui::contract::{LabelScheme, Props as _, Show as _, ShowContainer as _};
 use craft_ui::runtime::env::with_env;
 use craft_ui::sections::Panel;
+use craft_ui::style::TrackFill;
 use craft_ui::text::NumberLook;
 use egui::Ui;
 use std::hash::{DefaultHasher, Hash, Hasher};
+
+/// Keep the inspector lock and the selected navigation marker independent.
+pub(crate) fn refresh_pin(app: &mut MaterialCraftApp, command: &str) {
+    pinned_properties::refresh_pin(app, command);
+    crate::annotation::refresh_pin_selection(app, command);
+}
 
 /// The canvas and selection an explicit inspection remains attached to.
 pub(crate) fn panel_context(app: &MaterialCraftApp) -> u64 {
     let mut hasher = DefaultHasher::new();
     let session = &app.session;
-    (session.document_id, session.graph, &session.selection, app.graph.inspected_node, &app.inspected_folder).hash(&mut hasher);
+    (session.document_id, session.graph, &session.selection, app.graph.inspected_node, &app.inspected_folder, &app.inspected_resource).hash(&mut hasher);
     format!("{:?} {:?} {:?}", app.inspected_graph, app.inspected_package, session.annotation_selection).hash(&mut hasher);
     app.function_editor.as_ref().map(|editor| (editor.node, &editor.target)).hash(&mut hasher);
     app.pattern_editor.as_ref().map(|editor| editor.node).hash(&mut hasher);
@@ -66,6 +82,10 @@ pub fn title(app: &MaterialCraftApp) -> String {
 
     if let Some((_, path)) = &app.inspected_folder {
         return format!("{} - {}", path.rsplit('/').next().unwrap_or(path), tr("Properties"));
+    }
+
+    if let Some((_, name)) = &app.inspected_resource {
+        return format!("{name} - {}", tr("Properties"));
     }
 
     if let Some(document) = app.inspected_package
@@ -105,7 +125,7 @@ pub fn title(app: &MaterialCraftApp) -> String {
         _ => {}
     }
 
-    if let Some(selection) = app.session.annotation_selection {
+    if let Some(selection) = app.session.annotation_selection.filter(|_| EditorTarget::annotation_active(app)) {
         let name = match selection {
             materialcraft_engine::AnnotationSelection::Frame(_) => tr("Frame"),
             materialcraft_engine::AnnotationSelection::Comment(_) => tr("Comment"),
@@ -124,18 +144,31 @@ pub fn title(app: &MaterialCraftApp) -> String {
 /// `salt` tells one target's controls from another's.
 pub(crate) fn inspect(app: &mut MaterialCraftApp, ui: &mut Ui, salt: impl egui::AsIdSalt, mut body: impl FnMut(&mut MaterialCraftApp, &mut Ui)) {
     let title = title(app);
-    let _ = Panel::new(title).labels(LabelScheme::Inspector).id_salt(salt).show(ui, |ui, _| body(app, ui));
+    let _ = Panel::new(title)
+        .surface(craft_ui::style::SurfaceKind::Chrome)
+        .pad(craft_ui::contract::Pad::None)
+        .labels(LabelScheme::Inspector)
+        .id_salt(salt)
+        .show(ui, |ui, _| body(app, ui));
 }
 
 /// The Properties panel. Its values read as plain end-aligned text beside their sliders, boxed only while edited, as
 /// production's were.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let graphite = crate::appearance::is_graphite(&craft_ui::runtime::env::Env::of(ui));
     with_env(
         ui,
         |scope| {
             scope.values.set(NumberLook::Plain);
+            if graphite {
+                scope.values.set(TrackFill::Accent);
+                scope.values.set(TextToggleLook::new(ActiveLook::Solid).filled());
+            }
         },
-        |ui| shown(app, ui),
+        |ui| {
+            let themes = crate::appearance::inspector_themes(ui, &app.ui.prefs);
+            section::themed(ui, themes, |ui| shown(app, ui));
+        },
     );
 }
 
@@ -148,6 +181,7 @@ pub(crate) fn marks_owner(app: &MaterialCraftApp, owner: &OwnerProperties) -> bo
 
     if crate::view3d::inspected(app).is_some()
         || app.inspected_folder.is_some()
+        || app.inspected_resource.is_some()
         || app.inspected_package.is_some_and(|document| app.session.package(document).is_ok())
     {
         return false;
@@ -175,6 +209,11 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     if let Some((document, path)) = app.inspected_folder.clone() {
         inspect(app, ui, (document, path.clone()), |app, ui| folder::show(app, ui, document, &path));
+        return;
+    }
+
+    if let Some((document, name)) = app.inspected_resource.clone() {
+        resource::show(app, ui, document, &name);
         return;
     }
 
@@ -229,8 +268,9 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
         _ => {}
     }
 
-    if let Some(selection) = app.session.annotation_selection {
-        let salt = (app.session.graph, format!("{selection:?}"));
+    if let Some(selection) = app.session.annotation_selection.filter(|_| EditorTarget::annotation_active(app)) {
+        // Pin ids are local to a document, graph and embedded canvas.
+        let salt = (materialcraft_engine::GraphTarget::active(&app.session), app.session.annotation_target.clone(), format!("{selection:?}"));
         inspect(app, ui, salt, |app, ui| crate::annotation::show(app, ui, selection));
         return;
     }

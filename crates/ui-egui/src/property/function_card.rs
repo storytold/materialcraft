@@ -4,9 +4,11 @@
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::IconId;
 use craft_ui::buttons::Button;
-use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::{Shade, Text};
 use craft_ui::layout_components::Row;
+use craft_ui::popover::Popover;
+use craft_ui::primitives::IconSpec;
 use craft_ui::style::{TypeRole, Variant};
 use craft_ui::text::TextField;
 use egui::Ui;
@@ -14,15 +16,27 @@ use materialcraft_engine::core::{FunctionGraph, NodeId, Value};
 use serde_json::json;
 
 /// The function parameter `param` of `node`: a button opening its function graph editor, the node count, and a
-/// section holding the function as JSON with Apply and Revert. Text under edit lives in `app.function_json`, one
+/// separate text editor with Apply and Revert. Text under edit lives in `app.function_json`, one
 /// draft per graph, node and parameter, until it is applied or reverted; Apply and Revert act on the shown draft only.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, param: &str, function: &FunctionGraph) {
-    if Button::new(tr("Edit function graph...")).icon(IconId::new("flow-arrow")).variant(Variant::PRIMARY).show(ui).clicked() {
-        crate::graph::subgraph_navigation::open_function(app, node, crate::function::FunctionTarget::Parameter(param.to_string()));
-    }
+    let key = (materialcraft_engine::GraphTarget::active(&app.session), node, param.to_owned());
+    let title = tr("Edit function as text");
+    let editor = ui.scope_id().with(("function-source", &key));
+    let mut open = ui.data(|d| d.get_temp::<bool>(editor)).unwrap_or_default();
+    let mut anchor = None;
+    Row::new().show(ui, |ui, _| {
+        if Button::new(tr("Edit function graph...")).icon(IconId::new("mc-edit-graph")).variant(Variant::PRIMARY).show(ui).clicked() {
+            crate::graph::subgraph_navigation::open_function(app, node, crate::function::FunctionTarget::Parameter(param.to_string()));
+        }
+        let button = crate::toolbar::option_button(IconSpec::svg(IconId::new("code"))).label(title).tooltip(title).popup(PopupKind::Dialog).show(ui).response;
+        if button.clicked() {
+            open = !open;
+        }
+        anchor = Some(button);
+    });
     Text::new(format!("{} {}", function.nodes.len(), tr("function nodes"))).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
-    super::section_closed(ui, "function-json", tr("As JSON"), |ui| {
-        let key = (materialcraft_engine::GraphTarget::active(&app.session), node, param.to_owned());
+    let Some(button) = anchor else { return };
+    let _ = Popover::new(title, Bind::bound(&mut open)).opened_by(&button).show(ui, |ui, _| {
         let shown = app.function_json.get(&key).cloned().unwrap_or_else(|| serde_json::to_string_pretty(function).unwrap_or_default());
         let mut text = shown.clone();
         TextField::new(tr("Function JSON"), Bind::bound(&mut text)).lines(8).mono().show(ui);
@@ -48,4 +62,5 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, param:
             app.function_json.remove(&key);
         }
     });
+    ui.data_mut(|d| d.insert_temp(editor, open));
 }

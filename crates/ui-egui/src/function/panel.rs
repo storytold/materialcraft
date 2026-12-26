@@ -8,14 +8,7 @@ pub(crate) fn show_graph(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if editor.target == FunctionTarget::Graph {
         editor.selection = app.session.selection.iter().filter_map(|id| u32::try_from(id.0).ok()).collect();
     }
-    let shown = editor.current(app);
-    let painted = shown.is_some();
-    if let Some(graph) = shown
-        && let Some(target) = editor.command_target()
-        && let Ok(document) = app.session.graph()
-    {
-        super::warning_banner::show(ui, document, &target, graph);
-    }
+    let painted = editor.current(app).is_some();
     canvas(app, &mut editor, ui);
     let count = editor.selection.len();
     let inspected = if painted && count >= 2 && editor.open_reference.is_none() {

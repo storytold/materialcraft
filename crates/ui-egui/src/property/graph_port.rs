@@ -57,7 +57,7 @@ fn label(text: &str, index: usize) -> String {
 }
 
 pub(super) fn name(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, label: &str) {
-    caption::caption(ui, label, caption::saved_node(app, node.id).is_some_and(|s| s.label != node.label));
+    caption::variable(ui, label, caption::saved_node(app, node.id).is_some_and(|s| s.label != node.label));
     let edits = TextField::new(label.to_owned(), Bind::given(node.label.clone())).sizing(Sizing::FillWidth).show(ui).events;
     let _ = edit_commit::send(app, &edits, "graph.node.rename", |label| json!({"id":node.id.0,"label":label}));
 }
@@ -69,7 +69,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
     if node.def != "output" {
         section(ui, "port-specific", tr("Specific parameters"), |ui| {
             if node.def == "input_value" {
-                caption::caption(ui, tr("Default value"), changed("default"));
+                caption::variable(ui, tr("Default value"), changed("default"));
                 crate::value_input_editor::default_value(app, ui, node);
             } else if let Some(parameter) = definition.param("default") {
                 let id = materialcraft_engine::eval::identifier(node);
@@ -79,24 +79,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
             }
         });
     }
-    section(ui, "output-attributes", tr("Attributes"), |ui| {
-        for key in ["identifier", "description", "label", "user_data", "group"] {
-            if key == "label" {
-                name(app, ui, node, tr("Label"));
-            } else if let Some(param) = definition.param(key) {
-                specific_row(app, ui, node, param, changed(key));
-            }
-        }
-    });
-    section(ui, "output-integration", tr("Integration attributes"), |ui| {
-        for key in ["export_format", "mipmaps"] {
-            if let Some(param) = definition.param(key) {
-                specific_row(app, ui, node, param, changed(key));
-            }
-        }
-        let rows = node.usage_bindings();
-        usages(app, ui, node, &rows);
-    });
+    section(ui, "output-attributes", tr("Attributes"), |ui| attributes(app, ui, node, &changed));
+    section(ui, "output-integration", tr("Integration attributes"), |ui| integration(app, ui, node, &changed));
     section(ui, "output-conditions", tr("Conditions"), |ui| crate::value_input_editor::visibility(app, ui, node));
     if matches!(node.def.as_str(), "input_color" | "input_grayscale") {
         crate::value_input_editor::show(app, ui, node);
@@ -104,6 +88,42 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
     if super::section::with_add(ui, "port-metadata", tr("Metadata"), tr("Add metadata"), |ui| metadata(app, ui, node)) {
         add_metadata(app, node.id);
     }
+}
+
+/// A graph's expanded input or output row edits the same port as its node inspector.
+pub(super) fn details(app: &mut MaterialCraftApp, ui: &mut Ui, id: NodeId) {
+    let Some(node) = app.session.graph().ok().and_then(|graph| graph.node(id).ok()).cloned() else { return };
+    let saved = caption::saved_node(app, id).cloned();
+    let changed = |key: &str| saved.as_ref().is_some_and(|s| s.params.get(key) != node.params.get(key));
+    attributes(app, ui, &node, &changed);
+    integration(app, ui, &node, &changed);
+    crate::value_input_editor::visibility(app, ui, &node);
+}
+
+fn attributes(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, changed: &impl Fn(&str) -> bool) {
+    let Some(definition) = materialcraft_engine::nodes::find(&node.def) else { return };
+    for key in ["identifier", "description", "label", "user_data", "group"] {
+        if key == "label" {
+            name(app, ui, node, tr("Label"));
+        } else if let Some(param) = definition.param(key) {
+            specific_row(app, ui, node, param, changed(key));
+        }
+    }
+}
+
+fn integration(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, changed: &impl Fn(&str) -> bool) {
+    // Preserve authored image settings when a value source temporarily replaces the output image.
+    if node.def == "output"
+        && !app.session.graph().is_ok_and(|graph| matches!(materialcraft_engine::nodes::output_value_type(graph, node.id), Ok(Some(_))))
+        && let Some(definition) = materialcraft_engine::nodes::find(&node.def)
+    {
+        for key in ["export_format", "mipmaps"] {
+            if let Some(param) = definition.param(key) {
+                specific_row(app, ui, node, param, changed(key));
+            }
+        }
+    }
+    usages(app, ui, node, &node.usage_bindings());
 }
 
 const GRIP: ColumnKey = ColumnKey::new("grip");
@@ -225,7 +245,7 @@ fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, rows: &[UsageBin
                 edits.borrow_mut().push((index, SPACE, out.edit.events));
             }
         })
-        .cell_field(REMOVE, IconButton::new(IconSpec::svg(IconId::new("close"))).label(label("Remove usage", index)), move |out| {
+        .cell_field(REMOVE, IconButton::new(IconSpec::svg(IconId::new("mc-close"))).label(label("Remove usage", index)), move |out| {
             if out.clicked() {
                 delete.set(Some(index));
             }
@@ -251,7 +271,7 @@ fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, rows: &[UsageBin
     app.controls_for(id).usage_keys = keys;
 
     craft_ui::layout_components::Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
-        if Button::new(tr("Add item")).icon(IconSpec::svg(IconId::new("plus"))).show(ui).clicked() {
+        if Button::new(tr("Add item")).icon(IconSpec::svg(IconId::new("mc-plus"))).show(ui).clicked() {
             let mut live = current(app, id);
             live.push(UsageBinding { name: ComponentUsage::ANY.id.into(), components: (!value_port).then(|| "RGBA".into()), color_space: None });
             replace(app, id, &live);
@@ -339,7 +359,7 @@ fn metadata(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
                     },
                 ),
             };
-            item.cell_field(REMOVE, IconButton::new(IconSpec::svg(IconId::new("close"))).label(label("Remove metadata", i)), move |out| {
+            item.cell_field(REMOVE, IconButton::new(IconSpec::svg(IconId::new("mc-close"))).label(label("Remove metadata", i)), move |out| {
                 if out.clicked() {
                     delete.set(Some(i));
                 }

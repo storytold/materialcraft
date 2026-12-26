@@ -73,6 +73,11 @@ pub struct GraphData {
     /// An authored expression for the graph seed offset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed_function: Option<crate::FunctionGraph>,
+    /// Per-axis sampling scale, applied before node-level pixel size
+    #[serde(default = "default_pixel_size")]
+    pub pixel_size: [f32; 2],
+    #[serde(default)]
+    pub pixel_size_mode: crate::ParameterInheritance,
     #[serde(default)]
     pub pixel_ratio: i32,
     #[serde(default)]
@@ -148,6 +153,8 @@ impl Graph {
             seed: 0,
             seed_mode: crate::ParameterInheritance::default(),
             seed_function: None,
+            pixel_size: default_pixel_size(),
+            pixel_size_mode: crate::ParameterInheritance::default(),
             pixel_ratio: 0,
             pixel_ratio_mode: crate::ParameterInheritance::default(),
             tiling: [true, true],
@@ -377,6 +384,10 @@ impl Graph {
 
         crate::offset_dimensions_with_clipping(extent, underflow, size)
     }
+}
+
+fn default_pixel_size() -> [f32; 2] {
+    [1.0; 2]
 }
 
 fn default_tiling() -> [bool; 2] {

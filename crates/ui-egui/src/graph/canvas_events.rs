@@ -29,7 +29,14 @@ pub(super) fn given_selection(selected: &[NodeId], rows: &HashMap<NodeId, usize>
 
 /// Maps the events, calls `annotations::apply`, `context_menu::show`, `wire_actions::wire_menu` and the node search
 /// open; `nodes` is the pass's node list the graph's `NodeId`s index.
-pub(crate) fn apply(app: &mut MaterialCraftApp, ui: &mut Ui, response: &NodeGraphResponse<()>, nodes: &[NodeId], rows: &HashMap<NodeId, usize>) {
+pub(crate) fn apply(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    response: &NodeGraphResponse<()>,
+    nodes: &[NodeId],
+    rows: &HashMap<NodeId, usize>,
+    drop: super::canvas::PortDrop,
+) {
     let node = |id: &GraphNodeId| nodes.get(id.0 as usize).copied();
     let mut port_click = false;
     for event in &response.collection.events {
@@ -69,7 +76,7 @@ pub(crate) fn apply(app: &mut MaterialCraftApp, ui: &mut Ui, response: &NodeGrap
             CollectionEvent::Item(id, event) => {
                 port_click |= matches!(event, NodeEvent::Clicked { port: Some(_), .. });
                 if let Some(id) = node(id) {
-                    item(app, ui.ctx(), nodes, id, event);
+                    item(app, ui.ctx(), nodes, id, event, drop);
                 }
             }
             _ => {}
@@ -160,11 +167,11 @@ fn menu_at(app: &mut MaterialCraftApp, at: Pos2) {
 }
 
 /// What a node reported: a wire made, let go or detached, and clicks on its body and its ports.
-fn item(app: &mut MaterialCraftApp, ctx: &egui::Context, nodes: &[NodeId], id: NodeId, event: &NodeEvent<()>) {
+fn item(app: &mut MaterialCraftApp, ctx: &egui::Context, nodes: &[NodeId], id: NodeId, event: &NodeEvent<()>, drop: super::canvas::PortDrop) {
     match event {
-        NodeEvent::Wired { from, to, detached, .. } => {
+        _ if let Some((from, to, detached)) = drop.resolve(event) => {
             // The graph orders the ends (output first), a reverse wire's included.
-            let (Some((from, true)), Some((to, false))) = (port_ref(app, nodes, *from), port_ref(app, nodes, *to)) else { return };
+            let (Some((from, true)), Some((to, false))) = (port_ref(app, nodes, from), port_ref(app, nodes, to)) else { return };
             let mut params = json!({"from": from.0.0, "fromPort": from.1, "to": to.0.0, "toPort": to.1});
             if !app.graph.branch
                 && let Some((node, port)) = detached.and_then(|wire| wire_ref(app, wire))

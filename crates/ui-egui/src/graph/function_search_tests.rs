@@ -137,7 +137,7 @@ fn wires_dropped_on_empty_canvas_search_and_connect_the_new_node() {
     frames.run(vec![Event::Text("add".into())], Modifiers::NONE);
     frames.run(Vec::new(), Modifiers::NONE);
     let row = frames.rect_of(egui::accesskit::Role::ListItem, "Add");
-    frames.assert_node_badge(row, super::NodeType::Function("add"), "plus");
+    frames.assert_node_badge(row, super::NodeType::Function("add"), "mc-op-add");
     frames.run(vec![press(Key::Enter)], Modifiers::NONE);
     frames.run(Vec::new(), Modifiers::NONE);
     let (add, _, inputs) = nodes(&frames).into_iter().find(|(_, op, _)| op == "add").unwrap();

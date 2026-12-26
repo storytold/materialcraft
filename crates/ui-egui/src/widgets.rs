@@ -1,6 +1,8 @@
 //! Compact widgets matching the app's look: labelled slim sliders, icon buttons, section
 //! headers, channel toggle chips and color swatches.
 
+use craft_ui::runtime::env::Env;
+use craft_ui::style::rgba_color;
 use egui::{Color32, CornerRadius, Response, RichText, Sense, Stroke, Ui, vec2};
 
 use crate::theme::Tokens;
@@ -59,7 +61,18 @@ fn slider_with_settings(
             let draft = id.with("numeric-draft");
             let editing = ui.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id));
             let mut text = editing.then(|| ui.data(|d| d.get_temp::<String>(draft))).flatten().unwrap_or_else(|| format!("{:.*}", decimals, value));
-            let response = ui.add(egui::TextEdit::singleline(&mut text).id(id).desired_width(44.0).align(egui::Align2::RIGHT_CENTER).frame(egui::Frame::NONE));
+            let edit = egui::TextEdit::singleline(&mut text).id(id).align(egui::Align2::RIGHT_CENTER).frame(egui::Frame::NONE);
+            let env = Env::of(ui);
+            let graphite = crate::appearance::is_graphite(&env);
+            let response = if graphite {
+                ui.add(edit.desired_width(env.tokens.size.length.number.md).font(egui::FontId::monospace(env.tokens.typography.mono.size)))
+            } else {
+                ui.add(edit.desired_width(44.0))
+            };
+            if graphite {
+                let ink = if response.has_focus() { env.tokens.color.accent.indicator } else { crate::properties::NUMBER_UNDERLINE };
+                ui.painter().hline(response.rect.x_range(), response.rect.bottom(), Stroke::new(env.tokens.stroke.medium, rgba_color(ink)));
+            }
             name(&response, egui::Role::TextInput, label);
             if (response.changed() || response.lost_focus())
                 && !ui.input(|i| i.key_pressed(egui::Key::Escape))
@@ -133,12 +146,66 @@ pub fn bar_slider(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::Ra
         }
     }
     let p = ui.painter();
+    let env = Env::of(ui);
     let font = egui::FontId::proportional(11.0);
-    p.text(rect.left_top() + vec2(2.0, 2.0), egui::Align2::LEFT_TOP, label, font.clone(), tk.text);
-    p.text(rect.right_top() + vec2(-2.0, 2.0), egui::Align2::RIGHT_TOP, format!("{:.0}", value), font, tk.text_strong);
+    let value_font = if crate::appearance::is_graphite(&env) { egui::FontId::monospace(env.tokens.typography.mono.size) } else { font.clone() };
+    p.text(rect.left_top() + vec2(2.0, 2.0), egui::Align2::LEFT_TOP, label, font, tk.text);
+    p.text(rect.right_top() + vec2(-2.0, 2.0), egui::Align2::RIGHT_TOP, format!("{:.0}", value), value_font, tk.text_strong);
     let t = if hi > lo { ((*value - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 };
     track(ui, &resp, rect.left() + 4.0..=rect.right() - 4.0, rect.bottom() - 7.0, t, 1.5, 4.0);
     resp
+}
+
+/// Craft paints a separate ring when a press would move the round thumb, including while dragging.
+/// The knob's fill has no separate hover setting. Reuse that signal only within this slider's paint
+/// records, leaving the track, keyboard focus and colour-channel pointers alone.
+pub(crate) fn slider_hover<T>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> T) -> T {
+    use egui::{Shape, layers::ShapeIdx};
+    let env = Env::of(ui);
+    if !crate::appearance::is_graphite(&env) || craft_ui::runtime::measure::active(ui.ctx()) {
+        return show(ui);
+    }
+    let layer = ui.layer_id();
+    let first = ui.ctx().graphics(|layers| layers.get(layer).map_or(0, |list| list.next_idx().0));
+    let output = show(ui);
+    let colors = &env.tokens.color;
+    let knob = rgba_color(colors.surface.knob);
+    let ring = rgba_color(colors.accent.soft);
+    // The shared widget blends its disabled knob towards the panel. Use the disabled track's grey instead.
+    let faded = craft_theme::Mix::mix(knob, rgba_color(colors.state.disabled_fill), craft_theme::Opacity::DISABLED);
+    let pixel = 1.0 / ui.ctx().pixels_per_point();
+    ui.ctx().graphics_mut(|layers| {
+        let Some(list) = layers.get_mut(layer) else { return };
+        let mut outline = None;
+        let change = list.all_entries().enumerate().skip(first).find_map(|(index, entry)| {
+            let Shape::Rect(rect) = &entry.shape else { return None };
+            if rect.fill == faded && faded != knob {
+                return Some((None, ShapeIdx(index), rgba_color(colors.text.disabled)));
+            }
+            if rect.stroke.color == ring && !rect.stroke.is_empty() && rect.fill == Color32::TRANSPARENT {
+                outline = Some((ShapeIdx(index), rect.rect.center()));
+            }
+            // The surface snaps to physical pixels, while its ring uses the exact track position.
+            if rect.fill == knob
+                && let Some((idx, center)) = outline
+                && center.distance(rect.rect.center()) <= pixel
+            {
+                return Some((Some(idx), ShapeIdx(index), Color32::WHITE));
+            }
+            None
+        });
+        if let Some((outline, face, ink)) = change {
+            if let Some(ring) = outline {
+                list.reset_shape(ring);
+            }
+            list.mutate_shape(face, |entry| {
+                if let Shape::Rect(rect) = &mut entry.shape {
+                    rect.fill = ink;
+                }
+            });
+        }
+    });
+    output
 }
 
 /// A slider track from `x` at height `y`: the rail, the accent up to fraction `t` and a round knob.
@@ -147,6 +214,23 @@ fn track(ui: &Ui, resp: &Response, x: std::ops::RangeInclusive<f32>, y: f32, t: 
     let p = ui.painter();
     let (x0, x1) = (*x.start(), *x.end());
     let xk = x0 + (x1 - x0) * t;
+    let env = Env::of(ui);
+    if crate::appearance::is_graphite(&env) {
+        let tokens = &env.tokens;
+        let colors = &tokens.color;
+        let fill = rgba_color(if resp.enabled() { colors.accent.indicator } else { colors.text.disabled });
+        let radius = tokens.size.icon.glyph_md * 0.5;
+        let center = egui::pos2(xk, y);
+        p.hline(x0..=x1, y, Stroke::new(tokens.size.groove, rgba_color(colors.line.button_edge)));
+        p.hline(x0..=xk, y, Stroke::new(tokens.size.groove, fill));
+        p.circle_filled(center, radius, rgba_color(colors.line.knob_edge));
+        let hot = resp.hovered() || resp.is_pointer_button_down_on() || resp.dragged();
+        p.circle_filled(center, radius - tokens.stroke.thin, if hot { Color32::WHITE } else { fill });
+        if resp.has_focus() && crate::docking::title_controls::keyboard_navigation(ui.ctx()) {
+            p.circle_stroke(center, radius, Stroke::new(tokens.stroke.thin, rgba_color(colors.text.normal)));
+        }
+        return;
+    }
     p.line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], Stroke::new(width, tk.button_border));
     p.line_segment([egui::pos2(x0, y), egui::pos2(xk, y)], Stroke::new(width, tk.accent));
     let ring = if resp.hovered() || resp.dragged() { tk.text_strong } else { tk.text };

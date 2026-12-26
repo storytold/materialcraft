@@ -8,6 +8,7 @@ use crate::MaterialCraftApp;
 use craft_behavior::canvas::CanvasView;
 use egui::Ui;
 use materialcraft_engine::{AnnotationSelection, AnnotationTarget, GraphTarget, core::Graph};
+pub(crate) use pin_properties::refresh_pin_selection;
 
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, selection: AnnotationSelection) {
     show_at(app, ui, GraphTarget::active(&app.session), &app.session.annotation_target.clone(), selection);
@@ -39,7 +40,7 @@ pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, graph: GraphTarge
         }
         AnnotationItem::Pin(pin) => {
             let pin = pin.clone();
-            pin_properties::show(app, ui, &pin);
+            pin_properties::show(app, ui, graph, canvas, &pin);
         }
     }
 }
@@ -64,6 +65,7 @@ pub(crate) fn target(app: &MaterialCraftApp) -> materialcraft_engine::Annotation
 pub(crate) fn activate(app: &mut MaterialCraftApp, target: materialcraft_engine::AnnotationTarget) {
     if app.graph.annotation_target != target {
         app.session.annotation_selection = None;
+        app.graph.pin_description_focus = None;
         // Also closes the search, which adds to the editor it opened over; the canvas calls this every pass, so only a
         // change of editor closes it.
         app.graph.cancel_drag();

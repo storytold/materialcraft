@@ -7,8 +7,8 @@ use std::sync::Arc;
 use craft_behavior::kurbo::{Point, Size};
 use craft_behavior::{CancelReason, CanvasView, PixelSize};
 use craft_ui::canvas::{
-    AppPaint, Canvas, CanvasTool, Extent, NavigationOptions, PasteboardColor, RasterDisplay, ToolAction, ToolContext, ToolHost, ToolHostResponse, ToolPath,
-    ToolPointer, ViewTarget, WheelScheme, canvas_space, tool_pass, with_canvas_space,
+    AppPaint, Canvas, CanvasTool, Extent, NavigationOptions, RasterDisplay, ToolAction, ToolContext, ToolHost, ToolHostResponse, ToolPath, ToolPointer,
+    ViewTarget, WheelScheme, canvas_space, tool_pass, with_canvas_space,
 };
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::Text;
@@ -25,7 +25,7 @@ use super::image_source::{Backdrop, ImageSource, MIX_ONE};
 use super::shown::Shown;
 use super::shown_image::ShownImage;
 use crate::MaterialCraftApp;
-use crate::data_colors::ViewportInk;
+use crate::data_colors::{ViewportInk, pasteboard};
 use crate::i18n::tr;
 use crate::state::ImageCamera;
 
@@ -190,12 +190,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     }
 
     size_line(ui, output.response.rect, shown, settings.information, crate::cook::held_preview_status(app));
-}
-
-/// What surrounds the image
-fn pasteboard(ui: &Ui) -> PasteboardColor {
-    let ink: ViewportInk = StyleCx::of_env(ui.ctx(), &Env::of(ui)).token_group();
-    PasteboardColor::Custom(DataColor::new(rgba_color(ink.pasteboard)))
 }
 
 /// The view with no image: the dark surround and the hint, and nothing kept of the last image

@@ -21,7 +21,12 @@ use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
 use egui::{ColorImage, Rect, TextureOptions, vec2};
-use materialcraft_engine::{View3d, eval::NodeOutput, geom::Mesh, image::Image};
+use materialcraft_engine::{
+    View3d,
+    eval::NodeOutput,
+    geom::{Mesh, view::Background},
+    image::{Image, srgb_to_linear},
+};
 use materialcraft_render::{Lighting, Maps, Scene, Settings};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -190,6 +195,7 @@ fn content_key(app: &MaterialCraftApp, size: (u32, u32), pixels: (u32, u32), rel
 
     let mut hasher = DefaultHasher::new();
     (size, pixels, app.session.custom_mesh.as_ref().map(|(name, _)| (name, app.session.custom_mesh_generation)), relief_shown).hash(&mut hasher);
+    app.view3d.studio_background.hash(&mut hasher);
     let mut view = rendered_part(super::pinned_material::rendered_view(app));
     let pose = [view.yaw, view.pitch, view.distance, view.target[0], view.target[1], view.target[2]];
     view.yaw = 0.0;
@@ -807,6 +813,14 @@ fn scene_inputs(app: &mut MaterialCraftApp, supersample: u32, resting: bool) -> 
     let light = lighting(app, &view.environment);
 
     let mut settings = frame_settings(&view, supersample, resting);
+    // Use the canvas behind both CPU and GPU previews. Explicit color and environment
+    // backgrounds still belong to the camera, as do the settings used for exports.
+    if settings.background == Background::Studio
+        && let Some(craft_theme::Rgba([r, g, b, _])) = app.view3d.studio_background
+    {
+        settings.background = Background::Color;
+        settings.background_color = [r, g, b].map(|channel| srgb_to_linear(f32::from(channel) / 255.0));
+    }
     settings.materials = materialcraft_render::MeshMaterials::of(&view, &scene.mesh);
 
     // The frame keeps the rays per pixel it renders with: a moving frame takes fewer than the view's resting count
@@ -1200,6 +1214,27 @@ mod tests {
 
         assert_eq!(lighting_builds, 2, "switching A → B → A prefiltered the environment again");
         assert_eq!(BUILT_HERE.with(std::cell::Cell::get), built_before, "render built a scene or lighting on the calling thread");
+    }
+
+    #[test]
+    fn studio_follows_the_canvas_without_overriding_camera_backgrounds() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let canvas = craft_theme::Rgba::rgb(25, 40, 56);
+        app.view3d.studio_background = Some(canvas);
+        app.session.view3d.background = Background::Studio;
+        let (frame, _, settings) = scene_inputs(&mut app, 1, true).unwrap();
+        assert_eq!(frame.view.background, Background::Studio);
+        assert_eq!(settings.background, Background::Color);
+        let [r, g, b, _] = canvas.0;
+        let displayed = settings.background_color.map(|v| (materialcraft_engine::image::linear_to_srgb(v) * 255.0).round() as u8);
+        assert_eq!(displayed, [r, g, b]);
+
+        for background in [Background::Environment, Background::Color] {
+            app.session.view3d.background = background;
+            let (_, _, settings) = scene_inputs(&mut app, 1, false).unwrap();
+            assert_eq!(settings.background, background);
+            assert_eq!(settings.background_color, app.session.view3d.background_color);
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

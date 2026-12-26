@@ -66,7 +66,8 @@ fn background_material(app: &mut MaterialCraftApp, ui: &mut Ui, graph: GraphTarg
             if let Some((_, source)) = materialcraft_engine::eval::instance_graph(package, node) {
                 Text::new(source.display_name().to_owned()).show(ui);
                 for input in &source.exposed {
-                    display_value(ui, &input.label, node.params.get(&input.id).unwrap_or(&input.default));
+                    let value = node.params.get(&input.id).or_else(|| source.inputs.get(&input.id)).unwrap_or(&input.default);
+                    display_value(ui, &input.label, value);
                 }
             } else {
                 Text::new(tr("The instanced graph is missing")).show(ui);
@@ -123,7 +124,7 @@ fn background_output(app: &mut MaterialCraftApp, ui: &mut Ui, graph: GraphTarget
 }
 
 pub(crate) fn display_value(ui: &mut Ui, label: &str, value: &Value) {
-    super::caption::caption(ui, tr(label), false);
+    super::caption::variable(ui, tr(label), false);
     let value = match value {
         Value::Function(_) | Value::PatternGraph(_) | Value::Gradient(_) | Value::Curve(_) => tr(value.type_name()).to_owned(),
         _ => crate::graph::value_text::value_text(value),
