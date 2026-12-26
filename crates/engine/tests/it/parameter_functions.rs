@@ -63,6 +63,48 @@ fn empty_creation_has_no_output_and_constant_creation_uses_the_current_value() {
 }
 
 #[test]
+fn constant_weights_capture_the_grayscale_channels_before_overriding_them() {
+    let mut session = new_session();
+    session.graph_mut().unwrap().size = [4; 2];
+    let source = node(&mut session, "uniform");
+    command(&mut session, "graph.node.param", json!({"id": source, "param": "color", "value": [1.0, 0.0, 0.0, 1.0]}));
+    let owner =
+        NodeId(command(&mut session, "graph.node.add", json!({"def": "grayscale_conversion", "connectFrom": {"node": source}}))["id"].as_u64().unwrap());
+
+    for (channel, value) in [("red", 1.0), ("green", 0.0), ("blue", 0.0)] {
+        command(&mut session, "graph.node.param", json!({"id": owner, "param": channel, "value": value}));
+    }
+    let expected = Value::Float4([1.0, 0.0, 0.0, 0.0]);
+    let info = command(&mut session, "graph.node.parameterInfo", json!({"id": owner, "param": "weights"}));
+    assert_eq!(info["value"], json!(expected));
+    let before = session.cook().image(owner, 0).unwrap().get_gray(0, 0, false);
+    assert_eq!(before, 1.0);
+
+    command(&mut session, "graph.node.function", json!({"id": owner, "param": "weights", "mode": "constant"}));
+    assert_eq!(session.cook().nodes[&owner].parameters["weights"], expected);
+    assert_eq!(session.cook().image(owner, 0).unwrap().get_gray(0, 0, false), before);
+}
+
+#[test]
+fn grayscale_constant_uses_driven_channels_until_the_vector_takes_over() {
+    let mut session = new_session();
+    session.graph_mut().unwrap().size = [4; 2];
+    let owner = node(&mut session, "grayscale_conversion");
+    let red = FunctionGraph::constant(Value::Float(0.75));
+    command(&mut session, "graph.node.function", json!({"id": owner, "param": "red", "function": red}));
+    command(&mut session, "graph.node.function", json!({"id": owner, "param": "weights", "mode": "constant"}));
+    let captured = Value::Float4([0.75, 1.0 / 3.0, 1.0 / 3.0, 0.0]);
+    assert_eq!(session.cook().nodes[&owner].parameters["weights"], captured);
+
+    let explicit = Value::Float4([0.0, 1.0, 0.0, 0.0]);
+    command(&mut session, "graph.node.function", json!({"id": owner, "param": "weights", "mode": "constant", "value": explicit}));
+    let info = command(&mut session, "graph.node.parameterInfo", json!({"id": owner, "param": "weights"}));
+    assert_eq!(info["value"], json!(explicit));
+    command(&mut session, "edit.undo", json!({}));
+    assert_eq!(session.cook().nodes[&owner].parameters["weights"], captured);
+}
+
+#[test]
 fn replacing_a_function_with_its_value_uses_the_session_executor_and_its_cpu_fallback() {
     use materialcraft_engine::{
         core::OutputFormat,

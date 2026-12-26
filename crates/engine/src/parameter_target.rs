@@ -58,7 +58,29 @@ impl ParameterTarget {
     pub(crate) fn current_value(&self, session: &Session, descriptor: &ParameterDescriptor) -> Result<Value> {
         let graph = session.graph()?;
         let node = graph.node(self.node())?;
-        if self.function(graph).is_some() {
+        // Before a combined driver is attached, the grayscale cook uses the four channel controls.
+        let channels = ["red", "green", "blue", "alpha"];
+        let capture_channels = node.def == "grayscale_conversion"
+            && self.identifier() == "weights"
+            && !node.params.contains_key("weights")
+            && !node.bindings.contains_key("weights")
+            && !node.functions.contains_key("weights");
+        let channel_weights = |values: &std::collections::BTreeMap<String, Value>| {
+            let mut weights = descriptor.default.clone();
+            if let Value::Float4(rgba) = &mut weights {
+                for (channel, weight) in channels.into_iter().zip(rgba) {
+                    if let Some(value) = values.get(channel).and_then(Value::as_f32) {
+                        *weight = value;
+                    }
+                }
+            }
+            weights
+        };
+        if capture_channels && !channels.iter().any(|&name| node.functions.contains_key(name) || node.bindings.contains_key(name)) {
+            return Ok(channel_weights(&node.params));
+        }
+
+        if capture_channels || self.function(graph).is_some() {
             let decoder = session.resource_decoder();
             let mut options = session.evaluation_options(&decoder);
             options.only = Some(vec![self.node()]);
@@ -66,6 +88,10 @@ impl ParameterTarget {
             let result = cooked.nodes.get(&self.node()).ok_or_else(|| bad("graph.node.function", "parameter owner was not evaluated"))?;
             if let Some(error) = &result.error {
                 return Err(bad("graph.node.function", error.clone()));
+            }
+
+            if capture_channels {
+                return Ok(channel_weights(&result.parameters));
             }
 
             let value = match self {
