@@ -34,7 +34,7 @@ mod pinned_material;
 pub(crate) use output::displayed_mesh;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use output::{MeshExport, RenderExport, displayed_layers, poll_render};
-pub(crate) use pinned_material::{cook_graphs, is_pinned, refresh_pin, toggle_pin};
+pub(crate) use pinned_material::{active_material_nodes, cook_graphs, is_pinned, refresh_pin, toggle_pin};
 mod overlay;
 mod overlay_line;
 mod overlay_mark;
@@ -172,13 +172,14 @@ fn save_default(app: &mut MaterialCraftApp) {
     }
 }
 
-/// The view: its menus, the tool strip and the scene browser beside the picture, and the display bar under them.
+/// The view with menus, movable tools and display bars, and the scene browser beside the picture.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let _ = Stack::new().gap(Gap::None).sizing(Sizing::Fill).show(ui, |ui, _| {
         menus::show(app, ui);
 
-        let side = Env::of(ui).tokens.size.control.md;
-        let bars = [(Toolbar::Display, display_bar::floating_width(side)), (Toolbar::Tools, tool_strip::floating_width(side))];
+        let env = Env::of(ui);
+        let side = env.tokens.size.control.sm;
+        let bars = [(Toolbar::Display, display_bar::floating_width(side)), (Toolbar::Tools, tool_strip::floating_width(side + env.tokens.space.gap.tight))];
         viewport_toolbar::show(
             app,
             ui,
@@ -235,9 +236,10 @@ fn picture_with_graph_drop(app: &mut MaterialCraftApp, ui: &mut Ui, accepting_en
                 let reply = ToolHost::new().run(ui, &pass, &mut tool);
                 let wheeled = tool.wheeled;
                 let moving = wheeled || reply.gesture.is_some_and(|phase| matches!(phase, GesturePhase::Begin | GesturePhase::Update));
+                let env = Env::of(ui);
+                app.view3d.studio_background = crate::appearance::is_graphite(&env).then_some(env.tokens.color.surface.canvas);
                 frame::render(app, &ctx, rect, moving, wheeled);
 
-                let env = Env::of(ui);
                 let style_cx = StyleCx::of_env(&ctx, &env);
                 let ink = style_cx.token_group::<ViewportInk>();
                 let typography = &style_cx.tokens.tokens().typography;

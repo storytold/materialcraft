@@ -1,6 +1,5 @@
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_ui::buttons::Button;
-use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft_ui::dialog::HeldAnswer;
 use craft_ui::display::{Shade, Text};
@@ -180,7 +179,7 @@ fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedPara
                 });
             }
             let _ = row("Clamp", issue).show(ui, |ui, _| {
-                let _ = Checkbox::new(Bind::bound(&mut input.clamp)).label(tr("Limit values to Min and Max")).show(ui);
+                crate::toolbar::checkbox::bound(ui, tr("Limit values to Min and Max"), &mut input.clamp);
             });
             let _ = row("Step", issue).show(ui, |ui, _| {
                 let mut typed = Some(f64::from(*input.step.get_or_insert(0.01)));

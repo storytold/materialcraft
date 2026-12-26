@@ -44,6 +44,14 @@ pub(crate) struct NodeColors {
     fx_root_color: Rgba,
     /// The graph grid's major lines, faint over the canvas; the minor lines take a share of their alpha.
     grid_line: Rgba,
+    pub(super) grid_dot: Rgba,
+    pub(super) major_dot: Rgba,
+    pub(super) wire_selected: Rgba,
+    pub(super) wire: Rgba,
+    pub(super) selected_caption: Rgba,
+    pub(super) card_fill: Rgba,
+    pub(super) card_shadow: Rgba,
+    pub(super) contact_shadow: Rgba,
     /// The graph editors' ground: match the theme's canvas surround unless overridden.
     ground_color: Rgba,
     /// The pointer identifies the card independently of its type or selection.
@@ -84,6 +92,14 @@ impl NodeColors {
             fx_port_color: Rgba::rgb(172, 175, 255),
             fx_root_color: Rgba::rgb(255, 215, 0),
             grid_line: Rgba([0xff, 0xff, 0xff, 22]),
+            grid_dot: Rgba::rgb(0x38, 0x38, 0x3a),
+            major_dot: Rgba::rgb(0x4b, 0x4b, 0x4d),
+            wire_selected: tokens.color.accent.indicator,
+            wire: tokens.color.line.mark,
+            selected_caption: tokens.color.text.on_selected,
+            card_fill: tokens.color.surface.raised,
+            card_shadow: Rgba([0, 0, 0, 102]),
+            contact_shadow: Rgba([0, 0, 0, 82]),
             ground_color: tokens.color.surface.canvas,
             hover_outline: Rgba::WHITE,
         }
@@ -100,6 +116,18 @@ impl NodeColors {
     /// The ink of every node header's title.
     pub(crate) fn header_title(&self) -> Rgba {
         self.header_title
+    }
+
+    /// Keep the ArtCraft image-type blue independent of the selected wire's indicator.
+    /// A user-selected accent and explicit node colours still take precedence.
+    pub(super) fn for_ports(cx: &craft_ui::style::StyleCx<'_>) -> Self {
+        if !crate::appearance::is_graphite_style(cx) || cx.tokens.color.accent.fill != crate::appearance::graphite::ACCENT {
+            return cx.token_group();
+        }
+
+        let mut colors = Self { port_color: Rgba::rgb(0x37, 0x8e, 0xf0), ..Self::derive(cx.tokens) };
+        craft_theme::TokenGroup::overlay(&mut colors, cx.tokens.groups());
+        colors
     }
 
     /// The colour of a material port.

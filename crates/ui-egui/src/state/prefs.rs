@@ -77,6 +77,8 @@ pub struct Prefs {
     pub display_node_format: bool,
     /// Information ▸ Display timings: each node's last compute time under it
     pub display_timings: bool,
+    /// Information ▸ Display node badges: mark the sources shown in the 2D and 3D views
+    pub display_node_badges: bool,
     /// The app's own theme, mode and size choice over the app's defaults (`appearance::root_env`). A file without it
     /// loads the fresh-install choice, which follows the defaults; the old `brightness` value is the migration's.
     pub appearance: AppearancePrefs,
@@ -133,6 +135,7 @@ impl Default for Prefs {
             display_connector_names: true,
             display_node_format: true,
             display_timings: false,
+            display_node_badges: true,
             appearance: AppearancePrefs::default(),
             accent: crate::theme::Accent::default(),
         }

@@ -150,7 +150,7 @@ impl PortLabel {
     fn paint(self, ui: &Ui, canvas: Rect) {
         let env = Env::of(ui);
         let cx = StyleCx::of_env(ui.ctx(), &env);
-        let colors = cx.token_group::<NodeColors>();
+        let colors = NodeColors::for_ports(&cx);
         let fill = rgba_color(colors.hover_outline());
         let ink = if self.direct { cx.ink_on(DataColor::new(fill)).egui() } else { rgba_color(cx.tokens.color.text.muted) };
         let layer = egui::LayerId::new(ui.layer_id().order, ui.scope_id().with("hovered-port"));

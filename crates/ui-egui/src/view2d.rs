@@ -220,11 +220,12 @@ fn image_view(app: &mut MaterialCraftApp, ui: &mut Ui, inline: bool) {
     // Moving to another screen can change the scale between passes
     let scheme = ZOOM_SCHEME.with_hundred(f64::from(ui.ctx().pixels_per_point()));
 
-    Stack::new().fill().show(ui, |ui, _| {
+    Stack::new().gap(craft_ui::contract::Gap::None).fill().show(ui, |ui, _| {
         top_toolbar::show(app, ui, shown.as_ref());
 
         let bar = crate::viewport_toolbar::Toolbar::Image;
-        let side = craft_ui::runtime::env::Env::of(ui).tokens.size.control.md;
+        let tokens = &craft_ui::runtime::env::Env::of(ui).tokens;
+        let side = tokens.size.control.sm + tokens.space.gap.tight;
         crate::viewport_toolbar::show(
             app,
             ui,

@@ -64,10 +64,12 @@ fn show_type(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget,
     if !GRAPH_TYPES.iter().any(|(id, _)| *id == current) {
         entries.push(Entry::new(current.clone(), current.clone()));
     }
-    let _ = crate::properties::caption::field(ui, tr("Type")).id_salt("graphType").show(ui, |ui, _| {
-        let events = Select::new(tr("Type"), Bind::given(current.clone()), &entries).sizing(Sizing::FillWidth).show(ui).events;
-        let _ = crate::edit_commit::send(app, &events, "graph.attributes", |id| json!({"document": target.document, "graph": target.graph, "type": id}));
-    });
+    let events = super::picker_field(
+        ui,
+        |ui| super::caption::field(ui, tr("Type")).id_salt("graphType"),
+        || Select::new(tr("Type"), Bind::given(current.clone()), &entries),
+    );
+    let _ = crate::edit_commit::send(app, &events, "graph.attributes", |id| json!({"document": target.document, "graph": target.graph, "type": id}));
 }
 
 #[cfg(test)]

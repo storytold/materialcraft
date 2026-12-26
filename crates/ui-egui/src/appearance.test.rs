@@ -21,3 +21,24 @@ fn every_text_family_draws_the_icon_glyphs() {
         assert!(icons.iter().all(|icon| chain.contains(icon)), "{family:?} reaches the icon faces: {chain:?}");
     }
 }
+
+#[test]
+fn labels_remain_readable_on_fields_panels_and_active_controls() {
+    use craft_theme::{Appearance, Contrast, Mode, Size, contrast_ratio, resolve};
+
+    for (id, mode) in [(super::ARTCRAFT, Mode::Dark), (super::PRO, Mode::Light)] {
+        let theme = super::app_theme(&super::theme(id)).expect("built-in theme");
+        let appearance = Appearance { mode, contrast: Contrast::Standard, size: Size::Compact, text_size: Default::default(), reduced_motion: false };
+        let colors = resolve(&theme, appearance, None).tokens.color;
+        for (ink, surface) in [
+            (colors.text.normal, colors.surface.panel),
+            (colors.text.muted, colors.surface.panel),
+            (colors.text.normal, colors.surface.sunken),
+            (colors.text.normal, colors.surface.background),
+            (colors.text.on_selected, colors.state.selected),
+            (colors.text.on_accent_fill, colors.accent.fill),
+        ] {
+            assert!(contrast_ratio(ink, surface) >= 4.5, "{ink:?} on {surface:?} in {mode:?}");
+        }
+    }
+}

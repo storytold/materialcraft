@@ -3,7 +3,7 @@
 use super::{Dock, Panel, Workspace, permissions, validate};
 pub(crate) use super::{panel_title_action::PanelTitleAction, panel_title_target::PanelTitleTarget};
 use crate::{MaterialCraftApp, graph::view_tabs};
-use craft_behavior::dock::{Action as LayoutAction, DockPlacement, DockSide, Target as Destination};
+use craft_behavior::dock::{Action as LayoutAction, DockPlacement, DockSide, Location, Target as Destination, tree_panels};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -80,22 +80,34 @@ impl Dock {
         true
     }
 
+    fn redock_location(&self, panel: Panel) -> Location<Panel> {
+        let docked = self.workspace.layout().root.iter().flat_map(tree_panels).copied().collect::<Vec<_>>();
+        let saved = |id| self.workspace.floated().iter().chain(self.workspace.hidden()).find(|(p, _)| *p == id).map(|(_, place)| place.clone());
+        let mut next = saved(panel).or_else(|| super::default_workspace().layout().location(&panel).ok());
+
+        // Keep the split around its remaining members if the neighbour closed or floated too
+        // Follow missing neighbours' saved places at most once per panel in case of cycles
+        for _ in Panel::ALL {
+            let Some(mut place) = next.filter(|place| place.floating.is_none()) else { break };
+            let Some(anchor) = place.anchor else { break };
+            place.sibling.retain(|p| docked.contains(p));
+            if docked.contains(&anchor) {
+                return place;
+            }
+            if let Some(&other) = place.sibling.first() {
+                place.anchor = Some(other);
+                return place;
+            }
+            next = saved(anchor);
+        }
+
+        // Console and History initially have no dock location
+        Location::new(docked.first().copied(), DockPlacement::Split(DockSide::Bottom))
+    }
+
     fn toggle_floating(&mut self, panel: Panel, floating: bool) -> bool {
         let action = if floating {
-            let location = self
-                .workspace
-                .floated()
-                .iter()
-                .find(|(p, _)| *p == panel)
-                .map(|(_, place)| place.clone())
-                .or_else(|| super::default_workspace().layout().location(&panel).ok());
-            if let Some(location) = location {
-                LayoutAction::restore(panel, location)
-            } else {
-                // Console and History float initially and have no previous dock location
-                let Some(&anchor) = self.workspace.layout().panels().into_iter().find(|p| **p != panel) else { return false };
-                LayoutAction::move_beside(panel, anchor, DockPlacement::Split(DockSide::Bottom))
-            }
+            LayoutAction::restore(panel, self.redock_location(panel))
         } else {
             const DEFAULT_ORIGIN: egui::Pos2 = egui::pos2(120.0, 120.0);
             let rect = self
@@ -249,6 +261,23 @@ pub(crate) fn request(app: &mut MaterialCraftApp, params: &Value) -> Result<Valu
 mod tests {
     use super::*;
     use crate::UiState;
+
+    #[test]
+    fn redocking_still_works_after_the_neighbour_closes_or_floats() {
+        for action in [PanelTitleAction::Close, PanelTitleAction::Undock] {
+            let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+            let explorer = PanelTitleTarget::Panel(Panel::Explorer);
+            let library = PanelTitleTarget::Panel(Panel::Library);
+
+            assert!(invoke(&mut app, explorer, PanelTitleAction::Undock));
+            assert!(invoke(&mut app, library, action));
+            assert!(invoke(&mut app, explorer, PanelTitleAction::Undock));
+
+            assert!(is_open(&app, explorer) && !is_floating(&app, explorer));
+            assert_eq!(is_open(&app, library), matches!(action, PanelTitleAction::Undock));
+            assert_eq!(is_floating(&app, library), is_open(&app, library));
+        }
+    }
 
     #[test]
     fn pinned_graph_opens_survive_independent_floating_and_title_close() {

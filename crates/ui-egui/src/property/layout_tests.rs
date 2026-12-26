@@ -78,6 +78,44 @@ fn node_of(def: &str) -> Harness<'static, MaterialCraftApp> {
     panel(app, def)
 }
 
+/// The real dock shares pointer handling among its controls. A standalone panel misses the
+/// brief popup on the first pressed frame, as does checking only after the button comes up.
+#[test]
+fn inherited_dropdowns_stay_closed_on_press_and_allow_picks_once_absolute() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    app.ui.windows.home = false;
+    let id = app.run("graph.node.add", json!({"def":"bitmap"})).unwrap()["id"].as_u64().unwrap();
+    app.run("graph.select", json!({"ids": [id]})).unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 1440.0)).build_eframe(move |cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+        app
+    });
+    h.run_steps(6);
+    // The first three are inherited. The bitmap's Stretch resize mode disables the entire Alignment row.
+    for label in ["Output format", "Pixel ratio", "Tiling mode", "Alignment"] {
+        let field = h.get_by_role_and_label(Role::ComboBox, label);
+        assert!(field.accesskit_node().is_disabled(), "{label} should be disabled");
+        let pos = field.rect().center();
+        h.event(egui::Event::PointerMoved(pos));
+        h.step();
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+            h.step();
+            assert!(h.query_by_role_and_label(Role::ListBox, label).is_none(), "{label} opened while disabled");
+        }
+    }
+
+    h.get_by_role_and_label(Role::Button, "Tiling mode inheritance: Relative to parent").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::MenuItemRadio, "Absolute").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::ComboBox, "Tiling mode").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::ListBoxOption, "No tiling").click();
+    h.run_steps(3);
+    assert_eq!(h.state().session.graph().unwrap().node(materialcraft_engine::core::NodeId(id)).unwrap().base.tiling, [false, false]);
+}
+
 #[test]
 fn section_bands_keep_titles_and_disclosures_readable_in_each_theme() {
     use craft_ui::contract::ShowContainer as _;
@@ -126,6 +164,107 @@ fn divider_rows(h: &Harness<'_, MaterialCraftApp>, bounds: egui::Rect) -> Vec<f3
     }
     rows.retain(|y| bounds.y_range().contains(*y));
     rows
+}
+
+fn graphite_blur() -> Harness<'static, MaterialCraftApp> {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.run("graph.node.add", json!({"def": "blur"})).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(WIDTH, 1200.0))
+        .with_context_setup(|ctx| {
+            MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+            craft_ui::shell::embed::before_input(ctx, |_| craft_ui::runtime::frame::FrameInput::new(crate::appearance::root_env(&Default::default())));
+        })
+        .build_ui_state(|ui, app: &mut MaterialCraftApp| super::show(app, ui), app);
+    h.run();
+    h
+}
+
+fn slider_marks(h: &Harness<'_, MaterialCraftApp>, bounds: egui::Rect) -> Vec<(egui::Rect, egui::Color32)> {
+    fn collect(shape: &egui::Shape, bounds: egui::Rect, out: &mut Vec<(egui::Rect, egui::Color32)>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|part| collect(part, bounds, out)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().for_each(|part| collect(&part.shape, bounds, out)),
+            egui::Shape::Rect(r) if bounds.contains(r.rect.center()) && (r.rect.width() - r.rect.height()).abs() <= 1.0 => {
+                out.push((r.rect, r.fill));
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for entry in &h.output().shapes {
+        collect(&entry.shape, bounds, &mut out);
+    }
+    out
+}
+
+#[test]
+fn a_slider_readout_uses_the_numeric_face_at_rest() {
+    fn readout(shape: &egui::Shape, field: egui::Rect) -> Option<&egui::epaint::TextShape> {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|part| readout(part, field)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().find_map(|part| readout(&part.shape, field)),
+            egui::Shape::Text(text) if field.contains(text.galley.rect.translate(text.pos.to_vec2()).center()) => Some(text),
+            _ => None,
+        }
+    }
+    let h = graphite_blur();
+    let field = h.get_by_role_and_label(Role::SpinButton, "Intensity").rect();
+    let number = h.output().shapes.iter().find_map(|entry| readout(&entry.shape, field)).expect("painted value");
+    assert!(number.galley.job.sections.iter().all(|part| part.format.font_id.family == egui::FontFamily::Monospace));
+}
+
+#[test]
+fn a_slider_loses_its_accent_while_linked() {
+    let mut h = graphite_blur();
+    let height = h.get_by_role_and_label(Role::Slider, "Height");
+    assert!(height.accesskit_node().is_disabled());
+    let thumb =
+        |h: &Harness<'_, MaterialCraftApp>, bounds| slider_marks(h, bounds).into_iter().map(|(_, ink)| ink).find(|ink| ink.a() == u8::MAX).expect("thumb");
+    let linked = thumb(&h, height.rect());
+    h.get_by_role_and_label(Role::Button, "Link width and height").click();
+    h.run();
+    let height = h.get_by_role_and_label(Role::Slider, "Height");
+    assert!(!height.accesskit_node().is_disabled());
+    let unlocked = thumb(&h, height.rect());
+    assert!(unlocked.b() > unlocked.r());
+    assert!(linked.r().abs_diff(linked.b()) < unlocked.r().abs_diff(unlocked.b()) / 4);
+}
+
+#[test]
+fn hovering_a_slider_changes_the_thumb_fill_without_adding_a_ring() {
+    let mut h = graphite_blur();
+    let slider = h.get_by_role_and_label(Role::Slider, "Intensity");
+    let bounds = slider.rect();
+    let idle = slider_marks(&h, bounds);
+    slider.hover();
+    h.run();
+    let hovered = slider_marks(&h, bounds);
+    assert_eq!(idle.len(), hovered.len(), "hover added an extra mark");
+    assert!(idle.iter().zip(&hovered).any(|((a, old), (b, new))| a == b && old != new && *new == egui::Color32::WHITE));
+
+    h.event(egui::Event::PointerButton { pos: bounds.center(), button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    h.step();
+    let pressed = slider_marks(&h, bounds);
+    assert_eq!(idle.len(), pressed.len());
+    assert!(pressed.iter().any(|(_, ink)| *ink == egui::Color32::WHITE));
+}
+
+#[test]
+fn focusing_a_slider_number_replaces_its_underline_without_moving_the_control() {
+    let mut h = graphite_blur();
+    let field = h.get_by_role_and_label(Role::SpinButton, "Intensity");
+    let bounds = field.rect();
+    let underline = bounds.with_min_y(bounds.center().y + bounds.height() / 4.0);
+    assert!(!divider_rows(&h, underline).is_empty());
+
+    field.focus();
+    h.run();
+
+    let focused = h.get_all(By::new().label("Intensity")).find(|node| matches!(node.accesskit_node().role(), Role::SpinButton | Role::TextInput)).unwrap();
+    assert!(focused.is_focused());
+    assert_eq!(focused.rect(), bounds);
+    assert!(divider_rows(&h, underline).is_empty());
 }
 
 #[test]

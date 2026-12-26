@@ -332,6 +332,86 @@ fn function_cards_keep_their_titles_on_hover_and_show_values_without_fields() {
 }
 
 #[test]
+fn information_menu_highlights_and_runs_the_row_under_the_pointer() {
+    use egui::accesskit::Role;
+
+    let mut frames = Frames::new(new_session());
+    // Only the graph's Information button should be visible
+    frames.app.ui.dock.close(crate::docking::Panel::Explorer);
+    settle(&mut frames);
+    frames.click(frames.rect_of(Role::Button, "Information").center(), Modifiers::NONE);
+    settle(&mut frames);
+
+    let row = frames.rect_of(Role::MenuItemCheckBox, "Display node format");
+    let pointer = row.center();
+    frames.run(vec![egui::Event::PointerMoved(pointer)], Modifiers::NONE);
+    let shapes = frames.draw_frame(Vec::new(), Modifiers::NONE);
+    assert!(
+        shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(fill)
+            if fill.fill.a() > 0 && row.expand(1.0).contains_rect(fill.rect) && fill.rect.expand(1.0).contains_rect(row))
+        }),
+        "hover should highlight the entire row"
+    );
+
+    let previous = frames.app.ui.prefs.display_node_format;
+    frames.click(pointer, Modifiers::NONE);
+    assert_ne!(frames.app.ui.prefs.display_node_format, previous);
+}
+
+#[test]
+fn brightness_value_footer_tracks_the_live_value_and_format_switch() {
+    let mut session = materialcraft_engine::sample_session();
+    let graph = session.graph().unwrap();
+    let input = graph.nodes.iter().find(|n| n.def == "input_value").unwrap().id;
+    let output = graph.nodes.iter().find(|n| n.def == "output" && materialcraft_engine::eval::identifier(n) == "brightness_value").unwrap().id;
+    session.cook();
+    let mut frames = Frames::new(session);
+    frames.app.ui.frame_all = true;
+    settle(&mut frames);
+
+    let caption = |frames: &Frames| {
+        let card = frames.app.graph.rects.iter().find(|(id, _)| *id == output).unwrap().1;
+        frames
+            .canvas_runs
+            .iter()
+            .find(|(_, bounds, ..)| card.contains(bounds.center()) && bounds.center().y > card.center().y + card.height() * 0.25)
+            .map(|(text, ..)| text.clone())
+    };
+    assert_eq!(caption(&frames).as_deref(), Some("Float · 0.7"));
+
+    frames.app.run("graph.node.param", json!({"id": input, "param": "default", "value": 0.25})).unwrap();
+    frames.app.session.cook();
+    settle(&mut frames);
+    assert_eq!(caption(&frames).as_deref(), Some("Float · 0.5"));
+
+    frames.app.ui.prefs.display_node_format = false;
+    settle(&mut frames);
+    assert!(caption(&frames).is_none());
+}
+
+#[test]
+fn pin_stacks_and_wire_endpoints_are_centred_on_the_full_card() {
+    let mut frames = Frames::new(new_session());
+    let source = add(&mut frames, "uniform", [0.0, 0.0]);
+    let blend = add(&mut frames, "blend", [200.0, 0.0]);
+    frames.app.run("graph.connect", json!({"from": source, "to": blend, "toPort": "background"})).unwrap();
+    frames.app.ui.frame_all = true;
+    settle(&mut frames);
+
+    let center = frames.center(blend).y;
+    let inputs: Vec<_> = frames.app.graph.ports.iter().filter(|p| p.node == blend && !p.output).map(|p| p.pos.y).collect();
+    let [top, middle, bottom] = inputs[..] else { panic!("expected the three Blend inputs") };
+    assert!(top < middle && middle < bottom);
+    assert!((middle - center).abs() < 0.5);
+    assert!(((center - top) - (bottom - center)).abs() < 0.5);
+
+    let [from, _, _, to] = frames.app.graph.wires[0].1;
+    assert!((from.y - frames.center(source).y).abs() < 0.5);
+    assert!((to.y - middle).abs() < 0.5);
+}
+
+#[test]
 fn card_ports_are_complete_and_the_reroute_has_three_separate_circles() {
     let mut frames = Frames::new(new_session());
     let blend = add(&mut frames, "blend", [0.0, 0.0]);
@@ -380,4 +460,132 @@ fn card_ports_are_complete_and_the_reroute_has_three_separate_circles() {
             }
         }
     }
+}
+
+/// Highlight only the selected branch. Both ends retain their type colours and input marks.
+#[test]
+fn selecting_a_node_lights_its_wire_without_recolouring_the_sockets() {
+    use egui::{Color32, Pos2, Shape, epaint::ColorMode};
+
+    fn wire_ink(shape: &Shape, to: Pos2) -> Option<Color32> {
+        match shape {
+            Shape::Vec(items) => items.iter().rev().find_map(|part| wire_ink(part, to)),
+            Shape::Path(path) if path.points.last()?.distance(to) < 0.5 && !path.closed => {
+                if let ColorMode::Solid(ink) = path.stroke.color {
+                    Some(ink)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    let mut frames = Frames::new(new_session());
+    let source = add(&mut frames, "uniform", [0.0, 80.0]);
+    let first = add(&mut frames, "blur", [240.0, 0.0]);
+    let second = add(&mut frames, "blur", [240.0, 160.0]);
+    for target in [first, second] {
+        frames.app.run("graph.connect", json!({"from":source.0,"to":target.0})).unwrap();
+    }
+
+    frames.app.run("graph.select", json!({"ids":[]})).unwrap();
+    // A generic output picks up its image type on the first cook, independently of selection
+    frames.app.session.cook();
+    frames.app.ui.frame_all = true;
+    settle(&mut frames);
+    let wires = frames.app.graph.wires.clone();
+    let end = |target| wires.iter().find(|(wire, _)| wire.0 == target).unwrap().1;
+    let [from, _, _, to] = end(first);
+    let other = end(second)[3];
+    let socket_inks = |shapes: &[egui::epaint::ClippedShape]| {
+        [from, to, other].map(|at| {
+            shapes
+                .iter()
+                .filter_map(|part| match &part.shape {
+                    Shape::Circle(c) if c.center.distance(at) < 0.5 => Some(c.fill),
+                    Shape::Path(path) if path.fill.a() > 0 && path.points.first()?.lerp(*path.points.last()?, 0.5).distance(at) < 0.5 => Some(path.fill),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let before = frames.draw_frame(Vec::new(), Modifiers::NONE);
+    let idle = before.iter().find_map(|part| wire_ink(&part.shape, to)).expect("idle wire");
+    let sockets = socket_inks(&before);
+    assert!(sockets[1].len() > sockets[0].len(), "the image input adds a split fill and a centre mark");
+
+    frames.app.run("graph.select", json!({"ids":[first.0]})).unwrap();
+    settle(&mut frames);
+    let shapes = frames.draw_frame(Vec::new(), Modifiers::NONE);
+    let ink_at = |at| shapes.iter().find_map(|part| wire_ink(&part.shape, at)).expect("visible wire");
+    let selected = ink_at(to);
+    assert_ne!(selected, idle);
+    assert_eq!(ink_at(other), idle);
+    assert_eq!(frames.app.graph.wires, wires);
+    assert_eq!(socket_inks(&shapes), sockets);
+
+    let card = frames.app.graph.rects.iter().find(|(id, _)| *id == first).unwrap().1;
+    assert!(frames.paints_node_tone(card, NodeType::Material("blur")));
+}
+
+#[test]
+fn view_badges_follow_the_pinned_image_and_material_assignments() {
+    fn badges(frames: &mut Frames, id: NodeId) -> Vec<Rect> {
+        let shapes = frames.draw_frame(Vec::new(), Modifiers::NONE);
+        let card = frames.app.graph.rects.iter().find(|(node, _)| *node == id).unwrap().1;
+        shapes
+            .iter()
+            .filter_map(|part| {
+                let egui::Shape::Circle(circle) = &part.shape else { return None };
+                let bounds = part.shape.visual_bounding_rect();
+                (part.clip_rect.contains_rect(bounds)
+                    && !circle.stroke.is_empty()
+                    && card.x_range().contains(circle.center.x)
+                    && bounds.bottom() < card.top()
+                    && bounds.bottom() > card.top() - bounds.height())
+                .then_some(bounds)
+            })
+            .collect()
+    }
+
+    let mut frames = Frames::new(new_session());
+    let first = add(&mut frames, "uniform", [0.0, 0.0]);
+    let second = add(&mut frames, "uniform", [240.0, 0.0]);
+    frames.app.run("graph.select", json!({"ids": [first]})).unwrap();
+    frames.app.run("view.3d.assign", json!({"node": first, "channel": "baseColor"})).unwrap();
+    frames.app.ui.frame_all = true;
+    settle(&mut frames);
+
+    let both = badges(&mut frames, first);
+    assert_eq!(both.len(), 2);
+    assert!(!both[0].intersects(both[1]));
+    assert!(badges(&mut frames, second).is_empty());
+
+    // The badge and the space between it and the card shrink with the graph.
+    let card = |frames: &Frames| frames.app.graph.rects.iter().find(|(node, _)| *node == first).unwrap().1;
+    let large = card(&frames);
+    frames.app.ui.graph_camera.zoom *= 0.5;
+    settle(&mut frames);
+    let smaller = badges(&mut frames, first);
+    let small = card(&frames);
+    assert!(small.width() < large.width());
+    assert_eq!(smaller.len(), both.len());
+    let scale = small.width() / large.width();
+    for (before, after) in both.iter().zip(smaller) {
+        assert!((before.width() * scale - after.width()).abs() < 0.1);
+        assert!(((before.center() - large.left_top()) * scale - (after.center() - small.left_top())).length() < 0.1);
+    }
+
+    assert!(crate::view2d::toggle_pin(&mut frames.app));
+    frames.app.run("graph.select", json!({"ids": [second]})).unwrap();
+    frames.app.run("view.3d.assign", json!({"node": second, "channel": "baseColor"})).unwrap();
+    settle(&mut frames);
+
+    assert_eq!(badges(&mut frames, first).len(), 1);
+    assert_eq!(badges(&mut frames, second).len(), 1);
+
+    frames.app.ui.prefs.display_node_badges = false;
+    assert!(badges(&mut frames, first).is_empty());
+    assert!(badges(&mut frames, second).is_empty());
 }

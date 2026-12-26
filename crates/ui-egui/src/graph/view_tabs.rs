@@ -60,6 +60,16 @@ pub(crate) fn floating_ids(app: &MaterialCraftApp) -> Vec<usize> {
     app.view_tabs.tabs.iter().filter(|tab| tab.floating).map(|tab| tab.id).collect()
 }
 
+/// Return every view to the graph panel without activating or closing any documents.
+pub(crate) fn dock_all(app: &mut MaterialCraftApp) {
+    for tab in &mut app.view_tabs.tabs {
+        tab.floating = false;
+        tab.maximized = false;
+    }
+    app.view_tabs.last_docked = Some(app.view_tabs.active_id());
+    app.ui.dock.graph_detached = false;
+}
+
 pub(crate) fn docked_id(app: &MaterialCraftApp) -> Option<usize> {
     let tabs = &app.view_tabs;
     let current = &tabs.tabs[tabs.active];

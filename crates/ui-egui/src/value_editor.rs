@@ -3,7 +3,6 @@
 //! sends them through `edit_commit::send` and the undo step closes on commit.
 
 use craft_behavior::value::EditEvents;
-use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, FieldLayout, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
 use craft_ui::form::{Field, FieldGroup, SliderField, SliderFieldLayout};
 use craft_ui::layout_components::Row;
@@ -114,12 +113,14 @@ pub(crate) fn component_sliders(
                 let range = crate::properties::parameter::soft_track(ui, (index, name), track.clone(), number, &limits, false);
                 let field = SliderField::new(name.to_owned(), Bind::given(number), range).layout(SliderFieldLayout::Inline).typed_range(limits.clone());
                 let field = if integer { field.step(1.0).typed_decimals(0) } else { field.step(0.001).pointer_model_step(0.001).round_trip_f32(true) };
-                if let Some(layout) = &layout {
-                    let rect = layout.row(ui, index, name, "");
-                    field.field_sizing(Sizing::Content).show_at(ui, rect).edit.events
-                } else {
-                    field.show(ui).edit.events
-                }
+                crate::properties::slider_events(ui, |ui| {
+                    if let Some(layout) = &layout {
+                        let rect = layout.row(ui, index, name, "");
+                        field.field_sizing(Sizing::Content).show_at(ui, rect)
+                    } else {
+                        field.show(ui)
+                    }
+                })
             };
             let edit = if names.len() == 1 || named {
                 row(ui)
@@ -143,7 +144,7 @@ fn fields(ui: &mut Ui, value: &Value) -> EditEvents<Value> {
             let side = SideLabel::new().layout(FieldLayout::After).kind(LabelKind::Hidden);
             Field::new(tr("Value"))
                 .side(side)
-                .show(ui, |ui, _| Checkbox::new(Bind::given(*on)).label(tr("Value")).show(ui).events.map(Value::Bool))
+                .show(ui, |ui, _| crate::toolbar::checkbox::toggle(ui, tr("Value"), *on).map(Value::Bool))
                 .inner
                 .unwrap_or_default()
         }
@@ -197,5 +198,5 @@ fn number_field(ui: &mut Ui, caption: &'static str, number: f64, integer: bool) 
     } else {
         field.step(0.01).max_decimals(3)
     };
-    field.show(ui).edit.events
+    crate::properties::number_events(field.show(ui), ui)
 }

@@ -172,15 +172,12 @@ fn sampler(ui: &mut Ui, value: &Value, image: i32, mode: i32, scope: FunctionSco
 
 /// A while loop's maximum iteration count; a negative limit means no limit.
 fn loop_limit(ui: &mut Ui, limit: i32) -> EditEvents<Value> {
-    SliderField::new(tr("Maximum iterations"), Bind::given(f64::from(limit)), LOOP_LIMIT_TRACK)
+    let field = SliderField::new(tr("Maximum iterations"), Bind::given(f64::from(limit)), LOOP_LIMIT_TRACK)
         .layout(SliderFieldLayout::Inline)
         .step(1.0)
         .field_decimals(FieldDecimals::Step)
-        .typed_range(f64::from(i32::MIN)..=f64::from(i32::MAX))
-        .show(ui)
-        .edit
-        .events
-        .map(|shown| Value::Int(shown.round() as i32))
+        .typed_range(f64::from(i32::MIN)..=f64::from(i32::MAX));
+    crate::properties::show_slider(ui, field).edit.events.map(|shown| Value::Int(shown.round() as i32))
 }
 
 #[cfg(test)]

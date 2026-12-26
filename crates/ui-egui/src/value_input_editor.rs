@@ -28,7 +28,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
         |ui| {
             let label = tr("Add value input");
             let add =
-                crate::toolbar::option_button(IconId::new("mc-plus")).label(label).tooltip(label).enabled(node.input_values.len() < MAX_VALUE_INPUTS).show(ui);
+                crate::toolbar::option_button(IconId::new("plus")).label(label).tooltip(label).enabled(node.input_values.len() < MAX_VALUE_INPUTS).show(ui);
             if let Some(index) = Menu::new(label).opened_by(&add.response, Trigger::Press).pick(ui, &type_entries()).picked {
                 picked = ValueType::ALL.get(index).copied();
             }
@@ -91,27 +91,14 @@ pub(crate) fn default_value(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node
         .fill_width()
         .show(ui, |ui, _| {
             let label = tr("Value type");
-            let picked = craft_ui::layout_components::Stack::new()
-                .fill_width()
-                .show(ui, |ui, _| {
-                    crate::properties::caption::field(ui, label)
-                        .show(ui, |ui, _| Select::new(label, Bind::given(kind), &types).sizing(Sizing::FillWidth).show(ui).events)
-                        .inner
-                        .unwrap_or_default()
-                })
-                .inner
-                .unwrap_or_default();
+            let picked =
+                crate::properties::picker_field(ui, |ui| crate::properties::caption::field(ui, label), || Select::new(label, Bind::given(kind), &types));
             let label = tr("Editor");
-            let edits = craft_ui::layout_components::Stack::new()
-                .fill_width()
-                .show(ui, |ui, _| {
-                    crate::properties::caption::field(ui, label)
-                        .show(ui, |ui, _| Select::new(label, Bind::given(selected.to_owned()), &entries).sizing(Sizing::FillWidth).show(ui).events)
-                        .inner
-                        .unwrap_or_default()
-                })
-                .inner
-                .unwrap_or_default();
+            let edits = crate::properties::picker_field(
+                ui,
+                |ui| crate::properties::caption::field(ui, label),
+                || Select::new(label, Bind::given(selected.to_owned()), &entries),
+            );
             (picked, edits)
         })
         .inner
@@ -145,7 +132,7 @@ pub(crate) fn default_value(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node
                 "max" => field.range(f64::from(input.min)..=f64::from(f32::MAX)),
                 _ => field,
             };
-            let events = field.show(ui).edit.events;
+            let events = crate::properties::number_events(field.show(ui), ui);
             let _ = edit_commit::send(app, &events, "graph.node.input_setting", |v| json!({"id":node.id.0,"setting":key,"value":v}));
         }
         let events = crate::properties::caption::checkbox(ui, tr("Clamp"), input.clamp, true);
@@ -165,9 +152,8 @@ fn choice_options(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, input: &
                 .commit_decimals(0)
                 .range(f64::from(i32::MIN)..=f64::from(i32::MAX))
                 .sizing(Sizing::FillWidth)
-                .show(ui)
-                .edit
-                .events;
+                .show(ui);
+            let edit = crate::properties::number_events(edit, ui);
             let _ = edit_commit::send(app, &edit, "graph.node.input_setting", |v| {
                 let mut updated = options.clone();
                 if let Some(n) = v {

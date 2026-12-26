@@ -36,7 +36,8 @@ pub struct UiState {
     pub library_tree_width: f32,
     /// The Library's own folders and filters
     pub library_user: crate::library::LibraryUserItems,
-    /// Whether the Library's editor strip shows under its panes
+    /// Open only during an explicit folder or filter edit. Browsing never restores an editor.
+    #[serde(skip)]
     pub library_editor: bool,
     /// The graph types the Library's Filter by type keeps
     pub library_types: crate::library::LibraryTypes,
@@ -107,7 +108,7 @@ impl Default for UiState {
             library_selected: None,
             library_tree_width: 0.0,
             library_user: Default::default(),
-            library_editor: true,
+            library_editor: false,
             library_types: Default::default(),
             library_descending: false,
             library_tree_menu: None,

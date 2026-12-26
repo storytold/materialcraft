@@ -35,12 +35,18 @@ pub(crate) use input::edit_input_value;
 pub(crate) use owner_properties::{OwnerProperties, display_value};
 pub(crate) use parameter_control::expose;
 pub(crate) use pinned_properties::{PinnedProperties, is_pinned, toggle_pin};
-pub(crate) use section::{section, section_closed, with_controls};
+pub(crate) use section::{
+    enabled_fields, number_events, picker, picker_field, plain_page, section, section_closed, show_slider, slider_events, slider_underline, with_controls,
+};
+
+pub(crate) const NUMBER_UNDERLINE: craft_theme::Rgba = craft_theme::Rgba::rgb(0x0c, 0x0c, 0x0d);
 
 use crate::{MaterialCraftApp, graph::editor_target::EditorTarget, i18n::tr};
+use craft_ui::buttons::{ActiveLook, TextToggleLook};
 use craft_ui::contract::{LabelScheme, Props as _, Show as _, ShowContainer as _};
 use craft_ui::runtime::env::with_env;
 use craft_ui::sections::Panel;
+use craft_ui::style::TrackFill;
 use craft_ui::text::NumberLook;
 use egui::Ui;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -149,10 +155,15 @@ pub(crate) fn inspect(app: &mut MaterialCraftApp, ui: &mut Ui, salt: impl egui::
 /// The Properties panel. Its values read as plain end-aligned text beside their sliders, boxed only while edited, as
 /// production's were.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let graphite = crate::appearance::is_graphite(&craft_ui::runtime::env::Env::of(ui));
     with_env(
         ui,
         |scope| {
             scope.values.set(NumberLook::Plain);
+            if graphite {
+                scope.values.set(TrackFill::Accent);
+                scope.values.set(TextToggleLook::new(ActiveLook::Solid).filled());
+            }
         },
         |ui| {
             let themes = crate::appearance::inspector_themes(ui, &app.ui.prefs);

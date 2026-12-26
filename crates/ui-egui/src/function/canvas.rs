@@ -369,7 +369,8 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
         }
     }
 
-    let (screen_rects, ports, wires) = publish_geometry(&graph.nodes, &ids, &rects, &live, &view);
+    // Match the stored camera precision so wire endpoints stay put after the initial fit.
+    let (screen_rects, ports, wires) = publish_geometry(&graph.nodes, &ids, &rects, &live, &crate::state::graph_view(view));
     let annotation_rects = annotations::screen_rects(&response.annotation_rects);
     app.graph.publish(response.collection.response.rect, screen_rects, ports, wires, annotation_rects);
     let pins = layers.show_pins(app, ui, &view, false);

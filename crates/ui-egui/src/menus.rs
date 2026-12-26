@@ -383,7 +383,7 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
         "ui.preferences" => app.ui.windows.preferences = true,
         "ui.view.graph" => crate::graph::view_tabs::reveal(app),
         "ui.maximizePanel" => app.ui.dock.toggle_maximized(),
-        "ui.resetLayout" => app.ui.dock.reset(),
+        "ui.resetLayout" => reset_layout(app),
         "ui.closeAll" => crate::unsaved::guard(app, crate::unsaved::Guarded::Menu { id: id.to_string() }),
         "file.newPackage" => {
             app.run("file.newPackage", serde_json::json!({}));
@@ -456,6 +456,24 @@ pub(crate) fn shortcut_table() -> Vec<(&'static str, &'static str)> {
 /// The shortcut text shown for `id` (the catalog's, else the engine command's)
 pub fn shortcut_of(id: &str) -> Option<&'static str> {
     CATALOG.iter().find(|i| i.id == id).and_then(|i| i.shortcut).or_else(|| materialcraft_engine::find(id).and_then(|c| c.shortcut))
+}
+
+/// The dock owns the panel splits. Graph windows, image tools and toolbar placements live outside it.
+fn reset_layout(app: &mut MaterialCraftApp) {
+    crate::graph::view_tabs::dock_all(app);
+    app.ui.dock.reset();
+    app.ui.graph_toolbars = Default::default();
+    app.ui.function_toolbars = Default::default();
+    app.ui.view_toolbars = Default::default();
+    app.ui.library_tree_width = 0.0;
+
+    // The 2D view would otherwise reopen these panels when the dock next draws.
+    if (app.session.view2d.information || app.session.view2d.histogram)
+        && app.run("view.2d", serde_json::json!({"information": false, "histogram": false})).is_none()
+    {
+        return;
+    }
+    app.toast(crate::i18n::tr("Layout reset"), false);
 }
 
 /// Menu items for `ui.menu.list`

@@ -7,8 +7,8 @@ use craft_ui::{
     style::{Corners, DataColor, StyleCx, SurfaceKind, rgba_color},
 };
 use materialcraft_engine::{
-    core::{Node, NodeId},
-    eval::Port,
+    core::{Node, NodeId, ValueType},
+    eval::{NodeOutput, Port},
     nodes::PortKind,
 };
 use std::cell::{Cell, OnceCell};
@@ -19,6 +19,9 @@ use crate::{MaterialCraftApp, graph::node_colors::NodeColors, thumbs::NodeThumb}
 
 /// The width and minimum height of a node card.
 pub(crate) const NODE_W: f32 = materialcraft_engine::NODE_CARD_SIDE;
+/// One point on the 144-point Graphite card, in the engine's fixed graph units.
+pub(super) const GRAPH_UNIT: f32 = NODE_W / 144.0;
+pub(super) const GRAPHITE_CORNERS: egui::CornerRadius = egui::CornerRadius::same(6);
 pub(crate) const HEADER_HEIGHT: f32 = NODE_W / 5.0;
 /// Use one silhouette for the preview, header and all edge states.
 pub(super) const CARD_CORNERS: egui::CornerRadius = egui::CornerRadius::same(5);
@@ -43,7 +46,7 @@ impl InputMark {
 }
 
 /// The wire, target and visible socket share the same centre. Short stacks stay grouped
-/// around the centre of the whole preview, independent of the title's hover state.
+/// around the centre of the whole card, independent of the title's hover state.
 pub(crate) fn port_y(index: usize, count: usize, height: f32) -> f32 {
     let gap = (NODE_W / 4.5).min(height / (count + 1) as f32);
     height * 0.5 + (index as f32 - (count as f32 - 1.0) * 0.5) * gap
@@ -68,18 +71,29 @@ impl CardFace {
     /// Draw the edge after the header and preview, keeping the sockets above the edge.
     /// A failed node keeps Craft's error outline even while hovered or selected.
     pub(crate) fn finish(&self, ui: &craft_ui::contract::PaintUi<'_>, controls: egui::Rect, kind: &dyn NodeKind<()>) {
-        self.finish_with(ui, controls, kind, |_| InputMark::default());
+        self.finish_with(ui, controls, kind, false, |_| InputMark::default());
     }
 
-    fn finish_with(&self, ui: &craft_ui::contract::PaintUi<'_>, controls: egui::Rect, kind: &dyn NodeKind<()>, mark: impl Fn(usize) -> InputMark) {
+    fn finish_with(
+        &self,
+        ui: &craft_ui::contract::PaintUi<'_>,
+        controls: egui::Rect,
+        kind: &dyn NodeKind<()>,
+        graphite: bool,
+        mark: impl Fn(usize) -> InputMark,
+    ) {
         ui.with_style(craft_theme::Variant::GHOST, |cx| {
             let draw = ui.draw();
             let mut card = controls.expand(cx.control().pad_x);
             card.min.y -= HEADER_HEIGHT;
-            let colors = cx.token_group::<NodeColors>();
+            if let Some(footer) = kind.footer().filter(|footer| !footer.below) {
+                card.max.y += (footer.height - cx.control().pad_x).max(0.0);
+            }
+
+            let colors = NodeColors::for_ports(cx);
             let dark = DataColor::new(rgba_color(colors.ground()));
             let active = self.selected.get() || self.over.get();
-            if !self.failed.get() {
+            if !self.failed.get() && (active || !graphite) {
                 let ink = if self.selected.get() {
                     cx.tokens.color.accent.indicator
                 } else if self.over.get() {
@@ -91,6 +105,7 @@ impl CardFace {
                 let width = if active { StrokeWidth::Thick } else { StrokeWidth::Medium };
                 draw.stroke_placed(&shape, StrokePlace::Centre, width, DataColor::new(craft_ui::style::rgba_color(ink)));
             }
+
             for port in 0..kind.port_count() {
                 let Some(tone) = kind.port_tone(port, cx) else { continue };
                 let at = card.min + kind.port_offset(port, card.size());
@@ -174,13 +189,15 @@ pub(crate) struct MaterialKind {
     ins: Arc<[Port]>,
     outs: Arc<[Port]>,
     primary: Option<usize>,
+    graphite: bool,
     footer: Option<String>,
     tooltip: Option<String>,
+    preview_port: usize,
     texture: OnceCell<Option<(egui::TextureId, egui::Rect)>>,
     pub(super) face: CardFace,
     pub(super) zoom: Cell<f32>,
     pub(super) dragging: Cell<bool>,
-    rendered: Option<Arc<Vec<materialcraft_engine::eval::NodeOutput>>>,
+    rendered: Option<Arc<Vec<NodeOutput>>>,
     value: Option<String>,
     status: Option<String>,
     dot: bool,
@@ -206,11 +223,12 @@ impl NodeKind<()> for MaterialKind {
         if self.dot {
             return egui::vec2(if input { -DOT_PORT_OFFSET } else { size.x + DOT_PORT_OFFSET }, size.y * 0.5);
         }
+
         egui::vec2(if input { 0.0 } else { size.x }, port_y(index, count, size.y))
     }
     fn port_tone(&self, port: usize, cx: &StyleCx<'_>) -> Option<DataColor> {
         let socket = self.ins.get(port).or_else(|| self.outs.get(port.saturating_sub(self.ins.len())))?;
-        let colors = cx.token_group::<NodeColors>();
+        let colors = NodeColors::for_ports(cx);
         let tone = match socket.kind {
             PortKind::Any if port < self.ins.len() => colors.port(PortKind::Gray),
             // A generic image input accepts both types. Its output has a concrete
@@ -242,7 +260,9 @@ impl NodeKind<()> for MaterialKind {
             paint_title(ui, rect, &self.title, Some(self.zoom.get()), |cx| {
                 let palette = NodePalette::from_style(cx);
                 let tone = palette.tone(NodeType::Material(&self.def));
-                if matches!(self.def.as_str(), "fx_map" | "pixel_processor" | "value_processor")
+                if self.graphite && craft_theme::contrast_ratio(tone, cx.tokens.color.text.on_selected) >= craft_theme::text_contrast_min(cx.contrast()) {
+                    cx.tokens.color.text.on_selected
+                } else if matches!(self.def.as_str(), "fx_map" | "pixel_processor" | "value_processor")
                     && craft_theme::contrast_ratio(tone, craft_theme::Rgba::WHITE) >= craft_theme::non_text_contrast_min(cx.contrast())
                 {
                     cx.token_group::<NodeColors>().header_title()
@@ -251,11 +271,14 @@ impl NodeKind<()> for MaterialKind {
                 }
             });
         }
-        self.face.finish_with(ui, rect, self, |port| self.input_mark(port));
+        self.face.finish_with(ui, rect, self, self.graphite, |port| self.input_mark(port));
         None
     }
     fn footer(&self) -> Option<NodeFooter<'_>> {
-        self.footer.as_deref().map(|text| NodeFooter::new(text, FOOTER_HEIGHT).below())
+        self.footer.as_deref().map(|text| {
+            let caption = NodeFooter::new(text, FOOTER_HEIGHT);
+            if self.graphite { caption } else { caption.below() }
+        })
     }
     fn shape(&self) -> NodeShape {
         if self.dot { NodeShape::Dot } else { NodeShape::Card }
@@ -322,14 +345,28 @@ impl MaterialKind {
     }
 
     /// Build the graph face from a node and the evaluated port lists.
-    pub(crate) fn new(app: &MaterialCraftApp, node: &Node, ins: Arc<[Port]>, outs: Arc<[Port]>) -> Self {
+    pub(super) fn new(app: &MaterialCraftApp, node: &Node, ins: Arc<[Port]>, outs: Arc<[Port]>, graphite: bool) -> Self {
         let result = crate::cook::display_node(app, node.id);
-        let image = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::image_info);
-        let graph = app.session.graph().ok();
-        let bits = result.map_or_else(|| graph.as_ref().map_or("16", |g| g.format.bits()), |r| r.base.format.bits());
-        let format = image
-            .filter(|_| app.ui.prefs.display_node_format)
-            .map(|([w, h], kind)| format!("{w}x{h} - {}{bits}", if kind == materialcraft_engine::image::Kind::Gray { "L" } else { "C" }));
+        // A graph instance may expose values before its first image. The caption and thumbnail
+        // describe the same output, including its own precision
+        let preview_port = result.and_then(|r| r.outputs.iter().position(|output| !output.is_value())).unwrap_or(0);
+        let output = result.and_then(|r| r.outputs.get(preview_port));
+        let ready = output.and_then(NodeOutput::ready_value);
+        let value = ready.map(super::value_text::value_text);
+        let format = output.filter(|_| app.ui.prefs.display_node_format).and_then(|output| {
+            if let Some(([w, h], kind)) = output.image_info() {
+                let bits = result?.output_base(preview_port)?.format.bits();
+                let channels = if kind == materialcraft_engine::image::Kind::Gray { "L" } else { "C" };
+                return Some(format!("{w}x{h} - {channels}{bits}"));
+            }
+
+            let kind = ready.and_then(ValueType::of).or_else(|| outs.get(preview_port)?.value_type);
+            let label = crate::i18n::tr(kind.map_or("Value", ValueType::label));
+            match value.as_deref().and_then(|s| s.lines().next()).filter(|s| !s.is_empty()) {
+                Some(text) => Some(format!("{label} · {text}")),
+                None => Some(label.into()),
+            }
+        });
 
         // Lead with the last cook time so it survives caption clipping
         let timing = result.filter(|_| app.ui.prefs.display_timings).map(|r| format!("{:.1} ms", r.ms));
@@ -338,7 +375,6 @@ impl MaterialKind {
             (format, timing) => format.or(timing),
         };
 
-        let value = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::ready_value).map(super::value_text::value_text);
         let status = result
             .map(|r| if r.error.is_some() { "warning".to_string() } else { "".to_string() })
             .filter(|s| !s.is_empty())
@@ -354,11 +390,13 @@ impl MaterialKind {
         Self {
             title,
             def: node.def.clone(),
+            graphite,
             ins,
             outs,
             primary,
             footer,
             tooltip,
+            preview_port,
             texture: OnceCell::new(),
             face: CardFace::default(),
             zoom: Cell::new(1.0),
@@ -379,9 +417,9 @@ impl MaterialKind {
 
         self.texture.get_or_init(|| {
             let result = crate::cook::display_node(app, id)?;
-            let output = result.outputs.first()?;
-            if let materialcraft_engine::eval::NodeOutput::DeviceValue(value) = output {
-                if app.graph.inspected_node == Some(id) {
+            let output = result.outputs.get(self.preview_port)?;
+            if let NodeOutput::DeviceValue(value) = output {
+                if app.ui.prefs.display_node_format || app.graph.inspected_node == Some(id) {
                     let ctx = ctx.clone();
                     value.request_host(move || ctx.request_repaint());
                 }
@@ -393,7 +431,7 @@ impl MaterialKind {
             }
 
             output.image_info()?;
-            let key = NodeThumb { cook: result.key, port: 0 };
+            let key = NodeThumb { cook: result.key, port: self.preview_port };
             let state = app.thumbs.node_face(ctx, store, &key, output);
             state.shown().map(|texture| (texture.id, texture.uv()))
         });
@@ -405,7 +443,11 @@ impl MaterialKind {
         if self.dot {
             return egui::Rect::from_center_size(position, egui::vec2(DOT_DIAMETER, DOT_DIAMETER));
         }
-        let height = materialcraft_engine::node_card_height(self.ins.len(), self.outs.len());
+
+        // The alignment commands already reserve a caption below every card. Bring it inside the
+        // outline even before the cook completes, so a caption appearing never moves a socket
+        let caption = if self.graphite { FOOTER_HEIGHT } else { 0.0 };
+        let height = materialcraft_engine::node_card_height(self.ins.len(), self.outs.len()) + caption;
         egui::Rect::from_min_size(position, egui::vec2(NODE_W, height))
     }
 }

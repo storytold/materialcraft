@@ -11,6 +11,8 @@ images, materials, sample graphs, presets, environments) may ever be added.
 
 | Path | Title | Author | Source | License |
 |---|---|---|---|---|
+| `craft-fonts/graphite/inter/Inter_{400Regular,700Bold}.ttf` (optional build input) | Inter Regular and Bold, 4.001 | The Inter Project Authors | [Inter](https://github.com/rsms/inter), unmodified OFL files supplied with the Graphite design kit | OFL-1.1 (`inter/OFL.txt`) |
+| `craft-fonts/graphite/dm-mono/DMMono_400Regular.ttf` (optional build input) | DM Mono Regular, 1.000 | The DM Mono Project Authors | [DM Mono](https://github.com/googlefonts/dm-mono), unmodified OFL file supplied with the Graphite design kit | OFL-1.1 (`dm-mono/OFL.txt`) |
 | `assets/app-icon/materialcraft.svg` | App icon (engraved rhino), master vector traced at 2048 px | Project owner (ArtCraft team) | Original artwork made for MaterialCraft, vectorised with craftrules `vectorize_tile.py` | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) |
 | `assets/app-icon/materialcraft-small.svg` | App icon (engraved rhino), lighter vector traced at 1024 px | Project owner (ArtCraft team) | Original artwork made for MaterialCraft, vectorised with craftrules `vectorize_tile.py` | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) |
 | `assets/app-icon/materialcraft-1024.png` | App icon (engraved rhino), 1024 px | Project owner (ArtCraft team) | Original artwork made for MaterialCraft, rendered by `packaging/icons.sh` | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) |
@@ -24,6 +26,7 @@ images, materials, sample graphs, presets, environments) may ever be added.
 | `assets/hdr/monochrome_studio_02_1k.exr` | Monochrome Studio 02 (1K EXR HDRI) | Grzegorz Wronkowski | [Poly Haven](https://polyhaven.com/a/monochrome_studio_02) | CC0-1.0 ([license](assets/hdr/LICENSE.txt)) |
 | `assets/hdr/metro_noord_1k.exr` | Metro: Noord (1K EXR HDRI) | Greg Zaal | [Poly Haven](https://polyhaven.com/a/metro_noord) | CC0-1.0 ([license](assets/hdr/LICENSE.txt)) |
 | `assets/hdr/brown_photostudio_02_1k.exr` | Brown Photostudio 02 (1K EXR HDRI) | Sergej Majboroda | [Poly Haven](https://polyhaven.com/a/brown_photostudio_02) | CC0-1.0 ([license](assets/hdr/LICENSE.txt)) |
+| `docs/images/materialcraft-graphite.png` | Dark workspace showing Bricks 001, the Normal inspector and both previews | MaterialCraft contributors | Offscreen egui and wgpu capture of MaterialCraft on Linux using its bundled Bricks 001 material | MIT OR Apache-2.0 |
 | `docs/images/materialcraft-workspace.png` | README screenshot: the workspace with the brick wall sample | MaterialCraft contributors | Offscreen render of MaterialCraft's UI (`crates/ui-egui/tests/snapshot.rs`) | MIT OR Apache-2.0 |
 | `docs/images/materialcraft-wood.png` | README screenshot: the wood planks template | MaterialCraft contributors | Offscreen render of MaterialCraft's UI | MIT OR Apache-2.0 |
 | `docs/images/materialcraft-lava.png` | README screenshot: the lava rock template | MaterialCraft contributors | Offscreen render of MaterialCraft's UI | MIT OR Apache-2.0 |

@@ -41,7 +41,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         let events = Row::new()
             .show(ui, |ui, _| {
                 let _ = Swatch::new(tr("Node colour"), Srgba::from(color)).shape(SwatchShape::Bar).read_only(true).show(ui);
-                TextField::new(tr("Node label"), Bind::given(label.clone())).role(TypeRole::Heading).sizing(Sizing::FillWidth).show(ui).events.clone()
+                TextField::new(tr("Node label"), Bind::given(label.clone())).role(TypeRole::BodyStrong).sizing(Sizing::FillWidth).show(ui).events.clone()
             })
             .inner
             .unwrap_or_default();
@@ -156,7 +156,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
                 }
 
                 for (parameter, enabled) in &parameters {
-                    ui.add_enabled_ui(*enabled, |ui| {
+                    super::enabled_fields(ui, *enabled, |ui| {
                         if parameter.id == "matrix" && matches!(node.def.as_str(), "transformation" | "text") && !driven(parameter.id) {
                             let current = node.params.get(parameter.id).unwrap_or(&parameter.default);
                             super::transform_action::show(app, ui, node.id, parameter.id, current);
@@ -266,7 +266,7 @@ pub(super) fn pixel_size(ui: &mut Ui, size: [f32; 2]) -> EditEvents<Value> {
 pub(super) fn seed_slider(ui: &mut Ui, seed: f64, minimum: i32) -> EditEvents<f64> {
     let limits = f64::from(minimum)..=f64::from(i32::MAX);
     let track = super::parameter::soft_track(ui, "seed", 0.0..=f64::from(i16::MAX), seed, &limits, false);
-    super::parameter::slider(tr("Random seed"), seed, track, 0).typed_range(limits).show(ui).edit.events
+    super::slider_events(ui, |ui| super::parameter::slider(tr("Random seed"), seed, track, 0).typed_range(limits).show(ui))
 }
 
 fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node, image_input: Option<bool>) {
@@ -300,11 +300,7 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
                     }
 
                     let entries: Vec<_> = descriptor.options.iter().enumerate().map(|(index, label)| Entry::new(index as i32, tr(label).to_owned())).collect();
-                    Select::new(tr(parameter.label()), Bind::given(value.as_i32().unwrap_or_default()), &entries)
-                        .sizing(Sizing::FillWidth)
-                        .enabled(absolute)
-                        .show(ui)
-                        .events
+                    super::picker(ui, || Select::new(tr(parameter.label()), Bind::given(value.as_i32().unwrap_or_default()), &entries).enabled(absolute))
                         .map(Value::Int)
                 }
             };

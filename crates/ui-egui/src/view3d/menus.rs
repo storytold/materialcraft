@@ -31,7 +31,12 @@ const MENUS: &[(&str, MenuBody)] = &[
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let app = &RefCell::new(app);
     let titles = MENUS.iter().map(|&(label, body)| MenuTitle::new(tr(label), move |ui| body(&mut app.borrow_mut(), ui))).collect();
-    MenuBar::new(tr("3D view menu"), titles).in_view(true).keyboard(false).show(ui);
+    // Share the section height with the fixed 2D row, keeping the menu's overflow behavior.
+    let height = craft_ui::runtime::env::Env::of(ui).tokens.size.bar.options;
+    let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    let fill = craft_ui::runtime::env::Env::of(ui).tokens.color.surface.background;
+    ui.painter().rect_filled(row, 0.0, craft_ui::style::rgba_color(fill));
+    MenuBar::new(tr("3D view menu"), titles).in_view(true).keyboard(false).show_at(ui, row);
 }
 
 pub(super) fn context(app: &mut MaterialCraftApp, ui: &mut Ui, opener: &egui::Response) {

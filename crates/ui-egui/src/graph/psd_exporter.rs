@@ -3,12 +3,12 @@
 
 use craft_behavior::{IconId, Selection, keyed};
 use craft_ui::buttons::{Button, IconButton};
-use craft_ui::contract::{Bind, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Trigger, clicked};
+use craft_ui::contract::{Bind, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, clicked};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::{Shade, Spinner, Text};
 use craft_ui::layout_components::Row;
 use craft_ui::list::{List, ListRow};
-use craft_ui::menu::{Menu, MenuItem};
+use craft_ui::menu::MenuItem;
 use craft_ui::primitives::IconSpec;
 use craft_ui::text::TextField;
 use egui::Ui;
@@ -141,7 +141,7 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<PsdExportAct
 
         let add = tr("Add layer");
         let button = IconButton::new(IconSpec::svg(IconId::new("plus"))).label(add).tooltip(add).popup(PopupKind::Menu).show(ui);
-        Menu::new(add).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
+        crate::toolbar::dropdown::show(ui, add, &button.response, |ui| {
             // Which image a layer added alone takes is not known yet
             let _ = MenuItem::new(format!("{} ({})", tr("Add layer"), tr("Not available yet"))).enabled(false).show(ui);
             if MenuItem::new(tr("Add layers from graph selection")).show(ui).ran {
@@ -150,7 +150,7 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<PsdExportAct
         });
         let remove = tr("Remove");
         let button = IconButton::new(IconSpec::svg(IconId::new("trash"))).label(remove).tooltip(remove).popup(PopupKind::Menu).show(ui);
-        Menu::new(remove).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
+        crate::toolbar::dropdown::show(ui, remove, &button.response, |ui| {
             if MenuItem::new(tr("Remove selection")).enabled(!panel.selected.items.is_empty()).show(ui).ran {
                 action = Some(PsdExportAction::RemoveSelection);
             }

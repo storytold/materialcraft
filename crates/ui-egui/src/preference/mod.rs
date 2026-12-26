@@ -20,7 +20,7 @@ mod view3d_page;
 
 use std::ops::RangeInclusive;
 
-use craft_ui::contract::{Bind, Show as _};
+use craft_ui::contract::Bind;
 use craft_ui::dialog::DialogHeaderLook;
 use craft_ui::form::{SliderField, SliderFieldLayout};
 use craft_ui::patterns::preferences::{PageSpec, PrefValue, PreferencesDraft, PreferencesModel};
@@ -228,7 +228,8 @@ impl PreferencesDraft for PrefsDraft<'_> {
 /// value changed this pass.
 pub(super) fn slider(ui: &mut Ui, label: &str, value: &mut f64, range: RangeInclusive<f64>, step: f64, decimals: usize) -> bool {
     let before = *value;
-    let _ = SliderField::new(label.to_owned(), Bind::bound(value), range).layout(SliderFieldLayout::Inline).step(step).typed_decimals(decimals).show(ui);
+    let field = SliderField::new(label.to_owned(), Bind::bound(value), range).layout(SliderFieldLayout::Inline).step(step).typed_decimals(decimals);
+    let _ = crate::properties::show_slider(ui, field);
     *value != before
 }
 

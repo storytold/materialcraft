@@ -4,7 +4,7 @@ use crate::{
     explorer::ExplorerTarget,
     i18n::{tr, trf},
 };
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Bind, Entry, Props as _, Show as _};
 use craft_ui::display::{Shade, Text};
 use craft_ui::pickers::Select;
 use egui::Ui;
@@ -37,10 +37,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, document: u64, name:
 
             // explorer.move operates on the active package, even for duplicate names in other packages
             if active && choices.len() > 1 {
-                let _ = crate::properties::caption::field(ui, tr("Folder")).id_salt("folder").show(ui, |ui, _| {
-                    let events = Select::new(tr("Folder"), Bind::given(resource.folder.clone()), &choices).sizing(Sizing::FillWidth).show(ui).events;
-                    let _ = edit_commit::send(app, &events, "explorer.move", |folder| json!({"resource":name, "parent":folder}));
-                });
+                let events = super::picker_field(
+                    ui,
+                    |ui| super::caption::field(ui, tr("Folder")).id_salt("folder"),
+                    || Select::new(tr("Folder"), Bind::given(resource.folder.clone()), &choices),
+                );
+                let _ = edit_commit::send(app, &events, "explorer.move", |folder| json!({"resource":name, "parent":folder}));
             } else {
                 read_only_field(ui, "folder", "Folder", &resource.folder);
                 if !active {

@@ -28,7 +28,8 @@ impl ColorControl {
         if self.graph_channels && modes.srgb { Srgba::from_rgb_array(color.to_rgb_array().map(linear_to_srgb)).with_alpha(color.a) } else { color }
     }
 
-    pub(super) fn sampled(&self, color: Srgba, modes: &ColorModes) -> Srgba {
+    pub(super) fn picked(&self, sample: Srgba, modes: &ColorModes) -> Srgba {
+        let color = sample.with_alpha(super::pick_alpha(self.color));
         if self.graph_channels && modes.srgb { Srgba::from_rgb_array(color.to_rgb_array().map(srgb_to_linear)).with_alpha(color.a) } else { color }
     }
 
@@ -48,10 +49,19 @@ impl ColorControl {
         Stack::new().fill_width().show(ui, |ui, _| {
             Row::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
                 eyedropper(app, ui, self.id);
-                open = Swatch::new(label.to_owned(), self.preview(color, modes)).show(ui).clicked;
+                // Read the actual RGBA through the well and alpha track. Show the RGB unobscured
+                // by the checker even for low-opacity frame fills.
+                let preview = self.preview(color, modes);
+                open = Swatch::new(label.to_owned(), preview).drawn(preview.with_alpha(1.0)).show(ui).clicked;
                 let (name, kind) = if self.channels == Channels::Gray { ("Grayscale ramp", RampKind::Between) } else { ("Color spectrum", RampKind::Spectrum) };
-                let ramp = ColorRamp::new(tr(name), kind, Bind::given(RampPick::new(color, false))).sizing(Sizing::FillWidth).boxes(false).square_boxes(true);
+                let visible = preview.with_alpha(1.0);
+                let ramp = ColorRamp::new(tr(name), kind, Bind::given(RampPick::new(visible, false)))
+                    .marked([visible; 2])
+                    .sizing(Sizing::FillWidth)
+                    .boxes(false)
+                    .square_boxes(true);
                 let picked = ramp.show(ui);
+                preview_at_pointer(ui, &picked.edit.response, kind);
                 if self.channels == Channels::Gray {
                     let rect = picked.edit.response.rect;
                     let x = egui::lerp(rect.x_range(), color.r.clamp(0.0, 1.0));
@@ -66,7 +76,8 @@ impl ColorControl {
                         egui::Stroke::new(env.tokens.stroke.thin, edge),
                     ));
                 }
-                self.events.extend(picked.edit.events.map(|pick| pick.color.with_alpha(color.a)));
+                let edits = picked.edit.events.map(|pick| self.picked(pick.color, modes));
+                self.events.extend(edits);
             });
             Row::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
                 if self.channels == Channels::Gray {
@@ -77,9 +88,35 @@ impl ColorControl {
 
                 mode_checkboxes(ui, modes, true);
                 let hsv = modes.hsv;
-                Stack::new().fill_width().gap(Gap::None).show(ui, |ui, _| channels(self, ui, modes, hsv, self.channels != Channels::Rgb));
+                Stack::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| channels(self, ui, modes, hsv, self.channels != Channels::Rgb));
             });
         });
         open
     }
+}
+
+/// Sample the same ramp as the editor without changing the binding as the pointer moves.
+fn preview_at_pointer(ui: &Ui, response: &egui::Response, kind: RampKind) {
+    if !response.hovered() && !response.dragged() {
+        return;
+    }
+    let Some(pointer) = ui.ctx().pointer_hover_pos() else { return };
+    let rect = response.rect;
+    if !rect.is_positive() || !rect.contains(pointer) {
+        return;
+    }
+    let position = (pointer - rect.min) / rect.size();
+    let ends = [Srgba::rgb(0.0, 0.0, 0.0), Srgba::rgb(1.0, 1.0, 1.0)];
+    let color = ColorRamp::color_at(kind, false, None, ends, position.x, position.y);
+    let env = Env::of(ui);
+    let tokens = &env.tokens;
+    let layer = egui::LayerId::new(egui::Order::Tooltip, response.id.with("color-preview"));
+    let painter = ui.ctx().layer_painter(layer);
+    let side = tokens.size.control.md;
+    let gap = tokens.space.gap.tight;
+    let center = egui::pos2(pointer.x, rect.top() - gap - side * 0.5);
+    let square = egui::Rect::from_center_size(center, egui::Vec2::splat(side));
+    let radius = tokens.shape.radius.control;
+    let ink = craft_ui::style::rgba_color(tokens.color.text.normal);
+    painter.rect(square, radius, craft_ui::style::rgba_color(color.into()), egui::Stroke::new(tokens.stroke.thin, ink), egui::StrokeKind::Outside);
 }

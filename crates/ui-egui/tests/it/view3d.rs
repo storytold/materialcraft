@@ -30,7 +30,17 @@ fn harness() -> Harness<'static, MaterialCraftApp> {
 
 /// The whole window, whose default dock shows the 3D view, the 2D view and Properties together
 fn app_harness(size: Vec2) -> Harness<'static, MaterialCraftApp> {
-    let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    app_with_layout(size, UiState::default())
+}
+
+/// Restore a previously saved left rail even when a new workspace starts with a horizontal strip.
+fn left_rail(size: Vec2) -> Harness<'static, MaterialCraftApp> {
+    let saved = serde_json::from_value(json!({"viewToolbars": {"tools": "Left"}})).expect("saved toolbar placement");
+    app_with_layout(size, saved)
+}
+
+fn app_with_layout(size: Vec2, state: UiState) -> Harness<'static, MaterialCraftApp> {
+    let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), state);
     let mut harness = Harness::builder().with_size(size).build_eframe(|cc| {
         MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
@@ -231,7 +241,7 @@ fn display_menu_buttons_use_the_same_selected_fill_as_the_camera_tool() {
 
 #[test]
 fn the_grips_float_and_redock_each_3d_toolbar_independently() {
-    let mut harness = app_harness(vec2(1800.0, 1500.0));
+    let mut harness = left_rail(vec2(1800.0, 1500.0));
     let grip = |harness: &Harness<'_, MaterialCraftApp>, label: &str| harness.get_by_role_and_label(Role::Button, label).rect().center();
     let tools = "Move 3D view tools";
     let display = "Move 3D view display bar";
@@ -281,7 +291,7 @@ fn the_grips_float_and_redock_each_3d_toolbar_independently() {
 
 #[test]
 fn the_display_helpers_stay_on_the_tool_strip_at_both_heights() {
-    let mut tall = app_harness(vec2(1440.0, 1500.0));
+    let mut tall = left_rail(vec2(1440.0, 1500.0));
     assert!(tall.query_by_label("Wireframe").is_some() && tall.query_by_label("Display settings").is_none());
     let strip = tall.get_by_label("Wireframe").rect();
     assert!(strip.right() <= picture(&tall).left(), "the tools stand beside the picture");
@@ -289,7 +299,7 @@ fn the_display_helpers_stay_on_the_tool_strip_at_both_heights() {
     tall.run_steps(4);
     assert!(view(&tall).wireframe);
 
-    let mut short = app_harness(vec2(1440.0, 900.0));
+    let mut short = left_rail(vec2(1440.0, 900.0));
     assert!(short.query_by_label("Display settings").is_none());
     let strip = short.get_by_label("Scene browser").rect();
     short.hover_at(strip.center());
@@ -316,7 +326,7 @@ fn vertical_toolbar_controls_update_the_scene_and_open_their_panels() {
     use egui::accesskit::Toggled;
     use egui_kittest::kittest::NodeT as _;
 
-    let mut h = app_harness(vec2(1440.0, 1500.0));
+    let mut h = left_rail(vec2(1440.0, 1500.0));
     let tap = |h: &mut Harness<'static, MaterialCraftApp>, label| {
         h.get_by_label(label).click();
         h.run_steps(2);

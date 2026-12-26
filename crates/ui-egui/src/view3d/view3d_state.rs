@@ -71,6 +71,8 @@ pub struct View3dState {
     pub tool: Tool,
     /// A primary click picks the mesh while dragging still operates the camera or light
     pub selection_tool: bool,
+    /// Optional canvas color for the studio preview. The document keeps its export background.
+    pub(super) studio_background: Option<craft_theme::Rgba>,
     /// The backdrop to restore when the environment button is switched off
     pub(super) previous_background: materialcraft_engine::geom::view::Background,
     /// What the Properties panel shows of the 3D view, with what else was inspected when it was

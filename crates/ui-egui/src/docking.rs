@@ -506,6 +506,10 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     title_controls::keyboard_navigation(ui.ctx());
     let (frame, body) = crate::appearance::dock_themes(ui, &app.ui.prefs);
     let room = ui.available_rect_before_wrap();
+    let env = craft_ui::runtime::env::Env::of(ui);
+    let margin = env.tokens.space.gap.tight.min(room.width() / 2.0);
+    ui.painter().rect_filled(room, 0.0, craft_ui::style::rgba_color(env.tokens.color.surface.background));
+    let room = room.shrink2(vec2(margin, 0.0));
     Stack::new().surface(craft_ui::style::SurfaceKind::Background).theme(frame).show_at_taking_room(ui, room, |ui, _| {
         workspace(app, ui, body.clone());
     });
@@ -559,6 +563,7 @@ fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope) {
     ui.visuals_mut().panel_fill = craft_ui::style::rgba_color(panel);
     let output = area.show(ui);
     panels.paint_group_titles(ui, &output.sources);
+    round_docks(ui, &panels.app.ui.dock);
     panels.app.ui.dock.group_tabs = output.sources.into_iter().filter(|s| matches!(s.kind, SourceKind::Tab(_))).collect();
     app.ui.dock.specs = specs;
     if let Some(error) = &output.error {
@@ -578,6 +583,29 @@ fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope) {
         if enabled && shown.layout().contains(&panel) && !app.ui.dock.is_open(panel) {
             app.run("view.2d", serde_json::json!({key: false}));
         }
+    }
+}
+
+/// egui clips to rectangles. Mask just the four corners after the panel contents, leaving
+/// the dock's own splitter, title and drag targets at their full rectangular bounds.
+fn round_docks(ui: &Ui, dock: &Dock) {
+    let env = craft_ui::runtime::env::Env::of(ui);
+    let radius = env.tokens.shape.radius.panel;
+    if radius <= 0.0 {
+        return;
+    }
+
+    let color = craft_ui::style::rgba_color(env.tokens.color.surface.background);
+    let viewport = ui.ctx().viewport_id();
+    for &(_, id, layer, body) in &dock.bodies {
+        if id != viewport || !body.is_positive() || layer != ui.layer_id() {
+            continue;
+        }
+
+        let rect = body.with_min_y(body.top() - env.tokens.size.panel_header);
+        let rect = title_controls::pixel_rect(ui, layer, rect);
+        let painter = ui.painter().with_clip_rect(rect);
+        painter.rect_stroke(rect, radius, egui::Stroke::new(radius, color), egui::StrokeKind::Outside);
     }
 }
 
@@ -709,6 +737,7 @@ impl DockPanels<Panel> for Panels<'_> {
             app.ui.dock.hovered = Some(*panel);
         }
 
+        let start = paint_start(ui);
         Stack::new().theme(self.body_theme.clone()).show_at(ui, ui.max_rect(), |ui, _| match panel {
             Panel::Graph => {
                 if let Some(id) = crate::graph::view_tabs::docked_id(app) {
@@ -725,6 +754,7 @@ impl DockPanels<Panel> for Panels<'_> {
             Panel::Console => crate::windows::console(app, ui),
             Panel::History => crate::windows::history(app, ui),
         });
+        style_scrollbars(ui, start);
     }
 
     fn footer(&mut self, panel: &Panel, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
@@ -734,17 +764,86 @@ impl DockPanels<Panel> for Panels<'_> {
     }
 }
 
+fn paint_start(ui: &Ui) -> usize {
+    let layer = ui.layer_id();
+    ui.ctx().graphics(|layers| layers.get(layer).map_or(0, |list| list.next_idx().0))
+}
+
+/// Craft's solid scrollbars share their colors with hover fills and field edges. Match
+/// only a track followed by its contained thumb, leaving the dock surface visible through
+/// the track. Keep the original width, hit area and hover and drag feedback.
+fn style_scrollbars(ui: &Ui, start: usize) {
+    use craft_ui::style::rgba_color;
+    use egui::{Shape, layers::ShapeIdx};
+    let env = craft_ui::runtime::env::Env::of(ui);
+    if !crate::appearance::is_graphite(&env) || craft_ui::runtime::measure::active(ui.ctx()) {
+        return;
+    }
+
+    let colors = &env.tokens.color;
+    let width = env.tokens.size.handle.sm;
+    let bar = |shape: &Shape| match shape {
+        Shape::Rect(r) if r.rect.size().min_elem() == width && r.corner_radius == egui::CornerRadius::from(width * 0.5) => Some(r.rect),
+        _ => None,
+    };
+    let track = |shape: &Shape| match shape {
+        Shape::Rect(r) if r.fill == rgba_color(colors.state.hover) => bar(shape),
+        _ => None,
+    };
+    let brighten = |shape: &mut Shape| {
+        if let Shape::Rect(r) = shape
+            && r.fill == rgba_color(colors.line.control_edge)
+        {
+            r.fill = rgba_color(colors.line.grip);
+        }
+    };
+
+    let layer = ui.layer_id();
+    ui.ctx().graphics_mut(|layers| {
+        let Some(list) = layers.get_mut(layer) else { return };
+        let mut pending: Option<egui::Rect> = None;
+        for i in start..list.next_idx().0 {
+            let mut matched = false;
+            list.mutate_shape(ShapeIdx(i), |part| {
+                if let Some(rect) = pending.take()
+                    && bar(&part.shape).is_some_and(|thumb| rect.contains_rect(thumb))
+                {
+                    brighten(&mut part.shape);
+                    matched = true;
+                } else if let Shape::PaintChunk(items) = &mut part.shape {
+                    // A cached panel replays both shapes together. Copy only chunks containing a bar.
+                    for j in 1..items.len() {
+                        if let Some(rect) = track(&items[j - 1].shape)
+                            && bar(&items[j].shape).is_some_and(|thumb| rect.contains_rect(thumb))
+                        {
+                            let slice = Arc::make_mut(items);
+                            slice[j - 1].shape = Shape::Noop;
+                            brighten(&mut slice[j].shape);
+                        }
+                    }
+                } else {
+                    pending = track(&part.shape);
+                }
+            });
+            if matched {
+                list.reset_shape(ShapeIdx(i - 1));
+            }
+        }
+    });
+}
+
 /// The splitter's generous drag target overlaps its neighbours. Give the collection its own
 /// clipped layer so a press on the edge of its scrollbar belongs to the collection. Keep the
 /// parent UI for command scope, focus, theme and accessibility.
 pub(crate) fn list_body<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
     let rect = ui.available_rect_before_wrap().intersect(ui.clip_rect());
-    if !rect.is_positive() || craft_ui::runtime::measure::active(ui.ctx()) {
-        return contents(ui);
-    }
     let parent = ui.layer_id();
     let id = ui.scope_id().with("dock collection");
     let layer = egui::LayerId::new(parent.order, id);
+    if !rect.is_positive() || craft_ui::runtime::measure::active(ui.ctx()) {
+        // Keep the child scope and layer identical between measurement and painting.
+        return contents(&mut ui.new_child(egui::UiBuilder::new().layer_id(layer)));
+    }
     let ctx = ui.ctx().clone();
     ctx.set_sublayer(parent, layer);
     egui::Area::new(id)
@@ -758,7 +857,10 @@ pub(crate) fn list_body<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> 
             area.set_min_size(rect.size());
             let mut list = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(rect));
             list.shrink_clip_rect(rect);
-            contents(&mut list)
+            let start = paint_start(&list);
+            let result = contents(&mut list);
+            style_scrollbars(&list, start);
+            result
         })
         .inner
 }

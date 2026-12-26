@@ -16,7 +16,7 @@ impl NodePalette {
     }
 
     pub(crate) fn from_style(cx: &StyleCx<'_>) -> Self {
-        Self { material: cx.token_group::<MaterialColors>(), graph: cx.token_group::<NodeColors>() }
+        Self { material: MaterialColors::of(cx), graph: cx.token_group::<NodeColors>() }
     }
 
     pub(crate) fn tone(&self, node: NodeType<'_>) -> Rgba {
@@ -32,11 +32,7 @@ impl NodePalette {
     pub(super) fn material_title_ink(&self, tone: Rgba, contrast: craft_theme::Contrast) -> Rgba {
         let preferred = self.graph.header_title();
         let minimum = craft_theme::text_contrast_min(contrast);
-        if craft_theme::contrast_ratio(preferred, tone) >= minimum {
-            preferred
-        } else {
-            craft_theme::ensure_contrast(self.material.glyph_ink(tone, contrast), tone, minimum)
-        }
+        if craft_theme::contrast_ratio(preferred, tone) >= minimum { preferred } else { craft_theme::ensure_contrast(self.material.title_dark, tone, minimum) }
     }
 }
 

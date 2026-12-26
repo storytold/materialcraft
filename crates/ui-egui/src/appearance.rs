@@ -8,8 +8,10 @@ use std::sync::{Arc, LazyLock};
 use crate::i18n::{self, tr};
 use crate::state::Prefs;
 
-/// The suite's themes as PhotoCraft offers them: Pro for the darkest and the lightest brightness level, ArtCraft (the
-/// suite default, PhotoCraft's default dark) for medium dark and the app's default, Pro Light Gray for medium light.
+pub(crate) mod graphite;
+pub(crate) use graphite::{graph_theme, is_graphite, is_graphite_style};
+
+/// Dark uses the app palette on the ArtCraft theme. The other levels retain the suite palettes.
 const PRO: &str = "craft.pro";
 const ARTCRAFT: &str = "craft.artcraft";
 const PRO_LIGHT_GRAY: &str = "craft.pro-light-gray";
@@ -37,12 +39,12 @@ pub(crate) fn app_defaults() -> AppDefaults {
     }
 }
 
-/// The old brightness levels as theme and mode choices, for the one-time settings migration, in the order Dark,
-/// Medium dark, Medium light, Light.
+/// Brightness in Preferences, automation and legacy settings, from Dark through Light.
+/// Graphite is the default Dark option. Saved theme IDs still refer to the same palettes.
 pub(crate) fn brightness_choices() -> [(ThemePair, ModeChoice); 4] {
     [
-        (ThemePair::same(theme(PRO)), ModeChoice::Dark),
         (ThemePair::same(theme(ARTCRAFT)), ModeChoice::Dark),
+        (ThemePair::same(theme(PRO)), ModeChoice::Dark),
         (ThemePair::same(theme(PRO_LIGHT_GRAY)), ModeChoice::Light),
         (ThemePair::same(theme(PRO)), ModeChoice::Light),
     ]
@@ -64,15 +66,38 @@ fn selection(prefs: &Prefs) -> (ThemeId, ModeChoice, Size) {
     (id, mode, choice.size.unwrap_or(defaults.size))
 }
 
-/// Keep the disclosure accent local to section headings. Muted text in the controls keeps its usual ink.
-#[derive(Clone, Default)]
+/// Dock bodies use the two bar surfaces for sections and tools. The outer shell keeps its window fill.
+pub(crate) fn app_theme(id: &ThemeId) -> Option<craft_theme::ThemeDef> {
+    if id.as_str() == ARTCRAFT {
+        let mut theme = graphite::ROOT.as_deref()?.clone();
+        use craft_theme::ColorToken;
+        theme.pins.get_mut(craft_theme::Mode::Dark).colors.extend([
+            (ColorToken::SurfaceBackground, graphite::SECTION),
+            (ColorToken::SurfaceChrome, graphite::TOOLBAR),
+            (ColorToken::LineDivider, graphite::PANEL_DIVIDER),
+            (ColorToken::TextNormal, graphite::TEXT),
+        ]);
+        return Some(theme);
+    }
+
+    craft_theme::builtins().iter().find(|theme| &theme.id == id).cloned()
+}
+
+/// Keep section and field glyphs independent of muted labels in the inspector.
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct InspectorThemes {
     pub body: craft_ui::contract::ThemeScope,
     pub header: craft_ui::contract::ThemeScope,
+    pub picker: craft_ui::contract::ThemeScope,
+    pub number_underline: Option<craft_theme::Rgba>,
 }
 
 /// All dock captions share the graphite surface, including detached graph windows.
 pub(crate) fn dock_title_fill(env: &craft_ui::runtime::env::Env) -> craft_theme::Rgba {
+    if is_graphite(env) {
+        return env.tokens.color.surface.title;
+    }
+
     let canvas = env.tokens.color.surface.canvas;
     if env.view().mode() == craft_theme::Mode::Dark && env.view().contrast() == craft_theme::Contrast::Standard {
         const GRAPHITE_LIGHTNESS: f64 = 0.92;
@@ -95,19 +120,24 @@ pub(crate) fn dock_themes(ui: &egui::Ui, prefs: &Prefs) -> (craft_ui::contract::
         if let Some(scopes) = data.get_temp::<(ThemeScope, ThemeScope)>(key) {
             return Some(scopes);
         }
-        let theme = craft_theme::builtins().iter().find(|theme| theme.id == id)?;
+        let theme = app_theme(&id)?;
         let mut shell = theme.clone();
+        if id.as_str() == ARTCRAFT && mode == craft_theme::Mode::Dark {
+            let colors = &mut shell.pins.get_mut(mode).colors;
+            colors.insert(craft_theme::ColorToken::SurfaceBackground, graphite::WINDOW);
+            colors.insert(craft_theme::ColorToken::LineDivider, graphite::WINDOW);
+        }
         shell.pins.get_mut(mode).colors.insert(craft_theme::ColorToken::LineBorder, craft_theme::Rgba::TRANSPARENT);
-        let scopes = (ThemeScope::new().theme(Arc::new(shell)), ThemeScope::new().theme(Arc::new(theme.clone())));
+        let scopes = (ThemeScope::new().theme(Arc::new(shell)), ThemeScope::new().theme(Arc::new(theme)));
         data.insert_temp(key, scopes.clone());
         Some(scopes)
     })
     .unwrap_or_default()
 }
 
-/// Match the toolbar's field wells. Keep the disclosure accent and stronger rules local to Properties.
+/// Match the toolbar's field wells while keeping the slider rail and disclosure ink local to Properties.
 pub(crate) fn inspector_themes(ui: &egui::Ui, prefs: &Prefs) -> InspectorThemes {
-    use craft_theme::{ColorToken, ThemeDef};
+    use craft_theme::ColorToken;
     use craft_ui::contract::ThemeScope;
     use craft_ui::runtime::env::Env;
     let env = Env::of(ui);
@@ -123,25 +153,47 @@ pub(crate) fn inspector_themes(ui: &egui::Ui, prefs: &Prefs) -> InspectorThemes 
     let cx = craft_ui::style::StyleCx::of_env(ui.ctx(), &env);
     let (mode, contrast) = (cx.mode(), cx.contrast());
     let accent = colors.accent.indicator;
-    let key = egui::Id::unique(("properties-theme", &id, mode, contrast, canvas, darken, accent, colors.text.normal, band, colors.surface.sunken));
+    let graphite = is_graphite(&env);
+    let key = egui::Id::unique(("properties-theme", &id, env.tokens.key(), graphite));
     ui.data_mut(|data| {
         if let Some(themes) = data.get_temp::<InspectorThemes>(key) {
             return Some(themes);
         }
-        let mut theme: ThemeDef = craft_theme::builtins().iter().find(|theme| theme.id == id)?.clone();
+        let mut theme = app_theme(&id)?;
         let pins = &mut theme.pins.get_mut(mode).colors;
         if contrast == craft_theme::Contrast::Standard {
             pins.insert(ColorToken::StateDisabledFill, colors.surface.sunken);
         }
-        if darken {
+        if graphite {
+            pins.insert(ColorToken::SurfaceChrome, colors.surface.panel);
+            // A disabled track shares the disabled text ink. Keep inherited values legible in the same neutral grey.
+            let inactive = craft_theme::ensure_contrast(colors.text.disabled, colors.surface.panel, craft_theme::text_contrast_min(contrast));
+            pins.insert(ColorToken::TextDisabled, inactive);
+        } else if darken {
             pins.insert(ColorToken::LineDivider, canvas);
         }
         let body = ThemeScope::new().theme(Arc::new(theme.clone()));
-
+        let picker = if graphite {
+            let mut picker = theme.clone();
+            let pins = &mut picker.pins.get_mut(mode).colors;
+            pins.insert(ColorToken::TextMuted, accent);
+            pins.insert(ColorToken::TextDisabled, colors.text.muted);
+            pins.insert(ColorToken::LineDivider, colors.line.control_edge);
+            ThemeScope::new().theme(Arc::new(picker))
+        } else {
+            ThemeScope::default()
+        };
         let pins = &mut theme.pins.get_mut(mode).colors;
-        pins.insert(ColorToken::TextNormal, craft_theme::ensure_contrast(colors.text.normal, band, craft_theme::text_contrast_min(contrast)));
-        pins.insert(ColorToken::TextMuted, craft_theme::ensure_contrast(accent, band, craft_theme::non_text_contrast_min(contrast)));
-        let themes = InspectorThemes { body, header: ThemeScope::new().theme(Arc::new(theme)) };
+        let text = craft_theme::ensure_contrast(colors.text.normal, band, craft_theme::text_contrast_min(contrast));
+        let disclosure = if graphite { text } else { craft_theme::ensure_contrast(accent, band, craft_theme::non_text_contrast_min(contrast)) };
+        pins.insert(ColorToken::TextNormal, text);
+        pins.insert(ColorToken::TextMuted, disclosure);
+        let themes = InspectorThemes {
+            body,
+            header: ThemeScope::new().theme(Arc::new(theme)),
+            picker,
+            number_underline: graphite.then_some(crate::properties::NUMBER_UNDERLINE),
+        };
         data.insert_temp(key, themes.clone());
         Some(themes)
     })
@@ -152,6 +204,14 @@ pub(crate) fn inspector_themes(ui: &egui::Ui, prefs: &Prefs) -> InspectorThemes 
 pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     let (id, mode, density) = selection(prefs);
     let mut root = RootEnv::new().theme(id).mode(mode).density(density).scale(Scale::new(prefs.ui_scale)).accents(prefs.accent.seeds());
+    if root.theme_id().as_str() == ARTCRAFT
+        && let Some(theme) = graphite::ROOT.as_ref()
+    {
+        root.set_library_theme(Arc::clone(theme));
+        root.values.set(graphite::Graphite(true));
+        root.values.set(craft_ui::buttons::ActiveLook::Solid);
+        root.values.set(craft_ui::style::TrackFill::Accent);
+    }
     root.sizes = app_sizes().clone();
     // App shortcuts repeat while held, as a held zoom key keeps zooming.
     root.shortcuts_repeat = true;
@@ -163,7 +223,20 @@ pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
 
 /// The interface fonts, with the interface language.
 pub(crate) fn ui_fonts() -> UiFonts<'static> {
-    UiFonts::new(&I18nScripts).ui_language(i18n::current().code)
+    let fonts = UiFonts::new(&I18nScripts).ui_language(i18n::current().code);
+    #[cfg(graphite_fonts)]
+    let fonts = {
+        use craft_ui::fonts::Family;
+        use egui::FontData;
+
+        let regular = include_bytes!(concat!(env!("GRAPHITE_FONTS"), "/inter/Inter_400Regular.ttf"));
+        let bold = include_bytes!(concat!(env!("GRAPHITE_FONTS"), "/inter/Inter_700Bold.ttf"));
+        fonts
+            .app_face("Inter Regular", FontData::from_static(regular), &[FontRef::proportional()])
+            .app_face("Inter Bold", FontData::from_static(bold), &[FontRef::named(craft_ui::fonts::SEMIBOLD)])
+            .family(Family::named(craft_ui::fonts::SEMIBOLD).weight(700))
+    };
+    fonts
 }
 
 /// The interface font stack: [`ui_fonts`] with the Phosphor icon faces right after the first face of each family the
@@ -172,6 +245,12 @@ pub(crate) fn ui_fonts() -> UiFonts<'static> {
 /// have is left out: given only icon faces, its text would draw nothing.
 pub(crate) fn ui_font_stack() -> Stack {
     let mut stack = ui_fonts().stack();
+    #[cfg(graphite_fonts)]
+    {
+        // Keep the default monospace symbol and emoji fallbacks available to native diagnostics.
+        let mono = include_bytes!(concat!(env!("GRAPHITE_FONTS"), "/dm-mono/DMMono_400Regular.ttf"));
+        stack.insert(&FontRef::monospace(), 0, "DM Mono", egui::FontData::from_static(mono));
+    }
     let families = [FontRef::proportional(), FontRef::named(craft_ui::fonts::SEMIBOLD), FontRef::named(craft_ui::fonts::TAB_TITLE)];
     let families: Vec<FontRef> = families.into_iter().filter(|family| !stack.chain(family).is_empty()).collect();
     for (name, data) in crate::theme::icon_faces() {

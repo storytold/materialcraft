@@ -19,7 +19,18 @@ const AXES: [&str; 4] = ["X", "Y", "Z", "W"];
 
 /// Give every choice a button face while keeping one keyboard stop for the group.
 pub(super) fn button_choices<'a, T: craft_behavior::Value>(ui: &mut Ui, label: impl Into<Label>, value: Bind<'a, T>, entries: &'a [Entry<T>]) -> EditEvents<T> {
-    Segmented::new(label, value, entries).look(SegmentedLook::Buttons).sizing(Sizing::FillWidth).show(ui).events
+    let env = craft_ui::runtime::env::Env::of(ui);
+    // Share a plate between neighbours without changing their individual hit targets or focus rings
+    let plate = crate::appearance::is_graphite(&env).then(|| ui.painter().add(egui::Shape::Noop));
+    let shown = Segmented::new(label, value, entries).look(SegmentedLook::Buttons).sizing(Sizing::FillWidth).show(ui);
+    if let Some(plate) = plate
+        && shown.response.rect.height() <= env.tokens.size.control.md
+    {
+        let radius = craft_ui::style::UiTokens::corner(env.tokens.shape.radius.button);
+        let fill = craft_ui::style::rgba_color(env.tokens.color.surface.control);
+        ui.painter().set(plate, egui::Shape::rect_filled(shown.response.rect, radius, fill));
+    }
+    shown.events
 }
 
 /// One control per exposed input value under its caption, italic with a trailing " *" while `unsaved`, with `actions`
@@ -129,22 +140,18 @@ pub(super) fn input_control(
         if !listed {
             entries.push(Entry::new(*selected, selected.to_string()));
         }
-        return Select::new(label.clone(), Bind::given(*selected), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Int);
+        return super::picker(ui, || Select::new(label.clone(), Bind::given(*selected), &entries)).map(Value::Int);
     }
 
     match current {
-        Value::Float(value) => slider(ui, exposed, label.as_str(), f64::from(*value), false, wire_default)
-            .layout(SliderFieldLayout::Inline)
-            .show(ui)
-            .edit
-            .events
-            .map(|shown| Value::Float(shown as f32)),
-        Value::Int(value) => slider(ui, exposed, label.as_str(), f64::from(*value), true, false)
-            .layout(SliderFieldLayout::Inline)
-            .show(ui)
-            .edit
-            .events
-            .map(|shown| Value::Int(shown.round() as i32)),
+        Value::Float(value) => {
+            let field = slider(ui, exposed, label.as_str(), f64::from(*value), false, wire_default).layout(SliderFieldLayout::Inline);
+            super::slider_events(ui, |ui| field.show(ui)).map(|shown| Value::Float(shown as f32))
+        }
+        Value::Int(value) => {
+            let field = slider(ui, exposed, label.as_str(), f64::from(*value), true, false).layout(SliderFieldLayout::Inline);
+            super::slider_events(ui, |ui| field.show(ui)).map(|shown| Value::Int(shown.round() as i32))
+        }
         Value::Bool(value) => super::caption::checkbox(ui, label.clone(), *value, true).map(Value::Bool),
         Value::Text(text) => TextField::new(label.clone(), Bind::given(text.clone())).sizing(Sizing::FillWidth).show(ui).events.map(Value::Text),
         Value::Enum(selected) => {
@@ -153,7 +160,7 @@ pub(super) fn input_control(
             if *selected as usize >= entries.len() {
                 entries.push(Entry::new(*selected, selected.to_string()));
             }
-            Select::new(label.clone(), Bind::given(*selected), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Enum)
+            super::picker(ui, || Select::new(label.clone(), Bind::given(*selected), &entries)).map(Value::Enum)
         }
         Value::Color(color) => property_colors::graph_input(app, ui, &exposed.id, label.as_str(), *color, Channels::Rgba).map(Value::Color),
         other => numeric_fields(ui, exposed, other, label, wire_default),
@@ -251,7 +258,8 @@ fn numeric_fields(ui: &mut Ui, exposed: &ExposedParameter, value: &Value, label:
 /// spans the row as every other slider of the panel does, named by its axis.
 fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &str, number: f64, integer: bool, wire_default: bool) -> EditEvents<f64> {
     if exposed.editor() == ParameterEditor::Slider {
-        return slider(ui, exposed, name, number, integer, wire_default && !integer).layout(SliderFieldLayout::Inline).show(ui).edit.events;
+        let field = slider(ui, exposed, name, number, integer, wire_default && !integer).layout(SliderFieldLayout::Inline);
+        return super::slider_events(ui, |ui| field.show(ui));
     }
 
     let (track, _) = ranges(exposed);
@@ -271,7 +279,7 @@ fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &str, number: f64
     } else {
         field
     };
-    field.show(ui).edit.events.map(|typed| typed.unwrap_or(number))
+    super::number_events(field.show(ui), ui).map(|typed| typed.unwrap_or(number))
 }
 
 /// Pins number formatting to `en-US` for `build_ui_state` harnesses, which keep this input across passes.

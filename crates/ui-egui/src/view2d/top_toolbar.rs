@@ -4,10 +4,9 @@ use std::sync::Arc;
 
 use crate::toolbar::{option_button, option_toggle};
 use craft_behavior::IconId;
-use craft_ui::bars::{Bar, BarKind};
 use craft_ui::buttons::{PopupMark, ToggleButton};
-use craft_ui::contract::{Bind, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
-use craft_ui::menu::{Menu, MenuItem};
+use craft_ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _};
+use craft_ui::menu::MenuItem;
 use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
 use craft_ui::value_drag::Slider;
@@ -43,7 +42,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let full_image = shown.is_some_and(|image| image.refining_to.is_none());
     let mut acts = Vec::new();
 
-    Bar::new(tr("2D view tools"), BarKind::Tool).pad_edges(PadEdges::Inline).show(ui, |ui, _| {
+    crate::toolbar::section("2D view tools").show(ui, |ui, _| {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let name = tr("Background Image");
@@ -157,7 +156,7 @@ fn output_menu(ui: &mut Ui, app: &MaterialCraftApp, shown: Option<&Shown>) -> Op
     }
 
     let mut chosen = None;
-    Menu::new(name).values().opened_by(&opener.response, Trigger::Press).show(ui, |ui, _| {
+    crate::toolbar::dropdown::values(ui, name, &opener.response, |ui| {
         let Some(shown) = shown.filter(|_| enabled) else { return };
 
         for choice in OutputChoice::all(app, shown) {
@@ -173,7 +172,7 @@ fn output_menu(ui: &mut Ui, app: &MaterialCraftApp, shown: Option<&Shown>) -> Op
 /// The row under the toolbar while a background image is loaded: close it, load another, and the cross-fade between the
 /// picture (left) and the background image (right) with the reset to the middle
 fn background_row(ui: &mut Ui, acts: &mut Vec<Act>, mix: f32) {
-    Bar::new(tr("Background image tools"), BarKind::Tool).pad_edges(PadEdges::Inline).show(ui, |ui, _| {
+    crate::toolbar::tools("Background image tools").show(ui, |ui, _| {
         let close = tr("Close");
         if option_button(icon("mc-close")).label(close).tooltip(close).show(ui).clicked() {
             acts.push(Act::View(json!({"background": serde_json::Value::Null})));
@@ -193,7 +192,8 @@ fn background_row(ui: &mut Ui, acts: &mut Vec<Act>, mix: f32) {
         }
 
         let mut value = f64::from(mix);
-        Slider::new(Bind::bound(&mut value).reset(0.5), 0.0..=1.0).label(tr("Mix of the Source Image and the Background Image")).step(0.01).show(ui);
+        let slider = Slider::new(Bind::bound(&mut value).reset(0.5), 0.0..=1.0).label(tr("Mix of the Source Image and the Background Image")).step(0.01);
+        crate::widgets::slider_hover(ui, |ui| slider.show(ui));
         if (value - f64::from(mix)).abs() > f64::EPSILON {
             acts.push(Act::View(json!({"backgroundMix": value})));
         }

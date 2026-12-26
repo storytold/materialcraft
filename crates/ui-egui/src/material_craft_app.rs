@@ -233,7 +233,7 @@ impl MaterialCraftApp {
     fn install_spec(frame: Option<craft_window::policy::Decision>, system: Arc<dyn craft_window::system::WindowSystem>, links: bool) -> craft_ui::InstallSpec {
         let shell = craft_host::target::ShellInfo::default().backend(craft_host::target::Backend::from_env());
         // Runtime defaults are the production wheel modifiers and eframe clipboard; repeats are set in root_env.
-        let mut spec = craft_ui::InstallSpec::new(shell, system).app_id(crate::os_window::app_id());
+        let mut spec = craft_ui::InstallSpec::new(shell, system).app_id(crate::os_window::app_id()).looks(crate::toolbar::looks());
         if let Some(decision) = frame {
             spec = spec.frame(decision);
         }
@@ -1196,14 +1196,12 @@ fn icon_image() -> egui::ColorImage {
     }
 }
 
-/// The title bar, as the suite's other apps draw it: the app icon and the menus at its start, the app's name in the
-/// middle, the window buttons at the end where the app draws the frame. A system frame keeps the same icon and
-/// menu positions, with the OS providing the title. Close asks the root window to close, so the
-/// unsaved-changes check runs as for the OS close button.
+/// Center the product name on the whole window, letting the title bar reserve
+/// the menus and caption controls and elide the name in a narrow window.
 fn title_bar(ui: &mut egui::Ui, menu: Option<&craft_tracked::Tracked<craft_menu::MenuBar>>) {
     use craft_ui::contract::Show as _;
     let name = crate::os_window::name_for(crate::os_window::identity());
-    let output = craft_ui::shell::TitleBar::new().show_titled(
+    let output = craft_ui::shell::TitleBar::new().title_when_native().show_titled(
         ui,
         craft_ui::shell::Title::new(name),
         |ui, _| {

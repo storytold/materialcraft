@@ -5,12 +5,14 @@ use craft_behavior::kurbo::Size;
 use craft_ui::bars::{Bar, BarKind};
 use craft_ui::buttons::PopupMark;
 use craft_ui::canvas::{ViewCommands, ViewTarget};
-use craft_ui::contract::{Gap, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft_ui::contract::{Gap, Pad, PopupKind, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::Divider;
-use craft_ui::menu::{Menu, MenuItem};
-use craft_ui::primitives::IconSpec;
+use craft_ui::menu::MenuItem;
+use craft_ui::primitives::{Glyph, IconSpec};
 use craft_ui::runtime::env::Env;
+use craft_ui::style::UiTokens;
 use craft_ui::text::ZoomField;
+use egui::emath::GuiRounding as _;
 use egui::{Rect, Sense, Ui, vec2};
 use serde_json::json;
 
@@ -43,6 +45,36 @@ fn icon(name: &'static str) -> IconSpec<'static> {
     IconSpec::svg(IconId::new(name))
 }
 
+/// Draw the ring and sign at the final display scale. The small SVG left only a
+/// fraction of a pixel for the crossbar at 1×, especially beside a fractional split.
+#[derive(craft_ui::contract::MemoProps)]
+struct ZoomGlyph {
+    plus: bool,
+}
+
+impl Glyph for ZoomGlyph {
+    fn paint(&self, painter: &egui::Painter, tokens: &UiTokens, rect: Rect, ink: egui::Color32, _: bool) {
+        let scale = painter.pixels_per_point();
+        let center = rect.center().round_to_pixels(scale);
+        let side = tokens.size.icon.lg;
+        let edge = tokens.stroke.medium;
+        painter.circle_stroke(center, (side - edge) * 0.5, egui::Stroke::new(edge, ink));
+        let bar = vec2(side * 0.5, tokens.stroke.thick);
+        painter.rect_filled(Rect::from_center_size(center, bar).round_to_pixels(scale), 0, ink);
+        if self.plus {
+            painter.rect_filled(Rect::from_center_size(center, vec2(bar.y, bar.x)).round_to_pixels(scale), 0, ink);
+        }
+    }
+}
+
+fn zoom_icon(ui: &Ui, plus: bool) -> IconSpec<'static> {
+    if crate::appearance::is_graphite(&Env::of(ui)) {
+        IconSpec::glyph(if plus { &ZoomGlyph { plus: true } } else { &ZoomGlyph { plus: false } })
+    } else {
+        icon(if plus { "plus-circle" } else { "minus-circle" })
+    }
+}
+
 /// A toggle button for one boolean `view.2d` setting, named by its tooltip text
 fn setting(ui: &mut Ui, acts: &mut Vec<Act>, glyph: &'static str, name: &'static str, parameter: &str, on: bool, enabled: bool) {
     let mut value = on;
@@ -64,8 +96,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let mut trailing_acts = Vec::new();
 
     Bar::new(tr("2D view display"), BarKind::Options)
-        .pad_edges(PadEdges::Inline)
-        .gap(Gap::None)
+        .control_size(craft_theme::ControlSize::Sm)
+        .pad(Pad::Control)
+        .gap(Gap::Tight)
         .trailing(|ui, _| zoom_controls(ui, &mut trailing_acts, &settings, image, fit))
         .show(ui, |ui, _| {
             moving = crate::viewport_toolbar::Toolbar::Image.grip(ui, &mut app.ui.view_toolbars);
@@ -121,7 +154,7 @@ fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
     }
 
     let mut picked = None;
-    Menu::new(tr("Channels shown")).values().opened_by(&opener.response, Trigger::Press).show(ui, |ui, _| {
+    crate::toolbar::dropdown::values(ui, tr("Channels shown"), &opener.response, |ui| {
         for (id, label) in CHANNELS {
             if MenuItem::new(tr(label)).radio_mark(current == id).show(ui).ran {
                 picked = Some(id);
@@ -160,18 +193,18 @@ fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engi
     }
     Divider::vertical().show(ui);
 
-    if option_button(icon("mc-minus-round")).label(tr("Zoom out")).tooltip(tr("Zoom out")).enabled(has_image).show(ui).clicked() {
+    if option_button(zoom_icon(ui, false)).label(tr("Zoom out")).tooltip(tr("Zoom out")).enabled(has_image).show(ui).clicked() {
         acts.push(Act::Zoom(ViewCommands::ZoomOut));
     }
 
-    let (slot, _) = ui.allocate_exact_size(vec2(ZOOM_FIELD.x, Env::of(ui).tokens.size.control.md), Sense::hover());
+    let (slot, _) = ui.allocate_exact_size(vec2(ZOOM_FIELD.x, Env::of(ui).tokens.size.control.sm), Sense::hover());
     let field = ZoomField::new(tr("Zoom"), image.map(|(view, _)| view), image.map_or(Size::ZERO, |(_, document)| document))
         .show_at(ui, Rect::from_center_size(slot.center(), ZOOM_FIELD));
     if let Some(view) = field.view.value() {
         acts.push(Act::Field(*view));
     }
 
-    if option_button(icon("mc-plus-round")).label(tr("Zoom in")).tooltip(tr("Zoom in")).enabled(has_image).show(ui).clicked() {
+    if option_button(zoom_icon(ui, true)).label(tr("Zoom in")).tooltip(tr("Zoom in")).enabled(has_image).show(ui).clicked() {
         acts.push(Act::Zoom(ViewCommands::ZoomIn));
     }
     Divider::vertical().show(ui);

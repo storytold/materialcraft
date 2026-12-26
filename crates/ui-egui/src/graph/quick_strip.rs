@@ -11,12 +11,12 @@ use craft_behavior::IconId;
 use craft_i18n::Direction;
 use craft_theme::{ControlSize, CustomVariant, Variant};
 use craft_ui::{
-    bars::{Bar, BarKind},
+    bars::Bar,
     buttons::icon_button::IconButtonStyleKey,
-    contract::{Bind, Gap, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger},
+    contract::{Bind, Gap, PopupKind, Props as _, Show as _, ShowContainer as _},
     display::{Elide, Shade, Text},
     layout_components::Row,
-    menu::{Menu, MenuItem},
+    menu::MenuItem,
     popover::Popover,
     primitives::{Glyph, IconSpec, paint_icon},
     runtime::{commands::CommandRef, env::Env},
@@ -25,23 +25,12 @@ use craft_ui::{
 use egui::{Color32, Painter, Rect, Shape, Ui, Vec2, vec2};
 use serde_json::json;
 
-/// The clear line between two tiles, in points.
-const SEAM: f32 = 1.0;
-
-// Only node swatches need to keep their type colour visible under the pointer.
+// Creation tools keep their resting face under the pointer. Craft still paints keyboard focus.
 const NODE_TILE: CustomVariant = CustomVariant::new::<IconButtonStyleKey>("materialcraft.graph-node-tile", |tokens| {
     let mut look = Variant::GHOST.resolve(tokens);
     look.edge = None;
     look.fill.hover = look.fill.rest;
     look.text.hover = look.text.rest;
-    look.fill.pressed = look.fill.hover;
-    look.text.pressed = look.text.hover;
-    look
-});
-
-/// Creation actions have no latched or depressed face. Keep hover and keyboard focus.
-pub(super) const ADD_ACTION: CustomVariant = CustomVariant::new::<IconButtonStyleKey>("materialcraft.graph-add-action", |tokens| {
-    let mut look = Variant::GHOST.resolve(tokens);
     look.fill.pressed = look.fill.hover;
     look.text.pressed = look.text.hover;
     look
@@ -73,15 +62,14 @@ fn quick_tiles(function: bool, annotations: Vec<(&'static str, CommandRef, &'sta
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'static str, CommandRef, &'static str)>) {
     let env = Env::of(ui);
-    let grip = StyleCx::of_env(ui.ctx(), &env).control_of(ControlSize::Md).icon;
+    let grip = StyleCx::of_env(ui.ctx(), &env).control_of(ControlSize::Sm).icon;
     let function = app.function_editor.is_some();
     let prefs = &app.ui.prefs;
     let (nodes, parent, align, thumbs) = (prefs.show_node_toolbar, !function && prefs.show_parent_toolbar, prefs.show_align_tools, prefs.show_thumbs_toolbar);
     let tiles = if nodes { quick_tiles(function, annotations) } else { Vec::new() };
 
-    let pitch = env.tokens.size.control.md + SEAM;
+    let pitch = env.tokens.size.control.sm + env.tokens.space.gap.tight;
     let widths = app.graph.strip;
-
     let layout = *layout_for(app);
     let room = ui.available_rect_before_wrap().intersect(ui.clip_rect());
     if !room.is_positive() {
@@ -162,24 +150,34 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
 }
 
 fn bar(label: &'static str) -> Bar<'static> {
-    Bar::new(tr(label), BarKind::Tool).gap(Gap::None).pad_edges(PadEdges::Inline)
+    crate::toolbar::tools(label).gap(Gap::None)
 }
 
 fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: &[QuickNodeTile], plan: QuickStripPlan) -> (egui::Rect, bool) {
     let gap = if group == QuickGroup::Nodes { Gap::None } else { Gap::Tight };
     let mut moving = false;
+    // A folded row's measured width cannot constrain the controls when the group expands.
+    let expanded = match group {
+        QuickGroup::Nodes => plan.tiles == tiles.len(),
+        QuickGroup::Parent => plan.parent_whole,
+        QuickGroup::Align => plan.align_whole,
+    };
     let row = Row::new()
-        .id_salt((app.function_editor.is_some(), group))
+        .id_salt((app.function_editor.is_some(), group, expanded))
         .gap(gap)
         .show(ui, |ui, _| {
             moving = crate::viewport_toolbar::grip(ui, group.label(), false, |ui| layout_for(app).positions(ui, group));
             match group {
                 QuickGroup::Nodes => {
                     let (shown, folded) = tiles.split_at(plan.tiles);
-                    for tile in shown {
+                    for (index, tile) in shown.iter().enumerate() {
+                        if index > 0 {
+                            ui.add_space(Env::of(ui).tokens.space.gap.tight);
+                        }
                         show_tile(ui, tile);
                     }
                     if !folded.is_empty() {
+                        ui.add_space(Env::of(ui).tokens.space.gap.tight);
                         more_tiles(ui, folded);
                     }
                 }
@@ -197,7 +195,13 @@ fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: 
             }
         })
         .output;
+    // An invisible measurement pass can return an empty row. Keep the last useful
+    // width so the next pass still reserves space for the group's overflow button.
     let width = row.rect.width();
+    if width <= 0.0 {
+        return (row.rect, moving);
+    }
+
     match group {
         QuickGroup::Nodes => import_menu(app, ui, &row),
         QuickGroup::Parent => {
@@ -222,19 +226,23 @@ pub(super) fn pattern(ui: &mut Ui, annotations: &[(&'static str, CommandRef, &'s
         node: Some(NodeType::Pattern(kind)),
     };
     let operations = [PatternNodeKind::Quadrant, PatternNodeKind::Switch, PatternNodeKind::Iterate].map(tile);
-    let control = Env::of(ui).tokens.size.control.md;
-    let width = (operations.len() + 1) as f32 * (control + SEAM) + annotations.len() as f32 * control;
+    let env = Env::of(ui);
+    let control = env.tokens.size.control.sm;
+    let width = (operations.len() + 1) as f32 * (control + env.tokens.space.gap.tight) + annotations.len() as f32 * control;
     // A horizontally scrolling bar offers its content more space than the viewport beside its trailing tools
     let fits = width <= ui.available_rect_before_wrap().intersect(ui.clip_rect()).width();
     Row::new().gap(Gap::None).show(ui, |ui, _| {
         if fits {
             for operation in &operations {
                 show_tile(ui, operation);
+                ui.add_space(env.tokens.space.gap.tight);
             }
         } else {
             more_tiles(ui, &operations);
         }
-        super::toolbar::annotation_buttons(ui, annotations);
+        for &(icon, ref command, label) in annotations {
+            creation_button(ui, IconSpec::svg(IconId::new(icon)), command, Some(label));
+        }
         show_tile(ui, &tile(PatternNodeKind::Dot));
     });
 }
@@ -251,7 +259,7 @@ impl Glyph for TileGlyph {
     }
 
     fn paint(&self, painter: &Painter, tokens: &UiTokens, rect: Rect, color: Color32, mirrored: bool) {
-        let square = Rect::from_center_size(rect.center(), Vec2::splat(tokens.size.control.md));
+        let square = Rect::from_center_size(rect.center(), Vec2::splat(tokens.size.control.sm));
         let direction = if mirrored { Direction::Rtl } else { Direction::Ltr };
         paint_icon(painter, tokens, direction, square, &IconSpec::svg(self.icon.clone()).data_color(color.into()));
     }
@@ -270,21 +278,19 @@ fn show_tile(ui: &mut Ui, tile: &QuickNodeTile) {
     } else {
         IconSpec::svg(IconId::new(tile.icon))
     };
-
-    // Keep the node color visible throughout the click. Craft handles the command and focus.
     let ground = ui.painter().add(Shape::Noop);
-    let face = if tone.is_some() { NODE_TILE } else { ADD_ACTION };
-    let mut button = option_button(icon).variant(Variant::Custom(face)).command(tile.command.clone());
-    if let Some(label) = tile.label {
+    let rect = creation_button(ui, icon, &tile.command, tile.label);
+    if let Some(tone) = tone {
+        ui.painter().set(ground, Shape::rect_filled(rect, UiTokens::corner(env.tokens.shape.radius.button), rgba_color(tone)));
+    }
+}
+
+fn creation_button(ui: &mut Ui, icon: IconSpec<'_>, command: &CommandRef, label: Option<&'static str>) -> Rect {
+    let mut button = option_button(icon).variant(Variant::Custom(NODE_TILE)).command(command.clone());
+    if let Some(label) = label {
         button = button.label(tr(label)).tooltip(tr(label));
     }
-
-    let rect = button.show(ui).response.rect;
-    if let Some(tone) = tone {
-        ui.painter().set(ground, Shape::rect_filled(rect, 0.0, rgba_color(tone)));
-    }
-
-    ui.add_space(SEAM);
+    button.show(ui).response.rect
 }
 
 /// The "more" button of a folded group: two arrows, named `label`.
@@ -296,7 +302,7 @@ fn more_button(ui: &mut Ui, label: &'static str, popup: PopupKind) -> egui::Resp
 fn more_tiles(ui: &mut Ui, tiles: &[QuickNodeTile]) {
     let label = tr("More nodes");
     let button = more_button(ui, label, PopupKind::Menu);
-    Menu::new(label).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
+    crate::toolbar::dropdown::show(ui, label, &button, |ui| {
         let ctx = ui.ctx().clone();
         let env = Env::of(ui);
         let cx = StyleCx::of_env(&ctx, &env);

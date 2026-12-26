@@ -4,9 +4,9 @@ use craft_behavior::IconId;
 use craft_ui::{
     bars::{Bar, BarKind},
     buttons::{IconButton, PopupMark},
-    contract::{PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger},
+    contract::{Gap, Pad, PopupKind, Props as _, Show as _, ShowContainer as _},
     layout_components::Stack,
-    menu::{Menu, MenuItem},
+    menu::MenuItem,
     primitives::IconSpec,
 };
 use egui::Ui;
@@ -342,7 +342,7 @@ pub(crate) fn run_package_shortcut(app: &mut MaterialCraftApp, action: &str) {
 fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
     let has_package = app.session.has_package();
 
-    Bar::new(tr("Explorer tools"), BarKind::Tool).pad_edges(PadEdges::Inline).show(ui, |ui, _| {
+    crate::toolbar::section("Explorer tools").show(ui, |ui, _| {
         let (document, save) = inactive_package_save(app).unwrap_or_else(|| (app.session.document_id, craft_keymap::CommandRef::new("file.save")));
         let saveable = has_package && !bundled(app, ui.ctx(), document);
 
@@ -355,10 +355,23 @@ fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
 
 /// The strip under the tree: Dependencies and Information.
 fn strip(ui: &mut Ui) {
-    Bar::new(tr("Explorer information"), BarKind::Options).show(ui, |ui, _| {
-        unavailable(ui, "network", "Dependencies", false);
-        unavailable(ui, "info", "Information", false);
-    });
+    let bar = Bar::new(tr("Explorer information"), BarKind::Options)
+        .surface(craft_ui::style::SurfaceKind::Panel)
+        .control_size(craft_theme::ControlSize::Sm)
+        .pad(Pad::Control)
+        .gap(Gap::Tight)
+        .show(ui, |ui, _| {
+            unavailable(ui, "network", "Dependencies", false);
+            unavailable(ui, "info", "Information", false);
+        });
+    let rect = bar.output.response.rect;
+    let tokens = &craft_ui::runtime::env::Env::of(ui).tokens;
+    let inset = tokens.space.pad.regular;
+    let edge = rect.shrink2(egui::vec2(inset, 0.0));
+    if edge.is_positive() {
+        ui.painter()
+            .line_segment([edge.left_top(), edge.right_top()], egui::Stroke::new(tokens.stroke.thin, craft_ui::style::rgba_color(tokens.color.line.divider)));
+    }
 }
 
 /// The Export button and its menu of the ways to export the open package's material.
@@ -377,7 +390,7 @@ fn export_menu(ui: &mut Ui, has_package: bool) {
         return;
     }
 
-    Menu::new(name).opened_by(&opener.response, Trigger::Press).show(ui, |ui, _| {
+    crate::toolbar::dropdown::show(ui, name, &opener.response, |ui| {
         for command in EXPORT_COMMANDS {
             MenuItem::command(command).show(ui);
         }
@@ -390,7 +403,7 @@ const EXPORT_COMMANDS: [&str; 3] = ["ui.export", "file.exportMaterial", "file.se
 /// Draw open packages and dispatch selection, resource and context-menu actions.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let mut output = None;
-    Stack::new().fill().show(ui, |ui, _| {
+    Stack::new().fill().gap(Gap::None).show(ui, |ui, _| {
         toolbar(app, ui);
         output = Stack::new()
             .fill()

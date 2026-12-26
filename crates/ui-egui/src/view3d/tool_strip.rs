@@ -4,9 +4,7 @@ use std::num::NonZeroU8;
 use std::ops::RangeInclusive;
 
 use craft_behavior::IconId;
-use craft_ui::bars::{Bar, BarKind};
-use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, BodyCx, Gap, PadEdges, PopupKind, Props as _, Remember as _, Scroll, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Bind, BodyCx, Gap, PopupKind, Props as _, Remember as _, Scroll, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::Divider;
 use craft_ui::form::SliderField;
 use craft_ui::layout::RowAlign;
@@ -24,9 +22,7 @@ use crate::MaterialCraftApp;
 use crate::i18n::tr;
 use crate::viewport_toolbar::Toolbar;
 
-const BUTTON_GAP_POINTS: f32 = 1.0;
-const DIVIDER_SPAN_POINTS: f32 = 3.0;
-const DIVIDER_STROKE_POINTS: f32 = 1.0;
+const DIVIDER_SPAN_POINTS: f32 = 8.0;
 const TOOL_BUTTON_COUNT: usize = 10;
 const TOOL_DIVIDER_COUNT: usize = 2;
 const HELPER_BUTTON_COUNT: usize = 6;
@@ -43,29 +39,29 @@ fn group_gap(length_points: f32, button_pitch_points: f32, grip_side: f32) -> f3
     (length_points - used).max(MIN_GROUP_GAP_POINTS)
 }
 
-pub(super) fn floating_width(side: f32) -> f32 {
-    (TOOL_BUTTON_COUNT + HELPER_BUTTON_COUNT + 2) as f32 * (side + BUTTON_GAP_POINTS)
+pub(super) fn floating_width(pitch: f32) -> f32 {
+    (TOOL_BUTTON_COUNT + HELPER_BUTTON_COUNT + 2) as f32 * pitch
 }
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, vertical: bool) -> bool {
     let mut moving = false;
-    let bar = Bar::new(tr("3D view tools"), BarKind::Tool).gap(Gap::None).pad_edges(PadEdges::Inline);
-    let env = Env::of(ui);
-    let pitch = env.tokens.size.control.md + BUTTON_GAP_POINTS;
-    let length = if vertical { ui.available_height() } else { ui.available_width() - 2.0 * env.tokens.space.pad.control };
-    let gap = group_gap(length, pitch, craft_ui::style::StyleCx::of_env(ui.ctx(), &env).control_of(craft_theme::ControlSize::Md).icon);
+    let bar = crate::toolbar::tools("3D view tools").gap(Gap::None);
     if !vertical {
         let _ = bar.show(ui, |ui, body| {
             moving = Toolbar::Tools.grip(ui, &mut app.ui.view_toolbars);
             tools(app, ui, body);
             if !app.view3d.display_tools_hidden {
-                ui.add_space(gap);
+                rule(ui);
                 helpers(app, ui);
             }
         });
         return moving;
     }
 
+    let env = Env::of(ui);
+    let pitch = env.tokens.size.control.sm + env.tokens.space.gap.tight;
+    let grip = craft_ui::style::StyleCx::of_env(ui.ctx(), &env).control_of(craft_theme::ControlSize::Sm).icon;
+    let gap = group_gap(ui.available_height(), pitch, grip);
     // A stacked bar keeps arrow-key focus moving between buttons in the column
     let bar = bar.rows(STACKED_BAR_ROWS).sizing(Sizing::FillHeight);
     let _ = bar.show(ui, |ui, _| {
@@ -142,7 +138,6 @@ fn icon(name: &'static str) -> IconSpec<'static> {
 fn rule(ui: &mut Ui) {
     let divider = if ui.layout().main_dir().is_horizontal() { Divider::vertical() } else { Divider::horizontal() };
     divider.show(ui);
-    ui.add_space(DIVIDER_SPAN_POINTS - DIVIDER_STROKE_POINTS);
 }
 
 /// A button that acts or opens a popup, named and tooltipped `name`
@@ -152,7 +147,7 @@ fn action(ui: &mut Ui, glyph: &'static str, name: &'static str, dialog_open: Opt
         button = button.popup(PopupKind::Dialog).expanded(open);
     }
     let response = button.show(ui).response;
-    ui.add_space(BUTTON_GAP_POINTS);
+    ui.add_space(Env::of(ui).tokens.space.gap.tight);
     response
 }
 
@@ -167,7 +162,7 @@ fn toggle_available(ui: &mut Ui, glyph: &'static str, name: &'static str, on: bo
         .enabled(available)
         .tooltip(tr(if available { name } else { "Requires GPU viewport rendering" }))
         .show(ui);
-    ui.add_space(BUTTON_GAP_POINTS);
+    ui.add_space(Env::of(ui).tokens.space.gap.tight);
     value != on
 }
 
@@ -208,19 +203,21 @@ fn displacement(app: &mut MaterialCraftApp, ui: &mut Ui, body: &mut BodyCx<'_>) 
 
     let _ = Popover::new(tr("Displacement"), Bind::bound(&mut open)).opened_by(&button).show(ui, |ui, _| {
         let view = &app.session.view3d;
-        let raise = Checkbox::new(Bind::given(view.displacement)).label(tr("Raise the mesh by the height output")).show(ui);
-        if let Some(&enabled) = raise.events.value() {
+        let raise = crate::toolbar::checkbox::toggle(ui, tr("Raise the mesh by the height output"), view.displacement);
+        if let Some(&enabled) = raise.value() {
             app.run("view.3d", json!({"displacement": enabled}));
         }
 
         let height_scale = f64::from(app.session.view3d.height_scale_factor());
-        let scale = SliderField::new(tr("Height scale"), Bind::given(height_scale), wide(View3d::HEIGHT_SCALE_FACTOR)).typed_decimals(3).show(ui);
+        let field = SliderField::new(tr("Height scale"), Bind::given(height_scale), wide(View3d::HEIGHT_SCALE_FACTOR)).typed_decimals(3);
+        let scale = crate::properties::show_slider(ui, field);
         if let Some(&value) = scale.events.value() {
             app.run("view.3d", json!({"heightScaleFactor": value as f32}));
         }
 
         let height_level = f64::from(app.session.view3d.height_level);
-        let level = SliderField::new(tr("Height level"), Bind::given(height_level), wide(View3d::HEIGHT_LEVEL)).typed_decimals(2).show(ui);
+        let field = SliderField::new(tr("Height level"), Bind::given(height_level), wide(View3d::HEIGHT_LEVEL)).typed_decimals(2);
+        let level = crate::properties::show_slider(ui, field);
         if let Some(&value) = level.events.value() {
             app.run("view.3d", json!({"heightLevel": value as f32}));
         }

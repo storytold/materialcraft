@@ -6,9 +6,7 @@ use crate::{
 };
 use craft_behavior::{EditEvent, IconId, Selection};
 use craft_ui::buttons::IconButton;
-use craft_ui::contract::{
-    ActivateOn, Bind, CollectionEvent, Entry, ItemCx, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
-};
+use craft_ui::contract::{ActivateOn, Bind, CollectionEvent, Entry, ItemCx, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
 use craft_ui::display::{Shade, Text};
 use craft_ui::layout_components::Row;
 use craft_ui::list::{List, ListRow};
@@ -286,7 +284,7 @@ pub(super) fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: Gra
                 .typed_decimals(6)
                 // The number shows what typing kept, up to those six decimals, not the track step's two
                 .field_decimals(craft_ui::form::FieldDecimals::Look);
-            let events = field.show(ui).edit.events;
+            let events = super::slider_events(ui, |ui| field.show(ui));
             let _ = edit_commit::send(app, &events, "graph.context", |shown| {
                 let mut edited = size;
                 edited[axis] = *shown as f32;
@@ -349,8 +347,7 @@ fn output_format(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, f
 
     let entries: Vec<_> =
         OutputFormat::ALL.into_iter().filter(|format| *format != OutputFormat::Inherit).map(|format| Entry::new(format, tr(format.label()))).collect();
-    let events =
-        Select::new(label, Bind::given(format), &entries).placeholder(tr("Relative to parent")).sizing(Sizing::FillWidth).enabled(!inherited).show(ui).events;
+    let events = super::picker(ui, || Select::new(label, Bind::given(format), &entries).placeholder(tr("Relative to parent")).enabled(!inherited));
     let _ = edit_commit::send(app, &events, "graph.format", |format| params(target, json!({"format": format})));
 }
 
@@ -394,7 +391,7 @@ fn image_context(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
         let absolute = mode == ParameterInheritance::Absolute;
         // The root graph inherits square pixels when no parent supplies the ratio.
         let shown = if !absolute && parameter == BaseParameter::PixelRatio { 1 } else { literal };
-        let events = Select::new(label, Bind::given(shown), &entries).sizing(Sizing::FillWidth).enabled(absolute).show(ui).events;
+        let events = super::picker(ui, || Select::new(label, Bind::given(shown), &entries).enabled(absolute));
         let _ = edit_commit::send(app, &events, "graph.context", |value| {
             let patch = if parameter == BaseParameter::Tiling { json!({"tiling": [value & 1 != 0, value & 2 != 0]}) } else { json!({"pixelRatio": value}) };
             params(target, patch)
@@ -463,7 +460,7 @@ pub(super) fn input_preview(app: &mut MaterialCraftApp, ui: &mut Ui, target: Gra
     entries.extend(resources.iter().map(|name| Entry::new(Some(name.clone()), name.clone())));
     let _ = crate::properties::caption::field(ui, label.to_owned()).id_salt(id).show(ui, |ui, _| {
         Row::new().show(ui, |ui, _| {
-            let events = Select::new(label.to_owned(), Bind::given(bound.cloned()), &entries).sizing(Sizing::FillWidth).show(ui).events;
+            let events = super::picker(ui, || Select::new(label.to_owned(), Bind::given(bound.cloned()), &entries));
             for event in events.iter() {
                 if let EditEvent::Set { after, .. } | EditEvent::Commit { after, .. } = event {
                     match after {
@@ -486,16 +483,18 @@ pub(super) fn input_preview(app: &mut MaterialCraftApp, ui: &mut Ui, target: Gra
     let Some(resource) = graph.input_images.get(id).filter(|name| app.session.pkg.resource(name).is_some()).cloned() else { return };
     let current = (!graph.input_images_from_file.contains(id)).then(|| graph.input_images_linear.contains(id));
     let entries = [Entry::new(None, tr("From file")), Entry::new(Some(false), "sRGB"), Entry::new(Some(true), tr("Linear"))];
-    let _ = crate::properties::caption::field(ui, tr("Color space")).id_salt(("input-color-space", id)).show(ui, |ui, _| {
-        let label = trf("Color space for {input}", &[("input", &id)]);
-        let events = Select::new(label, Bind::given(current), &entries).sizing(Sizing::FillWidth).show(ui).events;
-        let _ = edit_commit::send(app, &events, "graph.input.bind", |linear| {
-            let mut payload = params(target, json!({"identifier": id, "resource": resource}));
-            if let Some(linear) = linear {
-                payload["linear"] = json!(linear);
-            }
-            payload
-        });
+    let label = trf("Color space for {input}", &[("input", &id)]);
+    let events = super::picker_field(
+        ui,
+        |ui| super::caption::field(ui, tr("Color space")).id_salt(("input-color-space", id)),
+        || Select::new(label.clone(), Bind::given(current), &entries),
+    );
+    let _ = edit_commit::send(app, &events, "graph.input.bind", |linear| {
+        let mut payload = params(target, json!({"identifier": id, "resource": resource}));
+        if let Some(linear) = linear {
+            payload["linear"] = json!(linear);
+        }
+        payload
     });
 }
 
@@ -504,7 +503,8 @@ fn presets_bar(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, gra
     let entries: Vec<Entry<Option<usize>>> = graph.presets.iter().enumerate().map(|(index, name)| Entry::new(Some(index), name.clone())).collect();
     Row::new().show(ui, |ui, _| {
         let placeholder = if entries.is_empty() { tr("No presets yet") } else { tr("Presets") };
-        let events = Select::new(tr("Presets"), Bind::given(None), &entries).placeholder(placeholder).enabled(!entries.is_empty()).show(ui).events;
+        let select = Select::new(tr("Presets"), Bind::given(None), &entries).placeholder(placeholder).enabled(!entries.is_empty());
+        let events = super::section::picker_events(ui, select);
         for event in events.iter() {
             if let EditEvent::Set { after, .. } | EditEvent::Commit { after, .. } = event
                 && let Some(name) = after.and_then(|index| graph.presets.get(index))

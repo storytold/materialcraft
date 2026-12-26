@@ -2,10 +2,9 @@
 //! space) on the left, how far the render is on the right
 
 use craft_behavior::IconId;
-use craft_ui::bars::{Bar, BarKind};
 use craft_ui::buttons::PopupMark;
-use craft_ui::contract::{Bind, Entry, Gap, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
-use craft_ui::menu::{Menu, MenuItem};
+use craft_ui::contract::{Bind, Entry, PopupKind, Props as _, Show as _, ShowContainer as _};
+use craft_ui::menu::MenuItem;
 use craft_ui::pickers::Select;
 use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::env::Env;
@@ -19,7 +18,7 @@ use crate::i18n::tr;
 use crate::viewport_toolbar::Toolbar;
 
 /// The size of the render progress, in points
-const PROGRESS: egui::Vec2 = vec2(88.0, 18.0);
+const PROGRESS: egui::Vec2 = vec2(88.0, 14.0);
 /// The width of the color space box, in points
 const COLOR_SPACE_WIDTH: f32 = 128.0;
 
@@ -30,8 +29,8 @@ pub(super) fn floating_width(side: f32) -> f32 {
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
     let mut moving = false;
     let progress = app.view3d.render_progress();
-    let side = Env::of(ui).tokens.size.control.md;
-    let bar = Bar::new(tr("3D view display"), BarKind::Tool).gap(Gap::Tight).pad_edges(PadEdges::Inline);
+    let side = Env::of(ui).tokens.size.control.sm;
+    let bar = crate::toolbar::tools("3D view display");
     let _ = bar.trailing(|ui, _| render_progress(ui, side, progress)).show(ui, |ui, _| {
         moving = Toolbar::Display.grip(ui, &mut app.ui.view_toolbars);
         shading_menu(app, ui);
@@ -58,7 +57,7 @@ fn menu_button(ui: &mut Ui, glyph: &'static str, name: &'static str, shown: &'st
 fn shading_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let mode = app.session.view3d.diagnostic_mode;
     let button = menu_button(ui, "stack-fill", "Diagnostic mode", mode.label(), mode != DiagnosticMode::None);
-    Menu::new(tr("Diagnostic mode")).values().opened_by(&button, Trigger::Press).show(ui, |ui, _| {
+    crate::toolbar::dropdown::values(ui, tr("Diagnostic mode"), &button, |ui| {
         for &choice in DiagnosticMode::ALL {
             if MenuItem::new(tr(choice.label())).check(mode == choice).show(ui).ran {
                 app.run("view.3d", json!({"diagnosticMode": choice.id()}));
@@ -73,7 +72,7 @@ fn channel_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let (channels, alpha) = (view.view_channels, view.alpha_view);
     let shown = if alpha { "Alpha" } else { channels.label() };
     let button = menu_button(ui, "mc-layers", "Channels shown", shown, alpha || channels != ViewChannels::Rgb);
-    Menu::new(tr("Channels shown")).values().opened_by(&button, Trigger::Press).show(ui, |ui, _| {
+    crate::toolbar::dropdown::values(ui, tr("Channels shown"), &button, |ui| {
         for &choice in ViewChannels::ALL {
             if MenuItem::new(tr(choice.label())).check(!alpha && channels == choice).show(ui).ran {
                 app.run("view.3d", json!({"viewChannels": choice.id(), "alphaView": false}));
@@ -104,10 +103,13 @@ fn render_progress(ui: &mut Ui, height: f32, fraction: Option<f32>) {
     let name = fraction.map_or_else(|| tr("Render progress").to_string(), |done| format!("{}: {:.0} %", tr("Render progress"), done * 100.0));
     response.widget_info(|| WidgetInfo::labeled(egui::Role::ProgressIndicator, true, &name));
 
-    let colors = Env::of(ui).tokens.color;
-    ui.painter().rect_filled(rect, 0.0, rgba_color(colors.surface.control));
+    let env = Env::of(ui);
+    let colors = env.tokens.color;
+    let radius = env.tokens.shape.radius.control;
+    let swatch = if crate::appearance::is_graphite(&env) { crate::appearance::graphite::FOOTER_SWATCH } else { colors.surface.control };
+    ui.painter().rect_filled(rect, radius, rgba_color(swatch));
     if let Some(done) = fraction {
         let filled = Rect::from_min_size(rect.min, vec2(rect.width() * done, rect.height()));
-        ui.painter().rect_filled(filled, 0.0, rgba_color(colors.accent.indicator));
+        ui.painter().rect_filled(filled, radius, rgba_color(colors.accent.indicator));
     }
 }

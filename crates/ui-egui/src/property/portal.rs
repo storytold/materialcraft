@@ -18,10 +18,6 @@ pub(crate) fn fields(
     choices.extend(peers.filter(|(_, name)| !name.is_empty()).map(|(id, name)| Entry::new(Some(id), name)));
     let selected = source.filter(|_| portal.is_some_and(|p| p.linked));
     super::caption::variable(ui, tr("Input portal"), false);
-    let link = Select::new(tr("Input portal"), Bind::given(selected), &choices)
-        .sizing(Sizing::FillWidth)
-        .enabled(choices.len() > 1 || selected.is_some())
-        .show(ui)
-        .events;
+    let link = super::picker(ui, || Select::new(tr("Input portal"), Bind::given(selected), &choices).enabled(choices.len() > 1 || selected.is_some()));
     (name, link)
 }

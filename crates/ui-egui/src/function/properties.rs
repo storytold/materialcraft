@@ -70,8 +70,9 @@ pub(crate) fn show_at(
         if let Some((settings, source, peers)) = &portal {
             crate::properties::section(ui, "function-dot", tr("Specific parameters"), |ui| {
                 let enabled = document_graph == materialcraft_engine::GraphTarget::active(&app.session);
-                let (name, link) =
-                    ui.add_enabled_ui(enabled, |ui| crate::properties::portal::fields(ui, settings.as_deref(), *source, peers.iter().cloned())).inner;
+                let (name, link) = crate::properties::enabled_fields(ui, enabled, |ui| {
+                    crate::properties::portal::fields(ui, settings.as_deref(), *source, peers.iter().cloned())
+                });
                 if !enabled {
                     return;
                 }

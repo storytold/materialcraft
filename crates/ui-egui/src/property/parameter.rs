@@ -217,11 +217,10 @@ pub(crate) fn angle_control(
     let turns_label = format!("{label} {}", tr("in turns"));
     let range = soft_track(ui, key, nominal, turns, &typed, reset);
     let degree_range = range.start() * 360.0..=range.end() * 360.0;
-    let events = slider(&turns_label, turns, range, 3).typed_range(typed.clone()).unit(tr("turns")).show(ui).edit.events;
-    edits.extend(events.map(|shown| shown as f32));
-    let events =
-        slider(label, degrees, degree_range, 1).typed_range(typed.start() * 360.0..=typed.end() * 360.0).unit_kind(UnitKind::Degrees).show(ui).edit.events;
-    edits.extend(events.map(|shown| (shown / 360.0) as f32));
+    let turn_field = slider(&turns_label, turns, range, 3).typed_range(typed.clone()).unit(tr("turns"));
+    edits.extend(super::slider_events(ui, |ui| turn_field.show(ui)).map(|shown| shown as f32));
+    let degree_field = slider(label, degrees, degree_range, 1).typed_range(typed.start() * 360.0..=typed.end() * 360.0).unit_kind(UnitKind::Degrees);
+    edits.extend(super::slider_events(ui, |ui| degree_field.show(ui)).map(|shown| (shown / 360.0) as f32));
     edits
 }
 
@@ -243,7 +242,7 @@ pub(crate) type Actions<'s> = &'s mut dyn FnMut(&mut Ui);
 /// node parameters (sizes, seeds) share it, so every slider in the panel has one layout.
 pub(super) fn slider_row(ui: &mut Ui, caption: &str, value: f64, range: std::ops::RangeInclusive<f64>, decimals: usize) -> EditEvents<f64> {
     super::caption::variable(ui, caption, false);
-    slider(caption, value, range, decimals).show(ui).edit.events
+    super::slider_events(ui, |ui| slider(caption, value, range, decimals).show(ui))
 }
 
 /// Keep a soft track stable during dragging. An out-of-track value moves to the midpoint,
@@ -392,21 +391,19 @@ pub(crate) fn param_row_with(
             let reset = owner.is_some_and(|n| !n.params.contains_key(parameter.id));
             let range = soft_track(ui, key, nominal, f64::from(value), &limits, reset);
             let step = 10f64.powi(-decimals);
-            let events = SliderField::new(label.to_owned(), Bind::given(f64::from(value)), range)
+            let field = SliderField::new(label.to_owned(), Bind::given(f64::from(value)), range)
                 .layout(SliderFieldLayout::Inline)
                 .step(if parameter.id == "intensity" { 0.01 } else { step })
                 .pointer_model_step(step)
                 .round_trip_f32(true)
-                .typed_range(limits)
-                .show(ui)
-                .edit
-                .events;
+                .typed_range(limits);
+            let events = super::slider_events(ui, |ui| field.show(ui));
             send(app, out, &events, |shown| json!(*shown as f32));
         }
         Value::Int(integer) => {
             let range = f64::from(parameter.min).min(f64::from(integer))..=f64::from(parameter.max).max(f64::from(integer));
             let limits = f64::from(numeric_limits.0).max(f64::from(i32::MIN))..=f64::from(numeric_limits.1).min(f64::from(i32::MAX));
-            let events = slider(label, f64::from(integer), range, 0).typed_range(limits).show(ui).edit.events;
+            let events = super::slider_events(ui, |ui| slider(label, f64::from(integer), range, 0).typed_range(limits).show(ui));
 
             // Send Begin to close the previous undo step even when the value has not changed
             send(app, out, &events, |shown| json!(shown.round() as i32));
@@ -437,13 +434,13 @@ pub(crate) fn param_row_with(
         }
         Value::Enum(selected) => {
             let entries: Vec<Entry<u32>> = parameter.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, tr(option))).collect();
-            let events = Select::new(label, Bind::given(selected), &entries).placeholder("?").sizing(Sizing::FillWidth).show(ui).events;
+            let events = super::picker(ui, || Select::new(label, Bind::given(selected), &entries).placeholder("?"));
             send(app, out, &events, |shown| json!(shown));
         }
         Value::Text(text) if parameter.resource => {
             let entries: Vec<Entry<String>> =
                 app.session.pkg.resources.iter().map(|resource| Entry::new(resource.name.clone(), resource.name.clone())).collect();
-            let events = Select::new(label, Bind::given(text), &entries).placeholder(tr("(checker)")).sizing(Sizing::FillWidth).show(ui).events;
+            let events = super::picker(ui, || Select::new(label, Bind::given(text.clone()), &entries).placeholder(tr("(checker)")));
             send(app, out, &events, |shown| json!(shown));
 
             let is_svg_node = app.session.graph().ok().and_then(|graph| graph.node(node).ok()).is_some_and(|node| node.def == "svg");

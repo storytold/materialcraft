@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use super::{Subject, color_target::ColorTarget, for_material};
 use crate::MaterialCraftApp;
 use crate::i18n::{tr, trf};
-use crate::properties::{caption, section};
+use crate::properties::{caption, plain_page, section};
 
 /// The most repeats a tiling slider reaches; typing or a command goes further
 const TILING_SLIDER_LIMIT: f32 = 16.0;
@@ -52,7 +52,7 @@ pub(crate) fn show_subject(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Sub
     // Keep each material's focused field and pending edits with its own document and slot
     let target = (subject == Subject::Material).then_some((app.session.document_id, material_index));
     crate::properties::inspect(app, ui, ("view3d", subject.label(), target), |app, ui| match subject {
-        Subject::Mesh => {
+        Subject::Mesh => plain_page(ui, |ui| {
             Text::new(super::scene_label(app)).role(TypeRole::BodyStrong).show(ui);
             if let Some(frame) = &app.view3d.shown_scene {
                 let mesh = &frame.scene.mesh;
@@ -61,11 +61,11 @@ pub(crate) fn show_subject(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Sub
             }
             let tangents = checkbox(ui, "Show vertex tangent space", app.session.view3d.vertex_tangent_space, true);
             set(app, "vertexTangentSpace", &tangents);
-        }
+        }),
         Subject::Material => material(app, ui, material_index),
         Subject::Lights => lights(app, ui),
         Subject::Camera => camera(app, ui),
-        Subject::Environment => environment(app, ui),
+        Subject::Environment => plain_page(ui, |ui| environment(app, ui)),
         Subject::Renderer => renderer(app, ui),
     });
 }
@@ -111,9 +111,9 @@ fn slider(
         field
     };
     // The caption over the line, the track and then the number on it.
-    caption::field(ui, tr(label))
+    caption::compound_field(ui, tr(label))
         .enabled(enabled)
-        .show(ui, |ui, _| field().show(ui).edit.events)
+        .show(ui, |ui, _| crate::properties::slider_events(ui, |ui| field().show(ui)))
         .inner
         .unwrap_or_default()
         .map(move |shown| if decimals == 0 { shown.round() as f32 } else { shown as f32 })
@@ -133,13 +133,13 @@ fn tessellation_field(ui: &mut Ui, value: f32, field: Field<'_>) -> EditEvents<u
     let last = View3d::TESSELLATIONS.len().saturating_sub(1);
     field
         .show(ui, |ui, _| {
-            Slider::new(Bind::given(position as f64), 0.0..=last as f64)
+            let slider = Slider::new(Bind::given(position as f64), 0.0..=last as f64)
                 .label(tr("Tessellation factor"))
                 .sizing(Sizing::FillWidth)
                 .step(1.0)
                 .marks_labelled(View3d::TESSELLATIONS.iter().enumerate().map(|(at, factor)| (at as f64, factor.to_string())))
-                .value_text(picked.to_string())
-                .show(ui)
+                .value_text(picked.to_string());
+            crate::widgets::slider_hover(ui, |ui| slider.show(ui))
                 .events
                 .map(|at| View3d::TESSELLATIONS.get(at.round().clamp(0.0, last as f64) as usize).copied().unwrap_or(1))
         })
@@ -176,14 +176,12 @@ fn number_row(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusiv
     caption::field(ui, tr(label))
         .enabled(enabled)
         .show(ui, |ui, _| {
-            NumberField::named(tr(label), Bind::given(value))
+            let field = NumberField::named(tr(label), Bind::given(value))
                 .enabled(enabled)
                 .range(f64::from(*range.start())..=f64::from(*range.end()))
                 .scrub_step(f64::from(speed))
-                .commit_decimals(3)
-                .show(ui)
-                .edit
-                .events
+                .commit_decimals(3);
+            crate::properties::number_events(field.show(ui), ui)
         })
         .inner
         .unwrap_or_default()
@@ -191,17 +189,17 @@ fn number_row(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusiv
 
 /// A drop-down over `entries`, and its picks. `placeholder` shows while the value is no entry
 fn choice<T: BoundValue>(ui: &mut Ui, label: &'static str, current: &T, entries: Vec<Entry<T>>, placeholder: Option<String>, enabled: bool) -> EditEvents<T> {
-    caption::field(ui, tr(label))
-        .enabled(enabled)
-        .show(ui, |ui, _| {
-            let mut select = Select::new(tr(label), Bind::given(current.clone()), &entries).enabled(enabled).sizing(Sizing::FillWidth);
+    crate::properties::picker_field(
+        ui,
+        |ui| caption::field(ui, tr(label)).enabled(enabled),
+        || {
+            let mut select = Select::new(tr(label), Bind::given(current.clone()), &entries).enabled(enabled);
             if let Some(placeholder) = placeholder.clone() {
                 select = select.placeholder(placeholder);
             }
-            select.show(ui).events
-        })
-        .inner
-        .unwrap_or_default()
+            select
+        },
+    )
 }
 
 fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
@@ -360,14 +358,13 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
             Stack::new().fill_width().show(ui, |ui, _| {
                 for (axis, label) in ["Render width", "Render height"].into_iter().enumerate() {
                     let min = f64::from(View3d::MIN_RENDER_SIDE);
-                    let edit = SliderField::new(tr(label), Bind::given(f64::from(resolution.size[axis])), min..=SLIDER_MAX_SIDE_PX)
+                    let field = SliderField::new(tr(label), Bind::given(f64::from(resolution.size[axis])), min..=SLIDER_MAX_SIDE_PX)
                         .layout(SliderFieldLayout::Inline)
                         .typed_range(min..=f64::from(View3d::MAX_RENDER_SIDE))
                         .typed_decimals(0)
                         .step(1.0)
-                        .enabled(!resolution.viewport)
-                        .show(ui);
-                    send(app, &edit.edit.events, |value| {
+                        .enabled(!resolution.viewport);
+                    send(app, &crate::properties::slider_events(ui, |ui| field.show(ui)), |value| {
                         let mut size = resolution.size;
                         size[axis] = value.round() as u32;
                         json!({"rendererResolution": {"size": size}})
@@ -530,7 +527,8 @@ fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, index: 
     // Match the row layout so the control gets the space left by the checkbox
     Row::new().show(ui, |ui, _| {
         Field::new(name.clone()).side(SideLabel::new().kind(LabelKind::Hidden)).sizing(Sizing::Content).show(ui, |ui, _| {
-            switched = Checkbox::new(Bind::given(enabled)).tooltip(tr("Use this parameter; off reads as if the material had none")).show(ui).events;
+            let check = Checkbox::new(Bind::given(enabled)).label(name.clone()).tooltip(tr("Use this parameter; off reads as if the material had none"));
+            switched = crate::toolbar::checkbox::indicator(ui, check);
         });
         Stack::new().fill_width().show(ui, |ui, _| {
             if !parameter.rendered {

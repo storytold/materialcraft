@@ -1,11 +1,11 @@
 //! Help ▸ Home screen, also shown at startup: start a graph from a template, open a package or a
 //! recent one, and find the tutorials, documentation and community
 
-use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::{Shade, Text};
 use craft_ui::runtime::commands::CommandRef;
+use craft_ui::runtime::env::Env;
 use craft_ui::shell::{RecentFile, RecentSort, RecentView, StartAction, StartLayout, StartLink, StartPlace, StartScreen};
 use craft_ui::style::TypeRole;
 use egui::Ui;
@@ -44,12 +44,18 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     let mut open = app.ui.windows.home;
 
+    // Leave a full checkbox row below the templates and recent packages at the current density
+    const PAGE_SIZE: egui::Vec2 = egui::vec2(1018.0, 670.0);
+    let tokens = &Env::of(ui).tokens;
+    let startup_row = tokens.size.control.md + 2.0 * tokens.space.pad.control;
+    let initial_size = PAGE_SIZE + egui::vec2(0.0, startup_row);
+
     // The rail and page scroll independently within the Home window
     let shown = Dialog::new(tr("Home"))
         .id_salt("home")
         .modeless()
         .resizable(true)
-        .overlay(|overlay| overlay.body_scroll(false).size(egui::vec2(1018.0, 670.0)))
+        .overlay(|overlay| overlay.body_scroll(false).size(initial_size))
         .opened(Bind::bound(&mut open))
         .show(ui, |ui, _| {
             // Home starts with the newest packages and does not save these choices
@@ -76,7 +82,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                     Text::new(version.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
                 })
                 .section(StartPlace::AfterSections, |ui, _| {
-                    let _ = Checkbox::new(Bind::bound(&mut *show_home)).label(tr("Show at startup")).show(ui);
+                    crate::toolbar::checkbox::bound(ui, tr("Show at startup"), show_home);
                 })
                 .show(ui)
                 .actions

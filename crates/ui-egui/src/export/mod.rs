@@ -29,7 +29,6 @@ use std::sync::{
 use crate::app_icons::link_toggle;
 use craft_behavior::{SelectionChange, keyed};
 use craft_ui::buttons::Button;
-use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, CollectionEvent, Entry, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, clicked};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::{Shade, Text};
@@ -183,7 +182,7 @@ fn from_graph(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut ExportSett
     outputs_section(ui, settings, &mut app.ui.export_closed, graph.as_slice());
 
     Row::new().show(ui, |ui, _| {
-        let _ = Checkbox::new(Bind::bound(&mut settings.automatic)).label(tr("Automatic export when outputs change")).show(ui);
+        crate::toolbar::checkbox::bound(ui, tr("Automatic export when outputs change"), &mut settings.automatic);
         if settings.automatic {
             Text::new(tr("not available yet")).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
         }

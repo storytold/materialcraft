@@ -47,6 +47,19 @@ fn the_graph_toolbar_aligns_the_selection_and_adds_quick_nodes() {
     assert!(harness.state().session.graph().expect("graph").nodes.len() > before, "the quick Blur button adds a node");
 }
 
+/// The Frame inspector used to request another layout on every other idle frame.
+#[test]
+fn frame_properties_settle_after_inserting_a_frame() {
+    let mut harness = harness(1920.0);
+    harness.get_by_role_and_label(Role::Button, "Frame").click();
+    harness.run_steps(6);
+    assert!(harness.get_by_role_and_label(Role::ColorWell, "Frame Color").rect().is_positive());
+    for _ in 0..4 {
+        harness.step();
+        assert!(harness.output().platform_output.num_completed_passes <= 1, "the unchanged frame inspector should fit in one pass");
+    }
+}
+
 /// Guards the nodes a narrow toolbar has no room for: they stay within reach, in the menu of its More nodes button.
 #[test]
 fn a_narrow_graph_toolbar_lists_the_hidden_nodes_in_its_more_menu() {
@@ -65,6 +78,42 @@ fn a_narrow_graph_toolbar_lists_the_hidden_nodes_in_its_more_menu() {
     harness.run_steps(3);
 
     assert!(harness.state().session.graph().expect("graph").nodes.len() > before, "the menu adds the node");
+}
+
+/// Measuring the strip during resize must not lose the width of the folded groups.
+#[test]
+fn shrinking_the_toolbar_leaves_the_overflow_buttons_reachable() {
+    let mut h = harness(2400.0);
+    h.set_size(vec2(1280.0, 800.0));
+    h.run_steps(6);
+    let bar = h.get_by_role_and_label(Role::Toolbar, "Quick nodes");
+    let mut previous = bar.rect().left();
+    for label in ["More nodes", "Show the parent size", "More alignment tools"] {
+        let bounds = bar.get_by_role_and_label(Role::Button, label).rect();
+        assert!(bounds.is_positive() && bar.rect().contains_rect(bounds), "{label} stays inside the toolbar");
+        assert!(bounds.left() >= previous, "{label} does not overlap another overflow button");
+        previous = bounds.right();
+    }
+}
+
+#[test]
+fn stack_has_the_alignment_button_size_and_toggles_from_the_keyboard() {
+    let mut harness = harness(1280.0);
+    let before = harness.state().ui.prefs.align_stack;
+    let bar = harness.get_by_role_and_label(Role::Toolbar, "Quick nodes");
+    let stack = bar.get_by_role_and_label(Role::CheckBox, "Stack");
+    let button = bar.get_by_role_and_label(Role::Button, "More alignment tools");
+    assert_eq!(stack.rect().size(), button.rect().size());
+    assert!((stack.rect().center().y - button.rect().center().y).abs() <= 1.0);
+    stack.focus();
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Space);
+    harness.run_steps(2);
+    assert_ne!(harness.state().ui.prefs.align_stack, before);
+
+    harness.get_by_role_and_label(Role::Label, "Stack").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().ui.prefs.align_stack, before, "the label is also part of the target");
 }
 
 /// Guards Stack in the folded alignment panel: ticked, as it starts, aligning leaves the cards clear of each other;
