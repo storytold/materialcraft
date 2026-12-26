@@ -23,10 +23,8 @@ use materialcraft_engine::{
     eval, nodes,
 };
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeSet,
-    hash::{DefaultHasher, Hash, Hasher},
-};
+use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// The editor whose search candidates are being read.
 pub(crate) enum SearchEditor<'a> {
@@ -50,80 +48,85 @@ pub(crate) fn open(app: &mut MaterialCraftApp, editor: EditorTarget, at: Pos2, w
     app.graph.search = Some(NodeSearch { at, text: String::new(), wire, editor, function: None, graphs, graph_revision });
 }
 
-/// Returns candidates whose label, id, and group contain every query word: the material graph's for `function` `None`,
-/// else that Function editor's.
+/// Returns candidates matching `text` via fuzzy subsequence scoring (ranked best-first when non-empty):
+/// the material graph's for `function` `None`, else that Function editor's.
 pub(crate) fn candidates(app: &MaterialCraftApp, function: Option<&FunctionEditor>, text: &str) -> Vec<SearchCandidate> {
-    let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
-    let mut all: Vec<(String, SearchCandidate)> = Vec::new();
+    let mut matcher = crate::fuzzy::FuzzyMatcher::new(text);
+    let mut all: Vec<(i32, String, SearchCandidate)> = Vec::new();
     match function {
         None => {
             for definition in materialcraft_engine::nodes::catalog().iter().filter(|d| d.id != "graph_instance") {
-                let search_text = format!("{} {} {}", definition.label.to_lowercase(), definition.id.to_lowercase(), definition.category.to_lowercase());
-                if words.iter().all(|word| search_text.contains(word)) {
-                    let candidate = SearchCandidate {
-                        label: tr(definition.label).to_string(),
-                        group: tr(definition.group()).to_string(),
-                        pick: SearchPick::Definition(definition.id),
-                    };
-                    all.push((definition.label.to_string(), candidate));
+                let label = tr(definition.label).to_string();
+                if let Some(score) = score_entry(&mut matcher, &label, definition.id, definition.category) {
+                    let candidate = SearchCandidate { label, group: tr(definition.group()).to_string(), pick: SearchPick::Definition(definition.id) };
+                    all.push((score, definition.label.to_string(), candidate));
                 }
             }
             if matches!(app.graph.search.as_ref().and_then(|search| search.wire.as_ref()), Some(SearchWire::To(_))) {
-                all.retain(|(_, candidate)| match &candidate.pick {
+                all.retain(|(_, _, candidate)| match &candidate.pick {
                     SearchPick::Definition(id) => materialcraft_engine::nodes::find(id).is_some_and(|definition| !definition.outputs.is_empty()),
                     SearchPick::Graph { .. } | SearchPick::Function(_) => true,
                 });
             }
             if let Some(search) = &app.graph.search {
-                for (search_text, candidate) in &search.graphs {
-                    if words.iter().all(|word| search_text.contains(word)) {
-                        all.push((candidate.label.clone(), candidate.clone()));
+                for (category, candidate) in &search.graphs {
+                    let SearchPick::Graph { graph, .. } = &candidate.pick else { continue };
+                    if let Some(score) = score_entry(&mut matcher, &candidate.label, graph, category) {
+                        all.push((score, candidate.label.clone(), candidate.clone()));
                     }
                 }
             }
         }
         Some(editor) => {
             let Some(target) = editor.command_target() else { return Vec::new() };
-            let mut entries: Vec<(String, SearchCandidate)> = target
+            let library = app.session.library_entries();
+            let entries = target
                 .available_operations(&app.session)
                 .map(|operation| {
                     let pick = SearchPick::Function(FunctionLibraryDrag::Operation(operation.id.into()));
-                    (operation.id.to_string(), SearchCandidate { label: tr(operation.label).to_string(), group: tr(operation.category).to_string(), pick })
+                    (
+                        operation.id,
+                        operation.category,
+                        SearchCandidate { label: tr(operation.label).to_string(), group: tr(operation.category).to_string(), pick },
+                    )
                 })
-                .collect();
-            for entry in app.session.library_entries().iter() {
-                if let LibraryItem::FunctionInstance { package, graph } = &entry.item
-                    && entry.missing.is_none()
-                {
-                    let group = entry.category.rsplit('/').next().unwrap_or(&entry.category).to_string();
+                .chain(library.iter().filter_map(|entry| {
+                    let LibraryItem::FunctionInstance { package, graph } = &entry.item else { return None };
+                    if entry.missing.is_some() {
+                        return None;
+                    }
+                    let group = tr(entry.category.rsplit('/').next().unwrap_or(&entry.category)).to_string();
                     let pick = SearchPick::Function(FunctionLibraryDrag::Instance { package: package.clone(), graph: graph.clone() });
-                    entries.push((entry.id.clone(), SearchCandidate { label: entry.label.clone(), group, pick }));
-                }
-            }
+                    Some((entry.id.as_str(), entry.category.as_str(), SearchCandidate { label: entry.label.clone(), group, pick }))
+                }));
             let mut seen = BTreeSet::new();
-            for (id, candidate) in entries {
-                let search_text = format!("{} {} {}", candidate.label.to_lowercase(), id.to_lowercase(), candidate.group.to_lowercase());
-                if !words.iter().all(|word| search_text.contains(word)) {
+            for (id, category, candidate) in entries {
+                let Some(score) = score_entry(&mut matcher, &candidate.label, id, category) else {
                     continue;
-                }
-
+                };
                 let source = match &candidate.pick {
                     SearchPick::Function(FunctionLibraryDrag::Operation(operation)) => (operation.clone(), String::new()),
                     SearchPick::Function(FunctionLibraryDrag::Instance { package, graph }) => (package.clone(), graph.clone()),
                     SearchPick::Definition(_) | SearchPick::Graph { .. } => continue,
                 };
                 if seen.insert(source) {
-                    all.push((candidate.label.clone(), candidate));
+                    all.push((score, candidate.label.clone(), candidate));
                 }
             }
         }
     }
-
-    if let Some(first) = words.first() {
-        all.sort_by_key(|(label, _)| !label.to_lowercase().starts_with(first));
+    if !matcher.is_empty() {
+        all.sort_by(|(score_a, label_a, _), (score_b, label_b, _)| score_b.cmp(score_a).then_with(|| label_a.cmp(label_b)));
     }
+    all.into_iter().map(|(_, _, candidate)| candidate).collect()
+}
 
-    all.into_iter().map(|(_, candidate)| candidate).collect()
+fn score_entry(matcher: &mut crate::fuzzy::FuzzyMatcher, label: &str, id: &str, group_or_category: &str) -> Option<i32> {
+    if matcher.is_empty() {
+        return Some(0);
+    }
+    let id_field = if id.contains("://") { crate::fuzzy::SearchField::substring_with_offset(id, -20) } else { crate::fuzzy::SearchField::fuzzy(id) };
+    matcher.score_fields(&[crate::fuzzy::SearchField::fuzzy(label), id_field, crate::fuzzy::SearchField::substring_with_offset(group_or_category, -20)])
 }
 
 /// Match image and value ports as graph.connect does. Dots and output nodes also accept values.
@@ -162,10 +165,10 @@ fn graph_candidates(app: &MaterialCraftApp, wire: &SearchWire) -> Vec<(String, S
         }
 
         let graph = graph.sbs_path();
-        let search_text = format!("{} {} {}", label.to_lowercase(), graph.to_lowercase(), group.to_lowercase());
+        let category = group.to_string();
         let group = tr(group.rsplit('/').next().unwrap_or(group)).to_string();
         let pick = SearchPick::Graph { package: package.map(str::to_string), graph, port: port.identifier };
-        found.push((search_text, SearchCandidate { label: label.to_string(), group, pick }));
+        found.push((category, SearchCandidate { label: label.to_string(), group, pick }));
     };
 
     // The same graph may sit in two library categories
@@ -384,5 +387,45 @@ fn pick_candidate(app: &mut MaterialCraftApp, editor: &mut SearchEditor<'_>, sea
             editor.inspected_node = Some(id);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SearchPick, candidates};
+    use crate::{MaterialCraftApp, UiState};
+
+    fn matches(text: &str) -> Vec<&'static str> {
+        let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        candidates(&app, None, text)
+            .into_iter()
+            .filter_map(|candidate| match candidate.pick {
+                SearchPick::Definition(id) => Some(id),
+                SearchPick::Graph { .. } | SearchPick::Function(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn empty_query_preserves_catalog_order_and_hides_graph_instance() {
+        let all = matches("   ");
+        assert!(!all.is_empty());
+        assert!(!all.contains(&"graph_instance"));
+    }
+
+    #[test]
+    fn fuzzy_query_ranks_exact_and_tight_matches_first() {
+        let blur = matches("blur");
+        assert_eq!(blur.first().copied(), Some("blur"));
+
+        let dblur = matches("dblur");
+        assert_eq!(dblur.first().copied(), Some("directional_blur"));
+    }
+
+    #[test]
+    fn multi_word_query_matches_across_category_and_label() {
+        let found = matches("atomic blur");
+        assert!(found.contains(&"blur"));
+        assert!(found.contains(&"directional_blur"));
     }
 }

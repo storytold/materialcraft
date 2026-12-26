@@ -194,7 +194,7 @@ fn function_search_lists_each_tagged_library_function_once() {
     }
     let editor = frames.app.function_editor.as_ref().unwrap();
 
-    for text in ["TaggedSearchFixture", "TaggedSearchFixture maths", "TaggedSearchFixture constant"] {
+    for text in ["TaggedSearchFixture", "TaggedSearchFixture functions", "TaggedSearchFixture maths", "TaggedSearchFixture constant"] {
         let candidates = candidates(&frames.app, Some(editor), text);
 
         assert_eq!(candidates.len(), 2, "one result per package, matching every category: {text}");
@@ -257,6 +257,26 @@ fn another_function_in_the_editor_drops_the_open_search() {
     frames.app.function_editor = Some(editor(&frames, second));
     frames.run(Vec::new(), Modifiers::NONE);
     assert!(search(&frames).is_none(), "the search, whose wire names the first function's node, is gone");
+}
+
+#[test]
+fn fuzzy_subsequence_query_matches_and_ranks_material_and_function_candidates() {
+    let material = Frames::new(new_session());
+    let dblur = candidates(&material.app, None, "dblur");
+    assert!(
+        dblur.iter().any(|candidate| matches!(candidate.pick, SearchPick::Definition("directional_blur"))),
+        "material fuzzy search should find directional_blur for 'dblur': {dblur:?}"
+    );
+    let blur = candidates(&material.app, None, "blur");
+    assert_eq!(blur.first().map(|c| c.label.as_str()), Some("Blur"), "exact match should rank first: {blur:?}");
+
+    let (frames, _) = function_canvas();
+    let editor = frames.app.function_editor.as_ref().unwrap();
+    let func_hits = candidates(&frames.app, Some(editor), "cflt");
+    assert!(
+        func_hits.iter().any(|candidate| matches!(&candidate.pick, SearchPick::Function(crate::function::library::FunctionLibraryDrag::Operation(id)) if id.contains("const_float"))),
+        "function fuzzy search should match const_float ops for 'cflt': {func_hits:?}"
+    );
 }
 
 /// A drop from an output offers library filters and connects the selected row
@@ -375,6 +395,12 @@ fn material_wire_from_input_connects_a_current_package_generator() {
 
     assert_eq!(search(&frames).unwrap().wire, Some(SearchWire::To((node, input.port.clone()))));
 
+    let fuzzy_local = candidates(&frames.app, None, "lgen");
+    assert!(
+        fuzzy_local.iter().any(|row| matches!(&row.pick, SearchPick::Graph { package: None, graph, .. } if graph == "LocalGenerator")),
+        "wire search should fuzzy-match graph candidates: {fuzzy_local:?}"
+    );
+
     choose(&mut frames, "LocalGenerator");
 
     let graph = frames.app.session.graph().unwrap();
@@ -428,4 +454,53 @@ fn material_wire_search_excludes_direct_and_transitive_graph_dependents() {
         })
         .collect();
     assert_eq!(graph_rows, ["Independent"]);
+}
+
+#[test]
+fn wire_search_matches_full_nested_category_path() {
+    use materialcraft_engine::core::{Graph, Package};
+    use std::sync::Arc;
+
+    let mut session = new_session();
+    let node = session.graph_mut().unwrap().add_node("blend", [0.0; 2]);
+    let mut dependency_graph = Graph::new("CustomRipple");
+    dependency_graph.attributes.category = "Filters/Effects".into();
+    dependency_graph.add_node("output", [200.0, 0.0]);
+    let mut fn_graph = Graph::new("CustomFn");
+    fn_graph.attributes.category = "Filters/Effects".into();
+    fn_graph.function = Some(FunctionGraph::constant(Value::Float(0.5)));
+    let mut package = Package::new("Nested category fixture");
+    package.graphs.push(dependency_graph);
+    package.graphs.push(fn_graph);
+    session.pkg.dependencies.insert("sbs://nested-category.sbs".into(), Arc::new(package));
+
+    let mut frames = Frames::new(session);
+    frames.app.ui.frame_all = true;
+    frames.run(Vec::new(), Modifiers::NONE);
+    let input = frames.app.graph.ports.iter().find(|pin| pin.node == node && !pin.output).unwrap().pos;
+    let drop = empty(&frames);
+    drag(&mut frames, input, drop);
+
+    for query in ["Filters", "CustomRipple Filters"] {
+        let hits = candidates(&frames.app, None, query);
+        let hit = hits
+            .iter()
+            .find(
+                |row| matches!(&row.pick, SearchPick::Graph { package: Some(pkg), graph, .. } if pkg == "sbs://nested-category.sbs" && graph == "CustomRipple"),
+            )
+            .unwrap_or_else(|| panic!("query '{query}' should match library graph under 'Filters/Effects': {hits:?}"));
+        assert_eq!(hit.group, "Effects", "row should still display only the final category leaf");
+    }
+
+    let (mut fn_frames, _) = function_canvas();
+    fn_frames.app.session.pkg.dependencies = frames.app.session.pkg.dependencies.clone();
+    let editor = fn_frames.app.function_editor.as_ref().unwrap();
+    for query in ["Filters", "CustomFn Filters"] {
+        let hits = candidates(&fn_frames.app, Some(editor), query);
+        let hit = hits
+                .iter()
+                .find(|row| matches!(&row.pick, SearchPick::Function(crate::function::library::FunctionLibraryDrag::Instance { package, graph }) if package == "sbs://nested-category.sbs" && graph == "CustomFn"))
+                .unwrap_or_else(|| panic!("query '{query}' should match library function under 'Filters/Effects': {hits:?}"));
+        assert_eq!(hit.group, "Effects", "row should still display only the final category leaf");
+    }
 }
