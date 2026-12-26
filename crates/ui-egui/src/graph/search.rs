@@ -69,8 +69,9 @@ pub(crate) fn candidates(app: &MaterialCraftApp, function: Option<&FunctionEdito
                 });
             }
             if let Some(search) = &app.graph.search {
-                for (graph_id, candidate) in &search.graphs {
-                    if let Some(score) = score_entry(&mut matcher, &candidate.label, graph_id, &candidate.group) {
+                for (category, candidate) in &search.graphs {
+                    let SearchPick::Graph { graph, .. } = &candidate.pick else { continue };
+                    if let Some(score) = score_entry(&mut matcher, &candidate.label, graph, category) {
                         all.push((score, candidate.label.clone(), candidate.clone()));
                     }
                 }
@@ -78,25 +79,29 @@ pub(crate) fn candidates(app: &MaterialCraftApp, function: Option<&FunctionEdito
         }
         Some(editor) => {
             let Some(target) = editor.command_target() else { return Vec::new() };
-            let mut entries: Vec<(String, SearchCandidate)> = target
+            let library = app.session.library_entries();
+            let entries = target
                 .available_operations(&app.session)
                 .map(|operation| {
                     let pick = SearchPick::Function(FunctionLibraryDrag::Operation(operation.id.into()));
-                    (operation.id.to_string(), SearchCandidate { label: tr(operation.label).to_string(), group: tr(operation.category).to_string(), pick })
+                    (
+                        operation.id,
+                        operation.category,
+                        SearchCandidate { label: tr(operation.label).to_string(), group: tr(operation.category).to_string(), pick },
+                    )
                 })
-                .collect();
-            for entry in app.session.library_entries().iter() {
-                if let LibraryItem::FunctionInstance { package, graph } = &entry.item
-                    && entry.missing.is_none()
-                {
-                    let group = entry.category.rsplit('/').next().unwrap_or(&entry.category).to_string();
+                .chain(library.iter().filter_map(|entry| {
+                    let LibraryItem::FunctionInstance { package, graph } = &entry.item else { return None };
+                    if entry.missing.is_some() {
+                        return None;
+                    }
+                    let group = tr(entry.category.rsplit('/').next().unwrap_or(&entry.category)).to_string();
                     let pick = SearchPick::Function(FunctionLibraryDrag::Instance { package: package.clone(), graph: graph.clone() });
-                    entries.push((entry.id.clone(), SearchCandidate { label: entry.label.clone(), group, pick }));
-                }
-            }
+                    Some((entry.id.as_str(), entry.category.as_str(), SearchCandidate { label: entry.label.clone(), group, pick }))
+                }));
             let mut seen = BTreeSet::new();
-            for (id, candidate) in entries {
-                let Some(score) = score_entry(&mut matcher, &candidate.label, &id, &candidate.group) else {
+            for (id, category, candidate) in entries {
+                let Some(score) = score_entry(&mut matcher, &candidate.label, id, category) else {
                     continue;
                 };
                 let source = match &candidate.pick {
@@ -160,9 +165,10 @@ fn graph_candidates(app: &MaterialCraftApp, wire: &SearchWire) -> Vec<(String, S
         }
 
         let graph = graph.sbs_path();
+        let category = group.to_string();
         let group = tr(group.rsplit('/').next().unwrap_or(group)).to_string();
-        let pick = SearchPick::Graph { package: package.map(str::to_string), graph: graph.clone(), port: port.identifier };
-        found.push((graph, SearchCandidate { label: label.to_string(), group, pick }));
+        let pick = SearchPick::Graph { package: package.map(str::to_string), graph, port: port.identifier };
+        found.push((category, SearchCandidate { label: label.to_string(), group, pick }));
     };
 
     // The same graph may sit in two library categories
