@@ -335,6 +335,15 @@ pub(crate) fn section<'a>(ui: &Ui, label: &'static str) -> Bar<'a> {
     if crate::appearance::is_graphite(&craft_ui::runtime::env::Env::of(ui)) { bar } else { bar.surface(SurfaceKind::Background) }
 }
 
+/// Finish the last toolbar row inside its own padding, without shifting the content below it.
+pub(crate) fn content_divider(ui: &Ui, content: egui::Rect) {
+    if content.is_positive() {
+        let tokens = &craft_ui::runtime::env::Env::of(ui).tokens;
+        let rule = egui::Rect::from_x_y_ranges(content.x_range(), content.top() - tokens.stroke.thin..=content.top());
+        ui.painter().rect_filled(rule, 0, craft_ui::style::rgba_color(tokens.color.line.divider));
+    }
+}
+
 /// The same centered glyph and square for compact toolbar actions.
 /// Keep the host's hover, keyboard focus, selection and disabled behavior.
 pub(crate) fn option_button<'a>(icon: impl Into<IconSpec<'a>>) -> IconButton<'a> {

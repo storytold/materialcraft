@@ -72,6 +72,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     super::graph_header::show(app, ui);
     crate::annotation::activate(app, crate::annotation::target(app));
     super::toolbar::show(app, ui);
+    crate::toolbar::content_divider(ui, ui.available_rect_before_wrap());
     ui.spacing_mut().item_spacing.y = gap;
     super::graph_filter::update(app);
 

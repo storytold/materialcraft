@@ -118,14 +118,15 @@ pub(crate) fn show(
             let moving = draw_bar(toolbar, app, &mut bar, matches!(place, Place::Left | Place::Right));
             let stroke = tokens.stroke.thin;
             let edge = match place {
-                Place::Top => rect.with_min_y(rect.bottom() - stroke),
-                Place::Bottom => rect.with_max_y(rect.top() + stroke),
-                Place::Left => rect.with_min_x(rect.right() - stroke),
-                Place::Right => rect.with_max_x(rect.left() + stroke),
-                Place::Floating(_) => Rect::NOTHING,
+                Place::Bottom => Some(rect.with_max_y(rect.top() + stroke)),
+                Place::Left => Some(rect.with_min_x(rect.right() - stroke)),
+                Place::Right => Some(rect.with_max_x(rect.left() + stroke)),
+                Place::Top | Place::Floating(_) => None,
             };
-            let color = if crate::appearance::is_graphite(&Env::of(ui)) { tokens.color.surface.sunken } else { tokens.color.line.divider };
-            bar.painter().rect_filled(edge, 0.0, rgba_color(color));
+            if let Some(edge) = edge {
+                let color = if crate::appearance::is_graphite(&Env::of(ui)) { tokens.color.surface.sunken } else { tokens.color.line.divider };
+                bar.painter().rect_filled(edge, 0.0, rgba_color(color));
+            }
             moving
         };
         if dragging {
@@ -133,6 +134,8 @@ pub(crate) fn show(
         }
     }
 
+    // The fixed row meets the canvas when the movable tools are elsewhere.
+    crate::toolbar::content_divider(ui, room.with_min_y(remaining.top()));
     if remaining.is_positive() {
         scene(app, &mut child(ui, remaining, "scene"));
     }

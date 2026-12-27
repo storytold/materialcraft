@@ -363,8 +363,7 @@ fn panes(app: &mut MaterialCraftApp, ui: &mut Ui, all: &Arc<Vec<LibraryEntry>>, 
         });
 
     if heading.is_positive() {
-        let rule = Rect::from_x_y_ranges(split.output.edit.response.rect.x_range(), heading.bottom() - tokens.stroke.thin..=heading.bottom());
-        ui.painter().rect_filled(rule, 0, rgba_color(tokens.color.line.divider));
+        crate::toolbar::content_divider(ui, split.output.edit.response.rect.with_min_y(heading.bottom()));
     }
     for event in split.output.pair_size() {
         if let Some(SplitSize::FixedFirst(first)) = event.value() {

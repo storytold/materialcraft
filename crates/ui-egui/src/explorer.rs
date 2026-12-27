@@ -363,6 +363,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let mut output = None;
     Stack::new().fill().gap(Gap::None).show(ui, |ui, _| {
         toolbar(app, ui);
+        crate::toolbar::content_divider(ui, ui.available_rect_before_wrap());
         output = Stack::new()
             .fill()
             .command_scope(crate::commands::EXPLORER_SCOPE)

@@ -517,7 +517,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     Stack::new().surface(craft_ui::style::SurfaceKind::Background).theme(frame).show_at_taking_room(ui, room, |ui, _| {
         workspace(app, ui, body.clone(), env.tokens.color.surface.panel);
     });
-    crate::graph::tabs::floating(app, ui);
+    crate::graph::tabs::floating(app, ui, &body);
 }
 
 fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope, panel: craft_theme::Rgba) {
@@ -552,7 +552,10 @@ fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope, pa
         .filter(|(id, _, _)| !crate::graph::view_tabs::is_floating(app, *id))
         .map(|(id, label, _)| (id, label))
         .collect();
-    let mut panels = Panels { app: &mut *app, body_theme, docked_graphs, caption: None, grouped: Vec::new() };
+    // Hosted lists and pages inherit the panel fill from egui
+    let panel_fill = craft_ui::style::rgba_color(panel);
+    ui.visuals_mut().panel_fill = panel_fill;
+    let mut panels = Panels { app: &mut *app, body_theme, panel_fill, docked_graphs, caption: None, grouped: Vec::new() };
     let mut area = DockArea::new(tr("Panels"), Bind::given(Arc::clone(&shown)), &specs, &mut panels, config);
     if let Some(panel) = focus {
         area = area.focus(panel);
@@ -562,8 +565,6 @@ fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope, pa
         area = area.raise(panel);
     }
 
-    // Hosted lists and pages inherit the panel fill from egui
-    ui.visuals_mut().panel_fill = craft_ui::style::rgba_color(panel);
     let output = area.show(ui);
     panels.paint_group_titles(ui, &output.sources);
     round_docks(ui, &panels.app.ui.dock);
@@ -616,6 +617,7 @@ fn round_docks(ui: &Ui, dock: &Dock) {
 struct Panels<'a> {
     app: &'a mut MaterialCraftApp,
     body_theme: ThemeScope,
+    panel_fill: egui::Color32,
     docked_graphs: Vec<(usize, String)>,
     caption: Option<(Panel, egui::Rect)>,
     grouped: Vec<(Panel, egui::LayerId, bool)>,
@@ -738,6 +740,12 @@ impl DockPanels<Panel> for Panels<'_> {
             || app.ui.dock.hovered.is_none() && ui.ctx().pointer_hover_pos().is_some_and(|pos| ui.clip_rect().contains(pos) && ui.max_rect().contains(pos))
         {
             app.ui.dock.hovered = Some(*panel);
+        }
+
+        // A floating window inherits the title rail's fill, exposed through transparent lists
+        if title_actions::is_floating(app, title_actions::PanelTitleTarget::Panel(*panel)) {
+            ui.visuals_mut().panel_fill = self.panel_fill;
+            ui.painter().rect_filled(ui.max_rect(), 0.0, self.panel_fill);
         }
 
         let start = paint_start(ui);
@@ -887,6 +895,20 @@ mod tests {
         });
         h.run_steps(6);
         h
+    }
+
+    #[test]
+    fn detached_graph_body_meets_the_title_without_a_window_gap() {
+        use egui_kittest::kittest::Queryable;
+
+        let mut h = overflow_window(1.0);
+        let graph = title_actions::PanelTitleTarget::Graph(h.state().view_tabs.active_id());
+        assert!(title_actions::invoke(h.state_mut(), graph, title_actions::PanelTitleAction::Undock));
+        h.run_steps(6);
+
+        let title = h.get_by_label(tr("Graph tabs")).rect();
+        let body = h.state().ui.dock.body_rect(Panel::Graph).unwrap();
+        assert!((body.top() - title.bottom()).abs() < 1.0 / h.ctx.pixels_per_point(), "{body:?} below {title:?}");
     }
 
     // Find the full resting thumb at the current density, independent of toolbar height and row count

@@ -6,6 +6,8 @@ use crate::docking::{
     title_controls,
 };
 use crate::{MaterialCraftApp, i18n::tr};
+use craft_ui::contract::{ShowContainer as _, ThemeScope};
+use craft_ui::layout_components::Stack;
 use craft_ui::primitives::{ContentPainterCx, TextRun};
 use craft_ui::runtime::env::Env;
 use craft_ui::style::{Ink, TypeRole};
@@ -43,16 +45,14 @@ pub(crate) fn strip(app: &mut MaterialCraftApp, ui: &mut Ui, views: &[(usize, St
     let env = Env::of(ui);
     let height = env.tokens.size.panel_header;
     let native = ui.ctx().viewport_id() != egui::ViewportId::ROOT && view_tabs::is_floating(app, selected);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), if native { egui::Sense::drag() } else { egui::Sense::hover() });
+    let sense = if native { egui::Sense::focusable_noninteractive() } else { egui::Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), sense);
     let rect = title_controls::pixel_rect(ui, ui.layer_id(), rect);
     let rail = craft_ui::style::rgba_color(crate::appearance::dock_title_fill(&env));
 
     // Distinguish the selected document from the graphite rail when multiple graphs share it.
     let selected_fill = craft_ui::style::rgba_color(crate::appearance::dock_tab_fill(&env, true));
     ui.painter().rect_filled(rect, 0.0, rail);
-    if native && response.drag_started_by(egui::PointerButton::Primary) {
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-    }
 
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_role(egui::accesskit::Role::TabList);
@@ -66,6 +66,11 @@ pub(crate) fn strip(app: &mut MaterialCraftApp, ui: &mut Ui, views: &[(usize, St
     if let [(id, name)] = views {
         let title = title(name);
         let (action, edge) = title_controls::trailing(app, &mut row, PanelTitleTarget::Graph(*id), &title, rect);
+        // An OS drag can consume the release that activates a title button
+        if native && ui.interact(rect.with_max_x(edge), response.id.with("move"), egui::Sense::DRAG).drag_started_by(egui::PointerButton::Primary) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+
         let face = caption(&mut row, *id, &title, true, 0, edge - rect.left());
         if let Some(action) = action.or_else(|| face.middle_clicked().then_some(PanelTitleAction::Close)) {
             title_actions::invoke(app, PanelTitleTarget::Graph(*id), action);
@@ -168,7 +173,7 @@ pub(crate) fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui, id: usize) {
 
 /// A detached tab uses the same title and actions as its docked presentation. Maximizing uses a separate
 /// window geometry key so restoring the floating view also restores its previous size and position.
-pub(crate) fn floating(app: &mut MaterialCraftApp, ui: &mut Ui) {
+pub(crate) fn floating(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: &ThemeScope) {
     // Floating windows do not contribute to the shell's size. Opening one during measurement
     // registers its title and controls twice in the same pass, at different positions.
     if craft_ui::runtime::measure::active(ui.ctx()) || ui.is_sizing_pass() {
@@ -180,6 +185,7 @@ pub(crate) fn floating(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 
     let views = view_tabs::tabs(app);
+    let panel = craft_ui::style::rgba_color(Env::of(ui).tokens.color.surface.panel);
     const INITIAL_WINDOW_FRACTION: f32 = 0.65;
     let available = ui.max_rect();
     let initial_size = available.size() * INITIAL_WINDOW_FRACTION;
@@ -187,9 +193,13 @@ pub(crate) fn floating(app: &mut MaterialCraftApp, ui: &mut Ui) {
         let Some((_, label, _)) = views.iter().find(|(candidate, _, _)| *candidate == id) else { continue };
         let maximized = title_actions::is_maximized(app, PanelTitleTarget::Graph(id));
         let contents = |app: &mut MaterialCraftApp, ui: &mut Ui| {
+            // The title meets the graph path directly, even in a window with egui's default item spacing
+            let gap = ui.spacing().item_spacing.y;
+            ui.spacing_mut().item_spacing.y = 0.0;
             strip(app, ui, &[(id, label.clone())], id);
+            ui.spacing_mut().item_spacing.y = gap;
             if view_tabs::is_floating(app, id) {
-                canvas(app, ui, id);
+                Stack::new().theme(body_theme.clone()).show_at_taking_room(ui, ui.available_rect_before_wrap(), |ui, _| canvas(app, ui, id));
             }
         };
 
@@ -208,7 +218,7 @@ pub(crate) fn floating(app: &mut MaterialCraftApp, ui: &mut Ui) {
                     if child.input(|input| input.viewport().close_requested()) {
                         title_actions::invoke(app, PanelTitleTarget::Graph(id), PanelTitleAction::Close);
                     } else {
-                        child.painter().rect_filled(child.max_rect(), 0.0, ui.visuals().panel_fill);
+                        child.painter().rect_filled(child.max_rect(), 0.0, panel);
                         contents(app, child);
                     }
                 })
@@ -223,7 +233,7 @@ pub(crate) fn floating(app: &mut MaterialCraftApp, ui: &mut Ui) {
             .title_bar(false)
             .default_size(initial_size)
             .constrain_to(available)
-            .frame(egui::Frame::window(ui.style()).inner_margin(0.0));
+            .frame(egui::Frame::window(ui.style()).inner_margin(0.0).fill(panel));
         if maximized {
             window = window.fixed_rect(available).movable(false).resizable(false);
         }
