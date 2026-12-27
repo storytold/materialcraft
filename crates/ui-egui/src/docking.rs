@@ -780,32 +780,40 @@ fn paint_start(ui: &Ui) -> usize {
     ui.ctx().graphics(|layers| layers.get(layer).map_or(0, |list| list.next_idx().0))
 }
 
-/// Craft's solid scrollbars share their colors with hover fills and field edges. Match
-/// only a track followed by its contained thumb, leaving the dock surface visible through
-/// the track. Keep the original width, hit area and hover and drag feedback.
+/// Match only a track followed by its contained thumb, leaving the dock surface visible
+/// through the track. Keep the original width, hit area and hover and drag feedback.
 fn style_scrollbars(ui: &Ui, start: usize) {
-    use craft_ui::style::rgba_color;
+    use craft_ui::style::{ScrollBarRest, StyleCx, rgba_color};
     use egui::{Shape, layers::ShapeIdx};
     let env = craft_ui::runtime::env::Env::of(ui);
     if !crate::appearance::is_graphite(&env) || craft_ui::runtime::measure::active(ui.ctx()) {
         return;
     }
 
-    let colors = &env.tokens.color;
-    let width = env.tokens.size.handle.sm;
+    // Craft adjusts the resting thumb's contrast against its own track. Resolve that
+    // look once per theme so every dock can recognize it on a transparent track.
+    let cx = StyleCx::of_env(ui.ctx(), &env);
+    let key = egui::Id::unique(("dock-scrollbar", env.tokens.key(), cx.env::<ScrollBarRest>()));
+    let (width, track_fill, thumb_fill) = ui.data_mut(|data| {
+        *data.get_temp_mut_or_insert_with(key, || {
+            let look = cx.scroll_bar();
+            (look.thickness, look.track.off.rest.egui(), look.thumb.off.rest.egui())
+        })
+    });
+    let grip = rgba_color(env.tokens.color.line.grip);
     let bar = |shape: &Shape| match shape {
         Shape::Rect(r) if r.rect.size().min_elem() == width && r.corner_radius == egui::CornerRadius::from(width * 0.5) => Some(r.rect),
         _ => None,
     };
     let track = |shape: &Shape| match shape {
-        Shape::Rect(r) if r.fill == rgba_color(colors.state.hover) => bar(shape),
+        Shape::Rect(r) if r.fill == track_fill => bar(shape),
         _ => None,
     };
     let brighten = |shape: &mut Shape| {
         if let Shape::Rect(r) = shape
-            && r.fill == rgba_color(colors.line.control_edge)
+            && r.fill == thumb_fill
         {
-            r.fill = rgba_color(colors.line.grip);
+            r.fill = grip;
         }
     };
 
