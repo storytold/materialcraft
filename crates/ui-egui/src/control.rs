@@ -305,15 +305,6 @@ fn agent_files(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: 
                 .ok_or("the package's own file is outside the folder agents can save to: give `path`, relative to the write folder (agent_folders)")?;
             params["path"] = json!(inside);
         }
-        // As File > Save As does: a file another open package uses is not written over
-        "package.save" => {
-            if let (Some(folder), Some(path)) = (scope.write_folder(), params.get("path").and_then(Value::as_str))
-                && let Ok(relative) = materialcraft_automation::workspace::relative_path(&materialcraft_engine::file_cmds::package_path(path))
-                && another_package_uses(app, &folder.join(relative))
-            {
-                return Err("another open package already uses this file: save to another name".into());
-            }
-        }
         // A package the window already has open from the read folder is brought forward, not opened twice
         "package.open" => {
             // Only a path the workspace accepts (relative, inside the read folder) may name an open package; any other goes
@@ -323,7 +314,9 @@ fn agent_files(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: 
             {
                 let full = folder.join(relative).display().to_string();
                 if let Some((document, ..)) = app.session.open_packages().into_iter().find(|entry| entry.2 == Some(full.as_str())) {
-                    app.session.activate_document(document).map_err(|e| e.to_string())?;
+                    if document != app.session.document_id {
+                        app.run("package.activate", json!({"document": document})).ok_or("the package is no longer open")?;
+                    }
                     return Ok(materialcraft_engine::inspect::session(&app.session, None));
                 }
             }
@@ -332,23 +325,25 @@ fn agent_files(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: 
     }
     // What the person typed into a graph or folder field that still has focus belongs in what the agent saves
     crate::edit_commit::flush_pending_text(app);
+
+    // The confined reader switches documents outside app.run, so preserve pinned views as in File > Open
+    let previous_document = app.session.has_package().then_some(app.session.document_id);
+    let before = if method == "package.open" { crate::graph::view_tabs::before_edit(app, "file.open") } else { None };
     let spare = app.agent_spare.take().unwrap_or_else(|| materialcraft_engine::Session::new(Default::default()));
     let session = std::mem::replace(&mut app.session, spare);
     let mut headless = materialcraft_automation::Headless::confined(session, scope.workspace.clone());
     let result = headless.handle(method, &params);
     app.agent_spare = Some(std::mem::replace(&mut app.session, headless.into_session()));
-    // Workspace paths are relative; the window keeps the file's real path, so Save and the title
-    // name the file the agent opened or saved
-    let folder = if method == "package.save" { scope.write_folder() } else { scope.read_folder() };
-    if let (Some(folder), Some(path)) = (folder, app.session.path.clone().filter(|p| std::path::Path::new(p).is_relative())) {
-        app.session.path = Some(folder.join(path).display().to_string());
-    }
     let result = result.map_err(|e| e.to_string())?;
+    // The window uses the same resolved identity for its title and subsequent Save.
+    if matches!(method, "package.open" | "package.save") {
+        app.session.use_resolved_file_path();
+    }
     match method {
         "package.open" => {
             app.ui.frame_all = true;
             app.toast(format!("{} {}", crate::i18n::tr("An AI agent opened"), app.session.path.clone().unwrap_or_default()), false);
-            crate::windows::after_open(app);
+            app.after_command("file.open", &params, previous_document, before);
         }
         "package.save" => app.toast(format!("{} {}", crate::i18n::tr("An AI agent saved"), app.session.path.clone().unwrap_or_default()), false),
         _ => {}
@@ -358,16 +353,6 @@ fn agent_files(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: 
         app.session.dirty = true;
     }
     Ok(result)
-}
-
-/// Whether an open package other than the active one has its file at `destination`.
-#[cfg(not(target_arch = "wasm32"))]
-fn another_package_uses(app: &MaterialCraftApp, destination: &std::path::Path) -> bool {
-    let same = |path: &str| {
-        let path = std::path::Path::new(path);
-        path == destination || std::fs::canonicalize(path).is_ok_and(|a| std::fs::canonicalize(destination).is_ok_and(|b| a == b))
-    };
-    app.session.open_packages().into_iter().any(|entry| entry.0 != app.session.document_id && entry.2.is_some_and(same))
 }
 
 /// `path` relative to `folder` with forward slashes, when it lies below it.

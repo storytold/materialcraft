@@ -35,6 +35,24 @@ pub(crate) const TEXT: Rgba = Rgba::rgb(0xe8, 0xe8, 0xeb);
 pub(crate) const ACTIVE_GLYPH: Rgba = Rgba::WHITE;
 pub(crate) const ACCENT: Rgba = Rgba::rgb(0x41, 0x6b, 0x98);
 
+/// Reserve dark lettering for pale swatches. HSL falls just below this boundary
+/// and Directional Blur just above it. Keep the same hue in the header and its tool.
+pub(crate) fn node_fill(tone: Rgba) -> Rgba {
+    const PALE_LUMINANCE: f64 = 0.5;
+    let luminance = craft_theme::relative_luminance(tone);
+
+    // Solve the contrast ratio for the brightest background under white text.
+    let limit = 1.05 / craft_theme::text_contrast_min(Contrast::Standard) - 0.05;
+    if luminance >= PALE_LUMINANCE || luminance <= limit {
+        return tone;
+    }
+
+    // Scale linear channels together and round down so quantization keeps the contrast.
+    let scale = limit / luminance;
+    let [r, g, b] = tone.to_linear().map(|channel| (craft_theme::color::linear_to_srgb(channel * scale) * 255.0) as u8);
+    Rgba::rgb(r, g, b).with_alpha(tone.a())
+}
+
 /// The toolbar ink sits halfway between muted and primary, rounded once per channel.
 fn mix_ink(base: Rgba, ink: Rgba, percent: u32) -> Rgba {
     Rgba(std::array::from_fn(|i| {

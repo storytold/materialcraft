@@ -252,6 +252,7 @@ pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
         if mode == ModeChoice::Dark {
             root.sizes = graphite::sizes().clone();
             root.values.set(craft_ui::dialog::DialogHeaderLook::Band);
+            root.values.set(craft_ui::runtime::env::LayerSize::Root);
         }
     }
     // App shortcuts repeat while held, as a held zoom key keeps zooming.

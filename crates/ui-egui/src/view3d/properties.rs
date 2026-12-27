@@ -25,7 +25,6 @@ use materialcraft_engine::View3d;
 use materialcraft_engine::geom::view::{
     Background, DiagnosticMode, HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, PARAMETERS, ParameterKind, PointLight, Projection, Shader,
 };
-use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
 use serde_json::{Value, json};
 
 use super::{Subject, color_target::ColorTarget, for_material};
@@ -154,18 +153,11 @@ fn repeats(ui: &mut Ui, label: &'static str, value: f32) -> EditEvents<f32> {
 
 /// A colour well for a linear colour, and its edits as linear colours
 fn color_row(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, label: &'static str, color: [f32; 3], enabled: bool) -> EditEvents<[f32; 3]> {
-    let displayed = color.map(linear_to_srgb);
     caption::field(ui, tr(label))
         .enabled(enabled)
         .show(ui, |ui, _| {
-            super::property_colors::display_input(app, ui, ("material", index, label), tr(label), Srgba::from_rgb_array(displayed), Channels::Rgb).map(
-                |picked| {
-                    let rgb = picked.to_rgb_array();
-
-                    // Keep untouched linear channels exact through an sRGB round trip
-                    std::array::from_fn(|channel| if rgb[channel] == displayed[channel] { color[channel] } else { srgb_to_linear(rgb[channel]) })
-                },
-            )
+            super::property_colors::linear_input(app, ui, ("material", index, label), tr(label), Srgba::from_rgb_array(color), Channels::Rgb)
+                .map(|picked| picked.to_rgb_array())
         })
         .inner
         .unwrap_or_default()

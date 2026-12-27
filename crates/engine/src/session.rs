@@ -63,6 +63,8 @@ pub struct Session {
     pub pkg: Package,
     /// Where the package was opened from or last saved to.
     pub path: Option<String>,
+    /// The file's resolved identity when the caller keeps a relative or aliased name in `path`.
+    pub(crate) resolved_path: Option<String>,
     /// Original link base when import warnings require a new save destination.
     pub(crate) recovery_origin: Option<String>,
     /// Index of the graph being edited.
@@ -170,6 +172,48 @@ impl Session {
         if self.modified { self.history.unmodified() } else { Some(&self.pkg) }
     }
 
+    /// Commit the current state after a successful synchronous write. Undo and
+    /// redo carry the clean flag with this state until the next save.
+    pub fn mark_saved(&mut self) {
+        self.history.finish_edit();
+        self.history.move_save_point(|_| false);
+        if let Some((before, edited)) = &mut self.group {
+            before.modified = *edited;
+        }
+        self.modified = false;
+    }
+
+    /// Complete an asynchronous download for the active document. Edits made
+    /// while the file picker was open may have moved the saved state into history.
+    pub fn record_download(&mut self, path: &str, written: &Package) {
+        self.path = Some(path.to_owned());
+        self.resolved_path = None;
+
+        // Only dependencies bundled with this file participate in the comparison.
+        // The session also resolves other open documents into the same map.
+        let bundled = materialcraft_formats::project::ProjectFiles::bundled_dependency_paths(written, crate::file_cmds::is_mcraft(path));
+        let matches = |pkg: &Package| {
+            let Package { name, format_version, graphs, folders, folder_descriptions, resources, dependencies: _, version } = pkg;
+            name == &written.name
+                && format_version == &written.format_version
+                && version == &written.version
+                && folders == &written.folders
+                && folder_descriptions == &written.folder_descriptions
+                && graphs == &written.graphs
+                && resources == &written.resources
+                && bundled.as_ref().is_ok_and(|paths| paths.iter().all(|key| pkg.dependencies.get(key) == written.dependencies.get(key)))
+        };
+        if matches(&self.pkg) {
+            self.mark_saved();
+        } else {
+            self.history.move_save_point(matches);
+            if let Some((before, _)) = &mut self.group {
+                before.modified = !matches(&before.pkg);
+            }
+            self.modified = true;
+        }
+    }
+
     /// Records that the library or the linked sources the entries resolve against were replaced.
     pub(crate) fn library_installed(&mut self) {
         self.library_generation = self.library_generation.wrapping_add(1);
@@ -205,6 +249,7 @@ impl Session {
             material_cooked: std::collections::BTreeMap::new(),
             pkg,
             path: None,
+            resolved_path: None,
             recovery_origin: None,
             graph: 0,
             graph_tabs: Default::default(),

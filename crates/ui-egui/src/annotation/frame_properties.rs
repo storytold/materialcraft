@@ -33,7 +33,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, frame: &materialcraf
         let _ = crate::edit_commit::send(app, &events, "graph.frame.edit", |v| json!({"id": id, "title": v}));
 
         let events = crate::properties::caption::field(ui, tr("Frame Color"))
-            .show(ui, |ui, _| property_colors::display_input(app, ui, ("frame", id), tr("Frame Color"), Srgba::from_array(frame.color), Channels::Rgba))
+            .show(ui, |ui, _| property_colors::linear_input(app, ui, ("frame", id), tr("Frame Color"), Srgba::from_array(frame.color), Channels::Rgba))
             .inner
             .unwrap_or_default();
         let _ = crate::edit_commit::send(app, &events, "graph.frame.edit", |v| json!({"id": id, "color": v.to_array()}));

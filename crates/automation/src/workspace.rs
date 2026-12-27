@@ -105,7 +105,9 @@ impl AuthorizedWorkspace {
 
     /// Engine identities are absolute. Actual dependency reads still go through the directory capability.
     pub(crate) fn document_path(&self, path: &str) -> Result<PathBuf, AutomationError> {
-        Ok(self.read_path.as_ref().ok_or_else(|| denied("read"))?.join(relative_path(path)?))
+        let root = self.read.as_ref().ok_or_else(|| denied("read"))?;
+        let resolved = root.canonicalize(relative_path(path)?).map_err(|error| file_error("resolve document", path, error))?;
+        Ok(self.read_path.as_ref().ok_or_else(|| denied("read"))?.join(resolved))
     }
 
     /// Resolve a save once and keep its destination capability through serialization and writes.

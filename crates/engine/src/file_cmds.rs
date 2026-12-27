@@ -155,6 +155,7 @@ pub(crate) fn reset_package(session: &mut Session, package: Package, path: Optio
     session.pkg = package;
     session.library_installed();
     session.path = path;
+    session.resolved_path = None;
     session.recovery_origin = None;
     session.graph = 0;
 
@@ -191,10 +192,12 @@ pub fn open_bytes(session: &mut Session, bytes: &[u8], name: Option<String>) -> 
 }
 
 pub fn open_bytes_linked(session: &mut Session, bytes: &[u8], name: Option<String>, linked: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<()> {
+    let name = name.map(|path| crate::document_path::normalize(&path));
     open_resolved(session, bytes, name, linked, Session::load_file_links)
 }
 
 /// Resolve every external graph and its assets through the caller's read capability.
+/// The caller supplies the package path resolved under that same capability.
 pub fn open_bytes_scoped(session: &mut Session, bytes: &[u8], path: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<()> {
     let assets = |reference: &str| read(&crate::document_path::resolve(path, reference));
     open_resolved(session, bytes, Some(path.into()), &assets, |_, pkg, owner| crate::linked_files::load_scoped(pkg, owner, read))
@@ -220,9 +223,8 @@ fn open_package_bytes(
     linked: &dyn Fn(&str) -> Option<Vec<u8>>,
     load: impl FnOnce(&mut Session, &mut Package, Option<&str>) -> Vec<String>,
 ) -> Result<()> {
-    let name = name.map(|path| crate::document_path::normalize(&path));
     if let Some(name) = &name
-        && let Some((id, ..)) = session.open_packages().into_iter().find(|entry| entry.2 == Some(name.as_str()))
+        && let Some((id, ..)) = session.open_packages().into_iter().find(|entry| session.file_identity(entry.0) == Some(name.as_str()))
     {
         return session.switch_document(id);
     }
@@ -518,18 +520,32 @@ fn save(s: &mut Session, p: &J) -> Result<J> {
     Ok(reply)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn save_to_path(s: &mut Session, path: &str) -> Result<J> {
-    let path = crate::document_path::normalize(path);
-    if s.open_packages().into_iter().any(|entry| entry.0 != s.document_id && entry.2 == Some(path.as_str())) {
+/// Reject a destination owned by a different document. The writer compares paths under its own file access rules.
+pub fn check_save_owner(session: &Session, matches_destination: impl Fn(&str) -> bool) -> Result<()> {
+    if session.open_packages().into_iter().any(|(id, ..)| id != session.document_id && session.file_identity(id).is_some_and(&matches_destination)) {
         return Err(bad("file.save", "another open package already uses this file"));
     }
 
+    Ok(())
+}
+
+/// Resolve a native destination, including relative paths retained by trusted local callers.
+/// Confined writers must use [`check_save_owner`] with their own directory capabilities.
+pub fn checked_local_save_path(session: &Session, path: &str) -> Result<String> {
+    let path = crate::document_path::normalize(path);
+    check_save_owner(session, |open| open == path || crate::document_path::normalize(open) == path)?;
+    Ok(path)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn save_to_path(s: &mut Session, path: &str) -> Result<J> {
+    let path = checked_local_save_path(s, path)?;
     let (bytes, dependency_paths) = write_package_with_dependency_paths_at(s, &path)?;
     let reply = save_result(s, &path, bytes);
     s.path = Some(path.clone());
+    s.resolved_path = None;
     s.refresh_saved_links(&path, dependency_paths);
-    s.modified = false;
+    s.mark_saved();
 
     Ok(reply)
 }

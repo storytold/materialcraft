@@ -121,7 +121,8 @@ Each pair gives the **fill / foreground** from the workspace palette. Clear mean
 | Toolbar command · Save, zoom and parameter tools | Clear / toolbar | Clear / white | Canvas / white | — | Clear / disabled |
 | Menu tool · Export and View modes | Clear / toolbar | Clear / white | Canvas / white | Accent / white when selected | Clear / disabled |
 | Dock Button · Pin, undock, maximize and close | Clear / muted | Clear / white | Canvas / white | Accent / white when pinned | Clear / disabled |
-| Graph insertion · Frame, Comment, Dot and navigation pin | Clear / primary | Clear / primary | Clear / primary | — | — |
+| Graph insertion · Frame, Comment and navigation pin | Clear / primary | Clear / primary | Clear / primary | — | — |
+| Routing dot · Material, Function and FX-Map | Clear / white | Clear / white | Clear / white | — | — |
 
 #### Selection
 
@@ -187,6 +188,12 @@ Colored graph insertion buttons keep their category color in all pointer states.
 | Idle number | 1.5 px `#111215` underline 4 px above the bottom of the field. Editing removes the underline. |
 | Relative output size | Exponents −12, 0 and +12 display `Parent / 4096`, `Parent x 1` and `Parent x 4096`. Input-relative mode uses `Input` in the same positions. |
 
+### Color Editor
+
+The [Color Editor](../crates/ui-egui/src/view3d/property_colors.rs#L328) opens as a resizable, modeless dialog. The left column holds a square saturation and brightness field, a hue strip, an opaque preview and the eyedropper, invert, grayscale, copy and paste tools. RGB, optional alpha, HSV, Hex, sRGB and Float sit on the right. The columns stack in a narrow window. Changes apply live. Enter commits a field and Close dismisses the dialog.
+
+With **sRGB** checked, the [graph picker](../crates/ui-egui/src/view3d/property_colors/color_control.rs#L26) displays stored RGB levels directly, matching node thumbnails and the default 2D view. An opaque Uniform color of `#8040C0` shows that same color in all three places. With sRGB unchecked, the picker interprets stored RGB as linear light and converts between linear values and display colors for previews, picks and hex input. Toggling sRGB preserves the stored values and alpha. The 2D view has its own sRGB switch.
+
 ### Elevation
 
 Dark uses black at 35.3% opacity for shadows. Graph cards use a single popup shadow scaled with the card. The table gives its size at a card width of 144 px. The offset and blur of floating windows and the smaller knob relief follow the framework’s sizing rules.
@@ -243,35 +250,38 @@ Node titles and connector labels use the same whole-pixel font size at the curre
 
 ### Material nodes and quick tools
 
-The `materialcraft.graph_toolbar` group supplies these swatches. Material IDs retain their engine spelling so they can be looked up directly in [material_colors.rs](../crates/ui-egui/src/graph/material_colors.rs).
+The [material swatches](../crates/ui-egui/src/graph/material_colors.rs) supply the original colors. **Displayed fill** is the color to match on the header, quick tool or menu badge. **Ink** is the title or glyph color. The [Dark palette](../crates/ui-egui/src/appearance/graphite.rs#L40) applies the same contrast rule to material, Function and FX-Map category colors after theme overrides.
 
-| Color | Material definition IDs |
-| --- | --- |
-| `#606062` | `pixel_processor`, `value_processor` |
-| `#9A9A9B` | `fx_map` |
-| `#F7F7F7` | `channels_shuffle`, `grayscale_conversion`, `blend` |
-| `#BCE34A` | `curve` |
-| `#C4E07E` | `levels` |
-| `#66CF59` | `hsl` |
-| `#49BD83` | `gradient_map` |
-| `#41A578` | `gradient_dynamic` |
-| `#2AB29E` | `warp` |
-| `#45BACA` | `directional_warp` |
-| `#416B98` | `transformation`, `normal` |
-| `#E69BC1` | `bitmap`, `text`, `svg` |
-| `#DF729B` | `uniform` |
-| `#EB877F` | `emboss` |
-| `#EB9D46` | `blur` |
-| `#F8B87D` | `directional_blur` |
-| `#F9DA5C` | `sharpen` |
-| `#FDE674` | `distance` |
-| `#B69DD4` | `input_color`, `input_grayscale`, `input_value`, `output` |
-| `#556E70` | `dot` |
-| `#F481A0` | `graph_instance` |
+- A swatch with relative luminance of 0.50 or higher keeps its original fill and uses window ink (`#111215`).
+- A darker swatch uses white (`#FFFFFF`). If the original fill falls short of 4.5∶1 against white, Dark scales all three linear RGB channels together and rounds each displayed byte down.
 
-Material, Function and FX-Map titles, quick tools and menu badges share one rule. Prefer white (`#FFFFFF`) whenever it reaches 4.5∶1 against the final fill, including theme overrides. For a brighter fill, use window ink (`#111215`) and darken it further if needed to maintain contrast. A glyph on a neutral card uses the card fill as its background. Uniform uses dark ink on pink (`#DF729B`, 6.26∶1). Normal uses white on blue (`#416B98`, 5.55∶1). Unknown IDs use `#53565E`.
+Uniform color shows white on `#B25A7B` (4.52∶1). Directional Blur keeps its pale orange `#F8B87D` with window ink (10.83∶1). These changes affect the title and tool artwork only. The node’s image keeps its own colors.
 
-Node insertion tools keep their swatches and glyphs on hover and press. Keyboard focus remains visible. Link creation mode and the parent-size link use toolbar ink at rest.
+| Displayed fill | Ink | Original | Material definition IDs |
+| --- | --- | --- | --- |
+| `#606062` | `#FFFFFF` | `#606062` | `pixel_processor`, `value_processor` |
+| `#767677` | `#FFFFFF` | `#9A9A9B` | `fx_map` |
+| `#F7F7F7` | `#111215` | `#F7F7F7` | `channels_shuffle`, `grayscale_conversion`, `blend` |
+| `#BCE34A` | `#111215` | `#BCE34A` | `curve` |
+| `#C4E07E` | `#111215` | `#C4E07E` | `levels` |
+| `#3F8536` | `#FFFFFF` | `#66CF59` | `hsl` |
+| `#31855B` | `#FFFFFF` | `#49BD83` | `gradient_map` |
+| `#328560` | `#FFFFFF` | `#41A578` | `gradient_dynamic` |
+| `#1C8475` | `#FFFFFF` | `#2AB29E` | `warp` |
+| `#2D818D` | `#FFFFFF` | `#45BACA` | `directional_warp` |
+| `#416B98` | `#FFFFFF` | `#416B98` | `transformation`, `normal` |
+| `#9B6781` | `#FFFFFF` | `#E69BC1` | `bitmap`, `text`, `svg` |
+| `#B25A7B` | `#FFFFFF` | `#DF729B` | `uniform` |
+| `#AC615B` | `#FFFFFF` | `#EB877F` | `emboss` |
+| `#A16A2D` | `#FFFFFF` | `#EB9D46` | `blur` |
+| `#F8B87D` | `#111215` | `#F8B87D` | `directional_blur` |
+| `#F9DA5C` | `#111215` | `#F9DA5C` | `sharpen` |
+| `#FDE674` | `#111215` | `#FDE674` | `distance` |
+| `#816F97` | `#FFFFFF` | `#B69DD4` | `input_color`, `input_grayscale`, `input_value`, `output` |
+| `#B15C73` | `#FFFFFF` | `#F481A0` | `graph_instance` |
+| `#53565E` | `#FFFFFF` | `#53565E` | Unknown material definition |
+
+Node insertion tools keep their swatches and glyphs on hover and press. Keyboard focus remains visible. A glyph on a neutral card uses white against the card fill. Link creation mode and the parent-size link use toolbar ink at rest.
 
 ### Ports and routing dots
 
@@ -291,29 +301,29 @@ Node insertion tools keep their swatches and glyphs on hover and press. Keyboard
 
 A split input combines the grayscale and color halves. A resolved image output follows the actual image kind. The color socket uses its own blue so selected wires can remain pale.
 
+Material `dot`, Function `passthrough` and FX-Map Dot have no title band. Their [toolbar and menu glyphs](../crates/ui-egui/src/graph/node_badge.rs) use white directly on the panel. The original material and Function dot swatch is `#556E70` and the original `fx_dot` swatch is `#B4B4B4`. The canvas uses `dot_body` and `dot_hover` above.
+
 ### Function and FX-Map nodes
 
-| Color | `materialcraft.node` entry | Use |
-| --- | --- | --- |
-| `#A23F4A` | `header_instance` | Function instance |
-| `#E8E8EB` | `header_title` | Base text token. Colored titles use the swatch rule above. |
-| `#5C626E` | `function_constant` | Constant |
-| `#6D52B5` | `function_variables` | Variables |
-| `#A83C34` | `function_samplers` | Samplers |
-| `#3A66B0` | `function_vector` | Vector and Cast |
-| `#3B7F4C` | `function_operator` | Operator |
-| `#B35A2C` | `function_logical` | Logical, Comparison and Control |
-| `#1E8AA0` | `function_fallback` | Other categories |
-| `#FFA31A` | `function_output_color` | Function output |
-| `#D2237D` | `function_missing_color` | Missing operation |
-| `#556E70` | Material `dot` | Function passthrough |
-| `#E69D1F` | `fx_quadrant` | Quadrant |
-| `#4B996D` | `fx_switch` | Switch |
-| `#4F83B9` | `fx_iterate` | Iterate |
-| `#B4B4B4` | `fx_dot` | Dot |
-| `#232323` | `fx_symbol_color` | Symbol |
-| `#ACAFFF` | `fx_port_color` | Port |
-| `#FFD700` | `fx_root_color` | Root |
+[Function nodes](../crates/ui-egui/src/function/node_kind.rs) inside Pixel Processor and Value Processor share the standalone Function palette. The orange output color fills the card body while the header keeps its category color. The missing-operation header and output body use their original fills. [FX-Map nodes](../crates/ui-egui/src/pattern/kind.rs) use the same fill and ink for the header and the symbol panel.
+
+| Displayed fill | Ink | Original | `materialcraft.node` entry | Use |
+| --- | --- | --- | --- | --- |
+| `#A23F4A` | `#FFFFFF` | `#A23F4A` | `header_instance` | Function instance |
+| `#5C626E` | `#FFFFFF` | `#5C626E` | `function_constant` | Constant |
+| `#6D52B5` | `#FFFFFF` | `#6D52B5` | `function_variables` | Variables |
+| `#A83C34` | `#FFFFFF` | `#A83C34` | `function_samplers` | Samplers |
+| `#3A66B0` | `#FFFFFF` | `#3A66B0` | `function_vector` | Vector and Cast |
+| `#3B7F4C` | `#FFFFFF` | `#3B7F4C` | `function_operator` | Operator |
+| `#B35A2C` | `#FFFFFF` | `#B35A2C` | `function_logical` | Logical, Comparison and Control |
+| `#1B8196` | `#FFFFFF` | `#1E8AA0` | `function_fallback` | Other categories |
+| `#FFA31A` | `#111215` | `#FFA31A` | `function_output_color` | Output body |
+| `#D2237D` | `#FFFFFF` | `#D2237D` | `function_missing_color` | Missing operation or unresolved instance |
+| `#A06C12` | `#FFFFFF` | `#E69D1F` | `fx_quadrant` | Quadrant |
+| `#3F835D` | `#FFFFFF` | `#4B996D` | `fx_switch` | Switch |
+| `#4979AC` | `#FFFFFF` | `#4F83B9` | `fx_iterate` | Iterate |
+
+The [base tokens](../crates/ui-egui/src/graph/node_colors.rs) include `header_title` (`#E8E8EB`) and `fx_symbol_color` (`#232323`). Dark resolves the ink in the table against each displayed fill. FX-Map ports keep `fx_port_color` (`#ACAFFF`) and the root star uses `fx_root_color` (`#FFD700`).
 
 ### Library results
 

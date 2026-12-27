@@ -175,8 +175,8 @@ impl Headless {
     pub fn load(&mut self, path: &str) -> Result<(), AutomationError> {
         let bytes = self.read(path)?;
 
-        // Workspace save paths stay relative to their granted roots
-        let document = self.session.open_packages().into_iter().find(|entry| entry.2 == Some(path)).map(|entry| entry.0);
+        // A session supplied by a caller may have only a relative identity
+        let document = self.session.open_packages().into_iter().find(|entry| self.session.file_identity(entry.0) == Some(path)).map(|entry| entry.0);
         if let Some(document) = document {
             self.session.activate_document(document)?;
             return Ok(());
@@ -190,8 +190,10 @@ impl Headless {
             }
             Filesystem::Denied => return Err(bad("file access is not granted")),
         }
-        if self.session.path.is_some() {
-            self.session.path = Some(path.to_string());
+
+        // The engine matched the resolved file, but callers still see their original name
+        if let Some(resolved) = self.session.file_identity(self.session.document_id).map(str::to_owned) {
+            self.session.set_file_path(path.to_owned(), resolved);
         }
 
         Ok(())
@@ -210,9 +212,13 @@ impl Headless {
 
                 // Remove the workspace root's dot component without another host path lookup
                 let destination: std::path::PathBuf = destination.components().collect();
+                file_cmds::check_save_owner(&self.session, |open| open == path || Path::new(open) == destination)?;
                 (destination.to_string_lossy().into_owned(), Some((writer, save_path)))
             }
-            Filesystem::TrustedLocal => (path.clone(), None),
+            Filesystem::TrustedLocal => {
+                file_cmds::checked_local_save_path(&self.session, &path)?;
+                (path.clone(), None)
+            }
             Filesystem::Denied => return Err(bad("file access is not granted")),
         };
 
@@ -267,8 +273,8 @@ impl Headless {
         } else {
             self.session.record_saved_sbs(saved, dependency_paths);
         }
-        self.session.path = Some(path.clone());
-        self.session.modified = false;
+        self.session.set_file_path(path, saved.to_owned());
+        self.session.mark_saved();
         Ok(reply)
     }
 

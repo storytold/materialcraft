@@ -46,6 +46,14 @@ impl DocumentHistory {
         !self.redo.is_empty()
     }
 
+    /// A successful save supersedes every previous clean state, including one on
+    /// the redo stack. A delayed write may have saved a state already in history.
+    pub(crate) fn move_save_point(&mut self, saved: impl Fn(&Package) -> bool) {
+        for snapshot in self.undo.iter_mut().chain(&mut self.redo) {
+            snapshot.modified = !saved(&snapshot.pkg);
+        }
+    }
+
     /// The package of the newest recorded state that was unmodified: a save point the redo stack holds (an undo past a
     /// save), else the one the undo stack holds (the state the first edit after an open or a save started from).
     pub(crate) fn unmodified(&self) -> Option<&Package> {

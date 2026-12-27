@@ -51,9 +51,8 @@ fn press(h: &mut Harness<'static, MaterialCraftApp>, at: Pos2, pressed: bool) {
 }
 
 /// Opens the Color well of the Uniform color node's Properties and drags in its area: the colour follows the pointer
-/// while the button is held and keeps where it was released, from black, a grey and a colour. Regression: the node
-/// stores linear colour, so the picker got back a colour a float step off the one it emitted and without its hue; its
-/// area took that as a change under the drag and cancelled it.
+/// while the button is held and keeps where it was released, from black, a grey and a colour. A loss of hue or
+/// precision on the return trip used to make the area cancel the drag.
 #[test]
 fn a_drag_in_the_parameter_colour_picker_edits_live_and_sets_the_colour() {
     for start in [[0.0, 0.0, 0.0, 1.0], [0.5, 0.5, 0.5, 1.0], [0.2, 0.4, 0.6, 1.0]] {
@@ -182,6 +181,28 @@ fn graph_image_input_pickers_edit_the_selected_default() {
 
     assert_eq!(stored(&h, gray), [0.375, 0.375, 0.375, 1.0]);
     assert_eq!(stored(&h, rgb), [original[0], original[1], original[2], 0.375]);
+}
+
+#[test]
+fn the_graph_editor_hex_field_sets_the_color_seen_in_the_default_preview() {
+    let (mut h, id) = harness([0.0; 4]);
+    open_well(&mut h);
+    let editor = h.get_by_role_and_label(Role::Dialog, "Color Editor");
+    let plane = editor.get_by_label("Saturation and brightness").rect();
+    let hue = editor.get_by_label("Hue strip").rect();
+    let preview = editor.get_by_label("Color preview").rect();
+    assert!(plane.is_positive() && hue.is_positive() && preview.is_positive());
+    assert!(!plane.intersects(hue) && !plane.intersects(preview));
+    editor.get_by_label("Hex color").click();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(Event::Text("#8040c0".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let image = h.state_mut().session.cook().image(id, 0).unwrap();
+    assert_eq!(&materialcraft_engine::graph_pixels::rgba8(image, true)[..4], &[0x80, 0x40, 0xc0, 0xff]);
 }
 
 #[test]

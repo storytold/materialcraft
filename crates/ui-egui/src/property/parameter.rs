@@ -21,7 +21,6 @@ use craft_ui::text::TextField;
 use craft_ui::value_drag::{AngleDial, AngleOrientation};
 use egui::Ui;
 use materialcraft_engine::core::{Curve, CurvePoint, Gradient, GradientKey, NodeId, Value};
-use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
 use materialcraft_engine::nodes::ParameterDefinition;
 use serde_json::{Value as JsonValue, json};
 
@@ -523,7 +522,7 @@ pub(crate) fn param_row_with(
                 app.session.graph().ok().and_then(|g| g.node(node).ok()).and_then(|n| n.params.get("color_mode")).and_then(Value::as_bool) == Some(false);
             let preview = |[r, g, b, a]: [f32; 4]| {
                 let rgb = if gray { [(r + g + b) / 3.0; 3] } else { [r, g, b] };
-                Srgba::from_rgb_array(rgb.map(linear_to_srgb)).with_alpha(a)
+                Srgba::from_rgb_array(rgb).with_alpha(a)
             };
             let previous = app.parameter_gesture.get_temp::<(u64, GradientStops)>(key);
             let stops = match previous {
@@ -554,7 +553,7 @@ pub(crate) fn param_row_with(
                             {
                                 [source.color[0], source.color[1], source.color[2]]
                             } else {
-                                stop.color.to_rgb_array().map(srgb_to_linear)
+                                stop.color.to_rgb_array()
                             };
                             GradientKey { pos: stop.location, color: [rgb[0], rgb[1], rgb[2], stop.color.a], midpoint: stop.midpoint }
                         })

@@ -511,17 +511,11 @@ fn alignment_items() -> Vec<BarItem> {
     align.chain(std::iter::once(BarItem::new(CommandRef::new("ui.graph.snapToGrid")).label(tr("Snap to the grid")))).collect()
 }
 
-/// The Stack checkbox and the alignment tools as the folded group's panel shows them: three buttons a row, the first
-/// beside Stack.
+/// Keep Stack above the alignment grid so a translated caption cannot shift the first button.
 pub(super) fn alignment_panel(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     const PER_ROW: usize = 3;
-    let mut items = alignment_items();
-    let rest = items.split_off(1);
-    Row::new().show(ui, |ui, _| {
-        stack_checkbox(app, ui);
-        BarItems::new(items.clone()).glyphs(GlyphRole::Tool).show(ui);
-    });
-    for row in rest.chunks(PER_ROW) {
+    Row::new().show(ui, |ui, _| stack_checkbox(app, ui));
+    for row in alignment_items().chunks(PER_ROW) {
         BarItems::new(row.to_vec()).glyphs(GlyphRole::Tool).show(ui);
     }
 }

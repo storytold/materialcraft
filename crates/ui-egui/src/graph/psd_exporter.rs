@@ -95,7 +95,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let size = egui::vec2(tokens.size.dialog.wrap, 12.0 * (tokens.size.control.md + tokens.space.gap.row));
     let ready = !busy && !cfg!(target_arch = "wasm32") && !panel.file.trim().is_empty() && layer_count(&panel.entries) > 0;
     let button = FooterButton::new(tr("Export"), DialogRole::Accept).enabled(ready).stays_open(true);
-    let mut dialog = Dialog::new(tr("PSD EXPORTER"))
+    let mut dialog = Dialog::new(tr("PSD exporter"))
         .id_salt("psd-export")
         .modeless()
         .resizable(true)

@@ -4,7 +4,7 @@
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::IconId;
 use craft_ui::buttons::Button;
-use craft_ui::contract::{Bind, PopupKind, Props as _, RowAlign, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Gap, PopupKind, Props as _, RowAlign, Show as _, ShowContainer as _};
 use craft_ui::display::{Shade, Text};
 use craft_ui::layout_components::Row;
 use craft_ui::popover::Popover;
@@ -44,7 +44,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, param:
             app.function_json.insert(key.clone(), text.clone());
         }
         let (mut apply, mut revert) = (false, false);
-        Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
+        Row::new().fill_width().gap(Gap::Item).align(RowAlign::End).show(ui, |ui, _| {
             revert = Button::new(tr("Revert")).show(ui).clicked();
             apply = Button::new(tr("Apply")).variant(Variant::PRIMARY).show(ui).clicked();
         });

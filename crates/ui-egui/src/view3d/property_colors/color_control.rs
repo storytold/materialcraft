@@ -23,14 +23,18 @@ impl ColorControl {
         Self { id, color, channels, graph_channels, events: EditEvents::new() }
     }
 
-    /// Graph values keep their stored RGB numbers in every mode. sRGB encodes their preview only.
+    /// Graph thumbnails and the default 2D view show stored levels directly.
+    /// Interpret the same levels as linear light only when sRGB is unchecked.
     pub(super) fn preview(&self, color: Srgba, modes: &ColorModes) -> Srgba {
-        if self.graph_channels && modes.srgb { Srgba::from_rgb_array(color.to_rgb_array().map(linear_to_srgb)).with_alpha(color.a) } else { color }
+        if self.graph_channels && !modes.srgb { Srgba::from_rgb_array(color.to_rgb_array().map(linear_to_srgb)).with_alpha(color.a) } else { color }
+    }
+
+    pub(super) fn stored(&self, color: Srgba, modes: &ColorModes) -> Srgba {
+        if self.graph_channels && !modes.srgb { Srgba::from_rgb_array(color.to_rgb_array().map(srgb_to_linear)).with_alpha(color.a) } else { color }
     }
 
     pub(super) fn picked(&self, sample: Srgba, modes: &ColorModes) -> Srgba {
-        let color = sample.with_alpha(super::pick_alpha(self.color));
-        if self.graph_channels && modes.srgb { Srgba::from_rgb_array(color.to_rgb_array().map(srgb_to_linear)).with_alpha(color.a) } else { color }
+        self.stored(sample.with_alpha(super::pick_alpha(self.color)), modes)
     }
 
     pub(super) fn set(&mut self, color: Srgba) {
@@ -45,7 +49,7 @@ impl ColorControl {
     pub(super) fn row(&mut self, app: &mut MaterialCraftApp, ui: &mut Ui, label: &str, modes: &mut ColorModes) -> bool {
         let mut open = false;
         let color = self.color;
-        modes.remember(color);
+        modes.remember(self.preview(color, modes));
         Stack::new().fill_width().show(ui, |ui, _| {
             Row::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
                 eyedropper(app, ui, self.id);
@@ -64,7 +68,7 @@ impl ColorControl {
                 preview_at_pointer(ui, &picked.edit.response, kind);
                 if self.channels == Channels::Gray {
                     let rect = picked.edit.response.rect;
-                    let x = egui::lerp(rect.x_range(), color.r.clamp(0.0, 1.0));
+                    let x = egui::lerp(rect.x_range(), preview.r.clamp(0.0, 1.0));
                     let env = Env::of(ui);
                     let edge = craft_ui::style::rgba_color(env.tokens.color.text.normal);
                     let fill = craft_ui::style::rgba_color(env.tokens.color.surface.control);

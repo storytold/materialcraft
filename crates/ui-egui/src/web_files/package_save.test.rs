@@ -299,6 +299,10 @@ fn browser_save_keeps_an_edit_made_during_the_download() {
     assert!(!app.quit_confirmed, "the quit would lose the later edit");
     assert!(app.unsaved.is_none(), "the held quit stops");
     assert!(app.session.path.is_some(), "the package still names the file it downloaded");
+    app.run("edit.undo", json!({})).unwrap();
+    assert!(!app.session.modified, "undo returned to the package that was downloaded");
+    app.run("edit.redo", json!({})).unwrap();
+    assert!(app.session.modified, "redo restored the edit made after the download began");
 }
 
 /// A browser save of one package is not undone by edits to another (review on #347): the package itself is compared,
@@ -344,6 +348,28 @@ fn browser_save_keeps_text_typed_during_the_download_unsaved() {
 
     assert_eq!(app.session.graph().unwrap().attributes.label, "Typed", "the typed label is kept");
     assert!(app.session.modified, "the download does not hold the typed label");
+}
+
+#[test]
+fn a_download_between_two_updates_of_the_same_slider_keeps_the_saved_step() {
+    let (mut app, files) = app();
+    app.session.path = Some("current.mcraft".to_owned());
+    let change = |app: &mut MaterialCraftApp, seed| {
+        app.session
+            .edit_merged("seed", "Seed", |session| {
+                session.graph_mut()?.seed = seed;
+                Ok(())
+            })
+            .unwrap();
+    };
+    change(&mut app, 10);
+    PackageSave::save(&mut app);
+    change(&mut app, 20);
+    answer(&mut app, &files, Picked::Downloaded(asked_name(&files)));
+    assert!(app.session.modified);
+    app.session.undo().unwrap();
+    assert_eq!(app.session.graph().unwrap().seed, 10);
+    assert!(!app.session.modified);
 }
 
 #[test]

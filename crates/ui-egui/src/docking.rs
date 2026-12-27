@@ -474,7 +474,9 @@ fn logical_label(app: &MaterialCraftApp, panel: Panel) -> String {
                 .find(|(tab, _, _)| Some(*tab) == id)
                 .map_or_else(|| tr("Graph").to_owned(), |(_, label, _)| crate::graph::tabs::title(&label))
         }
-        Panel::View3d => match crate::view3d::renderer_label(app) {
+        // A CPU-only viewport already knows its renderer. Keep the tab width stable
+        // when the first asynchronous frame arrives during an unrelated edit.
+        Panel::View3d => match crate::view3d::renderer_label(app).or_else(|| (!app.viewport_gpu_available()).then_some("CPU ray tracer")) {
             Some(renderer) => format!("{} - {} - {}", crate::view3d::scene_label(app), tr(renderer), tr("3D View")),
             None => format!("{} - {}", crate::view3d::scene_label(app), tr("3D View")),
         },

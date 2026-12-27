@@ -150,6 +150,10 @@ impl PackageSave {
             // Release the held action if another dialog prevents the save
             Ok(_) if before_action && crate::native_dialogs::pending(app) => crate::unsaved::finish_save_dialog(app, false),
             Ok(bytes) => {
+                // A drag continued while the download waits needs its own undo entry.
+                if !copy {
+                    app.session.finish_edit();
+                }
                 let then = crate::native_dialogs::Then::DownloadPackage {
                     document: app.session.document_id,
                     copy,
@@ -163,8 +167,7 @@ impl PackageSave {
     }
 
     /// The download of `document` as `path` finished: unless it was a copy, the package now has that path, and no
-    /// unsaved changes unless it differs from `saved`, the package the bytes were made from (its resolved linked packages
-    /// aside). The package itself is compared, so edits to other packages meanwhile do not count and edits to this one, typed text included, do.
+    /// unsaved changes unless it differs from `saved`. The engine compares the document and its bundled dependencies.
     pub(crate) fn downloaded(app: &mut MaterialCraftApp, document: u64, copy: bool, path: &str, saved: &materialcraft_engine::core::Package) {
         if let Some(warning) = materialcraft_engine::file_cmds::save_warning(saved, path) {
             app.session.warn(warning);
@@ -180,14 +183,7 @@ impl PackageSave {
             return;
         }
 
-        app.session.path = Some(path.to_string());
-
-        // Refreshing dependencies during a download does not edit this document
-        let mut now = app.session.pkg.clone();
-        now.dependencies.clone_from(&saved.dependencies);
-        if now == *saved {
-            app.session.modified = false;
-        }
+        app.session.record_download(path, saved);
     }
 }
 

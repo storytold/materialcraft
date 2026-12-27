@@ -78,9 +78,10 @@ fn save_copy(session: &mut Session, parameters: &Value) -> Result<Value> {
     let path = crate::commands::strp(parameters, "path")
         .filter(|path| !path.trim().is_empty())
         .ok_or_else(|| bad("file.saveCopyAs", "a nonempty path is required"))?;
-    let path = crate::document_path::normalize(&crate::file_cmds::package_path(path));
-    if path.contains("://") || session.open_packages().iter().any(|entry| entry.2 == Some(path.as_str())) {
-        return Err(bad("file.saveCopyAs", "choose a local file that is not already open"));
+    let occupied = || bad("file.saveCopyAs", "choose a local file that is not already open");
+    let path = crate::file_cmds::checked_local_save_path(session, &crate::file_cmds::package_path(path)).map_err(|_| occupied())?;
+    if path.contains("://") || session.file_identity(session.document_id).is_some_and(|open| crate::document_path::normalize(open) == path) {
+        return Err(occupied());
     }
 
     // A closed linked archive must follow its bundled copies after the authoring sources change

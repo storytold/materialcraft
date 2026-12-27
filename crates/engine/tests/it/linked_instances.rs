@@ -31,6 +31,27 @@ fn open(session: &mut Session, package: &Package, file: &str) -> u64 {
 }
 
 #[test]
+fn finishing_a_download_keeps_changes_to_a_bundled_source_unsaved() {
+    let (source, value) = source();
+    let mut session = Session::new(source);
+    session.path = Some(std::env::temp_dir().join("materialcraft-download-source.sbs").to_string_lossy().into_owned());
+    let mut target = Package::new("Target");
+    target.graphs.push(float_graph("Target"));
+    let target_id = open(&mut session, &target, "target.sbs");
+    execute(&mut session, "graph.instance.add", &json!({"document": 0, "graph": "Source"})).unwrap();
+    let written = session.pkg.clone();
+
+    session.activate_document(0).unwrap();
+    execute(&mut session, "graph.node.param", &json!({"id": value, "param": "color", "value": [0.9, 0.1, 0.8, 1.0]})).unwrap();
+    session.activate_document(target_id).unwrap();
+    session.record_download("target.mcraft", &written);
+    assert!(session.modified, "the archive holds the earlier color");
+    let current = session.pkg.clone();
+    session.record_download("target.mcraft", &current);
+    assert!(!session.modified);
+}
+
+#[test]
 fn source_edits_update_instances_and_dirty_dependents_before_saving() {
     let (source, value) = source();
     let mut session = Session::new(source);

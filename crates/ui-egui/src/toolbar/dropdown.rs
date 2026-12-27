@@ -224,7 +224,13 @@ pub(crate) fn body(ui: &mut Ui, stack: Stack<'_>, mut contents: impl FnMut(&mut 
     );
 }
 
-/// Let the menu lay out its own non-interactive heading and expose its native role.
+/// Keep the menu's column alignment when its caption already matches the rows.
+/// Otherwise use a non-interactive group heading with an explicit body role.
 pub(crate) fn heading(ui: &mut Ui, label: &'static str) {
-    MenuItem::heading(label).show(ui);
+    let typography = &Env::of(ui).tokens.typography;
+    if typography.caption.size == typography.body.size {
+        MenuItem::heading(label).show(ui);
+    } else {
+        ListRow::new(label).caption_head().role(craft_ui::style::TypeRole::Body).show(ui);
+    }
 }

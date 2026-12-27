@@ -1,18 +1,18 @@
 //! Shared property color controls, their floating editor, and the screen picker.
 use craft_behavior::value::EditEvents;
 use craft_behavior::{ColumnWidth, IconId, Proposal};
-use craft_color_ui::ui::{AreaMode, ChannelRow, ChannelRule, ColorArea, ColorStrip, ScreenColorPicker, ScreenPick, ScreenPickerWords};
+use craft_color_ui::ui::{AreaMode, AreaShape, ChannelRow, ChannelRule, ColorArea, ColorStrip, ScreenColorPicker, ScreenPick, ScreenPickerWords};
 use craft_theme::{ModelValues, Srgba};
-use craft_ui::buttons::IconButton;
 use craft_ui::choice::{Checkbox, SwatchFace};
-use craft_ui::contract::{Bind, Gap, LabelScheme, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Bind, Gap, LabelScheme, Props as _, Show as _, ShowContainer as _, Sizing, ThemeScope};
 use craft_ui::dialog::Dialog;
-use craft_ui::display::{Picture, PictureSize, Text};
+use craft_ui::display::{Picture, PictureSize, Shade, Text};
 use craft_ui::form::FieldGroup;
 use craft_ui::layout_components::{Grid, Row, Stack};
 use craft_ui::list::{ThumbAspect, ThumbSize};
 use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
 use craft_ui::runtime::env::{Env, with_values};
+use craft_ui::sections::{DialogRole, FooterButton};
 use craft_ui::text::{NumberLook, TextField};
 use egui::Ui;
 use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
@@ -94,17 +94,8 @@ fn input(
         {
             control.set(control.picked(sample, &modes));
         }
-        if app.view3d.property_colors.material_editor == Some(id) {
-            let mut open = true;
-            Dialog::new(tr("Color Editor")).id_salt(("property-color-editor", id)).modeless().resizable(true).opened(Bind::bound(&mut open)).show(
-                ui,
-                |ui, _| {
-                    editor(app, ui, &mut control, &mut modes);
-                },
-            );
-            if !open {
-                app.view3d.property_colors.material_editor = None;
-            }
+        if app.view3d.property_colors.material_editor == Some(id) && !editor(app, ui, &mut control, &mut modes) {
+            app.view3d.property_colors.material_editor = None;
         }
     });
 
@@ -125,7 +116,8 @@ pub(crate) fn graph_input(
     input(app, ui, owner, label, color, channels, true).map(|color| color.to_array())
 }
 
-pub(crate) fn display_input(
+/// Frame and material colors are stored as linear light, independent of the graph display mode.
+pub(crate) fn linear_input(
     app: &mut MaterialCraftApp,
     ui: &mut Ui,
     owner: impl std::hash::Hash + std::fmt::Debug,
@@ -133,7 +125,15 @@ pub(crate) fn display_input(
     color: Srgba,
     channels: Channels,
 ) -> EditEvents<Srgba> {
-    input(app, ui, owner, label, color, channels, false)
+    let linear = color.to_rgb_array();
+    let displayed = linear.map(linear_to_srgb);
+    let swatch = Srgba::from_rgb_array(displayed).with_alpha(color.a);
+    input(app, ui, owner, label, swatch, channels, false).map(|picked| {
+        let rgb = picked.to_rgb_array();
+        // A change to one channel must leave the others exact, including HDR values.
+        let stored = std::array::from_fn(|i| if rgb[i] == displayed[i] { linear[i] } else { srgb_to_linear(rgb[i]) });
+        Srgba::from_rgb_array(stored).with_alpha(picked.a)
+    })
 }
 
 fn mode_checkboxes(ui: &mut Ui, modes: &mut ColorModes, stacked: bool) {
@@ -165,7 +165,7 @@ fn pick_alpha(color: Srgba) -> f32 {
 fn eyedropper(app: &mut MaterialCraftApp, ui: &mut Ui, target: egui::Id) {
     let pick = &mut app.view3d.property_colors.pick;
     let available = pick.available(Env::of(ui).view().shell().caps);
-    if IconButton::new(IconId::new("mc-picker"))
+    if crate::toolbar::option_button(IconId::new("mc-picker"))
         .label(tr("Pick color from screen"))
         .tooltip(tr("Pick color from screen"))
         .enabled(available && !pick.busy())
@@ -225,7 +225,7 @@ pub(crate) fn grayscale(app: &mut MaterialCraftApp, ui: &mut Ui, owner: impl std
 }
 
 fn channels(control: &mut ColorControl, ui: &mut Ui, modes: &mut ColorModes, hsv: bool, alpha: bool) {
-    let color = control.color;
+    let color = if hsv { control.preview(control.color, modes) } else { control.color };
     let alpha_name = if control.channels == Channels::Swatch { "Alpha (swatch only)" } else { "Alpha" };
     let model = modes.hsb(color);
     let hue_span = if control.graph_channels && modes.float { 360.0 } else { MAX_HUE_DEGREES };
@@ -264,7 +264,12 @@ fn channels(control: &mut ColorControl, ui: &mut Ui, modes: &mut ColorModes, hsv
         const HUE_SECTORS: usize = 6;
         let count = if hsv && index == 0 { HUE_SECTORS } else { 1 };
         let base = ColorModes { srgb: control.graph_channels || modes.srgb, ..*modes };
-        let stops = (0..=count).map(|i| control.preview(replace(color, base, hsv, index, i as f32 / count as f32, hue_span), modes)).collect();
+        let stops = (0..=count)
+            .map(|i| {
+                let stop = replace(color, base, hsv, index, i as f32 / count as f32, hue_span);
+                if hsv { stop } else { control.preview(stop, modes) }
+            })
+            .collect();
         let row = ChannelRow::new(tr(name), Bind::given(shown), rule).short(short).track(stops).checker(index == 3);
         if let Some(edit) = row.show(ui) {
             crate::properties::slider_underline(ui, edit.response.id);
@@ -278,7 +283,17 @@ fn channels(control: &mut ColorControl, ui: &mut Ui, modes: &mut ColorModes, hsv
                     modes.saturation = (*value / max) as f32;
                 }
             }
-            control.events.extend(edit.events.map(|v| replace(color, base, hsv, index, (v / max) as f32, hue_span)));
+            let edits = edit.events.map(|v| {
+                let updated = replace(color, base, hsv, index, (v / max) as f32, hue_span);
+                if hsv && index != 3 {
+                    control.stored(updated, modes)
+                } else if hsv {
+                    control.color.with_alpha(updated.a)
+                } else {
+                    updated
+                }
+            });
+            control.events.extend(edits);
         }
     }
 }
@@ -307,15 +322,9 @@ pub(crate) fn windows(app: &mut MaterialCraftApp, ui: &mut Ui) {
         return;
     }
 
-    let mut open = true;
     let mut modes = app.view3d.property_colors.modes[target as usize];
     let mut control = ColorControl::new(egui::Id::unique((owner, target)), color, Channels::Swatch, false);
-    Dialog::new(tr("Color Editor")).id_salt(("property-color-editor", owner, target)).modeless().resizable(true).opened(Bind::bound(&mut open)).show(
-        ui,
-        |ui, _| {
-            editor(app, ui, &mut control, &mut modes);
-        },
-    );
+    let open = editor(app, ui, &mut control, &mut modes);
     app.view3d.property_colors.modes[target as usize] = modes;
     target.edits(app, control.events);
     if !open {
@@ -323,23 +332,77 @@ pub(crate) fn windows(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 }
 
-fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, modes: &mut ColorModes) {
+/// Both the graph inspector and the 3D controls open this live, modeless editor.
+/// A dock can override chrome and field colors, so restore the window theme here.
+fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, modes: &mut ColorModes) -> bool {
+    let mut open = true;
+    let env = Env::of(ui);
+    let mut dialog = Dialog::new(tr("Color Editor"))
+        .id_salt(("property-color-editor", control.id))
+        .modeless()
+        .resizable(true)
+        .close_on_enter(false)
+        .opened(Bind::bound(&mut open));
+    let dark = crate::appearance::is_graphite(&env);
+    if let Some(root) = crate::appearance::graphite::menu_theme(&env) {
+        let tokens = &env.tokens;
+        let width = tokens.size.dialog.columns - 2.0 * tokens.space.pad.dialog;
+        let height = tokens.size.plot.width + tokens.space.gap.item + tokens.size.thumb.md;
+        dialog = dialog
+            .theme(ThemeScope::new().theme(root.clone()))
+            .default_body_size(egui::vec2(width, height))
+            .overlay(|overlay| overlay.fit_saved_layer_size_to_room(true))
+            .buttons([FooterButton::new(tr("Close"), DialogRole::Accept)]);
+        if control.channels == Channels::Swatch {
+            dialog = dialog.footer(|ui, _| {
+                Text::new(tr("Alpha is saved with the swatch only. It does not affect the render.")).shade(Shade::Muted).show(ui);
+            });
+        }
+    }
+
+    dialog.show(ui, |ui, _| {
+        let tokens = &Env::of(ui).tokens;
+        let stacked = ui.available_width() < 2.0 * tokens.size.plot.width;
+        let mut contents = |ui: &mut Ui| {
+            Stack::new().gap(Gap::Item).show(ui, |ui, _| {
+                color_plane(control, ui, modes, dark);
+                color_tools(app, ui, control, modes);
+            });
+            Stack::new().fill_width().gap(Gap::Item).show(ui, |ui, _| {
+                color_fields(app, ui, control, modes, dark);
+            });
+        };
+        if stacked {
+            Stack::new().fill_width().gap(Gap::Item).show(ui, |ui, _| contents(ui));
+        } else {
+            Row::new().fill_width().gap(Gap::Item).show(ui, |ui, _| contents(ui));
+        }
+        if !dark && control.channels == Channels::Swatch {
+            Text::new(tr("Alpha is saved with the swatch only. It does not affect the render.")).show(ui);
+        }
+    });
+    open
+}
+
+fn color_plane(control: &mut ColorControl, ui: &mut Ui, modes: &mut ColorModes, dark: bool) {
     let color = control.color;
-    modes.remember(color);
-    let hsv = modes.hsb(color);
+    let visible = control.preview(color, modes);
+    modes.remember(visible);
+    let hsv = modes.hsb(visible);
     let old = modes.area_edit.filter(|edit| edit.before == color || edit.after == color);
     let values = old.map_or_else(|| ModelValues::new(AreaMode::Hue.model().id(), &[hsv.h, hsv.s * 100.0, hsv.b * 100.0]), |edit| edit.values);
-    Row::new().show(ui, |ui, _| {
-        let area = ColorArea::new(tr("Saturation and brightness"), AreaMode::Hue, Bind::given(values)).show(ui);
+    Row::new().gap(Gap::Item).show(ui, |ui, _| {
+        let area = ColorArea::new(tr("Saturation and brightness"), AreaMode::Hue, Bind::given(values));
+        let area = if dark { area.shape(AreaShape::Square) } else { area }.show(ui);
         let hue = ColorStrip::new(tr("Hue strip"), AreaMode::Hue, Bind::given(values)).show(ui);
         for edit in [area, hue] {
             if let Some(model) = edit.events.value() {
                 modes.hue = model.values[0];
                 modes.saturation = model.values[1] / 100.0;
-                let picked = AreaMode::Hue.model().to_srgb(&model.values).with_alpha(color.a);
+                let picked = control.stored(AreaMode::Hue.model().to_srgb(&model.values).with_alpha(color.a), modes);
                 let after = match control.channels {
                     Channels::Gray => Srgba::from_rgb_array([(picked.r + picked.g + picked.b) / 3.0; 3]),
-                    Channels::Swatch | Channels::Rgb if !control.graph_channels => {
+                    _ if !control.graph_channels => {
                         Srgba::from_rgb_array(picked.to_rgb_array().map(|v| linear_to_srgb(srgb_to_linear(v)))).with_alpha(picked.a)
                     }
                     _ => picked,
@@ -349,82 +412,109 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, m
             if edit.events.ended().is_some() {
                 modes.area_edit = None;
             }
-            control.events.extend(edit.events.map(|v| AreaMode::Hue.model().to_srgb(&v.values).with_alpha(color.a)));
+            let edits = edit.events.map(|v| control.stored(AreaMode::Hue.model().to_srgb(&v.values).with_alpha(color.a), modes));
+            control.events.extend(edits);
         }
-        Stack::new().show(ui, |ui, _| {
-            let face = SwatchFace::new(control.preview(color, modes).with_alpha(1.0));
-            Picture::painter(tr("Color preview"), ThumbAspect::new(1, 1), move |p, rect| face.paint(p, rect))
-                .extent(PictureSize::Thumb(ThumbSize::Medium))
-                .description(color.to_hex())
-                .show(ui);
-            Row::new().show(ui, |ui, _| {
-                eyedropper(app, ui, control.id);
-                if icon(ui, "adjustment_invert", "Invert") {
-                    control.set(Srgba::from_rgb_array(color.to_rgb_array().map(|v| 1.0 - v)).with_alpha(color.a));
-                }
-                if icon(ui, "circle-half-tilt", "Grayscale") {
-                    let y = if control.graph_channels {
-                        (color.r + color.g + color.b) / 3.0
-                    } else {
-                        // Display colors use Rec. 709 luminance in linear space
-                        linear_to_srgb(0.2126 * srgb_to_linear(color.r) + 0.7152 * srgb_to_linear(color.g) + 0.0722 * srgb_to_linear(color.b))
-                    };
-                    control.set(Srgba::from_rgb_array([y; 3]).with_alpha(color.a));
-                }
-                let clipboard = ClipboardHandle::of(ui.ctx());
-                if icon(ui, "copy", "Copy color") && clipboard.offer(&[ClipItem::Text(color.to_hex().into())]).is_err() {
-                    app.toast(tr("Could not copy the color"), true);
-                }
-                if icon(ui, "import", "Paste color") {
-                    match clipboard.read_text().ok().flatten().and_then(|s| Srgba::from_hex(&s)) {
-                        Some(paste) => control.set(paste),
-                        None => app.toast(tr("The clipboard contains no hex color"), true),
-                    }
-                }
-            });
-            mode_checkboxes(ui, modes, false);
-        });
-        let dark = crate::appearance::is_graphite(&Env::of(ui));
-        let group = FieldGroup::new(tr("Color channels"));
-        let group = if dark { group.labels(LabelScheme::Inspector) } else { group };
-        group.show(ui, |ui, _| {
-            with_values(
-                ui,
-                |values| {
-                    if dark {
-                        values.set(NumberLook::Plain);
-                    }
-                },
-                |ui| {
-                    channels(control, ui, modes, false, control.channels != Channels::Rgb);
-                    channels(control, ui, modes, true, false);
-                },
-            );
-            if control.channels == Channels::Swatch {
-                Text::new(tr("Alpha is saved with the swatch only. It does not affect the render.")).show(ui);
-            }
-
-            let hex = TextField::new(tr("Hex color"), Bind::given(color.to_hex()));
-            let hex = if dark { hex.sizing(Sizing::FillWidth) } else { hex }.show(ui);
-            if let Some(text) = hex.events.committed() {
-                if let Some(chosen) = Srgba::from_hex(text) {
-                    control.set(chosen);
-                } else {
-                    app.toast(tr("Enter a hex RGB or RGBA color"), true);
-                }
-            }
-        });
     });
 }
 
+fn color_tools(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, modes: &ColorModes) {
+    let color = control.color;
+    let preview = control.preview(color, modes);
+    let face = SwatchFace::new(preview.with_alpha(1.0));
+    Row::new().gap(Gap::Tight).show(ui, |ui, _| {
+        Picture::painter(tr("Color preview"), ThumbAspect::new(6, 1), |p, rect| face.paint(p, rect))
+            .extent(PictureSize::Thumb(ThumbSize::Medium))
+            .description(preview.to_hex())
+            .show(ui);
+        eyedropper(app, ui, control.id);
+        if icon(ui, "adjustment_invert", "Invert") {
+            control.set(Srgba::from_rgb_array(color.to_rgb_array().map(|v| 1.0 - v)).with_alpha(color.a));
+        }
+        if icon(ui, "circle-half-tilt", "Grayscale") {
+            let y = if control.graph_channels {
+                (color.r + color.g + color.b) / 3.0
+            } else {
+                // Display colors use Rec. 709 luminance in linear space
+                linear_to_srgb(0.2126 * srgb_to_linear(color.r) + 0.7152 * srgb_to_linear(color.g) + 0.0722 * srgb_to_linear(color.b))
+            };
+            control.set(Srgba::from_rgb_array([y; 3]).with_alpha(color.a));
+        }
+        let clipboard = ClipboardHandle::of(ui.ctx());
+        if icon(ui, "copy", "Copy color") && clipboard.offer(&[ClipItem::Text(preview.to_hex().into())]).is_err() {
+            app.toast(tr("Could not copy the color"), true);
+        }
+        if icon(ui, "import", "Paste color") {
+            match clipboard.read_text().ok().flatten().and_then(|s| Srgba::from_hex(&s)) {
+                Some(paste) => control.set(control.stored(paste, modes)),
+                None => app.toast(tr("The clipboard contains no hex color"), true),
+            }
+        }
+    });
+}
+
+fn color_fields(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, modes: &mut ColorModes, dark: bool) {
+    let group = FieldGroup::new(tr("Color channels"));
+    let group = if dark { group.labels(LabelScheme::Inspector).gap(Gap::Item) } else { group };
+    group.show(ui, |ui, _| {
+        with_values(
+            ui,
+            |values| {
+                if dark {
+                    values.set(NumberLook::Plain);
+                }
+            },
+            |ui| {
+                channels(control, ui, modes, false, control.channels != Channels::Rgb);
+                channels(control, ui, modes, true, false);
+            },
+        );
+    });
+    Row::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
+        Text::new(tr("Hex")).show(ui);
+        let hex = TextField::new(tr("Hex color"), Bind::given(control.preview(control.color, modes).to_hex())).sizing(Sizing::FillWidth).show(ui);
+        if let Some(text) = hex.events.committed() {
+            if let Some(chosen) = Srgba::from_hex(text) {
+                control.set(control.stored(chosen, modes));
+            } else {
+                app.toast(tr("Enter a hex RGB or RGBA color"), true);
+            }
+        }
+    });
+    mode_checkboxes(ui, modes, false);
+}
+
 fn icon(ui: &mut Ui, glyph: &'static str, name: &'static str) -> bool {
-    IconButton::new(IconId::new(glyph)).label(tr(name)).tooltip(tr(name)).show(ui).clicked()
+    crate::toolbar::option_button(IconId::new(glyph)).label(tr(name)).tooltip(tr(name)).show(ui).clicked()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_graph_pick_matches_the_cooked_preview_and_the_selected_display_space() {
+        use materialcraft_engine::{execute, graph_pixels, new_session};
+        let mut session = new_session();
+        let sample = Srgba::from_hex("#8040c0").unwrap();
+        let control = ColorControl::new(egui::Id::NULL, Srgba::BLACK, Channels::Rgba, true);
+        for (def, param) in [("uniform", "color"), ("input_color", "default")] {
+            let id = execute(&mut session, "graph.node.add", &json!({"def":def})).unwrap()["id"].as_u64().unwrap();
+            for modes in [ColorModes::default(), ColorModes { srgb: false, ..ColorModes::default() }] {
+                let picked = control.picked(sample, &modes);
+                if modes.srgb {
+                    assert_eq!(picked, sample);
+                }
+                execute(&mut session, "graph.node.param", &json!({"id":id,"param":param,"value":picked.to_array()})).unwrap();
+                let image = session.cook().image(materialcraft_engine::core::NodeId(id), 0).unwrap();
+                let preview = graph_pixels::rgba8(image, modes.srgb);
+                let swatch = control.preview(picked, &modes);
+                assert_eq!(&preview[..4], &swatch.to_rgba().0);
+                assert_eq!(&preview[..4], &sample.to_rgba().0);
+            }
+        }
+    }
 
     #[test]
     fn picking_from_clear_shows_the_sample_and_preserves_partial_frame_opacity() {

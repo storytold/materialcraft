@@ -335,6 +335,30 @@ fn fx_map_card_title_stays_visible_on_hover() {
 }
 
 #[test]
+fn dark_node_headers_and_tools_use_white_until_the_pale_families() {
+    let frames = Frames::new(new_session());
+    let env = craft_ui::runtime::env::Env::of_root(&frames.ctx);
+    let cx = craft_ui::style::StyleCx::of_env(&frames.ctx, &env);
+    let palette = super::NodePalette::from_style(&cx);
+    let minimum = craft_theme::text_contrast_min(cx.contrast());
+    let colored = ["blur", "uniform", "hsl", "gradient_map", "text"].map(NodeType::Material);
+
+    for kind in colored.into_iter().chain([NodeType::Function("min")]) {
+        let band = palette.tone(kind);
+        let ink = palette.swatch_ink(band, &cx);
+        assert_eq!(ink, craft_theme::Rgba::WHITE, "{band:?}");
+        assert!(craft_theme::contrast_ratio(ink, band) >= minimum);
+    }
+
+    for def in ["directional_blur", "levels", "blend"] {
+        let band = palette.tone(NodeType::Material(def));
+        let ink = palette.swatch_ink(band, &cx);
+        assert!(craft_theme::relative_luminance(ink) < craft_theme::relative_luminance(band), "{def}");
+        assert!(craft_theme::contrast_ratio(ink, band) >= minimum);
+    }
+}
+
+#[test]
 fn material_node_titles_contrast_with_their_bands() {
     let mut frames = Frames::new(new_session());
     for (index, def) in ["uniform", "input_value", "blend", "output", "pixel_processor"].into_iter().enumerate() {
