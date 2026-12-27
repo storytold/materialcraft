@@ -6,6 +6,7 @@ use crate::node_library::{CATEGORIES, LibraryCanvas, LibraryEntry, LibraryItem, 
 use crate::{FunctionGraphTarget, Result, Session, cmd};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::sync::{Arc, Weak};
 
 const ADD: &str = "library.add";
 
@@ -34,25 +35,35 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     ]
 }
 
+/// Weak handles keep addresses unique and force Arc::make_mut to detach before an in-place edit.
+/// The catalog must not keep a replaced package's graphs or resources alive.
+pub(crate) struct ResolvedEntries {
+    library: Weak<NodeLibrary>,
+    packages: Vec<(String, Weak<materialcraft_core::Package>)>,
+    entries: Arc<Vec<LibraryEntry>>,
+}
+
 impl Session {
     /// The library's entries, resolved against this session's loaded packages, shared: the same `Arc` while the
     /// library and the `sbs://` packages are the same. Project files are left out of the check: entries never list
     /// them, and they change on every edit of a saved document.
-    pub fn library_entries(&self) -> std::sync::Arc<Vec<LibraryEntry>> {
-        let key = || {
-            let sources = self.pkg.dependencies.iter().filter(|(path, _)| path.starts_with("sbs://"));
-            std::iter::once(("", std::sync::Arc::as_ptr(&self.library) as usize))
-                .chain(sources.map(|(path, package)| (path.as_str(), std::sync::Arc::as_ptr(package) as usize)))
-        };
+    pub fn library_entries(&self) -> Arc<Vec<LibraryEntry>> {
+        let sources = || self.pkg.dependencies.iter().filter(|(path, _)| path.starts_with("sbs://"));
         let mut held = self.library_entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match &*held {
-            Some((resolved, entries)) if resolved.iter().map(|(path, address)| (path.as_str(), *address)).eq(key()) => entries.clone(),
-            _ => {
-                let entries = std::sync::Arc::new(self.library.entries(&self.pkg.dependencies));
-                *held = Some((key().map(|(path, address)| (path.to_owned(), address)).collect(), entries.clone()));
-                entries
-            }
+        if let Some(cached) = &*held
+            && cached.library.as_ptr() == Arc::as_ptr(&self.library)
+            && cached.packages.iter().map(|(path, source)| (path, source.as_ptr())).eq(sources().map(|(path, package)| (path, Arc::as_ptr(package))))
+        {
+            return cached.entries.clone();
         }
+
+        let entries = Arc::new(self.library.entries(&self.pkg.dependencies));
+        *held = Some(ResolvedEntries {
+            library: Arc::downgrade(&self.library),
+            packages: sources().map(|(path, package)| (path.clone(), Arc::downgrade(package))).collect(),
+            entries: entries.clone(),
+        });
+        entries
     }
 }
 
