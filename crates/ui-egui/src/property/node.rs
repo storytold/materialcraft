@@ -479,7 +479,8 @@ fn instance_param(
         ui.push_id(node.id, |ui| {
             input_editor(app, ui, entry, &current, unsaved, actions, |app, events| {
                 let _ = edit_commit::send(app, events, "graph.node.param", |value| json!({"id": node.id.0, "param": entry.id, "value": value}));
-            })
+            });
+            super::transform_action::show_instance(app, ui, node.id, entry, &current);
         });
     };
     if let Some(descriptor) = descriptor
@@ -610,6 +611,53 @@ mod tests {
         let select = harness.get_all(By::new().role(egui::accesskit::Role::ComboBox)).map(|select| select.rect().width()).fold(0.0, f32::max);
 
         assert!(select > width / 2.0, "a base enum's select fills the panel: {select}");
+    }
+
+    #[test]
+    fn instance_matrix_actions_follow_the_widget_and_undo_only_the_override() {
+        use materialcraft_engine::core::{GraphInputWidget, ValueType};
+
+        for (name, expected) in [("transformation", Some([0.0, -3.0, 2.0, 0.0])), ("straighttransform", Some([0.0, 2.0, -3.0, 0.0])), ("slider", None)] {
+            let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+            app.session.graph_mut().unwrap().name = "Source".into();
+            app.run("graph.node.add", json!({"def": "output"})).unwrap();
+            app.run("graph.exposed.add", json!({"id": "basis", "label": "Basis", "default": {"t": "float4", "v": [2, 0, 0, 3]}})).unwrap();
+            let mut widget = GraphInputWidget::for_type(ValueType::Float4);
+            let _ = widget.select(name.into());
+            let entry = app.session.graph_mut().unwrap().exposed.iter_mut().find(|entry| entry.id == "basis").unwrap();
+            entry.widget = Some(Box::new(widget));
+            app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+            let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+            let before = app.session.pkg.clone();
+            let mut harness = Harness::builder().with_size(egui::vec2(420.0, 1100.0)).with_context_setup(install_decimal_point_runtime).build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node, None);
+                },
+                app,
+            );
+            harness.run();
+
+            let turn = By::new().role(egui::accesskit::Role::Button).label("Rotate 90° clockwise");
+            let Some(expected) = expected else {
+                assert!(harness.query(turn).is_none(), "a generic vector has no transform actions");
+                continue;
+            };
+            harness.get(turn).click();
+            harness.run();
+
+            let matrix = |app: &MaterialCraftApp| app.session.graph().unwrap().node(instance).unwrap().params["basis"].clone();
+            assert_eq!(matrix(harness.state()), Value::Float4(expected), "{name}");
+            harness.get_by_role_and_label(egui::accesskit::Role::Button, "Twice the size").click();
+            harness.run();
+
+            let factor = if name == "transformation" { 0.5 } else { 2.0 };
+            assert_eq!(matrix(harness.state()), Value::Float4(expected.map(|v| v * factor)), "{name} composes the override");
+            harness.state_mut().run("edit.undo", json!({})).unwrap();
+            assert_eq!(matrix(harness.state()), Value::Float4(expected), "{name} undoes one action");
+            harness.state_mut().run("edit.undo", json!({})).unwrap();
+            assert_eq!(harness.state().session.pkg, before, "{name} restores the inherited matrix");
+        }
     }
 
     #[test]
