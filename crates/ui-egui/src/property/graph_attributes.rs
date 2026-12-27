@@ -112,7 +112,7 @@ mod tests {
         let inspected = GraphTarget::active(&app.session);
         app.session.graph_mut().unwrap().name = "Surface".into();
         app.session.path = Some("materials/Tools.sbs".into());
-        app.run("file.new", json!({"name": "Other", "template": "empty"})).unwrap();
+        app.run("file.new", json!({"name": "Other", "template": "empty", "newPackage": true})).unwrap();
         app.session.graph_mut().unwrap().name = "Surface".into();
         let current = GraphTarget::active(&app.session);
 
