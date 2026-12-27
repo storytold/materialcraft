@@ -16,7 +16,6 @@ pub(crate) use graphite::{graph_theme, is_graphite, is_graphite_style};
 /// Preserve the IDs already stored in preferences and used by automation.
 const PRO: &str = "craft.pro";
 const ARTCRAFT: &str = "craft.artcraft";
-const PRO_LIGHT_GRAY: &str = "craft.pro-light-gray";
 
 /// A built-in theme's id; an id that fails the form check reads as the suite default rather than panicking.
 fn theme(id: &str) -> ThemeId {
@@ -46,14 +45,13 @@ impl Brightness {
         match self {
             Self::Dark => ARTCRAFT,
             Self::MediumDark | Self::Light => PRO,
-            Self::MediumLight => PRO_LIGHT_GRAY,
         }
     }
 
     pub(crate) fn mode(self) -> Mode {
         match self {
             Self::Dark | Self::MediumDark => Mode::Dark,
-            Self::MediumLight | Self::Light => Mode::Light,
+            Self::Light => Mode::Light,
         }
     }
 
@@ -67,13 +65,13 @@ impl Brightness {
 }
 
 /// Keep the Preferences list, saved selections and automation in the same order.
-pub(crate) fn brightness_choices() -> [(ThemePair, ModeChoice); 4] {
+pub(crate) fn brightness_choices() -> [(ThemePair, ModeChoice); Brightness::ALL.len()] {
     Brightness::ALL.map(Brightness::choice)
 }
 
 /// The names of [`brightness_choices`], in the same order, in the UI language.
-pub(crate) fn brightness_labels() -> [&'static str; 4] {
-    [tr("Dark"), tr("Medium dark"), tr("Medium light"), tr("Light")]
+pub(crate) fn brightness_labels() -> [&'static str; Brightness::ALL.len()] {
+    [tr("Dark"), tr("Medium dark"), tr("Light")]
 }
 
 fn selection(prefs: &Prefs) -> (ThemeId, ModeChoice, Size) {

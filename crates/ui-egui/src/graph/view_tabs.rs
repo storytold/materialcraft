@@ -533,7 +533,7 @@ mod tests {
         assert!(toggle_float(&mut app, first));
         show_in(&mut app, first, false, |_| {});
 
-        let (theme, mode) = crate::appearance::brightness_choices()[3].clone();
+        let (theme, mode) = crate::theme::Brightness::Light.choice();
         app.ui.prefs.appearance.theme = Some(theme);
         app.ui.prefs.appearance.mode = Some(mode);
         app.ui.prefs.accent = crate::theme::Accent::Green;

@@ -9,10 +9,23 @@ use super::LibraryIcons;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppearancePrefs {
+    #[serde(deserialize_with = "read_theme")]
     pub theme: Option<craft_theme::ThemePair>,
     pub mode: Option<craft_theme::ModeChoice>,
     pub size: Option<craft_theme::Size>,
     pub set: Option<craft_theme::ComponentSet>,
+}
+
+/// Migrate the retired pair before CraftLib can resolve it as a separate built-in theme.
+fn read_theme<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<craft_theme::ThemePair>, D::Error> {
+    let mut theme = Option::<craft_theme::ThemePair>::deserialize(deserializer)?;
+    if let Some(pair) = &theme
+        && pair.light.as_str() == "craft.pro-light-gray"
+        && pair.dark == pair.light
+    {
+        theme = Some(crate::theme::Brightness::Light.choice().0);
+    }
+    Ok(theme)
 }
 
 /// Preferences (Edit ▸ Preferences)
@@ -163,7 +176,7 @@ mod tests {
         assert_eq!(legacy, old, "the retired main toolbar setting leaves the rest of the preferences intact");
         assert_eq!(old.appearance, Prefs::default().appearance);
 
-        let (theme, mode) = crate::appearance::brightness_choices()[3].clone();
+        let (theme, mode) = crate::theme::Brightness::Light.choice();
         let appearance = AppearancePrefs { theme: Some(theme), mode: Some(mode), size: Some(craft_theme::Size::Comfortable), ..Default::default() };
         assert_ne!(appearance, old.appearance);
         let p = Prefs {
@@ -184,6 +197,22 @@ mod tests {
         assert_eq!((v["recentLimit"].clone(), v["invertZoom"].clone()), (serde_json::json!(4), serde_json::json!(true)));
         assert!(v.get("appearance").is_some(), "the theme choice is saved under `appearance`");
         assert_eq!(serde_json::from_value::<Prefs>(v).unwrap(), p);
+    }
+
+    #[test]
+    fn a_retired_light_theme_loads_and_saves_as_light() {
+        let (theme, mode) = crate::theme::Brightness::Light.choice();
+        let old = craft_theme::ThemeId::parse("craft.pro-light-gray").unwrap();
+        let saved = AppearancePrefs {
+            theme: Some(craft_theme::ThemePair::same(old)),
+            mode: Some(mode),
+            size: Some(craft_theme::Size::Comfortable),
+            ..Default::default()
+        };
+        let loaded: AppearancePrefs = serde_json::from_value(serde_json::to_value(&saved).unwrap()).unwrap();
+        let expected = AppearancePrefs { theme: Some(theme), ..saved };
+        assert_eq!(loaded, expected);
+        assert_eq!(serde_json::to_value(loaded).unwrap(), serde_json::to_value(expected).unwrap());
     }
 
     #[test]

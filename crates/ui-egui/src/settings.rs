@@ -174,7 +174,8 @@ mod tests {
     fn an_old_brightness_value_reads_as_its_theme_and_an_unknown_one_as_the_default() {
         let parsed = |brightness: &str| parse_eframe(eframe_file(&format!("brightness:{brightness}")).as_bytes()).unwrap().0.prefs.appearance;
         let choices = crate::appearance::brightness_choices();
-        let levels = ["dark", "mediumDark", "mediumLight", "light"];
+        let levels = ["dark", "mediumDark", "light"];
+        assert_eq!(parsed("mediumLight"), parsed("light"), "the retired level imports as Light");
         let read: Vec<_> = levels.iter().map(|level| parsed(level)).collect();
         for (appearance, (theme, mode)) in read.iter().zip(choices.iter()) {
             assert_eq!((appearance.theme.as_ref(), appearance.mode.as_ref()), (Some(theme), Some(mode)));

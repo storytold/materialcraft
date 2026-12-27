@@ -25,7 +25,6 @@ impl Brightness {
     }
 
     pub(crate) const fn palette_for(self, choice: Accent) -> Palette {
-        const MEDIUM_LIGHT_WINDOW: Rgba = rgb(0xe2e3e4);
         const DARK_RAISED: Rgba = rgb(0x33353c);
         const DARK_MUTED: Rgba = rgb(0xa8a8ac);
         const MEDIUM_DARK_RAISED: Rgba = rgb(0x434750);
@@ -58,19 +57,6 @@ impl Brightness {
                 asset_hover: MEDIUM_DARK_RAISED,
                 accent: AccentColors::medium_dark(choice, MEDIUM_DARK_MUTED, MEDIUM_DARK_RAISED),
             },
-            Self::MediumLight => Palette {
-                window: MEDIUM_LIGHT_WINDOW,
-                canvas: rgb(0x808284),
-                panel: rgb(0xc4c5c6),
-                raised: rgb(0xabadaf),
-                pressed: rgb(0x96989a),
-                muted: rgb(0x343536),
-                text: rgb(0x0a0c0d),
-                toolbar_glyph: rgb(0x37393a),
-                toolbar_disabled: rgb(0x67696b),
-                asset_hover: MEDIUM_LIGHT_WINDOW,
-                accent: AccentColors::medium_light(choice),
-            },
             Self::Light => Palette {
                 window: rgb(0xfafbfc),
                 canvas: rgb(0xc9ced4),
@@ -87,11 +73,10 @@ impl Brightness {
         }
     }
 
-    /// Keep neutral control fills and dialog titles separate from the light workspaces.
+    /// Keep neutral control fills and dialog titles separate from the light workspace.
     pub(super) const fn title_surface(self) -> Rgba {
         match self {
             Self::Light => rgb(0xeff1f5),
-            Self::MediumLight => rgb(0xb5bbc6),
             Self::Dark | Self::MediumDark => self.palette().canvas,
         }
     }

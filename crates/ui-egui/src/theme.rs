@@ -1,5 +1,5 @@
 //! Design tokens and egui styling: the Craft look shared with the sibling apps (cool slate greys in
-//! four brightness levels, flat faces with soft corners, panels as rounded cards and one accent
+//! three brightness levels, flat faces with soft corners, panels as rounded cards and one accent
 //! colour). Our own palette and widgets; no third-party assets.
 
 use egui::{Color32, CornerRadius};
@@ -10,7 +10,7 @@ use egui::{Color32, CornerRadius};
 #[serde(rename_all = "camelCase")]
 pub enum Brightness {
     MediumDark,
-    MediumLight,
+    #[serde(alias = "mediumLight")]
     Light,
     #[default]
     #[serde(other)]
@@ -18,7 +18,7 @@ pub enum Brightness {
 }
 
 impl Brightness {
-    pub(crate) const ALL: [Self; 4] = [Self::Dark, Self::MediumDark, Self::MediumLight, Self::Light];
+    pub(crate) const ALL: [Self; 3] = [Self::Dark, Self::MediumDark, Self::Light];
 }
 
 /// Preferences › General › Accent color. The theme supplies the accent unless the user selects a colour.
@@ -107,7 +107,7 @@ pub(crate) const fn rgb(hex: u32) -> craft_theme::Rgba {
 pub struct Tokens {
     /// Preset used when applying an accent outside the running workspace.
     pub brightness: Brightness,
-    /// Light lettering on dark faces (false for the light brightness levels).
+    /// Light lettering on dark faces.
     pub dark: bool,
     /// The window's frame: menu bar, status bar and the margins around the cards.
     pub chrome: Color32,

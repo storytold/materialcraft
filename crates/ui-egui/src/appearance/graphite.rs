@@ -1,4 +1,4 @@
-//! Graphite shares control styles, metrics and color roles across all four palettes.
+//! Graphite shares control styles, metrics and color roles across all palettes.
 
 mod accent_colors;
 mod palette;

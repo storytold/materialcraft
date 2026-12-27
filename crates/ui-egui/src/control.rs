@@ -1196,7 +1196,7 @@ mod tests {
         let before = app.ui.prefs.appearance.clone();
         let r = handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"brightness": "light"}}));
         assert_eq!(r["ok"], json!(true), "{r}");
-        let (theme, mode) = crate::appearance::brightness_choices()[3].clone();
+        let (theme, mode) = crate::theme::Brightness::Light.choice();
         assert_eq!((app.ui.prefs.appearance.theme.as_ref(), app.ui.prefs.appearance.mode.as_ref()), (Some(&theme), Some(&mode)));
         assert_ne!(app.ui.prefs.appearance, before, "light is not the default level");
     }
