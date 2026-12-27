@@ -76,8 +76,12 @@ impl ParameterTarget {
             }
             weights
         };
-        if capture_channels && !channels.iter().any(|&name| node.functions.contains_key(name) || node.bindings.contains_key(name)) {
-            return Ok(channel_weights(&node.params));
+        if capture_channels
+            && !channels.iter().any(|&name| node.functions.contains_key(name) || node.bindings.contains_key(name))
+            && let Some(definition) = materialcraft_nodes::find(&node.def)
+        {
+            let resolved = materialcraft_nodes::resolve_params(definition, &node.params);
+            return Ok(channel_weights(&resolved));
         }
 
         if capture_channels || self.function(graph).is_some() {

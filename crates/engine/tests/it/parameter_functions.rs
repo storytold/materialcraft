@@ -86,6 +86,23 @@ fn constant_weights_capture_the_grayscale_channels_before_overriding_them() {
 }
 
 #[test]
+fn grayscale_weights_capture_resolved_channels_outside_the_slider_range() {
+    let mut session = new_session();
+    session.graph_mut().unwrap().size = [4; 2];
+    let owner = node(&mut session, "grayscale_conversion");
+    for (channel, value) in [("red", 20.0), ("green", -20.0), ("blue", 2.0)] {
+        command(&mut session, "graph.node.param", json!({"id": owner, "param": channel, "value": value}));
+    }
+    let expected = Value::Float4([17.0, -16.0, 2.0, 0.0]);
+    let info = command(&mut session, "graph.node.parameterInfo", json!({"id": owner, "param": "weights"}));
+    assert_eq!(info["value"], json!(expected));
+
+    command(&mut session, "graph.node.function", json!({"id": owner, "param": "weights", "mode": "constant"}));
+    let function = &session.graph().unwrap().node(owner).unwrap().functions["weights"];
+    assert_eq!(function.nodes[0].value, Some(expected));
+}
+
+#[test]
 fn grayscale_constant_uses_driven_channels_until_the_vector_takes_over() {
     let mut session = new_session();
     session.graph_mut().unwrap().size = [4; 2];
