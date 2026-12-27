@@ -11,12 +11,14 @@ use craft_ui::runtime::env::{Env, Label, with_values};
 use craft_ui::style::{UiTokens, rgba_color};
 use egui::Ui;
 
+use crate::appearance::motion::{Trigger, blend, fade};
+
 /// Pair a held check or radio mark with the same neutral as a held accent button.
 fn indicator_colors(colors: &mut craft_theme::ColorTokens, held: bool) {
     colors.text.on_accent_indicator = super::ACTIVE_GLYPH;
     colors.text.on_accent_fill = super::ACTIVE_GLYPH;
     if held {
-        colors.state.pressed = colors.surface.canvas;
+        colors.state.pressed = colors.surface.title;
         colors.accent.indicator_pressed = super::held_accent_fill(colors);
         colors.accent.fill_pressed = colors.accent.indicator_pressed;
     } else {
@@ -30,7 +32,7 @@ fn radio<T: craft_behavior::Value>(looks: &mut Looks) {
             return Radio::style(cx, key);
         }
         let mut tokens = cx.tokens.tokens().as_ref().clone();
-        indicator_colors(&mut tokens.color, cx.env::<super::ButtonHeld>().0);
+        indicator_colors(&mut tokens.color, cx.env::<super::ButtonHeld>().down);
         let tokens = UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
         let mut face = *cx;
         face.tokens = &tokens;
@@ -52,7 +54,7 @@ pub(super) fn install(looks: &mut Looks) {
         if cx.env::<super::ButtonNavigation>().0 {
             tokens.color.line.focus = Rgba::TRANSPARENT;
         }
-        indicator_colors(&mut tokens.color, cx.env::<super::ButtonHeld>().0);
+        indicator_colors(&mut tokens.color, cx.env::<super::ButtonHeld>().down);
         let mut side = cx.control_of(ControlSize::Sm).height;
         if cx.env::<ChoiceLook>() == ChoiceLook::Fill {
             // Keep the native mark and focus ring. The full-sized backing supplies the fill and edge.
@@ -88,16 +90,22 @@ pub(crate) fn show_at(ui: &mut Ui, check: Checkbox<'_>, slot: egui::Rect, checke
     if let Some(backing) = backing {
         let colors = &env.tokens.color;
         let radius = env.tokens.shape.radius.control;
-        // Craft can still report a press on the release frame. Only a held pointer gets the pressed fill.
-        if env.enabled && !env.read_only && pressed(&out.response) && super::ButtonHeld::visible(&env) {
-            let fill = if checked { super::held_accent_fill(colors) } else { colors.surface.canvas };
-            ui.painter().set(backing, egui::Shape::rect_filled(slot, radius, rgba_color(fill)));
-        } else if out.events.landed().copied().unwrap_or(checked) {
-            let fill = if env.enabled { colors.accent.fill } else { colors.text.disabled };
-            ui.painter().set(backing, egui::Shape::rect_filled(slot, radius, rgba_color(fill)));
-        } else if env.enabled {
-            let edge = egui::Stroke::new(env.tokens.stroke.thin, rgba_color(colors.line.control_edge));
-            ui.painter().set(backing, egui::epaint::RectShape::new(slot, radius, rgba_color(colors.surface.sunken), edge, egui::StrokeKind::Inside));
+        let checked = out.events.landed().copied().unwrap_or(checked);
+        if env.enabled {
+            // Keep the mark and accessibility state immediate. Fade only the well beneath them
+            let held = !env.read_only && pressed(&out.response) && super::ButtonHeld::visible(&env);
+            let on = fade(ui.ctx(), &env, out.response.id.with("checkbox-on"), checked, Trigger::State);
+            let press = fade(ui.ctx(), &env, out.response.id.with("checkbox-press"), held, Trigger::State);
+            let mut fill = blend(rgba_color(colors.surface.sunken), rgba_color(colors.accent.fill), on);
+            if press > 0.0 {
+                let down = blend(rgba_color(colors.surface.title), rgba_color(super::held_accent_fill(colors)), on);
+                fill = blend(fill, down, press);
+            }
+            let line = blend(rgba_color(colors.line.control_edge), egui::Color32::TRANSPARENT, on.max(press));
+            let edge = egui::Stroke::new(env.tokens.stroke.thin, line);
+            ui.painter().set(backing, egui::epaint::RectShape::new(slot, radius, fill, edge, egui::StrokeKind::Inside));
+        } else if checked {
+            ui.painter().set(backing, egui::Shape::rect_filled(slot, radius, rgba_color(colors.text.disabled)));
         }
     }
     out

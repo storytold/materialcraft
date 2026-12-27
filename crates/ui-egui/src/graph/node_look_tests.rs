@@ -136,6 +136,19 @@ fn check_title_hover(frames: &mut Frames, id: NodeId, kind: NodeType<'_>) {
     assert!(title_visible(frames), "{title} should return when the pointer leaves");
 }
 
+fn card_outlines(frames: &mut Frames, card: Rect) -> Vec<egui::Color32> {
+    frames
+        .draw_frame(Vec::new(), Modifiers::NONE)
+        .into_iter()
+        .filter_map(|part| match part.shape {
+            egui::Shape::Rect(r) if !r.stroke.is_empty() && r.rect.expand(1.0).contains_rect(card) && card.expand(1.0).contains_rect(r.rect) => {
+                Some(r.stroke.color)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// Every editor uses the same hover outline and a single, persistent selection edge.
 fn check_card_outlines(frames: &mut Frames, card: Rect) {
     frames.run(vec![egui::Event::PointerMoved(card.center())], Modifiers::NONE);
@@ -145,18 +158,43 @@ fn check_card_outlines(frames: &mut Frames, card: Rect) {
     frames.click(card.center(), Modifiers::NONE);
     frames.run(vec![egui::Event::PointerGone], Modifiers::NONE);
     settle(frames);
-    let outlines: Vec<_> = frames
-        .draw_frame(Vec::new(), Modifiers::NONE)
-        .into_iter()
-        .filter_map(|part| match part.shape {
-            egui::Shape::Rect(r) if !r.stroke.is_empty() && r.rect.expand(1.0).contains_rect(card) && card.expand(1.0).contains_rect(r.rect) => {
-                Some(r.stroke.color)
-            }
-            _ => None,
-        })
-        .collect();
+    let outlines = card_outlines(frames, card);
     let env = craft_ui::runtime::env::Env::of_root(&frames.ctx);
     assert_eq!(outlines, [craft_ui::style::rgba_color(env.tokens.color.text.normal)]);
+}
+
+#[test]
+fn selecting_a_card_mid_hover_continues_one_edge_then_fades_it_out() {
+    let mut frames = Frames::new(new_session());
+    let id = add(&mut frames, "uniform", [0.0, 0.0]);
+    frames.app.run("graph.select", json!({"ids":[]})).unwrap();
+    frames.app.ui.frame_all = true;
+    settle(&mut frames);
+    let card = frames.app.graph.rects.iter().find(|(node, _)| *node == id).unwrap().1;
+    let alpha = |frames: &mut Frames| {
+        let outlines = card_outlines(frames, card);
+        assert!(outlines.len() <= 1, "hover and selection painted separate edges");
+        outlines.first().map_or(0, |ink| ink.a())
+    };
+    assert_eq!(alpha(&mut frames), 0);
+    frames.run(vec![egui::Event::PointerMoved(card.center())], Modifiers::NONE);
+    let entering = (0..16).map(|_| alpha(&mut frames)).find(|&a| a > 0).expect("hover starts");
+
+    frames.app.run("graph.select", json!({"ids":[id]})).unwrap();
+    frames.run(vec![egui::Event::PointerGone], Modifiers::NONE);
+    let mut selected = entering;
+    for _ in 0..8 {
+        let current = alpha(&mut frames);
+        assert!(current >= selected, "selection should continue from the hover opacity");
+        selected = current;
+    }
+    assert!(selected > entering, "the hover should have shown an intermediate opacity");
+
+    frames.app.run("graph.select", json!({"ids":[]})).unwrap();
+    let leaving: Vec<_> = (0..16).map(|_| alpha(&mut frames)).collect();
+    assert!(leaving.iter().any(|&a| a > 0 && a < selected));
+    assert!(leaving.windows(2).all(|pair| pair[1] <= pair[0]));
+    assert_eq!(leaving.last(), Some(&0));
 }
 
 #[test]
@@ -313,6 +351,152 @@ fn a_wire_drag_keeps_the_target_header_over_its_preview() {
     settle(&mut frames);
     assert!(frames.app.session.graph().unwrap().connections.iter().any(|wire| wire.from == source && wire.to == target));
     assert!(!frames.paints_node_tone(card, NodeType::Material("blur")), "ordinary hover resumes after release");
+}
+
+/// Sample the moving end between the cards, where a permanent socket or its hover plate cannot satisfy the check.
+fn check_wire_endpoint(frames: &mut Frames, from: egui::Pos2, to: egui::Pos2) {
+    use egui::{Event, PointerButton, Shape};
+
+    let accent = crate::theme::Tokens::get(&frames.ctx).accent_strong;
+    let endpoint = |shapes: &[egui::epaint::ClippedShape], at: egui::Pos2| {
+        shapes.iter().any(|s| matches!(&s.shape, Shape::Circle(c) if s.clip_rect.contains(at) && c.center.distance(at) < 1.0 && c.fill == accent))
+    };
+    // Direct hover and a snapped wire must use the same joined label and socket,
+    // without an extra ring or a drop outline above it
+    let plate = |shapes: &[egui::epaint::ClippedShape]| {
+        let (at, rect) = shapes
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, s)| match &s.shape {
+                Shape::Rect(r)
+                    if s.shape.texture_id() == egui::TextureId::default()
+                        && r.rect.contains(to)
+                        && r.corner_radius.nw > 0
+                        && r.rect.height().min(r.rect.width()) < from.distance(to) * 0.5 =>
+                {
+                    Some((i, r))
+                }
+                _ => None,
+            })
+            .expect("the pin and label share a rounded plate");
+        assert!(
+            !shapes[at + 1..].iter().any(|s| match &s.shape {
+                Shape::Circle(c) => c.center.distance(to) < 1.0 && !c.stroke.is_empty(),
+                Shape::Rect(r) => r.rect.intersects(rect.rect) && r.fill.a() > 0 && s.clip_rect.contains(to),
+                _ => false,
+            }),
+            "a drop decoration covered the pin"
+        );
+        (rect.rect, rect.fill, rect.corner_radius)
+    };
+    let center_ink = |shapes: &[egui::epaint::ClippedShape]| {
+        shapes.iter().rev().find_map(|s| match &s.shape {
+            Shape::Circle(c) if s.clip_rect.contains(to) && c.center.distance(to) < 1.0 && c.fill.a() > 0 => Some(c.fill),
+            _ => None,
+        })
+    };
+    let resting = center_ink(&frames.draw_frame(Vec::new(), Modifiers::NONE)).expect("resting socket");
+    let regular = plate(&frames.draw_frame(vec![Event::PointerMoved(to)], Modifiers::NONE));
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    frames.run(vec![Event::PointerMoved(from)], Modifiers::NONE);
+    frames.run(vec![button(from, true)], Modifiers::NONE);
+    frames.run(vec![Event::PointerMoved(from.lerp(to, 0.2))], Modifiers::NONE);
+
+    for fraction in [0.4, 0.6] {
+        let at = from.lerp(to, fraction);
+        frames.run(vec![Event::PointerMoved(at)], Modifiers::NONE);
+        let shapes = frames.draw_frame(Vec::new(), Modifiers::NONE);
+        assert!(endpoint(&shapes, at), "the loose end needs an accent circle at {at:?}");
+    }
+
+    frames.run(vec![Event::PointerMoved(to)], Modifiers::NONE);
+    let target = frames.draw_frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(plate(&target), regular, "the receiving socket should match direct hover");
+    assert_eq!(center_ink(&target), Some(resting), "the hover plate leaves the pin colour visible");
+
+    frames.run(vec![button(to, false)], Modifiers::NONE);
+    settle(frames);
+    assert_eq!(plate(&frames.draw_frame(Vec::new(), Modifiers::NONE)), regular, "the pin should stay hovered after the drop");
+    let at = from.lerp(to, 0.6);
+    let shapes = frames.draw_frame(vec![Event::PointerMoved(at)], Modifiers::NONE);
+    assert!(!endpoint(&shapes, at), "the marker clears after the drop");
+}
+
+fn check_fx_wire_endpoint(reverse: bool) {
+    use materialcraft_engine::core::{PatternGraph, PatternNodeKind};
+
+    let mut frames = Frames::new(new_session());
+    let owner = add(&mut frames, "fx_map", [0.0; 2]);
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    let root = pattern.root.unwrap();
+    let child = pattern.add(PatternNodeKind::Switch).unwrap();
+    pattern.nodes[1].position = [0.0, 256.0];
+    frames.app.run("graph.pattern.set", json!({"id": owner.0, "pattern": pattern})).unwrap();
+    frames.app.pattern_editor = Some(crate::pattern::PatternEditor::new(frames.app.session.graph, owner));
+    frames.app.ui.frame_all = true;
+    settle(&mut frames);
+    let ports = &frames.app.graph.ports;
+    let output = ports.iter().find(|p| p.node.0 == u64::from(root) && p.port == "output0").unwrap().pos;
+    let input = ports.iter().find(|p| p.node.0 == u64::from(child) && !p.output).unwrap().pos;
+    let (from, to) = if reverse { (input, output) } else { (output, input) };
+
+    check_wire_endpoint(&mut frames, from, to);
+
+    let graph = frames.app.pattern_editor.as_ref().unwrap().current(&frames.app).unwrap();
+    assert_eq!(graph.nodes[0].children[0], Some(child));
+}
+
+#[test]
+fn fx_map_wire_endpoint_follows_a_drag_from_an_output() {
+    check_fx_wire_endpoint(false);
+}
+
+#[test]
+fn fx_map_wire_endpoint_follows_a_drag_from_an_input() {
+    check_fx_wire_endpoint(true);
+}
+
+#[test]
+fn material_wire_endpoint_follows_a_drag_between_cards() {
+    let mut frames = Frames::new(new_session());
+    let source = add(&mut frames, "uniform", [0.0, 0.0]);
+    let target = add(&mut frames, "blur", [256.0, 0.0]);
+    frames.app.ui.frame_all = true;
+    settle(&mut frames);
+    let output = frames.app.graph.ports.iter().find(|p| p.node == source && p.output).unwrap().pos;
+    let input = frames.app.graph.ports.iter().find(|p| p.node == target && !p.output).unwrap().pos;
+
+    check_wire_endpoint(&mut frames, output, input);
+
+    assert!(frames.app.session.graph().unwrap().connections.iter().any(|wire| wire.from == source && wire.to == target));
+}
+
+#[test]
+fn function_wire_endpoint_uses_the_selected_accent_and_keeps_the_pin_type_colour() {
+    use materialcraft_engine::core::{FunctionGraph, Value};
+
+    let mut frames = Frames::new(new_session());
+    let original = crate::theme::Tokens::get(&frames.ctx).accent_strong;
+    frames.app.ui.prefs.accent = crate::theme::Accent::Copper;
+    frames.app.run("file.new", json!({"kind": "function"})).unwrap();
+    let mut graph = FunctionGraph::default();
+    let constant = graph.add_constant(Value::Float(2.0));
+    let multiply = graph.add("mul", &[], None);
+    graph.nodes[1].pos = [256.0, 0.0];
+    graph.output = Some(multiply);
+    frames.app.run("graph.function.set", json!({"function": graph})).unwrap();
+    frames.app.ui.frame_all = true;
+    settle(&mut frames);
+    assert_ne!(crate::theme::Tokens::get(&frames.ctx).accent_strong, original);
+    let ports = &frames.app.graph.ports;
+    let output = ports.iter().find(|p| p.node.0 == u64::from(constant) && p.output).unwrap().pos;
+    let input = ports.iter().find(|p| p.node.0 == u64::from(multiply) && p.port == "0").unwrap().pos;
+
+    check_wire_endpoint(&mut frames, input, output);
+
+    let function = frames.app.session.graph().unwrap().function.as_ref().unwrap();
+    assert_eq!(function.node(multiply).unwrap().inputs[0], Some(constant));
 }
 
 #[test]

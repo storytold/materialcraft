@@ -268,11 +268,13 @@ fn an_inspection_an_explorer_action_requests_after_activating_a_package_is_kept(
 }
 
 #[test]
-fn inspected_node_marker_follows_properties_target() {
+fn material_multi_selection_keeps_inspection_without_a_corner_marker() {
     let (mut frames, [first, second, _]) = three_nodes();
     frames.app.run("graph.select", json!({"ids": [first, second]})).unwrap();
 
-    assert!(frames.paints_inspected_marker(first));
+    assert!(!frames.paints_inspected_marker(first));
+    assert!(!frames.paints_inspected_marker(second));
+    assert_eq!(frames.app.graph.inspected_node, Some(first));
 
     let document = frames.app.session.document_id;
     crate::explorer::select(&mut frames.app, crate::explorer::ExplorerTarget::Package { document });
@@ -291,7 +293,7 @@ fn inspected_node_marker_follows_properties_target() {
 }
 
 #[test]
-fn function_node_marker_respects_the_3d_inspection() {
+fn function_multi_selection_keeps_inspection_without_a_corner_marker() {
     use materialcraft_engine::core::{FunctionGraph, Value};
 
     let mut frames = Frames::new(materialcraft_engine::new_session());
@@ -303,7 +305,9 @@ fn function_node_marker_respects_the_3d_inspection() {
     frames.app.run("graph.select", json!({"ids": [first, second]})).unwrap();
     frames.run(Vec::new(), egui::Modifiers::NONE);
 
-    assert!(frames.paints_inspected_marker(NodeId(u64::from(first))));
+    assert!(!frames.paints_inspected_marker(NodeId(u64::from(first))));
+    assert!(!frames.paints_inspected_marker(NodeId(u64::from(second))));
+    assert_eq!(frames.app.function_editor.as_ref().unwrap().inspected_node, Some(first));
 
     crate::view3d::inspect(&mut frames.app, crate::view3d::Subject::Camera);
 
@@ -312,7 +316,7 @@ fn function_node_marker_respects_the_3d_inspection() {
 }
 
 #[test]
-fn pattern_node_marker_respects_the_3d_inspection() {
+fn pattern_multi_selection_keeps_inspection_without_a_corner_marker() {
     use materialcraft_engine::core::{PatternGraph, PatternNodeKind};
 
     let mut frames = Frames::new(materialcraft_engine::new_session());
@@ -325,7 +329,9 @@ fn pattern_node_marker_respects_the_3d_inspection() {
     frames.app.run("graph.select", json!({"pattern": owner, "ids": [first, second]})).unwrap();
     frames.run(Vec::new(), egui::Modifiers::NONE);
 
-    assert!(frames.paints_inspected_marker(NodeId(u64::from(first))));
+    assert!(!frames.paints_inspected_marker(NodeId(u64::from(first))));
+    assert!(!frames.paints_inspected_marker(NodeId(u64::from(second))));
+    assert_eq!(frames.app.pattern_editor.as_ref().unwrap().inspected_node, Some(first));
 
     crate::view3d::inspect(&mut frames.app, crate::view3d::Subject::Camera);
 

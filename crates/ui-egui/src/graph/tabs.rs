@@ -32,7 +32,7 @@ fn caption(ui: &mut Ui, id: usize, label: &str, selected: bool, index: usize, ma
     });
     title_controls::heading(ui, ui.painter(), PanelTitleTarget::Graph(id), label, rect.shrink2(egui::vec2(pad, 0.0)), selected);
     if response.has_focus() && title_controls::keyboard_navigation(ui.ctx()) {
-        title_controls::focus_ring(ui, ui.painter(), rect);
+        title_controls::focus_ring(&env, ui.painter(), rect, crate::appearance::dock_title_ink(&env, true));
     }
     response.on_hover_text(label)
 }
@@ -48,7 +48,7 @@ pub(crate) fn strip(app: &mut MaterialCraftApp, ui: &mut Ui, views: &[(usize, St
     let rail = craft_ui::style::rgba_color(crate::appearance::dock_title_fill(&env));
 
     // Distinguish the selected document from the graphite rail when multiple graphs share it.
-    let selected_fill = craft_ui::style::rgba_color(env.tokens.color.surface.background);
+    let selected_fill = craft_ui::style::rgba_color(crate::appearance::dock_tab_fill(&env, true));
     ui.painter().rect_filled(rect, 0.0, rail);
     if native && response.drag_started_by(egui::PointerButton::Primary) {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
@@ -122,7 +122,7 @@ pub(crate) fn strip(app: &mut MaterialCraftApp, ui: &mut Ui, views: &[(usize, St
                         let face = egui::Rect::from_x_y_ranges(ui.min_rect().x_range(), rect.y_range());
                         let over_close = crate::appearance::is_graphite(&env) && ui.rect_contains_pointer(controls.inner.1);
                         if active || (!over_close && ui.rect_contains_pointer(face)) {
-                            let fill = if active { selected_fill } else { craft_ui::style::rgba_color(env.tokens.color.surface.control) };
+                            let fill = if active { selected_fill } else { craft_ui::style::rgba_color(crate::appearance::dock_tab_fill(&env, false)) };
                             ui.painter().set(background, egui::Shape::rect_filled(face, 0.0, fill));
                         }
                         responses.push(tab);

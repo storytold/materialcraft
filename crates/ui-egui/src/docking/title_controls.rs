@@ -73,9 +73,7 @@ pub(crate) fn keyboard_navigation(ctx: &egui::Context) -> bool {
     })
 }
 
-pub(crate) fn focus_ring(ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect) {
-    let env = Env::of(ui);
-    let ink = env.tokens.color.text.normal;
+pub(crate) fn focus_ring(env: &Env, painter: &egui::Painter, rect: egui::Rect, ink: Rgba) {
     let stroke = egui::Stroke::new(env.tokens.stroke.focus, craft_ui::style::rgba_color(ink));
     painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
 }
@@ -100,7 +98,7 @@ pub(crate) fn caption(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: Pan
     let face = egui::Rect::from_min_max(rect.min + egui::vec2(pad, 0.0), egui::pos2(edge - pad, rect.bottom()));
     heading(&bar, bar.painter(), target, title, face, true);
     if focused && keyboard_navigation(bar.ctx()) && face.is_positive() {
-        focus_ring(&bar, bar.painter(), face);
+        focus_ring(&env, bar.painter(), face, crate::appearance::dock_title_ink(&env, true));
     }
 
     if let Some(action) = action {
@@ -111,7 +109,6 @@ pub(crate) fn caption(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: Pan
 pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: PanelTitleTarget, title: &str, rect: egui::Rect, active: bool, focused: bool) {
     let rect = pixel_rect(ui, layer, rect);
     let env = Env::of(ui);
-    let colors = &env.tokens.color;
     let graphite = crate::appearance::is_graphite(&env);
     let mut face = rect.shrink2(egui::vec2(2.0 * env.tokens.space.pad.control, 0.0));
     let close = (!active).then(|| {
@@ -130,13 +127,7 @@ pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: Panel
     });
     let over_close = close.is_some_and(|r| ui.ctx().rect_contains_pointer(layer, r));
     let hovered = ui.ctx().rect_contains_pointer(layer, rect) && !(graphite && over_close);
-    let fill = if active {
-        colors.surface.background
-    } else if hovered {
-        colors.surface.control
-    } else {
-        crate::appearance::dock_title_fill(&env)
-    };
+    let fill = if active || hovered { crate::appearance::dock_tab_fill(&env, active) } else { crate::appearance::dock_title_fill(&env) };
 
     // Cover the native selection stroke without replacing the dock’s hit targets
     let painter = egui::Painter::new(ui.ctx().clone(), layer, rect.expand(env.tokens.stroke.focus / 2.0));
@@ -153,8 +144,12 @@ pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: Panel
         let icon = TitleGlyph { icon: IconId::new("mc-close") };
         let mut spec = IconSpec::glyph(&icon);
         if graphite {
-            let ink = if over_close { crate::appearance::graphite::highlight_ink(&env.tokens) } else { colors.line.grip };
-            spec = spec.data_color(craft_ui::style::rgba_color(ink).into());
+            use crate::appearance::motion::{Trigger, blend, fade};
+            use craft_ui::style::rgba_color;
+            let hot = crate::appearance::graphite::ACTIVE_GLYPH;
+            let t = fade(ui.ctx(), &env, ui.make_persistent_id(("tab-close", target)), over_close, Trigger::Hover);
+            let rest = crate::appearance::graphite::palette(&env).accent.dock_glyph;
+            spec = spec.data_color(blend(rgba_color(rest), rgba_color(hot), t).into());
         }
         paint_icon(&painter, &env.tokens, env.direction, glyph, &spec);
     }
@@ -169,7 +164,7 @@ pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: Panel
     heading(ui, &painter, target, title, face, active);
     if focused && keyboard_navigation(ui.ctx()) {
         // The native focus stroke straddles the lead tab boundary
-        let stroke = egui::Stroke::new(env.tokens.stroke.focus, craft_ui::style::rgba_color(colors.text.normal));
+        let stroke = egui::Stroke::new(env.tokens.stroke.focus, craft_ui::style::rgba_color(crate::appearance::dock_title_ink(&env, true)));
         painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Middle);
     }
 }
@@ -194,8 +189,8 @@ pub(crate) fn heading(bar: &egui::Ui, painter: &egui::Painter, target: PanelTitl
     let side = env.tokens.size.icon.sm;
     let icon = egui::Rect::from_center_size(egui::pos2(rect.left() + side / 2.0, rect.center().y), egui::Vec2::splat(side));
     let mut glyph = IconSpec::svg(IconId::new(title_actions::glyph(target)));
-    let strong = active && crate::appearance::is_graphite(&env);
-    let title_color = craft_ui::style::rgba_color(env.tokens.color.text.normal);
+    let strong = active && crate::appearance::is_graphite(&env) || crate::appearance::accent_dock(&env);
+    let title_color = craft_ui::style::rgba_color(crate::appearance::dock_title_ink(&env, active));
     if strong {
         glyph = glyph.data_color(title_color.into());
     }
@@ -281,6 +276,9 @@ pub(crate) fn show(
             .selected(pin.unwrap_or(false))
             .press_focus(PressFocus::Keep)
             .show_at(ui, rect);
+        if graphite && button.response.has_focus() {
+            crate::toolbar::remember_dock_focus(&button.response);
+        }
         if let Some(pinned) = pin {
             ui.ctx().accesskit_node_builder(button.response.id, |node| node.set_toggled(pinned.into()));
         }

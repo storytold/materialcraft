@@ -3,7 +3,8 @@
 //! routing and selection stay with the graph.
 
 use super::super::node_colors::NodeColors;
-use super::super::node_kind::{CARD_CORNERS, GRAPH_UNIT, GRAPHITE_CORNERS, HEADER_HEIGHT, NODE_W};
+use super::super::node_kind::{CARD_CORNERS, CardEdge, GRAPH_UNIT, GRAPHITE_CORNERS, HEADER_HEIGHT, NODE_W};
+use crate::appearance::motion::{self, Trigger};
 use craft_ui::graph::{NodeKind, NodeShape};
 use craft_ui::runtime::env::Env;
 use craft_ui::style::{StyleCx, rgba_color};
@@ -12,6 +13,22 @@ use egui::{
     epaint::{ColorMode, RectShape},
 };
 use std::collections::{HashMap, HashSet};
+
+/// The graph, document and authored node ID survive row reordering and camera motion.
+/// Hover and selection share one edge so clicking a hovered card never starts a second stroke.
+pub(crate) fn card_edge_fade<'a>(app: &crate::MaterialCraftApp, ctx: &'a egui::Context, env: &'a Env) -> impl Fn(u64, bool, bool) -> CardEdge + use<'a> {
+    let scope = egui::Id::unique(("graph-card-edge", app.view_tabs.active_id(), app.session.document_id, app.session.graph, &app.graph.annotation_target));
+    let animate = app.graph.view_export.is_none() && crate::appearance::is_graphite(env) && motion::enabled(env);
+    move |node, over, selected| {
+        let active = over || selected;
+        if !animate {
+            return CardEdge { alpha: f32::from(u8::from(active)), selection_ink: selected };
+        }
+
+        let (alpha, source) = motion::feedback(ctx, env, scope.with(node), active, if selected { Trigger::State } else { Trigger::Hover });
+        CardEdge { alpha, selection_ink: matches!(source, Trigger::State) }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct CardPaint {
@@ -134,14 +151,13 @@ impl CardPaint {
                 {
                     if (card.height() - fill.rect.height()).abs() < 0.5 {
                         fill.corner_radius = corners;
-                        if graphite && fill.stroke.color == rgba_color(colors.wire_selected) {
-                            // The outer edge takes the place of Craft's two interior selection strokes
-                            if fill.stroke_kind == egui::StrokeKind::Middle {
-                                const OUTLINE: f32 = 2.0 * GRAPH_UNIT;
-                                fill.stroke.width = OUTLINE.max(feather);
-                            } else {
-                                fill.stroke = Stroke::NONE;
-                            }
+                        // Keep the centered edge the same width throughout its fade. Craft's interior
+                        // selection strokes would otherwise appear at full strength underneath it
+                        if graphite && fill.stroke_kind == egui::StrokeKind::Middle && !fill.stroke.is_empty() {
+                            const OUTLINE: f32 = 2.0 * GRAPH_UNIT;
+                            fill.stroke.width = OUTLINE.max(feather);
+                        } else if graphite && fill.stroke.color == rgba_color(colors.wire_selected) {
+                            fill.stroke = Stroke::NONE;
                         }
                         if graphite && fill.fill == rgba_color(colors.card_fill) {
                             // Cast the popup shadow in graph units behind the card, above the wires.

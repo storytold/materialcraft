@@ -65,10 +65,11 @@ pub(super) fn name(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, label: 
     let _ = edit_commit::send(app, &edits, "graph.node.rename", |label| json!({"id":node.id.0,"label":label}));
 }
 
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, warning: Option<&str>) {
     let Some(definition) = materialcraft_engine::nodes::find(&node.def) else { return };
-    let saved = caption::saved_node(app, node.id).cloned();
-    let changed = |key: &str| saved.as_ref().is_some_and(|s| s.params.get(key) != node.params.get(key));
+    let original = caption::saved_graph(app).cloned();
+    let saved = original.as_ref().and_then(|graph| graph.node(node.id).ok());
+    let changed = |key: &str| saved.is_some_and(|s| s.params.get(key) != node.params.get(key));
     if node.def != "output" {
         section(ui, "port-specific", tr("Specific parameters"), |ui| {
             if node.def == "input_value" {
@@ -82,7 +83,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
             }
         });
     }
-    section(ui, "output-attributes", tr("Attributes"), |ui| attributes(app, ui, node, &changed));
+    super::node::node_section(app, ui, "output-attributes", tr("Attributes"), warning, |app, ui| attributes(app, ui, node, &changed));
     section(ui, "output-integration", tr("Integration attributes"), |ui| integration(app, ui, node, &changed));
     section(ui, "output-conditions", tr("Conditions"), |ui| crate::value_input_editor::visibility(app, ui, node));
     if matches!(node.def.as_str(), "input_color" | "input_grayscale") {
@@ -95,12 +96,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
 
 /// A graph's expanded input or output row edits the same port as its node inspector.
 pub(super) fn details(app: &mut MaterialCraftApp, ui: &mut Ui, id: NodeId) {
-    let Some(node) = app.session.graph().ok().and_then(|graph| graph.node(id).ok()).cloned() else { return };
-    let saved = caption::saved_node(app, id).cloned();
-    let changed = |key: &str| saved.as_ref().is_some_and(|s| s.params.get(key) != node.params.get(key));
-    attributes(app, ui, &node, &changed);
-    integration(app, ui, &node, &changed);
-    crate::value_input_editor::visibility(app, ui, &node);
+    let Ok(snapshot) = app.session.graph().cloned() else { return };
+    let Ok(node) = snapshot.node(id) else { return };
+    let original = caption::saved_graph(app).cloned();
+    let saved = original.as_ref().and_then(|graph| graph.node(id).ok());
+    let changed = |key: &str| saved.is_some_and(|s| s.params.get(key) != node.params.get(key));
+    attributes(app, ui, node, &changed);
+    integration(app, ui, node, &changed);
+    crate::value_input_editor::visibility(app, ui, node);
 }
 
 fn attributes(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, changed: &impl Fn(&str) -> bool) {

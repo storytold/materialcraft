@@ -16,17 +16,50 @@ use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _,
 use craft_ui::display::{Shade, Text};
 use craft_ui::layout_components::Row;
 use craft_ui::menu::Menu;
-use craft_ui::notices::Notice;
 use craft_ui::pickers::Select;
 use craft_ui::runtime::env::Env;
 use craft_ui::style::{StyleCx, TypeRole};
 use craft_ui::text::TextField;
 use egui::Ui;
-use materialcraft_engine::core::{BaseParameter, ExposedParameter, ParameterInheritance, Value};
+use materialcraft_engine::core::{BaseParameter, ExposedParameter, Node, ParameterInheritance, Value};
 use materialcraft_engine::nodes::ParameterDescriptor;
 use serde_json::json;
 
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
+/// Parameter functions carry their identifier in the evaluator's diagnostic. Processor
+/// functions compile directly, so their diagnostics have no parameter prefix.
+pub(super) fn cook_warning(app: &MaterialCraftApp, node: &Node, parameter: Option<&str>) -> Option<String> {
+    let message = app.session.cooked.nodes.get(&node.id)?.error.as_deref()?;
+    let affected = if let Some((id, _)) = message.strip_prefix("function of `").and_then(|text| text.split_once("`: ")) {
+        (node.functions.contains_key(id) || node.base.functions.keys().any(|key| key.identifier() == id)).then_some(id)
+    } else if matches!(node.def.as_str(), "pixel_processor" | "value_processor") {
+        Some("function")
+    } else {
+        None
+    };
+    (affected == parameter).then(|| tr(message).to_owned())
+}
+
+/// A diagnostic without a matching field belongs on the first section of the node.
+pub(super) fn node_section(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    id: &str,
+    title: &str,
+    warning: Option<&str>,
+    mut body: impl FnMut(&mut MaterialCraftApp, &mut Ui),
+) {
+    if let Some(message) = warning {
+        let mut pressed = false;
+        super::with_controls(ui, id, title, |ui| pressed |= super::caption::warning_button(ui, message), |ui| body(app, ui));
+        if pressed {
+            app.toast_only(message.to_owned(), true);
+        }
+    } else {
+        section(ui, id, title, |ui| body(app, ui));
+    }
+}
+
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
     let definition = materialcraft_engine::nodes::find(&node.def);
 
     // A reference is already identified by its dock title and source graph.
@@ -52,31 +85,23 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             let _ = Text::new(definition.description.to_string()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
         }
     }
-    let has_base = has_image_base(&node.def);
-    let warning = match app.session.cooked.nodes.get(&node.id).and_then(|result| result.error.as_deref()) {
-        Some(message @ "function has no result node") if has_base => Some(tr(message).to_owned()),
-        Some(message) => {
-            let _ = Notice::new(Tone::Bad, message.to_owned()).show(ui);
-            None
-        }
-        None => None,
-    };
-
-    let saved = super::caption::saved_node(app, node.id).cloned();
+    let mut warning = cook_warning(app, node, None);
+    let snapshot = super::caption::saved_graph(app).cloned();
+    let saved = snapshot.as_ref().and_then(|graph| graph.node(node.id).ok());
 
     // A node that makes no image has no image base parameters
-    if has_base {
-        let unsaved = BaseParameter::ALL.map(|p| saved.as_ref().is_some_and(|saved| p.value(&saved.base) != p.value(&node.base)));
-        base_section(app, ui, node, unsaved, warning);
+    if has_image_base(&node.def) {
+        let unsaved = BaseParameter::ALL.map(|p| saved.is_some_and(|saved| p.value(&saved.base) != p.value(&node.base)));
+        base_section(app, ui, node, unsaved, warning.take());
     }
 
     if node.is_graph_port() {
-        super::graph_port::show(app, ui, node);
+        super::graph_port::show(app, ui, node, warning.as_deref());
         return;
     }
 
     if node.def == "dot" {
-        section(ui, "specific", tr("Specific parameters"), |ui| {
+        node_section(app, ui, "specific", tr("Specific parameters"), warning.as_deref(), |app, ui| {
             let Ok(graph) = app.session.graph() else { return };
             let options = graph.nodes.iter().filter(|n| n.id != node.id && n.def == "dot").filter_map(|n| Some((n.id.0, n.portal.as_deref()?.name.clone())));
             let source = graph.input_of(node.id, "input").map(|w| w.from.0);
@@ -90,10 +115,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     // The node's parameters come before its value inputs
     'own: {
         // Compare against the saved package to mark unsaved parameters
-        let unsaved = |id: &str| saved.as_ref().is_some_and(|saved| saved.params.get(id) != node.params.get(id));
+        let unsaved = |id: &str| saved.is_some_and(|saved| saved.params.get(id) != node.params.get(id));
         if node.def == "graph_instance" {
-            let any = saved.as_ref().is_some_and(|saved| saved.params != node.params);
-            section(ui, "instance", &marked(tr("Instance parameters"), any), |ui| instance_params(app, ui, node, saved.as_ref().map(|saved| &saved.params)));
+            let any = saved.is_some_and(|saved| saved.params != node.params);
+            section(ui, "instance", &marked(tr("Instance parameters"), any), |ui| instance_params(app, ui, node, saved.map(|saved| &saved.params)));
             break 'own;
         }
 
@@ -237,12 +262,12 @@ pub(super) fn specific_row(
     parameter: &materialcraft_engine::nodes::ParameterDefinition,
     changed: bool,
 ) {
-    let current = node.params.get(parameter.id).cloned().unwrap_or_else(|| parameter.default.clone());
+    let current = node.params.get(parameter.id).unwrap_or(&parameter.default);
     if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, parameter.id)
         && descriptor.supports_function
     {
         super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
-            param_row(app, ui, node.id, &node.def, parameter, current.clone(), changed, actions)
+            param_row(app, ui, node.id, &node.def, parameter, current, changed, actions)
         });
     } else {
         super::caption::break_group(ui);

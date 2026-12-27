@@ -118,8 +118,14 @@ fn image_name(app: &MaterialCraftApp) -> Option<String> {
     source_name(app, node, port)
 }
 
-pub(crate) use pinned_image::{active_target, is_pinned, pinned_source, refresh_pin, toggle_pin};
+pub(crate) use pinned_image::{active_target, is_pinned, pinned_source, toggle_pin};
 pub(crate) use viewport::with_background;
+
+/// Resolve the pin before checking which document still owns the displayed frame.
+pub(crate) fn refresh_pin(app: &mut MaterialCraftApp, command: &str) {
+    pinned_image::refresh_pin(app, command);
+    viewport::release_stale_hidden(app, command);
+}
 
 /// Pan in the same coordinates the viewport uses to display the physical image.
 pub(crate) fn current_view(app: &MaterialCraftApp, area: Rect) -> Option<craft_behavior::CanvasView> {

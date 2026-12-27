@@ -22,7 +22,7 @@ use craft_ui::layout_components::{Row, Stack};
 use craft_ui::list::{HoverTint, List, ListRow, RowInk, ThumbAspect, ThumbPoints, ThumbSize};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::{ContentPainterCx, IconSpec, Priority, StrokeWidth, TextureState, ThumbPaint, ThumbRequest, Thumbnails};
-use craft_ui::runtime::env::Env;
+use craft_ui::runtime::env::{Env, ListItemMotion, with_values};
 use craft_ui::style::{DataColor, StyleCx, SurfaceKind, TokenGroup, rgba_color};
 use craft_ui::text::TextField;
 use craft_ui::tile_grid::{BadgeKind, BadgeSlot, CaptionPlace, CaptionType, GridZoom, PictureEdge, Tile, TileBadge, TileGrid, TileStatus};
@@ -31,6 +31,7 @@ use materialcraft_engine::node_library::CATEGORIES;
 use materialcraft_engine::{LibraryCanvas, LibraryEntry, LibraryItem};
 
 use crate::MaterialCraftApp;
+use crate::appearance::motion;
 use crate::function::library::FunctionLibraryDrag;
 use crate::graph::{LibraryDrag, NodePalette, NodeType};
 use crate::i18n::{tr, trf};
@@ -338,9 +339,23 @@ fn panes(app: &mut MaterialCraftApp, ui: &mut Ui, all: &Arc<Vec<LibraryEntry>>, 
                         search_bar(app, ui, target);
                         Stack::new().fill().show(ui, |ui, _| {
                             if graphite {
-                                ui.painter().rect_filled(ui.max_rect(), 0, rgba_color(Env::of(ui).tokens.color.surface.title));
+                                ui.painter().rect_filled(ui.max_rect(), 0, rgba_color(Env::of(ui).tokens.color.surface.canvas));
                             }
-                            crate::docking::list_body(ui, |ui| items(app, ui, all, target))
+                            crate::docking::list_body(ui, |ui| {
+                                if !graphite {
+                                    return items(app, ui, all, target);
+                                }
+                                // Only the asset rows and tiles follow the control fades. The navigation
+                                // tree, search options and menus keep their immediate highlighting.
+                                with_values(
+                                    ui,
+                                    |values| {
+                                        values.set(ListItemMotion::Control);
+                                        values.set(HoverTint::new(DataColor::new(rgba_color(crate::appearance::graphite::palette(&env).asset_hover))));
+                                    },
+                                    |ui| items(app, ui, all, target),
+                                )
+                            })
                         });
                     }
                 });
@@ -1060,67 +1075,53 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     let mut focus = Rect::NOTHING;
 
     let (add, favorite) = if app.ui.prefs.library_list {
-        let show = |ui: &mut Ui| {
-            List::<String>::new(tr("Library entries"))
-                .select(SelectMode::Single)
-                .selection(Bind::given(selection))
-                .activate(ActivateOn::DoubleClick)
-                .empty(empty)
-                .drag_payload(library_drag)
-                .drag_payload(function_drag)
-                .drag_payload(environment_drag)
-                .show_items(ui, &rows, &mut |id, _| {
-                    let Some(entry) = rows.get(id) else { return ListRow::new("") };
-                    let mut row = ListRow::new(entry.label.clone()).tooltip(entry_tooltip(target, entry));
-                    let size = ThumbSize::Custom(ThumbPoints::new(LIST_ROW as u16));
-                    let picture = pictures.of(entry);
-                    if graphite {
-                        let icon = entry_icon(entry);
-                        let dimmed = !target.takes(entry);
-                        row = row.thumb_inked(size, move |cx, rect, _| {
-                            match picture {
-                                Some(paint) => paint(cx, rect),
-                                None => library_tile_face::glyph(cx, rect, icon),
-                            }
-                            if dimmed {
-                                library_tile_face::dim_picture(cx, rect);
-                            }
-                            false
-                        });
-                    } else {
-                        row = row.stripe(DataColor::new(rgba_color(hue(entry))), StrokeWidth::Medium);
-                        row = match picture {
-                            Some(paint) => row.thumb(size, paint),
-                            None => row.icon(IconSpec::svg(entry_icon(entry))),
-                        };
-                        if !target.takes(entry) {
-                            row = row.ink(RowInk::Muted);
+        let out = List::<String>::new(tr("Library entries"))
+            .select(SelectMode::Single)
+            .selection(Bind::given(selection))
+            .activate(ActivateOn::DoubleClick)
+            .empty(empty)
+            .drag_payload(library_drag)
+            .drag_payload(function_drag)
+            .drag_payload(environment_drag)
+            .show_items(ui, &rows, &mut |id, _| {
+                let Some(entry) = rows.get(id) else { return ListRow::new("") };
+                let mut row = ListRow::new(entry.label.clone()).tooltip(entry_tooltip(target, entry));
+                let size = ThumbSize::Custom(ThumbPoints::new(LIST_ROW as u16));
+                let picture = pictures.of(entry);
+                if graphite {
+                    let icon = entry_icon(entry);
+                    let dimmed = !target.takes(entry);
+                    row = row.thumb_inked(size, move |cx, rect, _| {
+                        match picture {
+                            Some(paint) => paint(cx, rect),
+                            None => library_tile_face::glyph(cx, rect, icon),
                         }
+                        if dimmed {
+                            library_tile_face::dim_picture(cx, rect);
+                        }
+                        false
+                    });
+                } else {
+                    row = row.stripe(DataColor::new(rgba_color(hue(entry))), StrokeWidth::Medium);
+                    row = match picture {
+                        Some(paint) => row.thumb(size, paint),
+                        None => row.icon(IconSpec::svg(entry_icon(entry))),
+                    };
+                    if !target.takes(entry) {
+                        row = row.ink(RowInk::Muted);
                     }
+                }
 
-                    // Warnings take precedence over the favorite star
-                    if favorites.contains(&entry.id) {
-                        row = row.trailing_icon(IconId::new("mc-star"), tr("Favorite"));
-                    }
+                // Warnings take precedence over the favorite star
+                if favorites.contains(&entry.id) {
+                    row = row.trailing_icon(IconId::new("mc-star"), tr("Favorite"));
+                }
 
-                    if let Some(warning) = &entry.warning {
-                        row = row.trailing_icon(IconId::new("mc-warning"), warning.clone()).trailing_tone(Tone::Warn);
-                    }
-                    row
-                })
-        };
-        let out = if graphite {
-            let tint = HoverTint::new(DataColor::new(rgba_color(env.tokens.color.state.pressed)));
-            craft_ui::runtime::env::with_values(
-                ui,
-                |values| {
-                    values.set(tint);
-                },
-                show,
-            )
-        } else {
-            show(ui)
-        };
+                if let Some(warning) = &entry.warning {
+                    row = row.trailing_icon(IconId::new("mc-warning"), warning.clone()).trailing_tone(Tone::Warn);
+                }
+                row
+            });
 
         let menu_key = out.menu.as_ref().map(|request| request.key.clone());
         let picked = entry_events(app, out.events, &rows, target);
@@ -1130,6 +1131,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     } else {
         let compact = names_beside(icons);
         let lines = if icons == LibraryIcons::Small { 2 } else { 1 };
+        let caption = ui.scope_id().with("library-asset-caption");
         let out = tile_grid(&env, icons, labels, size)
             .select(SelectMode::Single)
             .selection(Bind::given(selection))
@@ -1150,14 +1152,14 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                 };
                 let dimmed = !target.takes(entry);
                 let mut tile = if labels && compact {
-                    let face = library_tile_face::LibraryTileFace {
-                        name: entry.label.clone(),
-                        lines,
-                        hue: tint,
-                        icon: entry_icon(entry),
-                        dimmed,
-                        selected: item.row.selected,
+                    // Small and Tiny draw their own captions beside the picture. Follow the
+                    // selection fill when the theme switches to a different foreground ink.
+                    let selection = if graphite && env.tokens.color.text.normal != env.tokens.color.text.on_selected {
+                        motion::fade(&ctx, &env, caption.with(id), item.row.selected, motion::Trigger::State)
+                    } else {
+                        f32::from(u8::from(item.row.selected))
                     };
+                    let face = library_tile_face::LibraryTileFace { name: entry.label.clone(), lines, hue: tint, icon: entry_icon(entry), dimmed, selection };
                     let picture = pictures.of(entry);
                     tile.plateless().thumb(ThumbAspect::of_size(size.x, size.y), move |cx, rect| library_tile_face::paint(cx, rect, &face, picture))
                 } else if graphite {

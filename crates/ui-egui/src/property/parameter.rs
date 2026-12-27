@@ -48,21 +48,45 @@ fn send<T: Clone>(app: &mut MaterialCraftApp, out: Sender<'_>, events: &EditEven
 /// dragged past its neighbours keeps its own. An added point gets none.
 fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
     let position = |point: &CurvePoint| [point.x * level, point.y * level];
-    if saved.points.iter().map(position).eq(shown.iter().copied()) {
-        return saved.clone();
+    let moved = |point: &CurvePoint, [x, y]: [f32; 2]| CurvePoint {
+        x: if point.x * level == x { point.x } else { x / level },
+        y: if point.y * level == y { point.y } else { y / level },
+        ..*point
+    };
+
+    // A drag usually moves a single point in place. Avoid building a lookup
+    // table twice per update (the preview and the command). A move onto or
+    // away from a duplicate still needs the file-order matching below.
+    if saved.points.len() == shown.len() {
+        let mut changed = saved.points.iter().map(position).zip(shown).enumerate().filter(|(_, (a, b))| a != *b);
+        let Some((index, (before, &after))) = changed.next() else { return saved.clone() };
+        if changed.next().is_none()
+            && !saved.points.iter().enumerate().any(|(at, point)| {
+                let xy = position(point);
+                at != index && (xy == before || xy == after)
+            })
+        {
+            let mut result = saved.clone();
+            result.points[index] = moved(&saved.points[index], after);
+            return result;
+        }
     }
 
-    // Take identical positions first, in their original order even when a file has duplicates
+    // Take identical positions in file order. Keep duplicates in one index array so a drag
+    // doesn't allocate a separate vector for every distinct point.
     let key = |xy: [f32; 2]| xy.map(|v| if v == 0.0 { 0 } else { v.to_bits() });
-    let mut positions = std::collections::HashMap::<_, Vec<usize>>::new();
+    let mut positions = std::collections::HashMap::with_capacity(saved.points.len());
+    let mut next = vec![None; saved.points.len()];
     for (i, point) in saved.points.iter().enumerate().rev() {
-        positions.entry(key(position(point))).or_default().push(i);
+        next[i] = positions.insert(key(position(point)), Some(i)).flatten();
     }
     let mut used = vec![false; saved.points.len()];
     let placed: Vec<_> = shown
         .iter()
         .map(|&xy| {
-            let index = positions.get_mut(&key(xy))?.pop()?;
+            let first = positions.get_mut(&key(xy))?;
+            let index = (*first)?;
+            *first = next[index];
             used[index] = true;
             Some(&saved.points[index])
         })
@@ -75,11 +99,7 @@ fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
         .map(|(&[x, y], placed)| {
             let source = placed.or_else(|| if same_count { remaining.next() } else { None });
             match source {
-                Some(point) => CurvePoint {
-                    x: if point.x * level == x { point.x } else { x / level },
-                    y: if point.y * level == y { point.y } else { y / level },
-                    ..*point
-                },
+                Some(point) => moved(point, [x, y]),
                 None => CurvePoint::new(x / level, y / level),
             }
         })
@@ -95,6 +115,43 @@ fn preview_samples(saved: &Curve, shown: &[[f32; 2]], levels: u32) -> Vec<f32> {
     let mut sample = curve.sampler();
 
     (0..=levels).map(|input| sample(input as f32 / level) * level).collect()
+}
+
+/// Both the authored handles and the editor's live proposal affect the preview. A drag can
+/// change either before a new revision reaches the panel.
+#[derive(Clone, Copy)]
+struct CurvePreview<'a> {
+    saved: &'a Curve,
+    shown: &'a [[f32; 2]],
+}
+
+impl std::hash::Hash for CurvePreview<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let bits = |xy: [f32; 2]| xy.map(f32::to_bits);
+        self.saved.points.len().hash(state);
+        for &CurvePoint { x, y, left, right, left_broken, right_broken, locked } in &self.saved.points {
+            (bits([x, y]), left.map(bits), right.map(bits), left_broken, right_broken, locked).hash(state);
+        }
+        self.shown.len().hash(state);
+        for &point in self.shown {
+            bits(point).hash(state);
+        }
+    }
+}
+
+#[derive(Default)]
+struct PreviewSampler;
+
+impl egui::cache::ComputerMut<CurvePreview<'_>, Vec<f32>> for PreviewSampler {
+    fn compute(&mut self, key: CurvePreview<'_>) -> Vec<f32> {
+        preview_samples(key.saved, key.shown, CURVE_LEVELS)
+    }
+}
+
+/// Retain only the samples used by visible curves. The editor takes an owned output vector.
+fn curve_preview(ctx: &egui::Context, saved: &Curve, shown: &[[f32; 2]]) -> Vec<f32> {
+    type Samples = egui::cache::FrameCache<Vec<f32>, PreviewSampler>;
+    ctx.memory_mut(|memory| memory.caches.cache::<Samples>().get(CurvePreview { saved, shown }).clone())
 }
 
 /// The original value supplies point and stop metadata throughout a gesture, even after a removal or reorder.
@@ -288,7 +345,7 @@ pub(super) fn param_row(
     node: NodeId,
     definition: &str,
     parameter: &ParameterDefinition,
-    current: Value,
+    current: &Value,
     unsaved: bool,
     actions: Actions<'_>,
 ) {
@@ -303,7 +360,7 @@ pub(super) fn param_row(
             let name = if parameter.id == "color_mode" { tr("Color Mode") } else { label };
             line(ui, |ui| caption(ui, name, unsaved), actions);
             let modes = [Entry::new(true, tr(choices[0])), Entry::new(false, tr(choices[1]))];
-            let events = super::input::button_choices(ui, name, Bind::given(color), &modes);
+            let events = super::input::button_choices(ui, name, Bind::given(*color), &modes);
             send(app, &mut out, &events, |value| json!(value));
             return;
         }
@@ -344,7 +401,7 @@ pub(crate) fn param_row_with(
     ui: &mut Ui,
     node: NodeId,
     parameter: &ParameterDefinition,
-    current: Value,
+    current: &Value,
     unsaved: bool,
     numeric_limits: (f32, f32),
     out: Sender<'_>,
@@ -353,11 +410,17 @@ pub(crate) fn param_row_with(
     let label = tr(parameter.label);
 
     // The checkbox uses its visible caption as its accessible name, without an unsaved mark
-    match &current {
+    match current {
         Value::Bool(value) => {
             let events = line(ui, |ui| super::caption::checkbox(ui, label, *value, true), &mut *actions).unwrap_or_default();
             send(app, out, &events, |shown| json!(shown));
             return;
+        }
+
+        Value::Function(_) => {
+            let warning =
+                app.session.graph().ok().and_then(|graph| graph.node(node).ok()).and_then(|owner| super::node::cook_warning(app, owner, Some(parameter.id)));
+            line(ui, |ui| super::caption::with_warning(app, ui, warning.as_deref(), |ui| caption(ui, label, unsaved)), &mut *actions);
         }
 
         Value::PatternGraph(graph) => {
@@ -379,7 +442,7 @@ pub(crate) fn param_row_with(
     }
 
     match current {
-        Value::Float(value) if parameter.angle => angle_row(app, ui, out, node, parameter, f64::from(value), numeric_limits),
+        Value::Float(value) if parameter.angle => angle_row(app, ui, out, node, parameter, f64::from(*value), numeric_limits),
         Value::Float(value) => {
             let nominal = f64::from(parameter.min)..=f64::from(parameter.max);
             let key = (app.session.document_id, app.session.graph, node, parameter.id);
@@ -389,9 +452,9 @@ pub(crate) fn param_row_with(
             let limits = f64::from(numeric_limits.0)..=f64::from(numeric_limits.1);
             let limits = if fixed { nominal.clone() } else { limits };
             let reset = owner.is_some_and(|n| !n.params.contains_key(parameter.id));
-            let range = soft_track(ui, key, nominal, f64::from(value), &limits, reset);
+            let range = soft_track(ui, key, nominal, f64::from(*value), &limits, reset);
             let step = 10f64.powi(-decimals);
-            let field = SliderField::new(label.to_owned(), Bind::given(f64::from(value)), range)
+            let field = SliderField::new(label.to_owned(), Bind::given(f64::from(*value)), range)
                 .layout(SliderFieldLayout::Inline)
                 .step(if parameter.id == "intensity" { 0.01 } else { step })
                 .pointer_model_step(step)
@@ -401,9 +464,9 @@ pub(crate) fn param_row_with(
             send(app, out, &events, |shown| json!(*shown as f32));
         }
         Value::Int(integer) => {
-            let range = f64::from(parameter.min).min(f64::from(integer))..=f64::from(parameter.max).max(f64::from(integer));
+            let range = f64::from(parameter.min).min(f64::from(*integer))..=f64::from(parameter.max).max(f64::from(*integer));
             let limits = f64::from(numeric_limits.0).max(f64::from(i32::MIN))..=f64::from(numeric_limits.1).min(f64::from(i32::MAX));
-            let events = super::slider_events(ui, |ui| slider(label, f64::from(integer), range, 0).typed_range(limits).show(ui));
+            let events = super::slider_events(ui, |ui| slider(label, f64::from(*integer), range, 0).typed_range(limits).show(ui));
 
             // Send Begin to close the previous undo step even when the value has not changed
             send(app, out, &events, |shown| json!(shown.round() as i32));
@@ -422,19 +485,19 @@ pub(crate) fn param_row_with(
                     f64::from(parameter.min)..=f64::from(parameter.max)
                 };
                 let limits = f64::from(numeric_limits.0)..=f64::from(numeric_limits.1);
-                crate::value_editor::component_sliders(ui, &current, names, track, limits)
+                crate::value_editor::component_sliders(ui, current, names, track, limits)
             } else {
-                crate::value_editor::show(ui, &current)
+                crate::value_editor::show(ui, current)
             };
             send(app, out, &events, |shown| json!(shown));
         }
         Value::Color(color) => {
-            let events = property_colors::graph_input(app, ui, (node, parameter.id), label, color, Channels::Rgba);
+            let events = property_colors::graph_input(app, ui, (node, parameter.id), label, *color, Channels::Rgba);
             send(app, out, &events, |value| json!(value));
         }
         Value::Enum(selected) => {
             let entries: Vec<Entry<u32>> = parameter.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, tr(option))).collect();
-            let events = super::picker(ui, || Select::new(label, Bind::given(selected), &entries).placeholder("?"));
+            let events = super::picker(ui, || Select::new(label, Bind::given(*selected), &entries).placeholder("?"));
             send(app, out, &events, |shown| json!(shown));
         }
         Value::Text(text) if parameter.resource => {
@@ -450,7 +513,8 @@ pub(crate) fn param_row_with(
                 crate::menus::invoke(app, ui.ctx(), import_command);
             }
         }
-        Value::Text(mut text) if parameter.id == "fontdata" => {
+        Value::Text(text) if parameter.id == "fontdata" => {
+            let mut text = text.clone();
             let mut entries = vec![
                 Entry::new(String::new(), tr("None").to_string()),
                 Entry::new(materialcraft_engine::nodes::atomic::BUILTIN_STROKE_FONT.to_owned(), tr("Built-in stroke font (MaterialCraft only)").to_string()),
@@ -472,7 +536,7 @@ pub(crate) fn param_row_with(
             send(app, out, &events, |shown| json!(shown));
         }
         Value::Text(text) => {
-            let field = TextField::new(label, Bind::given(text)).sizing(Sizing::FillWidth);
+            let field = TextField::new(label, Bind::given(text.clone())).sizing(Sizing::FillWidth);
             let field = if matches!(parameter.id, "description" | "text") { field.lines(3) } else { field };
             let events = field.show(ui).events;
             send(app, out, &events, |shown| json!(shown));
@@ -489,6 +553,7 @@ pub(crate) fn param_row_with(
                 _ => CurveShape::smooth(curve.points.iter().map(|point| [point.x * level, point.y * level]).collect()),
             };
             let channels = [CurveChannel::new(label, ChannelColor::Accent)];
+            let ctx = ui.ctx().clone();
 
             let events = CurveEditor::new(label, Bind::given(shape))
                 .channels(&channels)
@@ -497,13 +562,13 @@ pub(crate) fn param_row_with(
                 .bars(false)
                 .levels(CURVE_LEVELS)
                 .max_points(CURVE_MAX_POINTS)
-                .sampler(|points: &[[f32; 2]]| preview_samples(&curve, points, CURVE_LEVELS))
+                .sampler(|points: &[[f32; 2]]| curve_preview(&ctx, curve, points))
                 .show(ui)
                 .edit
                 .events;
 
             if !events.is_empty() {
-                let saved = gesture_start(&mut app.parameter_gesture, key, &curve, &events);
+                let saved = gesture_start(&mut app.parameter_gesture, key, curve, &events);
                 send(app, out, &events, |shown| {
                     serde_json::to_value(Value::Curve(with_saved_handles(&saved, shown.points().unwrap_or_default(), level))).unwrap_or_default()
                 });
@@ -541,7 +606,7 @@ pub(crate) fn param_row_with(
                 GradientEditor::new(label, Bind::given(stops)).rules(StopRules::new(StopRows::Combined)).midpoints(false).opacity_midpoints(false).show(ui);
             let events = &output.edit.events;
             if !events.is_empty() {
-                let saved = gesture_start(&mut app.parameter_gesture, key, &gradient, events);
+                let saved = gesture_start(&mut app.parameter_gesture, key, gradient, events);
                 send(app, out, events, |shown| {
                     let keys = shown
                         .color
@@ -592,7 +657,7 @@ pub(crate) fn param_row_with(
             }
         }
         Value::Function(function) => {
-            super::function_card::show(app, ui, node, parameter.id, &function);
+            super::function_card::show(app, ui, node, parameter.id, function);
         }
     }
 }
@@ -665,7 +730,7 @@ mod tests {
             .build_ui_state(
                 move |ui, app: &mut MaterialCraftApp| {
                     let value = app.session.graph().unwrap().node(node).unwrap().params["gradient"].clone();
-                    param_row(app, ui, node, "gradient_map", parameter, value, false, &mut |_| {});
+                    param_row(app, ui, node, "gradient_map", parameter, &value, false, &mut |_| {});
                 },
                 app,
             );
@@ -766,7 +831,7 @@ mod tests {
             })
             .build_ui_state(
                 move |ui, app: &mut MaterialCraftApp| {
-                    param_row(app, ui, node, definition, parameter, Value::Float(angle(app)), false, &mut |_| {});
+                    param_row(app, ui, node, definition, parameter, &Value::Float(angle(app)), false, &mut |_| {});
                 },
                 app,
             );
@@ -832,6 +897,49 @@ mod tests {
         let added = with_saved_handles(&saved, &shown(&[[0.0, 0.25], [0.25, 0.3], [0.5, 0.5], [1.0, 0.75]]), level);
         assert!(added.points[1].left.is_none());
         assert!([0, 2, 3].iter().all(|&index| added.points[index].right.is_some()));
+    }
+
+    #[test]
+    fn duplicate_curve_points_keep_their_handles_in_file_order() {
+        let first = CurvePoint { left: Some([0.1, 0.2]), ..CurvePoint::new(0.5, 0.5) };
+        let second = CurvePoint { right: Some([0.7, 0.8]), ..CurvePoint::new(0.5, 0.5) };
+        let saved = Curve { points: vec![first, second, CurvePoint::new(1.0, 1.0)] };
+        let edited = with_saved_handles(&saved, &[[0.0, 0.0], [0.5, 0.5], [0.5, 0.5], [1.0, 1.0]], 1.0);
+
+        assert_eq!(&edited.points[1..], &saved.points);
+    }
+
+    #[test]
+    fn moving_the_first_duplicate_leaves_its_metadata_at_the_original_position() {
+        let first = CurvePoint { right_broken: true, ..CurvePoint::new(0.5, 0.5) };
+        let second = CurvePoint { left_broken: true, ..CurvePoint::new(0.5, 0.5) };
+        let saved = Curve { points: vec![first, second] };
+        let edited = with_saved_handles(&saved, &[[0.4, 0.5], [0.5, 0.5]], 1.0);
+        assert_eq!(edited.points[1], first);
+        assert!(edited.points[0].left_broken);
+        assert!(!edited.points[0].right_broken);
+    }
+
+    #[test]
+    fn a_curve_preview_tracks_live_positions_and_handle_only_edits() {
+        let ctx = egui::Context::default();
+        let mut curve = Curve::default();
+        let level = CURVE_LEVELS as f32;
+        let shown = [[0.0, 0.0], [level, level]];
+        let original = curve_preview(&ctx, &curve, &shown);
+        let moved = [[0.0, 0.0], [level, level * 0.5]];
+        let proposal = curve_preview(&ctx, &curve, &moved);
+
+        assert_ne!(proposal, original);
+        assert_eq!(proposal, preview_samples(&curve, &moved, CURVE_LEVELS));
+
+        curve.points[0].right = Some([0.0, 1.0]);
+        let bent = curve_preview(&ctx, &curve, &shown);
+        assert_ne!(bent, original);
+        assert_eq!(bent, preview_samples(&curve, &shown, CURVE_LEVELS));
+
+        curve.points[0].right_broken = true;
+        assert_eq!(curve_preview(&ctx, &curve, &shown), preview_samples(&curve, &shown, CURVE_LEVELS));
     }
 
     /// Guards against reading the handles from the curve as the engine holds it mid-drag: a point dragged off the plot

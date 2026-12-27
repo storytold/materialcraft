@@ -39,7 +39,8 @@ pub(crate) fn grip(ui: &mut Ui, label: &'static str, across: bool, mut positions
             ui.set_opacity(opacity);
             paint_grip(ui, grip.rect, across);
             if grip.has_focus() && crate::docking::title_controls::keyboard_navigation(ui.ctx()) {
-                crate::docking::title_controls::focus_ring(ui, ui.painter(), grip.rect);
+                let env = Env::of(ui);
+                crate::docking::title_controls::focus_ring(&env, ui.painter(), grip.rect, env.tokens.color.text.normal);
             }
             grip
         },

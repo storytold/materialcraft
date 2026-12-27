@@ -269,6 +269,72 @@ mod panel {
         assert!(!h.state().ui.library_expanded.contains("Filters"), "a click on the selected group closes it");
     }
 
+    #[test]
+    fn asset_hover_and_selection_fade_across_the_entire_cell_in_every_view() {
+        use LibraryIcons::{Large, Medium, Small, Tiny};
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::NodeT as _;
+
+        fn fill(shape: &egui::Shape, cell: Rect) -> Option<egui::Color32> {
+            match shape {
+                egui::Shape::Vec(items) => items.iter().find_map(|part| fill(part, cell)),
+                egui::Shape::PaintChunk(items) => items.iter().find_map(|part| fill(&part.shape, cell)),
+                egui::Shape::Rect(r) if r.rect == cell && r.fill.a() > 0 => Some(r.fill),
+                _ => None,
+            }
+        }
+
+        let mut h = harness();
+        // Kittest starts with reduced motion. Here we want to observe the intermediate fills.
+        h.ctx.all_styles_mut(|style| style.animation_time = egui::Style::default().animation_time);
+        h.state_mut().ui.library_search = "2 Pi".into();
+        let item = By::new().role(Role::ListItem).label("2 Pi");
+        let selected = rgba_color(Env::of_root(&h.ctx).tokens.color.state.selected);
+        for (icons, list) in [(Large, false), (Medium, false), (Small, false), (Tiny, false), (Tiny, true)] {
+            let prefs = &mut h.state_mut().ui.prefs;
+            prefs.library_icons = icons;
+            prefs.library_list = list;
+            prefs.library_labels = true;
+            h.run_steps(4);
+            let cell = h.get(item.clone()).rect();
+            let ink = |h: &Harness<'static, MaterialCraftApp>| {
+                h.output().shapes.iter().find_map(|part| fill(&part.shape, cell)).unwrap_or(egui::Color32::TRANSPARENT)
+            };
+            let sample = |h: &mut Harness<'static, MaterialCraftApp>, phase: &str| {
+                let start = ink(h);
+                let mut intermediate = Vec::new();
+                for _ in 0..9 {
+                    h.input_mut().time = Some(h.ctx.input(|i| i.time) + 0.05);
+                    h.step();
+                    intermediate.push(ink(h));
+                }
+                let end = ink(h);
+                assert_ne!(start, end, "{phase} left fill unchanged in {icons:?}, list {list}");
+                assert!(
+                    intermediate.iter().any(|&color| color != start && color != end),
+                    "instant {phase} in {icons:?}, list {list}: {start:?} -> {intermediate:?}"
+                );
+                end
+            };
+            let idle = ink(&h);
+            h.get(item.clone()).hover();
+            let hover = sample(&mut h, "hover");
+            assert_eq!(hover, rgba_color(Env::of_root(&h.ctx).tokens.color.state.hover), "match the navigation hover in {icons:?}");
+            assert_ne!(hover, selected);
+            h.input_mut().events.extend([true, false].map(|pressed| egui::Event::PointerButton {
+                pos: cell.center(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }));
+            assert_eq!(sample(&mut h, "selection"), selected);
+            assert_eq!(h.get(item.clone()).accesskit_node().is_selected(), Some(true));
+            h.event(egui::Event::PointerGone);
+            h.state_mut().ui.library_selected = None;
+            assert_eq!(sample(&mut h, "exit"), idle);
+        }
+    }
+
     /// Even a function the material graph cannot take keeps its caption legible on hover.
     #[test]
     fn entry_names_keep_primary_ink_before_during_and_after_hover_in_every_view() {

@@ -54,23 +54,61 @@ fn labels_remain_readable_on_fields_panels_and_active_controls() {
 
 #[test]
 fn graphite_accents_keep_controls_and_text_readable_across_scopes() {
-    use craft_theme::{Appearance, Contrast, Size, contrast_ratio, resolve};
+    use craft_theme::{
+        Appearance, Contrast, Size, Variant, contrast_ratio, relative_luminance, resolve,
+        variant::{Emphasis, Tone},
+    };
     for level in Brightness::ALL {
+        let mut swatches = std::collections::HashMap::new();
+        let mut baseline = None;
         let appearance =
             Appearance { mode: level.mode(), contrast: Contrast::Standard, size: Size::Compact, text_size: Default::default(), reduced_motion: false };
         for accent in super::Accent::ALL {
             let theme = super::app_theme(&super::theme(level.id()), level.mode(), accent).unwrap();
-            let colors = resolve(&theme, appearance, None).tokens.color;
+            let tokens = resolve(&theme, appearance, None).tokens;
+            let colors = &tokens.color;
             let fill = colors.accent.fill;
+            let canvas = colors.surface.canvas;
+            assert_eq!(canvas, *baseline.get_or_insert(canvas), "changing the accent must keep the workspace color in {level:?}");
+            let rail = if level.mode() == craft_theme::Mode::Light { fill } else { colors.surface.title };
+            let palette = level.palette_for(accent);
+            assert!(contrast_ratio(palette.accent.dock_glyph, rail) >= 3.0);
+            if level.mode() == craft_theme::Mode::Light {
+                let selection = palette.accent.tree_selection;
+                assert!(contrast_ratio(colors.text.normal, selection) >= 4.5);
+                assert!(contrast_ratio(selection, colors.surface.panel) < contrast_ratio(fill, colors.surface.panel));
+            }
+            assert!(contrast_ratio(palette.toolbar_glyph, colors.surface.panel) >= 3.0);
+            let asset = palette.asset_hover;
+            assert!(contrast_ratio(palette.toolbar_disabled, colors.surface.panel) >= 3.0);
+            assert!(contrast_ratio(palette.toolbar_disabled, colors.surface.panel) < contrast_ratio(palette.toolbar_glyph, colors.surface.panel));
+            if level.mode() == craft_theme::Mode::Light {
+                assert!(relative_luminance(palette.toolbar_disabled) > relative_luminance(palette.toolbar_glyph));
+            } else {
+                assert!(relative_luminance(palette.toolbar_disabled) < relative_luminance(palette.toolbar_glyph));
+            }
+            if level.mode() == craft_theme::Mode::Dark {
+                assert_eq!(asset, colors.state.hover, "asset and Explorer hover should agree");
+            } else {
+                assert!(relative_luminance(asset) > relative_luminance(colors.state.pressed));
+            }
+            assert!(relative_luminance(asset) > relative_luminance(canvas));
+            assert!(contrast_ratio(colors.text.normal, asset) >= 4.5);
             assert_eq!(fill, super::graphite::accent_fill(level, accent), "{accent:?} swatch");
             for color in [colors.surface.knob, colors.accent.indicator, colors.line.focus, colors.state.selected, colors.surface.primary] {
                 assert_eq!(color, fill, "{accent:?} control ink");
             }
+            let hover = Variant::PRIMARY.resolve(&tokens).fill.hover;
+            assert_eq!(Variant::look(Emphasis::Solid, Tone::Accent).resolve(&tokens).fill.hover, hover, "{accent:?} toggle");
+            assert!(relative_luminance(hover) < relative_luminance(fill), "{accent:?} button hover");
+            assert_eq!(*swatches.entry(hover).or_insert(fill), fill, "distinct accents need distinct shades");
+            assert_eq!(colors.state.selected_hover, fill, "{accent:?} list selection");
             if level.mode() == craft_theme::Mode::Dark {
                 assert!(contrast_ratio(colors.text.normal, fill) >= 4.5, "{accent:?} text on {fill:?}");
             }
             for ink in [colors.text.on_selected, colors.text.on_accent_fill, colors.text.on_primary] {
                 assert!(contrast_ratio(ink, fill) >= 4.5, "{level:?} {accent:?} {ink:?} on {fill:?}");
+                assert!(contrast_ratio(ink, hover) >= 4.5, "{level:?} {accent:?} {ink:?} on {hover:?}");
             }
             assert!(contrast_ratio(fill, colors.surface.sunken) >= 3.0, "{accent:?} against a field");
         }

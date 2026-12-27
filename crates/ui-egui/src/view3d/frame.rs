@@ -422,9 +422,21 @@ fn lighting(app: &mut MaterialCraftApp, environment: &str) -> Arc<Lighting> {
     light
 }
 
-/// Collect completed scene, lighting and relief work even when the view is hidden.
+/// Drain background work even when the 3D dock no longer paints.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn collect_builds(app: &mut MaterialCraftApp) {
+    let pending = app.view3d.job.is_some() || app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.busy());
+    if pending && !app.ui.dock.is_shown(crate::docking::Panel::View3d) {
+        // Dropping a CPU job requests cancellation and releases any queued frame
+        // Keep the last displayed frame for screenshots and the next visible pass
+        app.view3d.job = None;
+        super::gpu_view::GpuView::collect_hidden(app);
+    }
+    collect_scene_builds(app);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn collect_scene_builds(app: &mut MaterialCraftApp) {
     if let Some(job) = app.view3d.scene_job.take() {
         let scene_key = scene_key(app);
         match job.rx.try_recv() {
@@ -466,7 +478,7 @@ fn prepared(app: &mut MaterialCraftApp, ctx: &egui::Context) -> bool {
         return true;
     }
 
-    collect_builds(app);
+    collect_scene_builds(app);
     let scene_key = scene_key(app);
     let environment = super::pinned_material::rendered_view(app).environment;
 
@@ -1301,6 +1313,33 @@ mod tests {
         ctx.begin_pass(egui::RawInput::default());
         app.step(ctx);
         ctx.end_pass().textures_delta.clear();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn hiding_the_3d_view_cancels_its_cpu_job_but_keeps_the_displayed_frame() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let ctx = egui::Context::default();
+        let shown = Arc::new(vec![5; 4]);
+        app.view3d.shown = Some((1, 1, Arc::clone(&shown)));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.view3d.job = Some(FrameJob { key: 1, size: (1, 1), cancel: Arc::clone(&cancel), rx });
+        collect_builds(&mut app);
+        assert!(!cancel.load(Ordering::Relaxed), "a visible view should collect its frame when it draws");
+
+        let scene = FrameScene { scene: Arc::new(Scene::builtin("plane")), view: View3d::default(), label: "Plane".into() };
+        let queued = Arc::downgrade(&scene.scene);
+        tx.send(Some(Frame { width: 1, height: 1, pixels: vec![7; 4], milliseconds: 0.0, scene })).unwrap();
+        app.ui.dock.close(crate::docking::Panel::View3d);
+        step_hidden(&mut app, &ctx);
+
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(queued.upgrade().is_none());
+        assert!(!app.view3d.busy());
+        assert!(Arc::ptr_eq(&shown, &app.view3d.read_frame().unwrap().unwrap().2));
     }
 
     #[cfg(not(target_arch = "wasm32"))]

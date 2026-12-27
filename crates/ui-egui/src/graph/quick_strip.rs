@@ -24,6 +24,7 @@ use craft_ui::{
 };
 use egui::{Color32, Painter, Rect, Shape, Ui, Vec2, vec2};
 use serde_json::json;
+use std::sync::LazyLock;
 
 // Creation tools keep their resting face under the pointer. Craft still paints keyboard focus.
 const NODE_TILE: CustomVariant = CustomVariant::new::<IconButtonStyleKey>("materialcraft.graph-node-tile", |tokens| {
@@ -40,14 +41,22 @@ fn layout_for(app: &mut MaterialCraftApp) -> &mut super::QuickLayout {
     if app.function_editor.is_some() { &mut app.ui.function_toolbars } else { &mut app.ui.graph_toolbars }
 }
 
-fn quick_tiles(function: bool, annotations: Vec<(&'static str, CommandRef, &'static str)>) -> Vec<QuickNodeTile> {
-    let groups = if function { &[] } else { ATOMIC_QUICK };
-    let quick = groups.iter().flat_map(|group| group.iter()).map(|(def, icon)| QuickNodeTile {
-        icon,
-        command: CommandRef::with_params("ui.graph.quickAdd", json!({"def": def})),
-        label: None,
-        node: Some(NodeType::Material(def)),
-    });
+/// The material shortcuts have fixed command parameters. Annotation commands after
+/// them depend on the current camera and selection and must stay live.
+static ATOMIC_TILES: LazyLock<Vec<QuickNodeTile>> = LazyLock::new(|| {
+    ATOMIC_QUICK
+        .iter()
+        .flat_map(|group| group.iter())
+        .map(|(def, icon)| QuickNodeTile {
+            icon,
+            command: CommandRef::with_params("ui.graph.quickAdd", json!({"def": def})),
+            label: None,
+            node: Some(NodeType::Material(def)),
+        })
+        .collect()
+});
+
+fn extra_tiles(function: bool, annotations: Vec<(&'static str, CommandRef, &'static str)>) -> Vec<QuickNodeTile> {
     let plain = annotations.into_iter().map(|(icon, command, label)| QuickNodeTile { icon, command, label: Some(label), node: None });
     // Function and processor graphs use a passthrough for the routing Dot.
     let (def, icon, label, node) = if function {
@@ -57,7 +66,7 @@ fn quick_tiles(function: bool, annotations: Vec<(&'static str, CommandRef, &'sta
         (DOT.0, DOT.1, "Dot Node", NodeType::Material(DOT.0))
     };
     let dot = QuickNodeTile { icon, command: CommandRef::with_params("ui.graph.quickAdd", json!({"def": def})), label: Some(label), node: Some(node) };
-    quick.chain(plain).chain([dot]).collect()
+    plain.chain([dot]).collect()
 }
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'static str, CommandRef, &'static str)>) {
@@ -66,7 +75,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
     let function = app.function_editor.is_some();
     let prefs = &app.ui.prefs;
     let (nodes, parent, align) = (prefs.show_node_toolbar, !function && prefs.show_parent_toolbar, prefs.show_align_tools);
-    let tiles = if nodes { quick_tiles(function, annotations) } else { Vec::new() };
+    let extra = if nodes { extra_tiles(function, annotations) } else { Vec::new() };
+    let atomic = if nodes && !function { ATOMIC_TILES.as_slice() } else { &[] };
+    let tiles: Vec<_> = atomic.iter().chain(&extra).collect();
 
     let pitch = env.tokens.size.control.sm + env.tokens.space.gap.tight;
     let widths = app.graph.strip;
@@ -150,7 +161,7 @@ fn bar(label: &'static str) -> Bar<'static> {
     crate::toolbar::tools(label).gap(Gap::None)
 }
 
-fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: &[QuickNodeTile], plan: QuickStripPlan) -> (egui::Rect, bool) {
+fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: &[&QuickNodeTile], plan: QuickStripPlan) -> (egui::Rect, bool) {
     let gap = if group == QuickGroup::Nodes { Gap::None } else { Gap::Tight };
     let mut moving = false;
     // A folded row's measured width cannot constrain the controls when the group expands.
@@ -167,7 +178,23 @@ fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: 
             match group {
                 QuickGroup::Nodes => {
                     let (shown, folded) = tiles.split_at(plan.tiles);
-                    for (index, tile) in shown.iter().enumerate() {
+                    let count = if app.function_editor.is_some() { 0 } else { shown.len().min(ATOMIC_TILES.len()) };
+                    if count != 0 {
+                        // Craft tracks the buttons' command states, style, focus and input.
+                        // Only the number of visible shortcuts changes when this group folds.
+                        craft_ui::contract::MemoView::new("atomic-shortcuts", count, |count, ui| {
+                            let gap = Env::of(ui).tokens.space.gap.tight;
+                            for (index, tile) in ATOMIC_TILES[..*count].iter().enumerate() {
+                                if index > 0 {
+                                    ui.add_space(gap);
+                                }
+                                show_tile(ui, tile);
+                            }
+                        })
+                        .shown_out_of_view()
+                        .show(ui);
+                    }
+                    for (index, tile) in shown.iter().enumerate().skip(count) {
                         if index > 0 {
                             ui.add_space(Env::of(ui).tokens.space.gap.tight);
                         }
@@ -175,7 +202,7 @@ fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: 
                     }
                     if !folded.is_empty() {
                         ui.add_space(Env::of(ui).tokens.space.gap.tight);
-                        more_tiles(ui, folded);
+                        more_tiles(ui, folded.iter().copied());
                     }
                 }
                 QuickGroup::Parent => {
@@ -235,10 +262,10 @@ pub(super) fn pattern(ui: &mut Ui, annotations: &[(&'static str, CommandRef, &'s
                 ui.add_space(env.tokens.space.gap.tight);
             }
         } else {
-            more_tiles(ui, &operations);
+            more_tiles(ui, operations.iter());
         }
         for &(icon, ref command, label) in annotations {
-            creation_button(ui, IconSpec::svg(IconId::new(icon)), command, Some(label));
+            creation_button(ui, neutral_icon(&env, icon), command, Some(label));
         }
         show_tile(ui, &tile(PatternNodeKind::Dot));
     });
@@ -262,6 +289,12 @@ impl Glyph for TileGlyph {
     }
 }
 
+/// Annotation tools and routing dots sit directly on the toolbar, without a node swatch.
+fn neutral_icon(env: &Env, name: &'static str) -> IconSpec<'static> {
+    let icon = IconSpec::svg(IconId::new(name));
+    if crate::appearance::is_graphite(env) { icon.data_color(rgba_color(crate::appearance::graphite::palette(env).toolbar_glyph).into()) } else { icon }
+}
+
 /// A tile takes one toolbar control's width with the node's icon.
 fn show_tile(ui: &mut Ui, tile: &QuickNodeTile) {
     let env = Env::of(ui);
@@ -272,10 +305,8 @@ fn show_tile(ui: &mut Ui, tile: &QuickNodeTile) {
     let icon = if let Some(tone) = tone {
         let ink = palette.swatch_ink(tone, &cx);
         IconSpec::glyph(&glyph).data_color(DataColor::new(rgba_color(ink)))
-    } else if tile.node.is_some() {
-        NodeBadge::dot_icon(IconId::new(tile.icon), &palette, &cx)
     } else {
-        IconSpec::svg(IconId::new(tile.icon))
+        neutral_icon(&env, tile.icon)
     };
     let ground = ui.painter().add(Shape::Noop);
     let rect = creation_button(ui, icon, &tile.command, tile.label);
@@ -298,7 +329,7 @@ fn more_button(ui: &mut Ui, label: &'static str, popup: PopupKind) -> egui::Resp
 }
 
 /// The tiles the strip has no room for, as a menu of their commands.
-fn more_tiles(ui: &mut Ui, tiles: &[QuickNodeTile]) {
+fn more_tiles<'a>(ui: &mut Ui, tiles: impl Iterator<Item = &'a QuickNodeTile> + Clone) {
     let label = tr("More nodes");
     let button = more_button(ui, label, PopupKind::Menu);
     crate::toolbar::dropdown::show(ui, label, &button, |ui| {
@@ -306,7 +337,7 @@ fn more_tiles(ui: &mut Ui, tiles: &[QuickNodeTile]) {
         let env = Env::of(ui);
         let cx = StyleCx::of_env(&ctx, &env);
         let palette = NodePalette::from_style(&cx);
-        for tile in tiles {
+        for tile in tiles.clone() {
             let badge = tile.node.map(|node| NodeBadge::new(node, &palette, &cx));
             let icon = badge.as_ref().map_or_else(|| IconSpec::svg(IconId::new(tile.icon)), |badge| badge.icon());
             let mut item = MenuItem::command(tile.command.clone()).icon(icon);

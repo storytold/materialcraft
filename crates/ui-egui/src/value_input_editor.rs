@@ -189,7 +189,6 @@ pub(crate) fn visibility(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
     let condition = |node: &Node| node.port_metadata.as_ref().map(|m| m.visible_if.clone()).unwrap_or_default();
     let expression = condition(node);
     let changed = crate::properties::caption::saved_node(app, node.id).is_some_and(|saved| condition(saved) != expression);
-    crate::properties::caption::variable(ui, name, changed);
     let unresolved = !expression.is_empty()
         && app.session.graph().is_ok_and(|graph| {
             materialcraft_engine::core::visibility::evaluate(&expression, |id| {
@@ -201,13 +200,8 @@ pub(crate) fn visibility(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
             })
             .is_none()
         });
+    let warning = unresolved.then(|| tr("The visibility condition could not be evaluated. Check the expression and its input names."));
+    crate::properties::caption::with_warning(app, ui, warning, |ui| crate::properties::caption::variable(ui, name, changed));
     let events = craft_ui::text::TextField::new(name, Bind::given(expression)).sizing(Sizing::FillWidth).show(ui).events;
-    if unresolved {
-        let _ = craft_ui::notices::Notice::new(
-            craft_theme::variant::Tone::Warn,
-            tr("The visibility condition could not be evaluated. Check the expression and its input names."),
-        )
-        .show(ui);
-    }
     let _ = edit_commit::send(app, &events, "graph.node.port_settings", |v| json!({"id":node.id.0,"visibleIf":v}));
 }

@@ -6,7 +6,7 @@ use craft_behavior::DocKey;
 use craft_behavior::IconId;
 use craft_behavior::overlay::MinWidth;
 use craft_ui::dialog::{Alert, HostedAlert};
-use craft_ui::runtime::env::{Env, WindowKey};
+use craft_ui::runtime::env::{Env, WindowKey, with_values};
 use craft_ui::runtime::focus::{self, FocusPolicy, FocusTarget, Initial};
 use craft_ui::shell::WindowDialogs;
 use craft_ui::{
@@ -162,14 +162,11 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 const SEARCH_ARROW: craft_theme::CustomVariant =
     craft_theme::CustomVariant::new::<craft_ui::buttons::icon_button::IconButtonStyleKey>("materialcraft.search-variables", |tokens| {
         let mut look = craft_theme::Variant::GHOST.resolve(tokens);
-        let colors = &tokens.color;
         look.edge = None;
-        look.fill.rest = colors.surface.sunken;
-        look.fill.hover = colors.surface.sunken;
-        look.fill.pressed = colors.surface.sunken;
-        look.text.rest = colors.accent.fill;
-        look.text.hover = colors.accent.fill;
-        look.text.pressed = colors.accent.fill;
+        look.fill.rest = craft_theme::Rgba::TRANSPARENT;
+        look.fill.hover = look.fill.rest;
+        look.fill.pressed = look.fill.rest;
+        look.fill.disabled = look.fill.rest;
         look
     });
 
@@ -182,15 +179,21 @@ fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Re
         // The field reserves its trailing slot after the clear button. Keep the menu button inside
         // its frame, with its own accessible name and keyboard stop.
         let square = dropdown::arrow_slot(&env, field.rect);
-        let glyph = dropdown::arrow_icon();
-        let glyph = if app.graph.variables_open { glyph.data_color(rgba_color(crate::appearance::graphite::ACTIVE_GLYPH).into()) } else { glyph };
-        option_button(glyph)
+        let glyph = dropdown::arrow_face(ui.painter(), &env, field, square, app.graph.variables_open);
+        let button = option_button(glyph)
             .label(label)
             .tooltip(label)
             .variant(craft_theme::Variant::Custom(SEARCH_ARROW))
             .selected(app.graph.variables_open)
-            .popup(PopupKind::Menu)
-            .show_at(ui, square)
+            .popup(PopupKind::Menu);
+        // Keep the real button's selection and keyboard ring above the shared arrow backing
+        with_values(
+            ui,
+            |values| {
+                values.set(craft_ui::buttons::ActiveLook::Bare);
+            },
+            |ui| button.show_at(ui, square),
+        )
     } else {
         option_button(tool_icon("mc-chevron")).label(label).tooltip(label).selected(app.graph.variables_open).popup(PopupKind::Menu).show(ui)
     };
@@ -203,9 +206,6 @@ fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Re
         return;
     }
 
-    if crate::appearance::is_graphite(&env) && !craft_ui::runtime::measure::active(ui.ctx()) {
-        dropdown::focus_edge(ui.painter(), field.rect, &env.tokens);
-    }
     let mut open = true;
     let bounds = field.rect.union(arrow.response.rect);
     let inner_width = (bounds.width() - 2.0 * pad_of(&Env::of(ui).tokens, POPUP_PAD)).round() as u16;

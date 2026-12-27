@@ -216,16 +216,26 @@ fn scene_stats_use_the_menu_title_size_and_share_the_toolbar_switch() {
 #[test]
 fn display_menu_buttons_use_the_same_selected_fill_as_the_camera_tool() {
     let mut h = app_harness(vec2(1500.0, 1000.0));
-    let fill = |h: &Harness<'_, MaterialCraftApp>, label| {
-        let rect = h.get_by_role_and_label(Role::Button, label).rect();
-        h.output().shapes.iter().rev().find_map(|shape| match &shape.shape {
+    // Replayed controls are nested in paint chunks. Compare the actual button
+    // plates in screen coordinates whether the strip was redrawn or replayed.
+    fn plate_fill(shape: &egui::epaint::ClippedShape, rect: Rect) -> Option<egui::Color32> {
+        if !shape.clip_rect.contains(rect.center()) {
+            return None;
+        }
+        let rect = shape.transform_after_tessellation.inverse() * rect;
+        match &shape.shape {
+            egui::Shape::PaintChunk(shapes) => shapes.iter().rev().find_map(|part| plate_fill(part, rect)),
             egui::Shape::Rect(plate)
                 if rect.contains(plate.rect.center()) && plate.rect.contains(rect.center()) && plate.fill != egui::Color32::TRANSPARENT =>
             {
                 Some(plate.fill)
             }
             _ => None,
-        })
+        }
+    }
+    let fill = |h: &Harness<'_, MaterialCraftApp>, label| {
+        let rect = h.get_by_role_and_label(Role::Button, label).rect();
+        h.output().shapes.iter().rev().find_map(|shape| plate_fill(shape, rect))
     };
     let selected = fill(&h, "Camera: drag to orbit, pan and zoom").expect("selected camera button");
 

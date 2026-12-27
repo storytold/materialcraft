@@ -29,13 +29,13 @@ pub(crate) struct FxMapKind {
     kind: PatternNodeKind,
     children: usize,
     root: bool,
-    title: String,
+    title: &'static str,
 }
 
 impl FxMapKind {
     /// The kind of `node`; `root` marks the FX-Map's root node with a star.
     pub(crate) fn new(node: &PatternNode, root: bool) -> Self {
-        FxMapKind { face: crate::graph::CardFace::default(), kind: node.kind, children: node.children.len(), root, title: tr(node.kind.label()).to_owned() }
+        FxMapKind { face: crate::graph::CardFace::default(), kind: node.kind, children: node.children.len(), root, title: tr(node.kind.label()) }
     }
 
     /// The slot of the port with this index; `None` for the input.
@@ -44,11 +44,15 @@ impl FxMapKind {
     }
 
     /// The published id of the port with this index: `input`, `output0..` or `output`.
-    pub(crate) fn port_id(&self, port: usize) -> String {
+    pub(crate) fn port_id(&self, port: usize) -> &'static str {
         match self.port_slot(port) {
-            None => "input".to_owned(),
-            Some(slot) => self.kind.child_port(slot).unwrap_or_default().to_owned(),
+            None => "input",
+            Some(slot) => self.kind.child_port(slot).unwrap_or_default(),
         }
+    }
+
+    pub(super) fn port_label(&self, port: usize) -> &'static str {
+        tr(self.port_slot(port).map_or("Input", |slot| slot_label(self.kind, slot)))
     }
 
     /// The `NODE_SIZE` square card or the centred Dot at `pos`.
@@ -103,7 +107,7 @@ fn data(color: craft_theme::Rgba) -> DataColor {
 
 impl NodeKind<()> for FxMapKind {
     fn title(&self) -> &str {
-        &self.title
+        self.title
     }
 
     fn port_count(&self) -> usize {
@@ -111,7 +115,7 @@ impl NodeKind<()> for FxMapKind {
     }
 
     fn port_name(&self, port: usize) -> String {
-        tr(self.port_slot(port).map_or("Input", |slot| slot_label(self.kind, slot))).to_owned()
+        self.port_label(port).to_owned()
     }
 
     fn port_offset(&self, port: usize, node_size: Vec2) -> Vec2 {

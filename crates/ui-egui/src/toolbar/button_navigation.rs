@@ -34,6 +34,16 @@ pub(crate) fn navigation(ctx: &egui::Context, raw: &egui::RawInput) -> ButtonNav
     })
 }
 
+fn dock_focus_key(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique(("focused dock action", ctx.viewport_id()))
+}
+
+/// The focus overlay draws after leaving the dock rail and its local theme.
+pub(crate) fn remember_dock_focus(button: &egui::Response) {
+    let key = dock_focus_key(&button.ctx);
+    button.ctx.data_mut(|data| data.insert_temp(key, button.id));
+}
+
 /// Button faces and checkbox wells clip their own paint. Put the ring outside the
 /// focused control, in its own layer, once all the toolbar and dialog rows are laid out.
 pub(crate) fn finish(ui: &Ui) {
@@ -60,7 +70,10 @@ pub(crate) fn finish(ui: &Ui) {
     let tokens = &env.tokens;
     let face = crate::docking::title_controls::pixel_rect(ui, layer, control.rect);
     let gap = tokens.stroke.thin * 2.0;
-    let stroke = egui::Stroke::new(tokens.stroke.thin, craft_ui::style::rgba_color(tokens.color.text.normal));
+    let key = dock_focus_key(ctx);
+    let ink =
+        if ctx.data(|data| data.get_temp::<egui::Id>(key)) == Some(stop.id) { crate::appearance::dock_title_ink(&env, true) } else { tokens.color.text.normal };
+    let stroke = egui::Stroke::new(tokens.stroke.thin, craft_ui::style::rgba_color(ink));
     let radius = UiTokens::corner(tokens.shape.radius.control + gap);
     let painter = egui::Painter::new(ctx.clone(), layer, ui.clip_rect());
     painter.rect_stroke(face.expand(gap), radius, stroke, egui::StrokeKind::Outside);

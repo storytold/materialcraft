@@ -53,10 +53,10 @@ pub(super) fn button_choices<'a, T: craft_behavior::Value>(
     if !crate::appearance::is_graphite(&env) {
         return show(ui).events;
     }
-    // Craft retains a segment's pressed flag through the release pass. Use the pressed
-    // shade only while the pointer is down so a click on the selected choice ends blue.
-    let held = crate::toolbar::ButtonHeld::visible(&env);
-    let theme = super::section::themes(ui).map(|themes| if held { themes.choices_pressed } else { themes.choices }).unwrap_or_default();
+    // Animated faces gate the held shade themselves and still need it during release.
+    // Static faces keep the pointer gate so a quick click never shows the held shade.
+    let pressed = crate::appearance::motion::enabled(&env) || crate::toolbar::ButtonHeld::visible(&env);
+    let theme = super::section::themes(ui).map(|themes| if pressed { themes.choices_pressed } else { themes.choices }).unwrap_or_default();
     Stack::new()
         .fill_width()
         .theme(theme)

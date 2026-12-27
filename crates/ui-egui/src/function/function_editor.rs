@@ -66,8 +66,7 @@ impl FunctionEditor {
             return Vec::new();
         }
         let Some(graph) = self.current(app) else { return Vec::new() };
-        let live: Vec<(u64, WireRef)> = wires(graph).map(|wire| (crate::graph::wire_id(&wire.wire), wire.wire)).collect();
-        self.selected_wires.items.iter().filter_map(|id| live.iter().find(|(live, _)| live == id).map(|(_, wire)| wire.clone())).collect()
+        crate::graph::wire_actions::selected_links(&self.selected_wires.items, wires(graph).map(|wire| wire.wire))
     }
 
     pub fn standalone(graph: usize) -> Self {

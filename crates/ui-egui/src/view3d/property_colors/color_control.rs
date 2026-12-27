@@ -4,7 +4,7 @@ use craft_behavior::value::{EditEvent, EditEvents, Mixed};
 use craft_color_ui::ui::{ColorRamp, RampKind, RampPick};
 use craft_theme::Srgba;
 use craft_ui::choice::Swatch;
-use craft_ui::contract::{Bind, Gap, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Bind, Gap, MemoProps, MemoView, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::runtime::env::Env;
 use egui::Ui;
@@ -16,6 +16,21 @@ pub(super) struct ColorControl {
     pub(super) graph_channels: bool,
     pub(super) channels: Channels,
     pub(super) events: EditEvents<Srgba>,
+}
+
+/// Inline channel controls often share an inspector with other colors or
+/// numeric sliders. Editing a different value leaves this group unchanged.
+#[derive(MemoProps)]
+struct ChannelFields<'a> {
+    rgba: [f32; 4],
+    remembered: [f32; 2],
+    switches: [bool; 4],
+    kind: u8,
+    language: &'static str,
+    #[memo_props(covered_by = "rgba", reason = "the fields read this color, channel layout and switches and send changes to the control")]
+    control: &'a mut ColorControl,
+    #[memo_props(covered_by = "switches", reason = "the inline fields use the switches and remembered hue and saturation, independent of the popup area")]
+    modes: &'a mut ColorModes,
 }
 
 impl ColorControl {
@@ -83,17 +98,34 @@ impl ColorControl {
                 let edits = picked.edit.events.map(|pick| self.picked(pick.color, modes));
                 self.events.extend(edits);
             });
-            Row::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
-                if self.channels == Channels::Gray {
-                    mode_checkboxes(ui, modes, false);
-                    gray_channel(self, ui, modes);
-                    return;
-                }
-
-                mode_checkboxes(ui, modes, true);
-                let hsv = modes.hsv;
-                Stack::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| channels(self, ui, modes, hsv, self.channels != Channels::Rgb));
-            });
+            let id = self.id;
+            let fields = ChannelFields {
+                rgba: self.color.to_array(),
+                remembered: [modes.hue, modes.saturation],
+                switches: [modes.srgb, modes.float, modes.hsv, self.graph_channels],
+                kind: self.channels as u8,
+                language: crate::i18n::current().code,
+                control: self,
+                modes,
+            };
+            let layout = egui::Id::unique((fields.kind, fields.switches, fields.language));
+            MemoView::new(("inline-channels", id), fields, |fields, ui| {
+                let control = &mut *fields.control;
+                let modes = &mut *fields.modes;
+                Row::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
+                    if control.channels == Channels::Gray {
+                        mode_checkboxes(ui, modes, false);
+                        gray_channel(control, ui, modes);
+                        return;
+                    }
+                    mode_checkboxes(ui, modes, true);
+                    let hsv = modes.hsv;
+                    Stack::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| channels(control, ui, modes, hsv, control.channels != Channels::Rgb));
+                });
+            })
+            .layout_version(layout.value())
+            .shown_out_of_view()
+            .show(ui);
         });
         open
     }

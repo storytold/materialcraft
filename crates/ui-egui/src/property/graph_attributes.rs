@@ -11,29 +11,28 @@ use serde_json::json;
 /// The attribute fields of a graph: identifier, the descriptive texts and whether the Library lists it; a material
 /// graph also shows its type.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget) {
-    let Ok(graph) = target.get(&app.session) else { return };
+    let Ok(graph) = target.get(&app.session).cloned() else { return };
     let function = graph.function.is_some();
-    let name = ("name", "Identifier", graph.name.clone());
-    let label = ("label", "Label", graph.attributes.label.clone());
-    let description = ("description", "Description", graph.attributes.description.clone());
-    let category = ("category", "Category", graph.attributes.category.clone());
-    let author = ("author", "Author", graph.attributes.author.clone());
-    let url = ("authorUrl", "Author URL", graph.attributes.author_url.clone());
-    let tags = ("tags", "Tags", graph.attributes.tags.clone());
-    let group = ("group", "Group", graph.attributes.group.clone());
-    let user_data = ("userData", "User Data", graph.attributes.user_data.clone());
+    let name = ("name", "Identifier", &graph.name);
+    let label = ("label", "Label", &graph.attributes.label);
+    let description = ("description", "Description", &graph.attributes.description);
+    let category = ("category", "Category", &graph.attributes.category);
+    let author = ("author", "Author", &graph.attributes.author);
+    let url = ("authorUrl", "Author URL", &graph.attributes.author_url);
+    let tags = ("tags", "Tags", &graph.attributes.tags);
+    let group = ("group", "Group", &graph.attributes.group);
+    let user_data = ("userData", "User Data", &graph.attributes.user_data);
     let rows = if function {
         [name, description, category, label, author, url, tags, group, user_data]
     } else {
         [name, label, description, author, url, tags, category, user_data, group]
     };
 
-    let graph_type = (!function).then(|| graph.attributes.graph_type.clone());
+    let graph_type = (!function).then_some(&graph.attributes.graph_type);
     let listed = !graph.attributes.hide_in_library;
 
     section(ui, "graph-attributes", tr("Attributes"), |ui| {
-        for (key, label, current) in &rows {
-            let key = *key;
+        for (key, label, current) in rows {
             let _ = crate::properties::caption::field(ui, tr(label)).id_salt(key).show(ui, |ui, _| {
                 let mut field = TextField::new(tr(label), Bind::given(current.clone())).sizing(Sizing::FillWidth);
                 if key == "description" {
@@ -44,7 +43,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
                 let _ = commit_only(app, &events, command, |text| json!({"document": target.document, "graph": target.graph, key: text}));
             });
         }
-        if let Some(current) = &graph_type {
+        if let Some(current) = graph_type {
             super::graph::physical_size(app, ui, target);
             show_type(app, ui, target, current.clone());
         }

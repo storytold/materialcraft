@@ -7,13 +7,14 @@ use craft_ui::{
     style::{DataColor, StyleCx, rgba_color},
 };
 use materialcraft_engine::{
-    core::{Node, NodeId},
+    core::NodeId,
     eval::{NodeOutput, Port},
     nodes::PortKind,
 };
 use std::cell::{Cell, OnceCell};
 use std::sync::{Arc, LazyLock};
 
+use super::canvas_topology::MaterialCard;
 use super::{NodePalette, NodeType};
 use crate::{MaterialCraftApp, graph::node_colors::NodeColors, thumbs::NodeThumb};
 
@@ -52,20 +53,29 @@ pub(crate) fn port_y(index: usize, count: usize, height: f32) -> f32 {
     height * 0.5 + (index as f32 - (count as f32 - 1.0) * 0.5) * gap
 }
 
+/// A card has one outline. Its ink can outlive the selection while the outline disappears.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CardEdge {
+    pub(crate) alpha: f32,
+    pub(crate) selection_ink: bool,
+}
+
 /// Appearance for one visible card. The graph owns hit testing, selection and the
 /// accessible ports. Its row callback runs before the kind paints the card.
 #[derive(Default)]
 pub(crate) struct CardFace {
     over: Cell<bool>,
     selected: Cell<bool>,
+    edge: Cell<CardEdge>,
     failed: Cell<bool>,
     title_size: Cell<f32>,
 }
 
 impl CardFace {
-    pub(crate) fn prepare(&self, over: bool, selected: bool, failed: bool, title_size: f32) {
+    pub(crate) fn prepare(&self, over: bool, selected: bool, failed: bool, title_size: f32, edge: CardEdge) {
         self.over.set(over);
         self.selected.set(selected);
+        self.edge.set(edge);
         self.failed.set(failed);
         self.title_size.set(title_size);
     }
@@ -87,18 +97,20 @@ impl CardFace {
 
             let colors = NodeColors::for_ports(cx);
             let rim = DataColor::new(rgba_color(colors.port_rim));
-            let active = self.selected.get() || self.over.get();
+            let edge = self.edge.get();
+            let active = edge.alpha > 0.0;
             if !self.failed.get() && (active || !crate::appearance::is_graphite_style(cx)) {
-                let ink = if self.selected.get() {
+                let ink = if edge.selection_ink {
                     cx.tokens.color.accent.indicator
-                } else if self.over.get() {
+                } else if active {
                     colors.hover_outline()
                 } else {
                     colors.ground()
                 };
                 let shape = PaintShape::Rect(card, CARD_CORNERS);
                 let width = if active { StrokeWidth::Thick } else { StrokeWidth::Medium };
-                draw.stroke_placed(&shape, StrokePlace::Centre, width, DataColor::new(craft_ui::style::rgba_color(ink)));
+                let alpha = if active { edge.alpha } else { 1.0 };
+                draw.stroke_placed(&shape, StrokePlace::Centre, width, DataColor::new(rgba_color(ink).gamma_multiply(alpha)));
             }
 
             for port in 0..kind.port_count() {
@@ -189,86 +201,80 @@ pub(crate) fn paint_dot(draw: &Draw<'_>, rect: egui::Rect, face: &CardFace, cx: 
     draw.data_fill(&PaintShape::Circle(rect.center(), radius * 0.75), DataColor::new(rgba_color(center)));
 }
 
-/// A material graph node rendered by the framework graph.
-pub(crate) struct MaterialKind {
-    title: String,
-    def: String,
-    ins: Arc<[Port]>,
-    outs: Arc<[Port]>,
-    primary: Option<usize>,
+/// One pass's display state. The card is shared across frames but the cook (including
+/// a held preview during a new cook), its errors and the display options may change.
+pub(crate) struct MaterialKind<'a> {
+    card: &'a MaterialCard,
     graphite: bool,
     footer: Option<String>,
-    tooltip: Option<String>,
-    preview_port: usize,
+    error: Option<String>,
+    rendered: Option<(NodeThumb, Arc<Vec<NodeOutput>>)>,
     texture: OnceCell<Option<(egui::TextureId, egui::Rect)>>,
     pub(super) face: CardFace,
     pub(super) dragging: Cell<bool>,
-    rendered: Option<Arc<Vec<NodeOutput>>>,
-    value: Option<String>,
-    status: Option<String>,
-    dot: bool,
-    disabled: bool,
 }
 
-impl NodeKind<()> for MaterialKind {
+impl NodeKind<()> for MaterialKind<'_> {
     fn title(&self) -> &str {
-        &self.title
+        &self.card.title
     }
     fn port_count(&self) -> usize {
-        self.ins.len() + self.outs.len()
+        self.card.inputs.len() + self.card.outputs.len()
     }
     fn port_name(&self, port: usize) -> String {
-        self.ins.get(port).or_else(|| self.outs.get(port.saturating_sub(self.ins.len()))).map_or_else(String::new, |p| p.label.clone())
+        self.card.inputs.get(port).or_else(|| self.card.outputs.get(port.saturating_sub(self.card.inputs.len()))).map_or_else(String::new, |p| p.label.clone())
     }
     fn port_direction(&self, port: usize) -> PortDirection {
-        if port < self.ins.len() { PortDirection::Input } else { PortDirection::Output }
+        if port < self.card.inputs.len() { PortDirection::Input } else { PortDirection::Output }
     }
     fn port_offset(&self, port: usize, size: egui::Vec2) -> egui::Vec2 {
-        let input = port < self.ins.len();
-        let (count, index) = if input { (self.ins.len(), port) } else { (self.outs.len(), port - self.ins.len()) };
-        if self.dot {
+        let input = port < self.card.inputs.len();
+        let (count, index) = if input { (self.card.inputs.len(), port) } else { (self.card.outputs.len(), port - self.card.inputs.len()) };
+        if self.card.dot {
             return egui::vec2(if input { -DOT_PORT_OFFSET } else { size.x + DOT_PORT_OFFSET }, size.y * 0.5);
         }
 
         egui::vec2(if input { 0.0 } else { size.x }, port_y(index, count, size.y))
     }
     fn port_tone(&self, port: usize, cx: &StyleCx<'_>) -> Option<DataColor> {
-        let socket = self.ins.get(port).or_else(|| self.outs.get(port.saturating_sub(self.ins.len())))?;
+        let socket = self.card.inputs.get(port).or_else(|| self.card.outputs.get(port.saturating_sub(self.card.inputs.len())))?;
         let colors = NodeColors::for_ports(cx);
         let tone = match socket.kind {
-            PortKind::Any if port < self.ins.len() => colors.port(PortKind::Gray),
+            PortKind::Any if port < self.card.inputs.len() => colors.port(PortKind::Gray),
             // A generic image input accepts both types. Its output has a concrete
             // type once evaluated, including on the GPU where no readback is needed.
-            PortKind::Any => match self.rendered.as_ref().and_then(|images| images.get(port - self.ins.len())).and_then(|output| output.image_info()) {
-                Some((_, materialcraft_engine::image::Kind::Gray)) => colors.port(PortKind::Gray),
-                Some(_) => colors.port(PortKind::Color),
-                None => colors.port(PortKind::Any),
-            },
+            PortKind::Any => {
+                match self.rendered.as_ref().and_then(|(_, images)| images.get(port - self.card.inputs.len())).and_then(|output| output.image_info()) {
+                    Some((_, materialcraft_engine::image::Kind::Gray)) => colors.port(PortKind::Gray),
+                    Some(_) => colors.port(PortKind::Color),
+                    None => colors.port(PortKind::Any),
+                }
+            }
             PortKind::Value => colors.value_port(socket.value_type, false),
             kind => colors.port(kind),
         };
-        Some(DataColor::new(rgba_color(if self.dot { self.face.dot_port(&colors, tone) } else { tone })))
+        Some(DataColor::new(rgba_color(if self.card.dot { self.face.dot_port(&colors, tone) } else { tone })))
     }
 
     fn header(&self, cx: &StyleCx<'_>) -> Option<NodeHeader> {
-        if self.dot {
+        if self.card.dot {
             return None;
         }
 
         let palette = NodePalette::from_style(cx);
-        let tone = palette.tone(NodeType::Material(&self.def));
+        let tone = palette.tone(NodeType::Material(&self.card.def));
         let header = node_header(tone);
         Some(if self.dragging.get() { header } else { header.overlay() })
     }
 
     fn controls(&self, ui: &mut craft_ui::contract::PaintUi<'_>, rect: egui::Rect) -> Option<()> {
         if self.dragging.get() || !self.face.over.get() {
-            self.face.paint_title(ui, rect, &self.title, |cx| {
+            self.face.paint_title(ui, rect, &self.card.title, |cx| {
                 let palette = NodePalette::from_style(cx);
-                let tone = palette.tone(NodeType::Material(&self.def));
+                let tone = palette.tone(NodeType::Material(&self.card.def));
                 if self.graphite {
                     palette.swatch_ink(tone, cx)
-                } else if matches!(self.def.as_str(), "fx_map" | "pixel_processor" | "value_processor")
+                } else if matches!(self.card.def.as_ref(), "fx_map" | "pixel_processor" | "value_processor")
                     && craft_theme::contrast_ratio(tone, craft_theme::Rgba::WHITE) >= craft_theme::non_text_contrast_min(cx.contrast())
                 {
                     cx.token_group::<NodeColors>().header_title()
@@ -287,17 +293,27 @@ impl NodeKind<()> for MaterialKind {
         })
     }
     fn shape(&self) -> NodeShape {
-        if self.dot { NodeShape::Dot } else { NodeShape::Card }
+        if self.card.dot { NodeShape::Dot } else { NodeShape::Card }
     }
     fn tooltip(&self) -> Option<String> {
-        self.tooltip.clone()
+        if let Some(error) = &self.error {
+            return Some(error.clone());
+        }
+
+        // The widget needs an owned hint only when it builds the visible row
+        let description = self.card.description?;
+        let mut tooltip = String::with_capacity(self.card.title.len() + 1 + description.len());
+        tooltip.push_str(&self.card.title);
+        tooltip.push('\n');
+        tooltip.push_str(description);
+        Some(tooltip)
     }
 
     fn paint_body(&self, draw: &Draw<'_>, rect: egui::Rect, cx: &StyleCx<'_>) {
-        if self.dot {
+        if self.card.dot {
             paint_dot(draw, rect, &self.face, cx);
-            if let Some(status) = &self.status {
-                Self::paint_status(draw, rect, cx, status);
+            if self.failed() || self.rendered.is_none() {
+                self.paint_status(draw, rect, cx);
             }
             return;
         }
@@ -311,7 +327,7 @@ impl NodeKind<()> for MaterialKind {
         if let Some((id, uv)) = self.texture.get().copied().flatten() {
             // A long list of ports can lengthen the card. Keep the thumbnail square.
             let rect = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(rect.width().min(rect.height())));
-            if self.disabled {
+            if self.card.disabled {
                 draw.faded(1.0 - craft_theme::Opacity::DISABLED, |draw| draw.texture(rect, id, uv));
             } else {
                 draw.texture(rect, id, uv);
@@ -320,11 +336,11 @@ impl NodeKind<()> for MaterialKind {
             // Only thumbnails extend underneath the title band
             let mut body = rect;
             body.min.y += HEADER_HEIGHT;
-            if let Some(value) = &self.value {
-                super::value_text::paint_card_text(draw, body, cx, value, None);
-            } else if let Some(status) = &self.status {
-                Self::paint_status(draw, body, cx, status);
-            } else if let Some(icon) = NodeType::Material(&self.def).icon() {
+            if let Some(value) = self.value() {
+                super::value_text::paint_card_text(draw, body, cx, &value, None);
+            } else if self.failed() || self.rendered.is_none() {
+                self.paint_status(draw, body, cx);
+            } else if let Some(icon) = NodeType::Material(&self.card.def).icon() {
                 let side = cx.tokens.size.control.md.min(body.width()).min(body.height());
                 let glyph = IconSpec::svg(icon);
                 let glyph = if let Some(ink) = NodePalette::card_ink(cx) { glyph.color(ink) } else { glyph };
@@ -334,25 +350,34 @@ impl NodeKind<()> for MaterialKind {
     }
 }
 
-impl MaterialKind {
+impl<'a> MaterialKind<'a> {
     pub(super) fn input_mark(&self, index: usize) -> InputMark {
-        InputMark { split: self.ins.get(index).is_some_and(|port| port.kind == PortKind::Any), primary: self.primary == Some(index) }
+        InputMark { split: self.card.inputs.get(index).is_some_and(|port| port.kind == PortKind::Any), primary: self.card.primary == Some(index) }
     }
 
-    fn paint_status(draw: &Draw<'_>, rect: egui::Rect, cx: &StyleCx<'_>, status: &str) {
-        let icon = if status == "warning" { "warning" } else { "hourglass-medium" };
+    pub(super) fn failed(&self) -> bool {
+        self.error.is_some()
+    }
+
+    fn paint_status(&self, draw: &Draw<'_>, rect: egui::Rect, cx: &StyleCx<'_>) {
+        let icon = if self.failed() { "warning" } else { "hourglass-medium" };
         let side = cx.tokens.size.control.md.min(rect.width()).min(rect.height());
         draw.icon(egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(side)), &IconSpec::svg(IconId::new(icon)));
     }
 
     /// Card, wire and automation port indices all list inputs before outputs.
     pub(super) fn ports(&self) -> impl Iterator<Item = (&Port, bool)> {
-        self.ins.iter().map(|port| (port, false)).chain(self.outs.iter().map(|port| (port, true)))
+        self.card.inputs.iter().map(|port| (port, false)).chain(self.card.outputs.iter().map(|port| (port, true)))
     }
 
-    /// Build the graph face from a node and the evaluated port lists.
-    pub(super) fn new(app: &MaterialCraftApp, node: &Node, ins: Arc<[Port]>, outs: Arc<[Port]>, graphite: bool) -> Self {
-        let result = crate::cook::display_node(app, node.id);
+    /// Format a value only for a painted card, never for a failed cook's fallback.
+    fn value(&self) -> Option<String> {
+        let (key, outputs) = self.rendered.as_ref().filter(|_| !self.failed())?;
+        outputs.get(key.port)?.ready_value().map(super::value_text::value_text).filter(|text| !text.trim().is_empty())
+    }
+
+    pub(super) fn new(app: &MaterialCraftApp, id: NodeId, card: &'a MaterialCard, graphite: bool) -> Self {
+        let result = crate::cook::display_node(app, id);
 
         // A graph instance may expose values before its first image. The caption and thumbnail
         // describe the same output, including its own precision
@@ -361,7 +386,6 @@ impl MaterialKind {
         // A failed cook's fallback image or value must leave the warning visible
         let output = result.filter(|r| r.error.is_none()).and_then(|r| r.outputs.get(preview_port));
         // Values already appear in the body. Only image outputs have a size and pixel format.
-        let value = output.and_then(NodeOutput::ready_value).map(super::value_text::value_text).filter(|text| !text.trim().is_empty());
         let format = output.filter(|_| app.ui.prefs.display_node_format).and_then(|output| {
             let ([w, h], kind) = output.image_info()?;
             let bits = result?.output_base(preview_port)?.format.bits();
@@ -376,48 +400,27 @@ impl MaterialKind {
             (format, timing) => format.or(timing),
         };
 
-        let status = result
-            .map(|r| if r.error.is_some() { "warning".to_string() } else { "".to_string() })
-            .filter(|s| !s.is_empty())
-            .or_else(|| result.is_none().then(|| "hourglass".to_string()));
-        let title = super::node_style::node_label(node);
-        let tooltip = tooltip(app, node);
-        // Value inputs can precede images. Respect the explicit main input (e.g. Blend's
-        // background), otherwise mark the first image rather than a parameter.
-        let primary = materialcraft_engine::nodes::find(&node.def)
-            .and_then(|definition| definition.primary_input)
-            .and_then(|id| ins.iter().position(|port| port.id == id))
-            .or_else(|| ins.iter().position(|port| port.kind != PortKind::Value));
         Self {
-            title,
-            def: node.def.clone(),
+            card,
             graphite,
-            ins,
-            outs,
-            primary,
             footer,
-            tooltip,
-            preview_port,
+            error: result.and_then(|r| r.error.clone()),
+            rendered: result.map(|r| (NodeThumb { cook: r.key, port: preview_port }, r.outputs.clone())),
             texture: OnceCell::new(),
             face: CardFace::default(),
             dragging: Cell::new(false),
-            rendered: result.map(|r| r.outputs.clone()),
-            value,
-            status,
-            dot: node.def == "dot",
-            disabled: node.disabled,
         }
     }
 
     /// Request a node picture only when the graph builds its visible row.
     pub(crate) fn prepare_thumbnail(&self, app: &MaterialCraftApp, ctx: &egui::Context, id: NodeId, store: &Thumbnails<NodeThumb>) {
-        if self.dot || self.status.as_deref() == Some("warning") {
+        if self.card.dot || self.failed() {
             return;
         }
 
         self.texture.get_or_init(|| {
-            let result = crate::cook::display_node(app, id)?;
-            let output = result.outputs.get(self.preview_port)?;
+            let (key, outputs) = self.rendered.as_ref()?;
+            let output = outputs.get(key.port)?;
             if let NodeOutput::DeviceValue(value) = output {
                 if app.ui.prefs.display_node_format || app.graph.inspected_node == Some(id) {
                     let ctx = ctx.clone();
@@ -426,13 +429,12 @@ impl MaterialKind {
                 return None;
             }
 
-            if !super::node_style::shows_preview(&self.outs) {
+            if !super::node_style::shows_preview(&self.card.outputs) {
                 return None;
             }
 
             output.image_info()?;
-            let key = NodeThumb { cook: result.key, port: self.preview_port };
-            let state = app.thumbs.node_face(ctx, store, &key, output);
+            let state = app.thumbs.node_face(ctx, store, key, output);
             state.shown().map(|texture| (texture.id, texture.uv()))
         });
     }
@@ -440,26 +442,16 @@ impl MaterialKind {
     /// A card starts at `pos` and grows down to fit its interface. A Dot is centred on `pos`.
     pub(crate) fn rect(&self, pos: [f32; 2]) -> egui::Rect {
         let position = egui::pos2(pos[0], pos[1]);
-        if self.dot {
+        if self.card.dot {
             return egui::Rect::from_center_size(position, egui::vec2(DOT_DIAMETER, DOT_DIAMETER));
         }
 
         // The alignment commands already reserve a caption below every card. Bring it inside the
         // outline even before the cook completes, so a caption appearing never moves a socket
         let caption = if self.graphite { FOOTER_HEIGHT } else { 0.0 };
-        let height = materialcraft_engine::node_card_height(self.ins.len(), self.outs.len()) + caption;
+        let height = materialcraft_engine::node_card_height(self.card.inputs.len(), self.card.outputs.len()) + caption;
         egui::Rect::from_min_size(position, egui::vec2(NODE_W, height))
     }
-}
-
-/// The localized description of a node or its cook error.
-fn tooltip(app: &MaterialCraftApp, node: &Node) -> Option<String> {
-    if let Some(error) = crate::cook::display_node(app, node.id).and_then(|result| result.error.as_ref()) {
-        return Some(error.clone());
-    }
-    // The hint names the node over its description.
-    let description = materialcraft_engine::nodes::find(&node.def).map(|definition| crate::i18n::tr(definition.description).to_string());
-    description.filter(|text| !text.is_empty()).map(|text| format!("{}\n{text}", super::node_style::node_label(node)))
 }
 
 #[cfg(test)]
@@ -469,18 +461,13 @@ mod tests {
 
     #[test]
     fn node_format_omits_empty_values_and_failed_image_fallbacks() {
-        fn card(app: &MaterialCraftApp, id: NodeId) -> MaterialKind {
-            let graph = app.session.graph().unwrap();
-            let node = graph.node(id).unwrap();
-            let (inputs, outputs) = materialcraft_engine::eval::ports(&app.session.pkg, graph, node);
-            MaterialKind::new(app, node, inputs.into(), outputs.into(), true)
-        }
-
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
         let text = json!({"def": "input_value", "params": {"default": {"t": "text", "v": ""}}});
         let empty = NodeId(app.run("graph.node.add", text).unwrap()["id"].as_u64().unwrap());
         let image = NodeId(app.run("graph.node.add", json!({"def": "uniform"})).unwrap()["id"].as_u64().unwrap());
         app.session.cook();
+        let topology = crate::graph::canvas_topology::CanvasTopology::new(&app.session, app.session.graph().unwrap());
+        let card = |app: &MaterialCraftApp, id| MaterialKind::new(app, id, &topology.cards[topology.rows[&id]], true);
 
         assert!(app.session.cooked.nodes[&empty].outputs[0].is_value());
         assert!(card(&app, empty).footer().is_none());
@@ -488,6 +475,8 @@ mod tests {
         let ([w, h], _) = result.outputs[0].image_info().unwrap();
         let bits = result.output_base(0).unwrap().format.bits();
         assert_eq!(card(&app, image).footer().unwrap().text, format!("{w}x{h} - C{bits}"));
+        let hint = card(&app, image).tooltip().unwrap();
+        assert!(hint.starts_with(card(&app, image).title()));
 
         // Timings remain available independently of an image format.
         app.ui.prefs.display_timings = true;
@@ -499,8 +488,16 @@ mod tests {
         for id in [image, empty] {
             app.session.cooked.nodes.get_mut(&id).unwrap().error = Some("Cook failed".into());
             let failed = card(&app, id);
-            assert!(failed.footer().is_none() && failed.value.is_none());
+            assert!(failed.footer().is_none() && failed.value().is_none());
             assert_eq!(failed.tooltip().as_deref(), Some("Cook failed"));
         }
+
+        // A successful recook replaces the warning without touching authored data
+        for id in [image, empty] {
+            app.session.cooked.nodes.get_mut(&id).unwrap().error = None;
+        }
+        assert_eq!(card(&app, image).tooltip().as_deref(), Some(hint.as_str()));
+        assert!(card(&app, image).footer().is_some());
+        assert!(card(&app, empty).value().is_some());
     }
 }

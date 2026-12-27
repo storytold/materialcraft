@@ -26,12 +26,13 @@ impl OwnerProperties {
     pub(super) fn show(&self, app: &mut MaterialCraftApp, ui: &mut Ui, graph: GraphTarget) {
         match self {
             Self::Material(id) => {
-                let Some(node) = graph.get(&app.session).ok().and_then(|g| g.node(*id).ok()).cloned() else { return };
+                let Ok(snapshot) = graph.get(&app.session).cloned() else { return };
+                let Ok(node) = snapshot.node(*id) else { return };
                 super::inspect(app, ui, (graph, self), |app, ui| {
                     if graph == GraphTarget::active(&app.session) {
-                        super::node::show(app, ui, &node);
+                        super::node::show(app, ui, node);
                     } else {
-                        background_material(app, ui, graph, &node);
+                        background_material(app, ui, graph, node);
                     }
                 });
             }
@@ -105,7 +106,7 @@ fn background_output(app: &mut MaterialCraftApp, ui: &mut Ui, graph: GraphTarget
     });
     super::section(ui, "specific", tr("Specific parameters"), |ui| {
         for parameter in &definition.params {
-            let value = node.params.get(parameter.id).unwrap_or(&parameter.default).clone();
+            let value = node.params.get(parameter.id).unwrap_or(&parameter.default);
             super::parameter::param_row_with(
                 app,
                 ui,

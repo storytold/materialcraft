@@ -6,6 +6,7 @@ use craft_ui::style::{DataColor, StyleCx, rgba_color};
 use egui::{CornerRadius, Rect, Vec2, pos2, vec2};
 use materialcraft_engine::core::{FunctionNode, ValueType};
 use materialcraft_engine::nodes::function as functions;
+use std::borrow::Cow;
 
 use super::node_face;
 use super::port_label::port_label;
@@ -21,7 +22,8 @@ const DOT_SIDE: f32 = materialcraft_engine::DOT_NODE_DIAMETER;
 pub(crate) struct FunctionKind<'a> {
     pub(super) face: crate::graph::CardFace,
     node: &'a FunctionNode,
-    inputs: Vec<&'a str>,
+    title: &'a str,
+    inputs: Cow<'a, [&'a str]>,
     /// The node is the graph's output node: its body takes the output colour.
     output: bool,
 }
@@ -29,29 +31,35 @@ pub(crate) struct FunctionKind<'a> {
 impl<'a> FunctionKind<'a> {
     /// The kind of `node`; `output` when it is its graph's output node.
     pub(super) fn new(node: &'a FunctionNode, output: bool) -> Self {
-        FunctionKind { face: crate::graph::CardFace::default(), node, inputs: functions::input_identifiers(node).collect(), output }
+        // Native cards can borrow both the title and the complete input list from the
+        // catalog. Instances and missing operations have their own authored ports.
+        let (title, inputs) = if node.instance.is_none()
+            && node.missing.is_none()
+            && let Some(definition) = functions::definition(&node.op)
+        {
+            (definition.label, Cow::Borrowed(definition.inputs))
+        } else {
+            (functions::node_label(node), Cow::Owned(functions::input_identifiers(node).collect()))
+        };
+        FunctionKind { face: crate::graph::CardFace::default(), node, title, inputs, output }
     }
 
     /// A card fits its inputs and single result. A Dot is centred on `pos`.
-    pub(super) fn rect(node: &FunctionNode, pos: [f32; 2]) -> Rect {
+    pub(super) fn rect(&self, pos: [f32; 2]) -> Rect {
         let pos = pos2(pos[0], pos[1]);
-        if is_dot(node) {
+        if self.dot() {
             return Rect::from_center_size(pos, Vec2::splat(DOT_SIDE));
         }
-        let height = materialcraft_engine::node_card_height(Self::output_port_of(node), 1);
+        let height = materialcraft_engine::node_card_height(self.output_port(), 1);
         Rect::from_min_size(pos, vec2(NODE_W, height))
     }
 
     fn dot(&self) -> bool {
-        is_dot(self.node)
+        self.node.op == "passthrough"
     }
 
-    /// The index of `node`'s output port: after every input.
-    pub(crate) fn output_port_of(node: &FunctionNode) -> usize {
-        functions::input_identifiers(node).count()
-    }
-
-    fn output_port(&self) -> usize {
+    /// The output port follows every declared input, including unconnected inputs.
+    pub(super) fn output_port(&self) -> usize {
         self.inputs.len()
     }
 
@@ -69,14 +77,9 @@ impl<'a> FunctionKind<'a> {
     }
 }
 
-/// A passthrough node is drawn as a Dot.
-fn is_dot(node: &FunctionNode) -> bool {
-    node.op == "passthrough"
-}
-
 impl NodeKind<()> for FunctionKind<'_> {
     fn title(&self) -> &str {
-        functions::node_label(self.node)
+        self.title
     }
 
     fn port_count(&self) -> usize {

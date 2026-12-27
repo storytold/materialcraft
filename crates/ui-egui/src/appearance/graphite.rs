@@ -1,5 +1,6 @@
 //! Graphite shares control styles, metrics and color roles across all four palettes.
 
+mod accent_colors;
 mod palette;
 
 use craft_theme::{ColorToken::*, Contrast, Mode, Rgba, ThemeDef};
@@ -39,11 +40,16 @@ pub(crate) fn custom_accent(cx: &StyleCx<'_>) -> bool {
 
 pub(crate) const DARK_INK: Rgba = Brightness::Dark.palette().window;
 pub(crate) const ACTIVE_GLYPH: Rgba = Rgba::WHITE;
-pub(crate) const ACCENT: Rgba = Brightness::Dark.palette().accent;
+pub(crate) const ACCENT: Rgba = Brightness::Dark.palette().accent.fill;
 
 /// Hover ink on neutral surfaces follows the polarity of the label and the canvas.
 pub(crate) fn highlight_ink(tokens: &craft_theme::Tokens) -> Rgba {
     if tokens.color.text.normal.0[0] > tokens.color.surface.canvas.0[0] { ACTIVE_GLYPH } else { DARK_INK }
+}
+
+/// Tool glyphs use maximum contrast over the neutral toolbar and dock title.
+pub(crate) fn toolbar_highlight_ink(tokens: &craft_theme::Tokens) -> Rgba {
+    if highlight_ink(tokens) == DARK_INK { Rgba::BLACK } else { Rgba::WHITE }
 }
 
 /// Native text edits read the egui cursor, including on a new pop-up layer.
@@ -78,16 +84,15 @@ pub(crate) fn node_fill(tone: Rgba) -> Rgba {
     Rgba::rgb(r, g, b).with_alpha(tone.a())
 }
 
-/// The toolbar ink sits halfway between muted and primary, rounded once per channel.
-fn mix_ink(base: Rgba, ink: Rgba, percent: u32) -> Rgba {
-    Rgba(std::array::from_fn(|i| {
-        let sum = u32::from(base.0[i]) * (100 - percent) + u32::from(ink.0[i]) * percent;
-        ((sum + 50) / 100) as u8
-    }))
+/// Read the active palette independently of local overrides to a panel or toolbar.
+pub(crate) fn palette(env: &Env) -> palette::Palette {
+    let (level, accent) = env.view().get::<Graphite>().0.unwrap_or_default();
+    level.palette_for(accent)
 }
 
-pub(crate) fn toolbar_ink(tokens: &craft_theme::Tokens) -> Rgba {
-    mix_ink(tokens.color.line.grip, tokens.color.text.normal, 50)
+pub(crate) fn style_palette(cx: &StyleCx<'_>) -> palette::Palette {
+    let (level, accent) = cx.env::<Graphite>().0.unwrap_or_default();
+    level.palette_for(accent)
 }
 
 /// Keep density, text scaling and the suite themes independent of the compact preset sizes.
@@ -117,8 +122,8 @@ fn build(level: Brightness, accent: Accent) -> Arc<ThemeDef> {
         craft_theme::theme_for(&defaults.theme, level.mode(), &defaults, &mut |id| craft_theme::builtins().iter().find(|t| &t.id == id).cloned());
     theme.id = super::theme(level.id());
     let pins = theme.pins.get_mut(level.mode());
-    let palette::Palette { window, canvas, panel, raised, pressed, muted, text, .. } = level.palette();
-    let fill = accent_fill(level, accent);
+    let palette::Palette { window, canvas, panel, raised, pressed, muted, text, accent, .. } = level.palette_for(accent);
+    let fill = accent.fill;
     let on_accent = level.on_accent();
     if level.mode() == Mode::Light {
         // The same status ink can appear on a panel or its darker section band.
@@ -134,7 +139,7 @@ fn build(level: Brightness, accent: Accent) -> Arc<ThemeDef> {
     pins.colors.extend([
         (SurfaceBackground, window),
         (SurfaceChrome, window),
-        (SurfaceTitle, canvas),
+        (SurfaceTitle, level.title_surface()),
         (SurfacePanel, panel),
         (SurfaceCanvas, canvas),
         (SurfaceRaised, raised),
@@ -174,6 +179,7 @@ fn build(level: Brightness, accent: Accent) -> Arc<ThemeDef> {
         (StatePressed, pressed),
         (AccentIndicator, fill),
         (AccentFill, fill),
+        (AccentFillHover, accent.hover),
         (AccentOnSoft, on_accent),
         (AccentText, text),
     ]);
@@ -188,7 +194,6 @@ fn build(level: Brightness, accent: Accent) -> Arc<ThemeDef> {
         (StateMatchCurrent, StateSelected),
         (AccentIndicatorHover, TextNormal),
         (AccentIndicatorPressed, AccentIndicator),
-        (AccentFillHover, AccentFill),
         (AccentFillPressed, AccentFill),
         (SurfacePrimaryHover, AccentFillHover),
         (SurfacePrimaryPressed, AccentFillPressed),
@@ -206,17 +211,8 @@ fn build(level: Brightness, accent: Accent) -> Arc<ThemeDef> {
     Arc::new(theme)
 }
 
-/// Retain the chosen hue with the active palette's lightness and subdued chroma.
-pub(crate) fn accent_fill(level: Brightness, accent: Accent) -> Rgba {
-    let base = level.palette().accent;
-    if accent == Accent::Graphite {
-        return base;
-    }
-    let Some(seeds) = accent.seeds() else { return base };
-    let mut shade = base.to_oklch();
-    shade.h = seeds.dark.to_oklch().h;
-    shade.c *= 0.8;
-    craft_theme::ensure_contrast(shade.to_rgba(), level.on_accent(), craft_theme::text_contrast_min(Contrast::Standard))
+pub(crate) const fn accent_fill(level: Brightness, accent: Accent) -> Rgba {
+    level.palette_for(accent).accent.fill
 }
 
 /// Keep one stable identity per palette and hue for the framework's theme cache.

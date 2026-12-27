@@ -95,8 +95,9 @@ impl NodeColors {
             fx_port_color: Rgba::rgb(172, 175, 255),
             fx_root_color: Rgba::rgb(255, 215, 0),
             grid_line: highlight.with_alpha(22),
-            grid_dot: tokens.color.surface.raised,
-            major_dot: tokens.color.state.pressed,
+            // Graphite keeps the palette's muted ink on TextFaint while the canvas promotes TextMuted to primary
+            grid_dot: tokens.color.text.faint.with_alpha(87),
+            major_dot: tokens.color.text.faint.with_alpha(112),
             wire_selected: tokens.color.accent.indicator,
             wire: tokens.color.line.mark,
             selected_caption: tokens.color.text.normal,
@@ -131,7 +132,9 @@ impl NodeColors {
         // A light canvas would hide the outline around pale sockets, especially grayscale inputs.
         let port_rim = if cx.mode() == craft_theme::Mode::Light { cx.tokens.color.text.normal } else { cx.tokens.color.surface.canvas };
         let mut colors = Self { port_color, port_rim, ..Self::derive(cx.tokens) };
-        craft_theme::TokenGroup::overlay(&mut colors, cx.tokens.groups());
+        if cx.tokens.groups().entries().next().is_some() {
+            craft_theme::TokenGroup::overlay(&mut colors, cx.tokens.groups());
+        }
         colors
     }
 

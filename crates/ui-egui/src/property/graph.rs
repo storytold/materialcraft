@@ -26,16 +26,15 @@ fn params(target: GraphTarget, mut parameters: JsonValue) -> JsonValue {
     parameters
 }
 
-/// What the inspector reads of a graph, copied once per pass so the controls can take the app mutably without
-/// cloning the graph's nodes.
-struct Snapshot {
+/// Inspector data borrowed from the immutable graph snapshot taken before edits.
+struct Snapshot<'a> {
     output_size: Option<(SizeMode, [i32; 2])>,
     seed: f64,
     seed_driven: bool,
     seed_mode: ParameterInheritance,
     format: OutputFormat,
     /// The exposed inputs in first-appearance group order, each with its current value.
-    exposed: Vec<(ExposedParameter, Value)>,
+    exposed: Vec<(&'a ExposedParameter, &'a Value)>,
     presets: Vec<String>,
     inputs: Vec<(NodeId, String)>,
     outputs: Vec<(NodeId, String)>,
@@ -43,19 +42,22 @@ struct Snapshot {
     images: Vec<(String, Option<String>)>,
 }
 
-impl Snapshot {
-    fn of(graph: &Graph) -> Snapshot {
-        let mut groups: Vec<&str> = Vec::new();
-        for exposed in &graph.exposed {
-            if !groups.contains(&exposed.group.as_str()) {
-                groups.push(&exposed.group);
-            }
+impl<'a> Snapshot<'a> {
+    fn of(graph: &'a Graph) -> Self {
+        // Preserve first-appearance group order and Graph::input_value's
+        // first default for duplicate identifiers without rescanning the list.
+        let mut groups = std::collections::HashMap::new();
+        let mut values = std::collections::HashMap::new();
+        let mut rows = Vec::<Vec<_>>::new();
+        for entry in &graph.exposed {
+            let group = *groups.entry(&entry.group).or_insert_with(|| {
+                rows.push(Vec::new());
+                rows.len() - 1
+            });
+            let value = *values.entry(&entry.id).or_insert_with(|| graph.inputs.get(&entry.id).unwrap_or(&entry.default));
+            rows[group].push((entry, value));
         }
-        let exposed = groups
-            .iter()
-            .flat_map(|group| graph.exposed.iter().filter(move |exposed| exposed.group == *group))
-            .map(|exposed| (exposed.clone(), graph.input_value(&exposed.id).cloned().unwrap_or_else(|| exposed.default.clone())))
-            .collect();
+        let exposed = rows.into_iter().flatten().collect();
         let outputs = graph
             .nodes
             .iter()
@@ -88,7 +90,7 @@ impl Snapshot {
 
 /// Graph attributes and base parameters can be inspected independently of the canvas.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
-    let Ok(graph) = target.get(&app.session) else {
+    let Ok(graph) = target.get(&app.session).cloned() else {
         let _ = Text::new(tr("No graph is open")).show(ui);
         return;
     };
@@ -98,15 +100,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
         return;
     }
 
-    let snapshot = Snapshot::of(graph);
-    let name = graph.name.clone();
+    let snapshot = Snapshot::of(&graph);
     base_parameters(app, ui, target, &snapshot);
 
     // Attributes follow the base parameters, as on a node
     super::graph_attributes::show(app, ui, target);
     let active = target == GraphTarget::active(&app.session);
     if active || !snapshot.exposed.is_empty() {
-        input_parameters(app, ui, target, &snapshot, &name, active);
+        input_parameters(app, ui, target, &snapshot, &graph.name, active);
     }
     if active {
         ports(app, ui, target, "graph-ports-in", tr("Inputs"), &snapshot.inputs);
@@ -122,7 +123,7 @@ pub(super) enum InputTab {
     Presets,
 }
 
-fn input_tab(ui: &mut Ui, target: GraphTarget, graph: &Snapshot) -> InputTab {
+fn input_tab(ui: &mut Ui, target: GraphTarget, graph: &Snapshot<'_>) -> InputTab {
     let id = egui::Id::unique(("materialcraft.properties.input-tab", target));
     let previous = ui.data(|data| data.get_temp::<InputTab>(id)).unwrap_or(InputTab::Parameters);
     let preview = !graph.exposed.is_empty() || !graph.outputs.is_empty() || !graph.images.is_empty();
@@ -143,7 +144,7 @@ fn input_tab(ui: &mut Ui, target: GraphTarget, graph: &Snapshot) -> InputTab {
     tab
 }
 
-fn input_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, snapshot: &Snapshot, name: &str, active: bool) {
+fn input_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, snapshot: &Snapshot<'_>, name: &str, active: bool) {
     // Compare only exposed values before the controls borrow the app mutably
     let unsaved: Vec<bool> = {
         let saved = app
@@ -159,7 +160,7 @@ fn input_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget
             .flat_map(|graph| graph.exposed.iter().rev().map(|entry| (&entry.id, graph.inputs.get(&entry.id).unwrap_or(&entry.default))))
             .collect();
 
-        snapshot.exposed.iter().map(|(entry, current)| values.get(&entry.id).is_some_and(|value| *value != current)).collect()
+        snapshot.exposed.iter().map(|&(entry, current)| values.get(&entry.id).is_some_and(|value| *value != current)).collect()
     };
     let any = unsaved.contains(&true);
 
@@ -181,7 +182,7 @@ fn input_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget
             _ => {}
         }
         let mut last_group: Option<&str> = None;
-        for ((exposed, current), changed) in snapshot.exposed.iter().zip(unsaved.iter().copied()) {
+        for (&(exposed, current), changed) in snapshot.exposed.iter().zip(unsaved.iter().copied()) {
             if last_group != Some(exposed.group.as_str()) && !exposed.group.is_empty() {
                 super::caption::break_group(ui);
                 let _ = Text::new(exposed.group.clone()).role(TypeRole::SectionCaption).shade(Shade::Muted).show(ui);
@@ -219,7 +220,7 @@ fn ports(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, key: &str
     });
 }
 
-fn output_previews(app: &mut MaterialCraftApp, ui: &mut Ui, snapshot: &Snapshot) {
+fn output_previews(app: &mut MaterialCraftApp, ui: &mut Ui, snapshot: &Snapshot<'_>) {
     let shown = app.session.view2d.node;
     section(ui, "graph-output-previews", tr("Output previews"), |ui| {
         let order: Vec<usize> = (0..snapshot.outputs.len()).collect();
@@ -295,7 +296,7 @@ pub(super) fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: Gra
 }
 
 /// Graph-local exponents are independent of the toolbar's parent resolution and axis lock.
-fn output_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot) {
+fn output_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot<'_>) {
     let label = tr("Output size");
     let Some((mode, size)) = graph.output_size else {
         super::caption::variable(ui, label, false);
@@ -400,7 +401,7 @@ fn image_context(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
 }
 
 /// The local settings inherited by the graph's nodes.
-fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot) {
+fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot<'_>) {
     section(ui, "graph-base", tr("Base parameters"), |ui| {
         output_size(app, ui, target, graph);
         output_format(app, ui, target, graph.format);
@@ -438,7 +439,7 @@ fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
 }
 
 /// Preview images of the graph's input nodes: a bitmap resource, or (desktop) an image file such as a mesh map baked in TextureCraft
-fn input_previews(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot) {
+fn input_previews(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot<'_>) {
     if graph.images.is_empty() {
         return;
     }
@@ -499,7 +500,7 @@ pub(super) fn input_preview(app: &mut MaterialCraftApp, ui: &mut Ui, target: Gra
 }
 
 /// Presets: apply one, save the current inputs under a name, delete one
-fn presets_bar(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot) {
+fn presets_bar(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot<'_>) {
     let entries: Vec<Entry<Option<usize>>> = graph.presets.iter().enumerate().map(|(index, name)| Entry::new(Some(index), name.clone())).collect();
     Row::new().show(ui, |ui, _| {
         let placeholder = if entries.is_empty() { tr("No presets yet") } else { tr("Presets") };

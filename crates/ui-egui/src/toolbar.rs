@@ -6,7 +6,7 @@ pub(crate) mod dropdown;
 pub(crate) mod table;
 
 use button_navigation::ButtonNavigation;
-pub(crate) use button_navigation::{finish, navigation};
+pub(crate) use button_navigation::{finish, navigation, remember_dock_focus};
 use craft_theme::{ControlSize, CustomVariant, Variant, variant::Tone};
 use craft_ui::bars::{Bar, BarKind, StatusMessage};
 use craft_ui::buttons::{ActiveLook, Button, IconButton, ToggleButton};
@@ -24,12 +24,20 @@ use crate::i18n::tr;
 /// The control still handles input immediately and decides whether it owns the press.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, craft_ui::runtime::env::EnvValue, craft_ui::contract::MemoProps)]
 #[env(style)]
-pub(crate) struct ButtonHeld(bool);
+pub(crate) struct ButtonHeld {
+    down: bool,
+    animated: bool,
+}
 
 impl ButtonHeld {
-    const DELAY: std::time::Duration = std::time::Duration::from_millis(120);
+    const DELAY: std::time::Duration = std::time::Duration::from_millis(crate::appearance::motion::CONTROLS.press_delay as u64);
 
     pub(crate) fn from_input(ctx: &egui::Context, raw: &egui::RawInput) -> Self {
+        let animated = ctx.global_style().animation_time > 0.0 && craft_ui::runtime::env::system_appearance(ctx).appearance.reduced_motion != Some(true);
+        Self { down: Self::held(ctx, raw), animated }
+    }
+
+    fn held(ctx: &egui::Context, raw: &egui::RawInput) -> bool {
         // Before egui processes the events its pointer still describes the previous frame.
         // A new press, a release and a same-frame click all start with the ordinary face.
         if !raw.focused
@@ -38,12 +46,12 @@ impl ButtonHeld {
                 .iter()
                 .any(|event| matches!(event, egui::Event::PointerButton { button: egui::PointerButton::Primary, .. } | egui::Event::WindowFocused(false)))
         {
-            return Self(false);
+            return false;
         }
-        Self(ctx.input(|i| {
+        ctx.input(|i| {
             let now = raw.time.unwrap_or(i.time + f64::from(raw.predicted_dt));
             i.pointer.primary_down() && i.pointer.press_start_time().is_some_and(|start| now - start >= Self::DELAY.as_secs_f64())
-        }))
+        })
     }
 
     /// A stationary pointer produces no events to wake a long press.
@@ -61,7 +69,7 @@ impl ButtonHeld {
     }
 
     pub(crate) fn visible(env: &craft_ui::runtime::env::Env) -> bool {
-        env.view().get::<Self>().0
+        env.view().get::<Self>().down
     }
 }
 
@@ -76,9 +84,9 @@ enum Face {
 /// A held accent button keeps its light label or glyph. Use the darker of the
 /// two neutrals so the mark stays legible when the canvas is light.
 pub(crate) fn held_accent_fill(colors: &craft_theme::ColorTokens) -> craft_theme::Rgba {
-    let canvas = colors.surface.canvas;
+    let neutral = colors.surface.title;
     let muted = colors.text.muted;
-    if craft_theme::relative_luminance(canvas) < craft_theme::relative_luminance(muted) { canvas } else { muted }
+    if craft_theme::relative_luminance(neutral) < craft_theme::relative_luminance(muted) { neutral } else { muted }
 }
 
 fn button_style<C: craft_ui::contract::Component>(cx: &StyleCx<'_>, key: C::StyleKey, face: Face) -> C::Style {
@@ -112,17 +120,44 @@ fn button_style<C: craft_ui::contract::Component>(cx: &StyleCx<'_>, key: C::Styl
         }
         colors.state.pressed = colors.state.hover;
     }
-    if cx.env::<ButtonHeld>().0 {
+    // Keep the pressed color available during release. The animation driver owns the dwell
+    // for action buttons, while a static face needs the clock gate for fast clicks.
+    let held = cx.env::<ButtonHeld>();
+    if held.down || (held.animated && matches!(face, Face::Action)) {
         // Neutral buttons keep the panel's ink. Selected buttons keep the accent's ink.
-        colors.state.pressed = colors.surface.canvas;
+        colors.state.pressed = colors.surface.title;
         colors.accent.fill_pressed = held_accent_fill(colors);
         colors.surface.primary_pressed = colors.accent.fill_pressed;
         if cx.variant == Variant::DANGER {
             // Pair the neutral held face with its own ink instead of the status ink.
             styled = cx.with_variant(HELD_DANGER);
         }
-    } else if cx.variant == Variant::DANGER {
-        colors.status.bad.solid_pressed = colors.status.bad.solid_hover;
+    } else {
+        // A quick click keeps the hover shade until the button commits.
+        colors.accent.fill_pressed = colors.accent.fill_hover;
+        colors.surface.primary_pressed = colors.surface.primary_hover;
+        if cx.variant == Variant::DANGER {
+            colors.status.bad.solid_pressed = colors.status.bad.solid_hover;
+        }
+    }
+    if cx.variant == DOCK_BUTTON {
+        let accent = crate::appearance::graphite::style_palette(cx).accent;
+        colors.line.grip = accent.dock_glyph;
+        if cx.mode() == craft_theme::Mode::Light {
+            // Keep the pinned state distinct from the title bar
+            colors.surface.title = accent.fill;
+            colors.accent.fill = accent.pinned;
+            colors.accent.fill_hover = accent.pinned_hover;
+            colors.accent.fill_pressed = accent.pinned_hover;
+            colors.text.disabled = accent.dock_disabled;
+        }
+    } else if matches!(face, Face::Glyph | Face::Menu | Face::Toggle) {
+        let palette = crate::appearance::graphite::style_palette(cx);
+        colors.line.grip = palette.toolbar_glyph;
+        colors.text.disabled = palette.toolbar_disabled;
+        if matches!(face, Face::Glyph) {
+            colors.text.faint = palette.toolbar_disabled;
+        }
     }
     let tokens = UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
     styled.tokens = &tokens;
@@ -131,7 +166,7 @@ fn button_style<C: craft_ui::contract::Component>(cx: &StyleCx<'_>, key: C::Styl
 
 const HELD_DANGER: Variant = Variant::Custom(CustomVariant::new::<<Button<'static> as Meta>::StyleKey>("materialcraft.held-danger", |tokens| {
     let mut look = Variant::DANGER.resolve(tokens);
-    look.fill.pressed = tokens.color.surface.canvas;
+    look.fill.pressed = tokens.color.surface.title;
     look.text.pressed = tokens.color.text.normal;
     look
 }));
@@ -141,8 +176,8 @@ fn glyph_look(tokens: &craft_theme::Tokens) -> craft_theme::VariantLook {
     let mut look = Variant::GHOST.resolve(tokens);
     look.fill.hover = look.fill.rest;
     look.fill.pressed = tokens.color.state.pressed;
-    look.text.rest = crate::appearance::graphite::toolbar_ink(tokens);
-    look.text.hover = crate::appearance::graphite::highlight_ink(tokens);
+    look.text.rest = tokens.color.line.grip;
+    look.text.hover = crate::appearance::graphite::toolbar_highlight_ink(tokens);
     look.text.pressed = look.text.hover;
     look.edge = None;
     look
@@ -150,7 +185,8 @@ fn glyph_look(tokens: &craft_theme::Tokens) -> craft_theme::VariantLook {
 
 fn dock_look(tokens: &craft_theme::Tokens) -> craft_theme::VariantLook {
     let mut look = glyph_look(tokens);
-    look.text.rest = tokens.color.line.grip;
+    look.text.hover = ACTIVE_GLYPH;
+    look.text.pressed = ACTIVE_GLYPH;
     look
 }
 
@@ -218,7 +254,9 @@ pub(crate) fn looks() -> Looks {
             return Tile::style(cx, key);
         }
         let mut tokens = cx.tokens.tokens().as_ref().clone();
-        tokens.color.state.hover = tokens.color.state.pressed;
+        let hover = crate::appearance::graphite::style_palette(cx).asset_hover;
+        let tint = craft_ui::list::HoverTint::new(craft_ui::style::rgba_color(hover).into());
+        tokens.color.state.hover = if cx.env::<craft_ui::list::HoverTint>() == tint { hover } else { tokens.color.state.pressed };
         tokens.color.status.bad.on_neutral = tokens.color.text.normal;
         if key.caption == craft_ui::tile_grid::CaptionPlace::None {
             tokens.shape.radius.control = 0.0;

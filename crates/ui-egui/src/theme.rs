@@ -77,42 +77,28 @@ impl Accent {
         if self == Self::Theme {
             return None;
         }
-        let rgba = |c: Color32| craft_theme::Rgba::rgb(c.r(), c.g(), c.b());
-        Some(craft_theme::AccentSeeds { light: rgba(self.colors(false).0), dark: rgba(self.colors(true).0) })
+        Some(craft_theme::AccentSeeds { light: self.fallback(false), dark: self.fallback(true) })
     }
 
-    /// (accent, accent_strong) on dark panels and on light ones; the strong one fills buttons
-    /// with white lettering. Cyan is MaterialCraft's own; the others are VectorCraft's.
-    pub(crate) fn colors(self, dark: bool) -> (Color32, Color32) {
-        let (a, strong) = match (self, dark) {
-            (Accent::Graphite, _) => {
-                let blue = craft_ui::style::rgba_color(crate::appearance::graphite::ACCENT);
-                return (blue, blue);
-            }
-            // Legacy drawing outside the framework keeps the app icon's teal as its fallback.
-            (Accent::Cyan | Accent::Theme, true) => (0x4cc6de, 0x178a9c),
-            (Accent::Cyan | Accent::Theme, false) => (0x0e7489, 0x13788f),
-            (Accent::Copper, true) => (0xe58a4e, 0xc2672b),
-            (Accent::Copper, false) => (0xae5419, 0xb85c22),
-            (Accent::Coral, true) => (0xf06a52, 0xe8573f),
-            (Accent::Coral, false) => (0xd9472f, 0xd14a33),
-            (Accent::Blue, true) => (0x5b96ff, 0x2f74f0),
-            (Accent::Blue, false) => (0x2563eb, 0x1f5ad6),
-            (Accent::Violet, true) => (0xa98bff, 0x7c55f0),
-            (Accent::Violet, false) => (0x7146dc, 0x6a3fd4),
-            (Accent::Green, true) => (0x3fcf8e, 0x1f9d63),
-            (Accent::Green, false) => (0x16955a, 0x14874f),
-            (Accent::Amber, true) => (0xf5b544, 0xc47f0e),
-            (Accent::Amber, false) => (0xb06d06, 0xb06d06),
-            (Accent::Pink, true) => (0xf36aa3, 0xdb3f7c),
-            (Accent::Pink, false) => (0xcc3672, 0xc22e69),
+    /// Only themes outside the four built-in palettes need fallback accent seeds.
+    pub(crate) fn fallback(self, dark: bool) -> craft_theme::Rgba {
+        let (light, night) = match self {
+            Self::Graphite => return crate::appearance::graphite::ACCENT,
+            Self::Cyan | Self::Theme => (0x0e7489, 0x4cc6de),
+            Self::Copper => (0xae5419, 0xe58a4e),
+            Self::Coral => (0xd9472f, 0xf06a52),
+            Self::Blue => (0x2563eb, 0x5b96ff),
+            Self::Violet => (0x7146dc, 0xa98bff),
+            Self::Green => (0x16955a, 0x3fcf8e),
+            Self::Amber => (0xb06d06, 0xf5b544),
+            Self::Pink => (0xcc3672, 0xf36aa3),
         };
-        (hex(a), hex(strong))
+        rgb(if dark { night } else { light })
     }
 }
 
-const fn hex(s: u32) -> Color32 {
-    Color32::from_rgb((s >> 16) as u8, (s >> 8) as u8, s as u8)
+pub(crate) const fn rgb(hex: u32) -> craft_theme::Rgba {
+    craft_theme::Rgba::rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
 /// Colors and metrics used across the UI, fetched each frame with [`Tokens::get`]. Never

@@ -515,12 +515,12 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     ui.painter().rect_filled(room, 0.0, craft_ui::style::rgba_color(env.tokens.color.surface.background));
     let room = room.shrink2(vec2(margin, 0.0));
     Stack::new().surface(craft_ui::style::SurfaceKind::Background).theme(frame).show_at_taking_room(ui, room, |ui, _| {
-        workspace(app, ui, body.clone());
+        workspace(app, ui, body.clone(), env.tokens.color.surface.panel);
     });
     crate::graph::tabs::floating(app, ui);
 }
 
-fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope) {
+fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope, panel: craft_theme::Rgba) {
     let labels = Panel::ALL.map(|panel| logical_label(app, panel));
     let inactive = Panel::ALL.map(|panel| app.ui.dock.workspace.layout().panel_state(&panel) == PanelState::Open);
     if app.ui.dock.specs.labels != labels || app.ui.dock.specs.inactive != inactive {
@@ -563,7 +563,6 @@ fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope) {
     }
 
     // Hosted lists and pages inherit the panel fill from egui
-    let panel = craft_ui::runtime::env::Env::of(ui).tokens.tokens().color(craft_theme::ColorToken::SurfacePanel);
     ui.visuals_mut().panel_fill = craft_ui::style::rgba_color(panel);
     let output = area.show(ui);
     panels.paint_group_titles(ui, &output.sources);

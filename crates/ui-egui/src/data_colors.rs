@@ -40,7 +40,8 @@ impl ViewportInk {
             return cx.token_group();
         }
         let colors = &cx.tokens.color;
-        let mut ink = Self { text: colors.text.faint, text_shadow: colors.surface.shadow, ..Self::derive(cx.tokens) };
+        let text = if craft_theme::contrast_ratio(colors.text.faint, colors.surface.canvas) >= 4.5 { colors.text.faint } else { colors.text.normal };
+        let mut ink = Self { text, text_shadow: colors.surface.shadow, ..Self::derive(cx.tokens) };
         craft_theme::TokenGroup::overlay(&mut ink, cx.tokens.groups());
         ink
     }

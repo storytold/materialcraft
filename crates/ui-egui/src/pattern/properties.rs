@@ -1,4 +1,4 @@
-use crate::properties::caption::{caption, saved_node};
+use crate::properties::caption::{caption, saved_graph};
 use crate::{MaterialCraftApp, function::FunctionTarget, i18n::tr};
 use craft_behavior::IconId;
 use craft_ui::buttons::IconButton;
@@ -9,9 +9,9 @@ use materialcraft_engine::core::{FunctionGraph, NodeId, Value};
 use std::collections::BTreeMap;
 
 /// The parameters pattern node `id` of the FX-Map node `owner` had as the package was last saved or opened.
-fn saved_parameters(app: &MaterialCraftApp, owner: NodeId, id: u32) -> Option<BTreeMap<String, Value>> {
-    let Some(Value::PatternGraph(graph)) = saved_node(app, owner)?.params.get("pattern") else { return None };
-    graph.nodes.iter().find(|node| node.id == id).map(|node| node.parameters.clone())
+fn saved_parameters(saved: &materialcraft_engine::core::Graph, owner: NodeId, id: u32) -> Option<&BTreeMap<String, Value>> {
+    let Some(Value::PatternGraph(graph)) = saved.node(owner).ok()?.params.get("pattern") else { return None };
+    graph.nodes.iter().find(|node| node.id == id).map(|node| &node.parameters)
 }
 
 pub(crate) fn title(app: &MaterialCraftApp) -> String {
@@ -30,24 +30,26 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: materialcraft_engine::GraphTarget, owner: NodeId, inspected: Option<u32>) {
-    let Some(graph) = target.get(&app.session).ok().and_then(|graph| crate::properties::pattern_graph(graph, owner)) else { return };
-    let node_data = graph.nodes.iter().find(|node| Some(node.id) == inspected).cloned();
+    let Ok(snapshot) = target.get(&app.session).cloned() else { return };
+    let Some(graph) = crate::properties::pattern_graph(&snapshot, owner) else { return };
+    let node_data = graph.nodes.iter().find(|node| Some(node.id) == inspected);
     let root = graph.root;
     let mut edits = Vec::new();
     let mut function_target = None;
     let active = target == materialcraft_engine::GraphTarget::active(&app.session);
-    let saved = node_data.as_ref().filter(|_| active).and_then(|node| saved_parameters(app, owner, node.id));
+    let original = saved_graph(app).filter(|_| active).cloned();
+    let saved = node_data.and_then(|node| saved_parameters(original.as_ref()?, owner, node.id));
 
-    // Match the material panel inset and row layout
-    let salt = (target, owner, node_data.as_ref().map(|node| node.id));
-    crate::properties::inspect(app, ui, salt, |app, ui| {
-        let Some(node) = &node_data else {
+    let salt = (target, owner, node_data.map(|node| node.id));
+    crate::properties::inspect_fields(app, ui, salt, |app, ui| {
+        let Some(node) = node_data else {
             let _ = craft_ui::display::Text::new(tr("Select a node to edit its parameters")).show(ui);
             return;
         };
 
         if root == Some(node.id) {
             let _ = craft_ui::display::Text::new(tr("Root node")).show(ui);
+            ui.add_space(craft_ui::runtime::env::Env::of(ui).tokens.space.gap.tight);
         }
 
         let Some(definition) = materialcraft_engine::nodes::pattern::definition(node.kind) else { return };
@@ -60,16 +62,15 @@ pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: materialc
             .and_then(Value::as_i32);
 
         for (index, parameter) in definition.params.iter().enumerate() {
+            if index > 0 {
+                crate::properties::caption::parameter_gap(ui);
+            }
             let value = node.parameters.get(parameter.id).unwrap_or(&parameter.default);
             if !active {
                 crate::properties::display_value(ui, parameter.label, value);
                 continue;
             }
 
-            // Each editable pattern parameter has its own function control.
-            if index > 0 {
-                craft_ui::display::Divider::horizontal().show(ui);
-            }
             let unsaved = saved.as_ref().is_some_and(|saved| saved.get(parameter.id).unwrap_or(&parameter.default) != value);
             let function = matches!(value, Value::Function(_));
             let (mut to_function, mut open, mut reset) = (false, false, false);

@@ -210,6 +210,28 @@ fn empty(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 }
 
+/// A hidden dock skips both `show` and `empty`. Keep its frame available for copy
+/// while the source is still valid, including a pin in a background document.
+pub(super) fn release_stale_hidden(app: &mut MaterialCraftApp, command: &str) {
+    if (app.view2d.shown.is_none() && app.view2d.device_shown.is_none()) || app.ui.dock.is_shown(crate::docking::Panel::View2d) {
+        return;
+    }
+
+    // An unrelated graph can reuse both the node ID and the cooked content key
+    let graph = super::pinned_image::graph(app);
+    let replaced = command == "file.reload" && graph.document == app.session.document_id;
+    let same_graph = app.view2d.parent_size.is_some_and(|(document, index, _)| document == graph.document && (index == graph.graph || super::is_pinned(app)));
+    if !replaced
+        && same_graph
+        && Shown::current(app).is_some_and(|shown| app.view2d.shown_revision == Some(revision(&shown, &app.session.view2d, app.view2d.background_generation)))
+    {
+        return;
+    }
+
+    app.view2d.viewport = Rect::NOTHING;
+    release(app);
+}
+
 /// Drops what the view kept of the last image: the screenshot buffer must not outlive its image.
 fn release(app: &mut MaterialCraftApp) {
     let state = &mut app.view2d;
@@ -868,6 +890,53 @@ mod tests {
         }
 
         assert_eq!(conversions, 0, "{conversions} foreground conversions during 30 mix changes");
+    }
+
+    #[test]
+    fn a_hidden_2d_frame_follows_its_pin_and_drops_when_its_document_closes() {
+        use crate::docking::Panel;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let ctx = egui::Context::default();
+        MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+        let add_image = |app: &mut MaterialCraftApp| {
+            let graph = app.session.graph_mut().unwrap();
+            graph.size = [4; 2];
+            let node = graph.add_node("uniform", [0.0; 2]);
+            app.session.selection = vec![node];
+            app.session.cook();
+            node
+        };
+        let draw = |app: &mut MaterialCraftApp| {
+            let shown = Shown::current(app).unwrap();
+            ctx.run_ui(Default::default(), |ui| show(app, ui, Some(&shown))).textures_delta.clear();
+            Arc::downgrade(&app.view2d.shown.as_ref().unwrap().2)
+        };
+        let document = app.session.document_id;
+        let first = add_image(&mut app);
+        let pixels = draw(&mut app);
+        assert!(crate::view2d::toggle_pin(&mut app));
+        app.ui.dock.close(Panel::View2d);
+
+        app.run("file.new", json!({"name":"Other","template":"empty","newPackage":true})).unwrap();
+        let second = add_image(&mut app);
+        assert_eq!(first, second);
+        assert!(app.view2d.screenshot_pixels().is_some(), "the pinned image still exists");
+
+        app.run("package.close", json!({"document":document,"discard":true})).unwrap();
+        assert!(Shown::current(&app).is_some(), "the other package reuses the node ID");
+        assert!(pixels.upgrade().is_none());
+        assert!(app.view2d.screenshot_pixels().is_none());
+
+        app.ui.dock.toggle(Panel::View2d);
+        let pixels = draw(&mut app);
+        app.ui.dock.close(Panel::View2d);
+        app.run("graph.select", json!({"ids":[second]})).unwrap();
+        assert!(app.view2d.screenshot_pixels().is_some(), "the active image is unchanged");
+
+        app.run("package.close", json!({"discard":true})).unwrap();
+        assert!(pixels.upgrade().is_none());
+        assert!(app.view2d.screenshot_pixels().is_none());
     }
 
     #[test]

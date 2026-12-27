@@ -41,7 +41,9 @@ macro_rules! node_palette {
                     $($($field: rgb($graphite),)+)+
                     ..Self::derive(cx.tokens)
                 };
-                craft_theme::TokenGroup::overlay(&mut palette, cx.tokens.groups());
+                if cx.tokens.groups().entries().next().is_some() {
+                    craft_theme::TokenGroup::overlay(&mut palette, cx.tokens.groups());
+                }
                 palette
             }
 

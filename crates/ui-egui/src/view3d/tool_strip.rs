@@ -4,7 +4,7 @@ use std::num::NonZeroU8;
 use std::ops::RangeInclusive;
 
 use craft_behavior::IconId;
-use craft_ui::contract::{Bind, BodyCx, Gap, PopupKind, Props as _, Remember as _, Scroll, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Bind, BodyCx, Gap, MemoProps, MemoView, PopupKind, Props as _, Remember as _, Scroll, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::Divider;
 use craft_ui::form::SliderField;
 use craft_ui::layout::RowAlign;
@@ -79,8 +79,33 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, vertical: bool) -> b
     moving
 }
 
-/// The upper group: the scene browser, the tools, and what lights and raises the mesh
+/// Orbiting the mesh and publishing another rendered frame leave the toolbar
+/// unchanged. Keep the drag grip and the displacement popover live separately.
+#[derive(MemoProps)]
+struct ToolButtons<'a, const N: usize> {
+    states: [bool; N],
+    #[memo_props(covered_by = "states", reason = "the controls read only these toggle, label and availability flags until activated")]
+    app: &'a mut MaterialCraftApp,
+}
+
 fn tools(app: &mut MaterialCraftApp, ui: &mut Ui, body: &mut BodyCx<'_>) {
+    let view = &app.session.view3d;
+    let states = [
+        app.view3d.scene_browser,
+        app.view3d.selection_tool,
+        app.view3d.tool == Tool::Camera,
+        view.background == Background::Environment,
+        app.view3d.active_light() == 1,
+        app.viewport_gpu_available(),
+        view.path_tracer,
+        view.shadows,
+        view.ground_plane,
+    ];
+    MemoView::new("scene-tools", ToolButtons { states, app }, |buttons, ui| scene_tools(buttons.app, ui)).shown_out_of_view().show(ui);
+    displacement(app, ui, body);
+}
+
+fn scene_tools(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let browser = app.view3d.scene_browser;
     if toggle(ui, "mc-tree", "Scene browser", browser) {
         app.view3d.scene_browser = !browser;
@@ -117,11 +142,16 @@ fn tools(app: &mut MaterialCraftApp, ui: &mut Ui, body: &mut BodyCx<'_>) {
     }
     setting(app, ui, "subtract-fill", "Enable shadows", "shadows", |view| view.shadows);
     setting(app, ui, "ball-on-ground", "Enable ground plane", "groundPlane", |view| view.ground_plane);
-    displacement(app, ui, body);
 }
 
 /// The lower group: the helpers drawn over the mesh
 fn helpers(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let view = &app.session.view3d;
+    let states = [view.wireframe, view.bounding_box, view.backface_culling, view.show_grid, view.show_axis, view.scene_stats];
+    MemoView::new("scene-helpers", ToolButtons { states, app }, |buttons, ui| helper_buttons(buttons.app, ui)).shown_out_of_view().show(ui);
+}
+
+fn helper_buttons(app: &mut MaterialCraftApp, ui: &mut Ui) {
     setting(app, ui, "mc-wireframe", "Wireframe", "wireframe", |view| view.wireframe);
     setting(app, ui, "mc-cube", "Bounding box", "boundingBox", |view| view.bounding_box);
     setting(app, ui, "clear-cube", "Backface culling", "backfaceCulling", |view| view.backface_culling);

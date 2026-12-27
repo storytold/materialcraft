@@ -1,9 +1,10 @@
 //! Toolbar buttons are compact. Open their rows in the same menu layer as the main menu bar.
 
+use crate::appearance::motion;
 use craft_theme::ControlSize;
 use craft_ui::contract::{Bind, Component as _, Looks, Outcome as _, POPUP_PAD, Show, ShowContainer as _, ThemeScope, Trigger};
 use craft_ui::layout_components::Stack;
-use craft_ui::list::{HoverTint, ListRow};
+use craft_ui::list::{HoverTint, ListRow, SelectedTint};
 use craft_ui::menu::{Menu, MenuItem, layer};
 use craft_ui::popover::Popover;
 use craft_ui::primitives::{IconSpec, paint_icon};
@@ -54,7 +55,7 @@ impl Picker for craft_ui::pickers::ComboBox<'_> {
     const EDITABLE: bool = true;
 }
 
-pub(crate) fn arrow_icon() -> IconSpec<'static> {
+fn arrow_icon() -> IconSpec<'static> {
     IconSpec::svg(craft_behavior::IconId::new("mc-chevron"))
 }
 
@@ -82,7 +83,6 @@ impl Arrow {
             return;
         }
         let tokens = &env.tokens;
-        let colors = &tokens.color;
         let enabled = field.enabled() && env.enabled;
         let open = enabled && craft_ui::runtime::overlay::open_popups(&field.ctx).iter().any(|(_, anchor, _)| *anchor == field.rect);
         let rect = field.rect.round_to_pixels(field.ctx.pixels_per_point());
@@ -91,27 +91,36 @@ impl Arrow {
         }
         let painter = field.ctx.layer_painter(field.layer_id).with_clip_rect(self.clip.intersect(rect));
         let slot = arrow_slot(env, rect);
-        let radius = tokens.shape.radius.control;
-        let (fill, ink) = if !enabled {
-            (colors.state.disabled_fill, colors.text.disabled)
-        } else if open {
-            (colors.accent.fill, super::ACTIVE_GLYPH)
-        } else {
-            (colors.surface.sunken, colors.accent.fill)
-        };
-        painter.rect_filled(slot, radius, rgba_color(fill));
-        let glyph = arrow_icon().data_color(rgba_color(ink).into());
+        let glyph = arrow_face(&painter, env, field, slot, open);
         let icon = egui::Rect::from_center_size(slot.center(), egui::Vec2::splat(tokens.size.icon.md));
         paint_icon(&painter, tokens, env.direction, icon, &glyph);
-        if open {
-            focus_edge(&painter, rect, tokens);
-        }
     }
 }
 
-pub(crate) fn focus_edge(painter: &egui::Painter, rect: egui::Rect, tokens: &UiTokens) {
-    let stroke = egui::Stroke::new(tokens.stroke.thin, rgba_color(tokens.color.line.focus));
-    painter.rect_stroke(rect.round_to_pixels(painter.pixels_per_point()), tokens.shape.radius.control, stroke, egui::StrokeKind::Inside);
+/// Share the same transition across pickers, table cells and the graph search button.
+/// The native field owns its focus edge. Keep the accent when focus moves into the popup.
+pub(crate) fn arrow_face(painter: &egui::Painter, env: &Env, field: &Response, slot: egui::Rect, open: bool) -> IconSpec<'static> {
+    if craft_ui::runtime::measure::active(&field.ctx) || !painter.clip_rect().intersects(slot) {
+        return arrow_icon();
+    }
+
+    let tokens = &env.tokens;
+    let colors = &tokens.color;
+    let radius = tokens.shape.radius.control;
+    let enabled = field.enabled() && env.enabled;
+    let t = motion::fade(&field.ctx, env, field.id.with("dropdown-open"), enabled && open, motion::Trigger::State);
+    let (fill, ink) = if enabled {
+        let accent = rgba_color(colors.accent.fill);
+        (motion::blend(rgba_color(colors.surface.sunken), accent, t), motion::blend(accent, rgba_color(super::ACTIVE_GLYPH), t))
+    } else {
+        (rgba_color(colors.state.disabled_fill), rgba_color(colors.text.disabled))
+    };
+    painter.rect_filled(slot, radius, fill);
+    if enabled && t > 0.0 && !craft_ui::runtime::focus::is_focused(&field.ctx, field.id) {
+        let stroke = egui::Stroke::new(tokens.stroke.thin, rgba_color(colors.line.focus).gamma_multiply(t));
+        painter.rect_stroke(field.rect.round_to_pixels(painter.pixels_per_point()), radius, stroke, egui::StrokeKind::Inside);
+    }
+    arrow_icon().data_color(ink.into())
 }
 
 /// A Select fades both into and out of hover, even after the pointer leaves.
@@ -167,8 +176,12 @@ pub(super) fn install(looks: &mut Looks) {
                 tokens.color.text.on_selected = tokens.color.text.normal;
             }
         } else if !key.command {
+            let palette = crate::appearance::graphite::style_palette(cx);
+            if cx.mode() == craft_theme::Mode::Light && cx.env::<SelectedTint>() == crate::sidebar::selection_tint(palette.accent.tree_selection) {
+                tokens.color.text.on_selected = tokens.color.text.normal;
+            }
             // Preserve a list's existing hover color until the actual selection changes.
-            let library = HoverTint::new(rgba_color(tokens.color.state.pressed).into());
+            let library = HoverTint::new(rgba_color(palette.asset_hover).into());
             if cx.env::<HoverTint>() == library {
                 tokens.shape.radius.control = 0.0;
             } else {

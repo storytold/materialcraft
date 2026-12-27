@@ -104,6 +104,9 @@ fn swizzle(ui: &mut Ui, selectors: &[i32]) -> EditEvents<Value> {
     let sources: Vec<Entry<i32>> = AXES.iter().zip(0..).map(|(axis, index)| Entry::new(index, tr(axis))).collect();
     let mut events = EditEvents::new();
     for (index, (source, axis)) in selectors.iter().copied().zip(AXES).enumerate() {
+        if index > 0 {
+            caption::parameter_gap(ui);
+        }
         let picked = caption::field(ui, tr(axis))
             .show(ui, |ui, _| Select::new(tr(axis), Bind::given(source), &sources).sizing(Sizing::FillWidth).show_picker(ui).events)
             .inner
@@ -153,6 +156,7 @@ fn sampler(ui: &mut Ui, value: &Value, image: i32, mode: i32, scope: FunctionSco
         .unwrap_or_default();
     events.extend(picked.map(|index| with_component(value, 0, f64::from(index))));
 
+    caption::parameter_gap(ui);
     let picked = caption::field(ui, tr("Filtering"))
         .show(ui, |ui, _| Select::new(tr("Filtering"), Bind::given(bilinear), &filtering).sizing(Sizing::FillWidth).show_picker(ui).events)
         .inner
@@ -163,6 +167,7 @@ fn sampler(ui: &mut Ui, value: &Value, image: i32, mode: i32, scope: FunctionSco
         return events;
     }
 
+    caption::parameter_gap(ui);
     let picked = caption::field(ui, tr("Addressing"))
         .show(ui, |ui, _| Select::new(tr("Addressing"), Bind::given(clamp), &addressing).sizing(Sizing::FillWidth).show_picker(ui).events)
         .inner

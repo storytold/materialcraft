@@ -151,6 +151,11 @@ pub(crate) fn inspect(app: &mut MaterialCraftApp, ui: &mut Ui, salt: impl egui::
         .show(ui, |ui, _| body(app, ui));
 }
 
+/// Inspectors without section headers still use the same field insets as expanded sections.
+pub(crate) fn inspect_fields(app: &mut MaterialCraftApp, ui: &mut Ui, salt: impl egui::AsIdSalt, mut body: impl FnMut(&mut MaterialCraftApp, &mut Ui)) {
+    inspect(app, ui, salt, |app, ui| plain_page(ui, |ui| body(app, ui)));
+}
+
 /// The Properties panel. Its values read as plain end-aligned text beside their sliders, boxed only while edited, as
 /// production's were.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
@@ -169,31 +174,6 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             section::themed(ui, themes, |ui| shown(app, ui));
         },
     );
-}
-
-/// Whether the selected canvas node owns the Properties panel, including explicit and pinned inspections.
-pub(crate) fn marks_owner(app: &MaterialCraftApp, owner: &OwnerProperties) -> bool {
-    let active = materialcraft_engine::GraphTarget::active(&app.session);
-    if let Some(pinned) = &app.pinned_properties {
-        return matches!(pinned, PinnedProperties::Owner(tab, pinned_owner) if tab.target == active && pinned_owner == owner);
-    }
-
-    if crate::view3d::inspected(app).is_some()
-        || app.inspected_folder.is_some()
-        || app.inspected_resource.is_some()
-        || app.inspected_package.is_some_and(|document| app.session.package(document).is_ok())
-    {
-        return false;
-    }
-
-    if let Some(target) = app.inspected_graph.filter(|target| target.get(&app.session).is_ok()) {
-        return target == active && breadcrumb_properties::owner(app) == Some(owner);
-    }
-
-    match owner {
-        OwnerProperties::Material(_) => app.session.annotation_selection.is_none(),
-        _ => !EditorTarget::annotation_active(app),
-    }
 }
 
 fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
@@ -248,16 +228,19 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
         EditorTarget::Function if !EditorTarget::annotation_active(app) => {
             if !crate::function::properties::show(app, ui) {
                 let on_graph = app.function_editor.as_ref().is_some_and(|editor| matches!(editor.target, crate::function::FunctionTarget::Graph));
-                let owner = app.function_editor.as_ref().and_then(|editor| editor.node).and_then(|id| app.session.graph().ok()?.node(id).ok()).cloned();
+                let snapshot = app.session.graph().ok().cloned();
+                let owner = app.function_editor.as_ref().and_then(|editor| editor.node).and_then(|id| snapshot.as_ref()?.node(id).ok());
                 let salt = (app.session.graph, "function-fallback");
                 inspect(app, ui, salt, |app, ui| {
                     if on_graph {
                         let target = materialcraft_engine::GraphTarget::active(&app.session);
                         graph::show(app, ui, target);
-                    } else if let Some(owner) = &owner {
+                    } else if let Some(owner) = owner {
                         node::show(app, ui, owner);
                     } else {
-                        let _ = craft_ui::display::Text::new(tr("Select a node")).show(ui);
+                        plain_page(ui, |ui| {
+                            let _ = craft_ui::display::Text::new(tr("Select a node")).show(ui);
+                        });
                     }
                 });
             }
@@ -292,11 +275,47 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
             live_edit: (app.hooks.parameter_menu.is_some() || app.pending_text.is_some()).then(|| ui.ctx().cumulative_pass_nr()),
             app,
         };
-        craft_ui::contract::MemoView::new("node-properties", view, draw_node).show(ui);
+        // A slider gesture changes the document on every move. Keep the last
+        // measurements for this inspector while drawing the new values. Craft
+        // remeasures in a discard pass when a dependent row changes size.
+        let layout = egui::Id::unique((view.document, view.graph, view.node, view.library, &view.language));
+        craft_ui::contract::MemoView::new("node-properties", view, draw_node).layout_version(layout.value()).show(ui);
     } else {
-        let target = materialcraft_engine::GraphTarget::active(&app.session);
-        inspect(app, ui, (app.session.graph, None::<materialcraft_engine::core::NodeId>), |app, ui| graph::show(app, ui, target));
+        let view = GraphInspector {
+            document: app.session.document_id,
+            graph: app.session.graph,
+            edit: app.session.revision(),
+            modified: app.session.modified,
+            preview: app.session.view2d.node.map(|id| id.0),
+            preset: app.preset_name.clone(),
+            language: app.ui.prefs.language.clone(),
+            live_edit: app.pending_text.is_some().then(|| ui.ctx().cumulative_pass_nr()),
+            app,
+        };
+        let layout = egui::Id::unique((view.document, view.graph, &view.language));
+        craft_ui::contract::MemoView::new("graph-properties", view, draw_graph).layout_version(layout.value()).show(ui);
     }
+}
+
+/// Only the active graph's ordinary inspector is replayed. Pinned and breadcrumb
+/// targets can change independently of the active document's revision.
+#[derive(craft_ui::contract::MemoProps)]
+struct GraphInspector<'a> {
+    document: u64,
+    graph: usize,
+    edit: u64,
+    modified: bool,
+    preview: Option<u64>,
+    preset: String,
+    language: String,
+    live_edit: Option<u64>,
+    #[memo_props(covered_by = "edit", reason = "the graph and resources follow the session revision, the remaining inspector inputs are keyed above")]
+    app: &'a mut MaterialCraftApp,
+}
+
+fn draw_graph(view: &mut GraphInspector<'_>, ui: &mut Ui) {
+    let target = materialcraft_engine::GraphTarget::active(&view.app.session);
+    inspect(view.app, ui, (target.graph, None::<materialcraft_engine::core::NodeId>), |app, ui| graph::show(app, ui, target));
 }
 
 /// The material node inspector reads the edited package, its saved state and the node's published cook.
@@ -321,8 +340,10 @@ struct NodeInspector<'a> {
 
 fn draw_node(view: &mut NodeInspector<'_>, ui: &mut Ui) {
     let id = materialcraft_engine::core::NodeId(view.node);
-    if let Some(node) = view.app.session.graph().ok().and_then(|graph| graph.node(id).ok()).cloned() {
-        inspect(view.app, ui, (view.graph, Some(id)), |app, ui| node::show(app, ui, &node));
+    if let Ok(snapshot) = view.app.session.graph().cloned()
+        && let Ok(node) = snapshot.node(id)
+    {
+        inspect(view.app, ui, (view.graph, Some(id)), |app, ui| node::show(app, ui, node));
     }
 }
 

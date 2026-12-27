@@ -527,8 +527,7 @@ mod tests {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
         app.ui.prefs.appearance.theme = Some(theme);
         app.ui.prefs.appearance.mode = Some(mode);
-        let highlight =
-            if mode == craft_theme::ModeChoice::Light { craft_ui::style::rgba_color(crate::appearance::graphite::DARK_INK) } else { egui::Color32::WHITE };
+        let accent_bar = graphite && mode == craft_theme::ModeChoice::Light;
         app.run("graph.rename", json!({"name":"Surface"})).unwrap();
         app.run("file.new", json!({"name":"Detail","template":"empty"})).unwrap();
         let detail = app.session.graph;
@@ -553,6 +552,20 @@ mod tests {
         assert!((graph_close.width() - graph_close.height()).abs() < 0.01);
         assert_eq!(graph_close.size(), save.size(), "dock actions match the toolbar");
         assert!(((graph_close.left() - maximize.right()) - (export.left() - save.right())).abs() < 1.0 / h.ctx.pixels_per_point());
+        if graphite {
+            let env = Env::of_root(&h.ctx);
+            let colors = &env.tokens.color;
+            let contrast = |button: egui::Rect, surface| {
+                let glyph = h.output().shapes.iter().find_map(|s| icon_in(&s.shape, button.intersect(s.clip_rect))).expect("resting glyph");
+                craft_theme::contrast_ratio(craft_theme::Rgba(glyph.vertices[0].color.to_array()), surface)
+            };
+            let tool = contrast(save, colors.surface.panel);
+            let bar = if accent_bar { colors.accent.fill } else { colors.surface.title };
+            let dock = contrast(graph_close, bar);
+            assert!(tool >= 3.0 && dock >= 3.0, "resting glyph contrast on toolbar {tool}, dock {dock}");
+            assert!(tool < craft_theme::contrast_ratio(colors.text.normal, colors.surface.panel));
+            assert!(dock < craft_theme::contrast_ratio(craft_theme::Rgba::WHITE, bar));
+        }
 
         for (panel, title) in [(Panel::Graph, "Surface - Graph"), (Panel::Properties, properties.as_str()), (Panel::Explorer, "Explorer")] {
             let body = h.state().ui.dock.body_rect(panel).unwrap();
@@ -578,7 +591,7 @@ mod tests {
             if graphite {
                 assert!(fill.is_none(), "{action} in {panel} leaves its background unchanged");
                 let glyph = h.output().shapes.iter().find_map(|s| icon_in(&s.shape, button.intersect(s.clip_rect))).expect("hovered glyph");
-                assert!(glyph.vertices.iter().all(|v| v.color == highlight), "{action} in {panel} highlights its glyph");
+                assert!(glyph.vertices.iter().all(|v| v.color == egui::Color32::WHITE), "{action} in {panel} highlights its glyph");
             } else {
                 let fill = fill.unwrap_or_else(|| panic!("{action} in {panel} needs a hover fill"));
                 assert_eq!(*button_hover.get_or_insert(fill), fill, "corresponding title buttons share their hover fill");
@@ -617,7 +630,12 @@ mod tests {
             let env = Env::of_root(&h.ctx);
             let surface = &env.tokens.color.surface;
             let ink = |color| craft_ui::style::rgba_color(color);
-            for (label, area, expected) in [(current, rect, env.tokens.color.text.normal), (background, other, env.tokens.color.text.muted)] {
+            let (active_text, inactive_text) = if accent_bar {
+                (craft_theme::Rgba::WHITE, env.tokens.color.text.on_accent_fill)
+            } else {
+                (env.tokens.color.text.normal, env.tokens.color.text.muted)
+            };
+            for (label, area, expected) in [(current, rect, active_text), (background, other, inactive_text)] {
                 let painted =
                     h.output().shapes.iter().find_map(|part| caption_ink(&part.shape, &label.replace(" - Graph", " - GRAPH"), area.intersect(part.clip_rect)));
 
@@ -625,7 +643,10 @@ mod tests {
             }
 
             let face = |bounds: egui::Rect, fill| {
-                fill == ink(surface.background) && bounds.contains(rect.center()) && bounds.contains(active_close.center()) && !bounds.contains(other.center())
+                fill == ink(if accent_bar { env.tokens.color.accent.fill_hover } else { surface.background })
+                    && bounds.contains(rect.center())
+                    && bounds.contains(active_close.center())
+                    && !bounds.contains(other.center())
             };
 
             let rail = |bounds: egui::Rect, fill| {
@@ -652,7 +673,7 @@ mod tests {
                 h.event(egui::Event::PointerMoved(point));
                 h.run_steps(2);
                 let hovered = |bounds: egui::Rect, fill| {
-                    fill == ink(surface.control)
+                    fill == ink(crate::appearance::dock_tab_fill(&env, false))
                         && [other.center(), close.center(), margin].into_iter().all(|at| bounds.contains(at))
                         && !bounds.contains(rect.center())
                 };
@@ -685,10 +706,10 @@ mod tests {
         h.key_press(egui::Key::Home);
         h.run_steps(3);
         let first = h.get(By::new().role(Role::Tab).label_contains("Surface - Graph"));
-        let neutral = craft_ui::style::rgba_color(Env::of_root(&h.ctx).tokens.color.text.normal);
+        let neutral = if accent_bar { egui::Color32::WHITE } else { craft_ui::style::rgba_color(Env::of_root(&h.ctx).tokens.color.text.normal) };
 
         assert_eq!(first.accesskit_node().is_selected(), Some(true));
-        assert!(h.output().shapes.iter().any(|s| outlined(&s.shape, first.rect(), Some(neutral))), "keyboard navigation shows a neutral focus ring");
+        assert!(h.output().shapes.iter().any(|s| outlined(&s.shape, first.rect(), Some(neutral))), "keyboard navigation shows a contrasting focus ring");
 
         h.key_press(egui::Key::End);
         h.run_steps(3);

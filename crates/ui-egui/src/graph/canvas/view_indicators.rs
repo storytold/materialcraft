@@ -38,7 +38,7 @@ pub(super) fn paint(app: &MaterialCraftApp, ui: &Ui, canvas: Rect, zoom: f32, to
     for row in &response.collection.shown {
         let index = row.key.0 as usize;
         let Some(&(id, card)) = app.graph.rects.get(index) else { continue };
-        let in_image = image == Some(id) && super::super::node_style::shows_preview(&topology.ports[index].1);
+        let in_image = image == Some(id) && super::super::node_style::shows_preview(&topology.cards[index].outputs);
         let in_material = material.contains(&id);
         let label = match (in_image, in_material) {
             (true, true) => tr("Shown in the 2D and 3D views"),

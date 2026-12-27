@@ -110,6 +110,10 @@ pub(crate) fn toggle_maximized(app: &mut MaterialCraftApp, id: usize) -> bool {
 
 /// A hidden tab needs only its saved camera, navigation and selection.
 pub(crate) fn release_hidden_previews(app: &mut MaterialCraftApp) {
+    if app.graph.overview.is_some() && (app.function_editor.is_none() || (!app.ui.dock.is_shown(Panel::Graph) && !is_floating(app, app.view_tabs.active_id())))
+    {
+        app.graph.overview = None;
+    }
     if !multiple(app) {
         return;
     }

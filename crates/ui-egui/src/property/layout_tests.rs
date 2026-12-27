@@ -32,6 +32,21 @@ fn panel(app: MaterialCraftApp, name: &str) -> Harness<'static, MaterialCraftApp
     harness
 }
 
+#[test]
+fn the_active_graph_inspector_reflects_command_edits_and_undo_without_pointer_input() {
+    let mut h = panel(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), "graph-seed");
+    let seed = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::Slider, "Random seed").accesskit_node().numeric_value().unwrap();
+    h.run_steps(3);
+    let original = seed(&h);
+    let changed = original + 73.0;
+    h.state_mut().run("graph.seed", json!({"seed": changed as i64})).unwrap();
+    h.run_steps(2);
+    assert_eq!(seed(&h), changed);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    h.run_steps(2);
+    assert_eq!(seed(&h), original);
+}
+
 fn verify_resource_picker(node_definition: &str, import_label: &str, other_label: &str, expected_extension: &str, other_extension: &str) {
     let files = Arc::new(ScriptedFiles::held());
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
@@ -78,6 +93,42 @@ fn node_of(def: &str) -> Harness<'static, MaterialCraftApp> {
     let id = app.run("graph.node.add", json!({"def": def})).unwrap()["id"].as_u64().unwrap();
     app.run("graph.select", json!({"ids": [id]})).unwrap();
     panel(app, def)
+}
+
+#[test]
+fn subgraph_editors_align_with_material_parameter_fields() {
+    use materialcraft_engine::core::{FunctionGraph, NodeId, PatternGraph, PatternNodeKind, Value};
+
+    let material = node_of("blur");
+    let reference = material.get_by_role_and_label(Role::ComboBox, "Output format").rect();
+
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.run("file.new", json!({"kind":"function"})).unwrap();
+    let mut graph = FunctionGraph::default();
+    let id = graph.add("swizzle4", &[], Some(Value::Int4([0, 1, 2, 3])));
+    app.run("graph.function.set", json!({"function":graph})).unwrap();
+    let mut editor = crate::function::FunctionEditor::standalone(app.session.graph);
+    editor.selection = vec![id];
+    app.function_editor = Some(editor);
+    let function = panel(app, "swizzle");
+    let axes = ["X", "Y", "Z", "W"].map(|name| function.get_by_role_and_label(Role::ComboBox, name).rect());
+    for axis in axes {
+        assert_eq!(axis.x_range(), reference.x_range());
+    }
+    for pair in axes.windows(2) {
+        assert!(pair[1].top() - pair[0].bottom() > pair[0].height(), "leave room for the next caption and divider");
+    }
+
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let owner = NodeId(app.run("graph.node.add", json!({"def":"fx_map"})).unwrap()["id"].as_u64().unwrap());
+    let pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    let mut editor = crate::pattern::PatternEditor::new(app.session.graph, owner);
+    editor.selection = vec![pattern.nodes[0].id];
+    app.run("graph.pattern.set", json!({"id":owner.0,"pattern":pattern})).unwrap();
+    app.pattern_editor = Some(editor);
+    let fx = panel(app, "quadrant");
+    let field = fx.get_by_role_and_label(Role::ComboBox, "Pattern").rect();
+    assert_eq!(field.x_range(), reference.x_range());
 }
 
 /// The real dock shares pointer handling among its controls. A standalone panel misses the
@@ -141,7 +192,7 @@ fn section_bands_keep_titles_and_disclosures_readable_in_each_theme() {
                 let env = Env::of(ui);
                 let colors = &env.tokens.color;
                 let contrast = |ink| craft_theme::contrast_ratio(ink, colors.surface.background);
-                let dock = craft_theme::contrast_ratio(colors.text.normal, crate::appearance::dock_title_fill(&env));
+                let dock = craft_theme::contrast_ratio(crate::appearance::dock_title_ink(&env, true), crate::appearance::dock_title_fill(&env));
                 ratios = Some((dock, contrast(colors.text.normal), contrast(colors.text.muted)));
             });
         })
@@ -240,10 +291,17 @@ fn grouped_choices_move_the_accent_and_keep_regular_labels_inside_each_hit_targe
     let heading = h.get_by_role_and_label(Role::Label, "Output size").rect();
     let regular = egui::FontId::proportional(painted_text(&h, heading).galley.job.sections[0].format.font_id.size);
     let accent = crate::theme::Tokens::get(&h.ctx).accent_strong;
+    let active_hover = rgba_color(Env::of_root(&h.ctx).tokens.color.accent.fill_hover);
 
     for pick in ["Grayscale", "Color"] {
         h.get_by_role_and_label(Role::RadioButton, pick).click();
         h.run_steps(4);
+        let cell = h.get_by_role_and_label(Role::RadioButton, pick).rect();
+        h.hover_at(cell.center());
+        h.run_steps(2);
+        assert!(painted_rects(&h, cell).iter().any(|r| r.rect.contains(cell.center()) && r.fill == active_hover), "{pick} under the pointer");
+        h.hover_at(heading.center());
+        h.run_steps(2);
 
         for label in ["Color", "Grayscale"] {
             let choice = h.get_by_role_and_label(Role::RadioButton, label);
@@ -259,6 +317,57 @@ fn grouped_choices_move_the_accent_and_keep_regular_labels_inside_each_hit_targe
             assert!(cell.contains_rect(text.galley.rect.translate(text.pos.to_vec2())));
         }
     }
+}
+
+#[test]
+fn grouped_choices_fade_hover_and_transfer_the_accent_without_delaying_selection() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.ui.windows.home = false;
+    app.run("graph.node.add", json!({"def": "uniform"})).unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1920.0, 1200.0)).with_step_dt(1.0 / 60.0).build_eframe(move |cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+        app
+    });
+    h.ctx.all_styles_mut(|style| style.animation_time = egui::Style::default().animation_time);
+    h.run_steps(5);
+    let face = |h: &Harness<'_, MaterialCraftApp>, label| {
+        let cell = h.get_by_role_and_label(Role::RadioButton, label).rect();
+        painted_rects(h, cell)
+            .into_iter()
+            .find(|r| r.fill.a() > 0 && r.rect.contains(cell.center()) && r.rect.width() <= cell.width() + 1.0)
+            .expect("segment face")
+            .fill
+    };
+    let accent = face(&h, "Color");
+    let active_hover = rgba_color(Env::of_root(&h.ctx).tokens.color.accent.fill_hover);
+    let rest = face(&h, "Grayscale");
+    h.get_by_role_and_label(Role::RadioButton, "Grayscale").hover();
+    h.run_steps(2);
+    assert_eq!(face(&h, "Grayscale"), rest, "a passing pointer skips the highlight");
+    h.run_steps(5);
+    let entering = face(&h, "Grayscale");
+    h.run_steps(8);
+    let hover = face(&h, "Grayscale");
+    assert!(entering != rest && entering != hover && hover != rest, "the segment fades in on hover");
+
+    h.get_by_role_and_label(Role::RadioButton, "Grayscale").click();
+    h.run_steps(5);
+    let picked = h.get_by_role_and_label(Role::RadioButton, "Grayscale");
+    assert_eq!(picked.accesskit_node().data().toggled(), Some(egui::accesskit::Toggled::True));
+    let old = face(&h, "Color");
+    let new = face(&h, "Grayscale");
+    assert!(old != accent && old != rest, "the old selection fades out");
+    assert!(new != hover && new != active_hover, "the new selection fades in");
+    h.run_steps(22);
+    assert_eq!(face(&h, "Color"), rest);
+    assert_eq!(face(&h, "Grayscale"), active_hover);
+    let heading = h.get_by_role_and_label(Role::Label, "Output size").rect();
+    h.hover_at(heading.center());
+    h.run_steps(6);
+    let leaving = face(&h, "Grayscale");
+    assert!(leaving != active_hover && leaving != accent, "leaving a selected segment fades its highlight");
+    h.run_steps(18);
+    assert_eq!(face(&h, "Grayscale"), accent);
 }
 
 #[test]
@@ -437,32 +546,59 @@ fn section_bands_touch_and_only_adjacent_variables_have_dividers() {
 }
 
 #[test]
-fn a_missing_function_result_is_announced_from_the_base_header_until_recooked() {
+fn a_missing_function_result_is_announced_beside_its_parameter_until_recooked() {
     use materialcraft_engine::core::{FunctionGraph, Value};
 
-    let mut h = node_of("value_processor");
-    let id = h.state().session.selection[0];
-    h.state_mut().session.cook();
-    h.run();
-    let warning = h.state().session.cooked.nodes[&id].error.clone().unwrap();
-    let warning = crate::i18n::tr(&warning);
-    let base = h.get_by_role_and_label(Role::Group, "Base parameters");
-    let button = base.get_by_role_and_label(Role::Button, warning);
-    assert!(button.rect().center().x > base.rect().center().x);
-    button.focus();
-    h.run();
-    assert!(h.get_by_role_and_label(Role::Button, warning).is_focused());
-    h.key_press(egui::Key::Enter);
-    h.run();
-    assert_eq!(h.state().status, warning);
+    for (def, label, value) in [("value_processor", "Function", Value::Int(1)), ("pixel_processor", "Per pixel function", Value::Float4([0.5; 4]))] {
+        let mut h = node_of(def);
+        let id = h.state().session.selection[0];
+        h.state_mut().session.cook();
+        h.run();
+        let warning = h.state().session.cooked.nodes[&id].error.clone().unwrap();
+        let warning = crate::i18n::tr(&warning);
+        let base = h.get_by_role_and_label(Role::Group, "Base parameters");
+        assert!(base.query_by_role_and_label(Role::Button, warning).is_none());
+        let specific = h.get_by_role_and_label(Role::Group, "Specific parameters");
+        let label = specific.get_by_role_and_label(Role::Label, label).rect();
+        let button = specific.get_by_role_and_label(Role::Button, warning);
+        assert!(button.rect().left() >= label.right() && button.rect().y_range().contains(label.center().y));
+        button.focus();
+        h.run();
+        assert!(h.get_by_role_and_label(Role::Button, warning).is_focused());
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert_eq!(h.state().status, warning);
 
-    let target = json!({"kind": "parameter", "node": id, "parameter": "function"});
-    let function = FunctionGraph::constant(Value::Int(1));
-    h.state_mut().run("graph.function.set", json!({"target": target, "function": function})).unwrap();
-    h.state_mut().session.cook();
-    h.run();
-    assert!(h.state().session.cooked.nodes[&id].error.is_none());
-    assert!(h.query_by_role_and_label(Role::Button, warning).is_none());
+        let target = json!({"kind": "parameter", "node": id, "parameter": "function"});
+        let function = FunctionGraph::constant(value);
+        h.state_mut().run("graph.function.set", json!({"target": target, "function": function})).unwrap();
+        h.state_mut().session.cook();
+        h.run();
+        assert!(h.state().session.cooked.nodes[&id].error.is_none());
+        assert!(h.query_by_role_and_label(Role::Button, warning).is_none());
+    }
+}
+
+#[test]
+fn a_failed_parameter_function_marks_its_own_variable_until_recooked() {
+    let mut h = node_of("uniform");
+    let id = h.state().session.selection[0];
+    for (base, param, label) in [(true, "randomseed", "Random seed"), (false, "color", "Color")] {
+        h.state_mut().run("graph.node.function", json!({"id":id,"param":param,"base":base,"mode":"empty"})).unwrap();
+        h.state_mut().session.cook();
+        h.run();
+
+        let warning = h.state().session.cooked.nodes[&id].error.clone().unwrap();
+        let label = h.get_by_role_and_label(Role::Label, label).rect();
+        let button = h.get_by_role_and_label(Role::Button, &warning);
+        assert!(button.rect().left() >= label.right() && button.rect().y_range().contains(label.center().y));
+
+        h.state_mut().run("graph.node.reset", json!({"id":id,"param":param,"base":base})).unwrap();
+        h.state_mut().session.cook();
+        h.run();
+        assert!(h.state().session.cooked.nodes[&id].error.is_none());
+        assert!(h.query_by_role_and_label(Role::Button, &warning).is_none());
+    }
 }
 
 #[test]
@@ -784,6 +920,52 @@ fn port_table_titles_are_plain_text_and_the_metadata_action_fits_the_section_ban
 }
 
 #[test]
+fn graph_search_accepts_input_while_its_focus_edge_fades() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.ui.windows.home = false;
+    app.ui.library_category = "Graph items".into();
+    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).with_step_dt(1.0 / 60.0).build_eframe(move |cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+        app
+    });
+    h.ctx.all_styles_mut(|style| style.animation_time = egui::Style::default().animation_time);
+    h.run_steps(5);
+    let search = "Search in the graph";
+    let bounds = h.get_by_label(search).rect();
+    let edge = |h: &Harness<'_, MaterialCraftApp>| {
+        painted_rects(h, bounds)
+            .into_iter()
+            .find(|r| r.rect.expand(1.0).contains_rect(bounds) && bounds.expand(1.0).contains_rect(r.rect) && !r.stroke.is_empty())
+            .expect("search field outline")
+            .stroke
+            .color
+    };
+    let rest = edge(&h);
+    let accent = rgba_color(Env::of_root(&h.ctx).tokens.color.line.focus);
+    h.get_by_label(search).click();
+    h.run_steps(2);
+    assert!(h.get_by_label(search).accesskit_node().is_focused());
+    h.event(egui::Event::Text("blur".into()));
+    h.step();
+    assert_eq!(h.state().graph.filter.text, "blur");
+    assert_ne!(edge(&h), rest);
+    assert_ne!(edge(&h), accent);
+    h.run_steps(12);
+    assert_eq!(edge(&h), accent);
+    // Move keyboard focus explicitly. A toolbar click can leave focus with the text editor.
+    h.get_by_role_and_label(Role::CheckBox, "Stack").focus();
+    let mut intermediate = false;
+    for _ in 0..30 {
+        h.step();
+        let color = edge(&h);
+        intermediate |= color != rest && color != accent && !h.get_by_label(search).accesskit_node().is_focused();
+    }
+    assert!(h.get_by_role_and_label(Role::CheckBox, "Stack").accesskit_node().is_focused());
+    assert!(intermediate, "the edge should fade after the field loses focus");
+    assert_eq!(edge(&h), rest);
+}
+
+#[test]
 fn closed_dropdown_keeps_its_background_through_hover_and_exit() {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     app.ui.windows.home = false;
@@ -932,7 +1114,9 @@ fn output_properties_edit_ordered_channel_assignments_and_visibility() {
     assert_eq!(h.get_by_role_and_label(Role::TextInput, "Visible if").value().as_deref(), Some("gate"));
     let warning = "The visibility condition could not be evaluated. Check the expression and its input names.";
 
-    assert!(h.query_all_by_label(warning).next().is_some());
+    let label = h.get_by_role_and_label(Role::Label, "Visible if").rect();
+    let button = h.get_by_role_and_label(Role::Button, warning);
+    assert!(button.rect().left() >= label.right() && button.rect().y_range().contains(label.center().y));
     h.get_by_role_and_label(Role::ComboBox, "Components 2").click();
     h.run();
     h.get_by_label("B").click();

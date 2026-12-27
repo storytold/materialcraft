@@ -156,8 +156,10 @@ pub(super) fn row(
         (function(node, &descriptor.id, base), bound(node, &descriptor.id, base, graph))
     };
     let driven = function.is_some() || bound.is_some();
-    let evaluated = evaluated(app, node.id, &descriptor.id, base);
-    let rows = actions(node, descriptor, base, app.session.graph().ok(), evaluated.as_ref());
+    // A closed parameter menu needs neither its translated rows nor a scan
+    // of every exposed input for the binding submenu.
+    let graph = app.session.graph().ok().cloned();
+    let cooked = function.and_then(|_| evaluated(app, node.id, &descriptor.id, base));
 
     // Keep the scripted request until its menu closes
     let request =
@@ -203,7 +205,10 @@ pub(super) fn row(
             let button = action_button("mc-menu", &actions_name).show(ui);
             let menu = Menu::new(actions_name.clone()).opened_by(&button.response, Trigger::Press);
             let menu = if hold_actions { menu.open(Bind::bound(&mut menu_open)) } else { menu };
-            let shown = menu.show(ui, |ui, _| menu_rows(ui, &rows));
+            let shown = menu.show(ui, |ui, _| {
+                let rows = self::actions(node, descriptor, base, graph.as_ref(), cooked.as_ref());
+                menu_rows(ui, &rows)
+            });
             if let Some(action) = shown.inner.flatten() {
                 picked = Some(action);
             }
@@ -214,7 +219,8 @@ pub(super) fn row(
                 let text = Text::new(super::caption::marked(&label, unsaved)).role(TypeRole::BodyStrong).tone(craft_theme::variant::Tone::Accent);
                 let _ = if unsaved { text.italic() } else { text }.show(ui);
             };
-            super::caption::line(ui, caption, &mut actions);
+            let warning = super::node::cook_warning(app, node, Some(&descriptor.id));
+            super::caption::line(ui, |ui| super::caption::with_warning(app, ui, warning.as_deref(), caption), &mut actions);
         } else if base.is_some() {
             super::caption::line(ui, |ui| super::caption::caption(ui, &label, unsaved), &mut actions);
         } else {
@@ -239,7 +245,8 @@ pub(super) fn row(
         edit(app, node, descriptor, base);
     }
     if let Some(action) = picked {
-        run(app, node, descriptor, base, evaluated.as_ref(), action);
+        let value = cooked.or_else(|| evaluated(app, node.id, &descriptor.id, base));
+        run(app, node, descriptor, base, value.as_ref(), action);
     }
     if let Some(mode) = inheritance_picked
         && let Some(parameter) = base

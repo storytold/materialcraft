@@ -6,16 +6,17 @@ use super::super::{
     node_kind::{DOT_PORT_OFFSET, InputMark, MaterialKind, port_radius, title_size},
 };
 use craft_behavior::CanvasView;
-use craft_ui::graph::{NodeKind, NodeShape, PortSide};
+use craft_ui::graph::{NodeKind, NodeShape, PortDirection, PortSide, WireDrag};
 use craft_ui::runtime::env::Env;
 use craft_ui::style::{DataColor, StyleCx, rgba_color};
-use egui::{FontFamily, FontId, Pos2, Rect, Ui, Vec2, vec2};
+use egui::{FontFamily, FontId, Painter, Pos2, Rect, Stroke, Ui, Vec2, vec2};
 use materialcraft_engine::nodes::PortKind;
 
 #[derive(Default)]
 pub(crate) struct PortHover {
     direct: Option<(usize, usize, PortLabel)>,
     others: Vec<PortLabel>,
+    zoom: Option<f32>,
 }
 
 struct PortLabel {
@@ -26,13 +27,13 @@ struct PortLabel {
     mark: InputMark,
     dot: bool,
     text_size: f32,
-    direct: bool,
+    direct_port: Option<PortDirection>,
     radius: f32,
 }
 
 impl PortHover {
     pub(crate) fn at_pointer(ui: &Ui, view: &CanvasView, cards: &[Rect], kinds: &[&dyn NodeKind<()>], material: &[MaterialKind]) -> Self {
-        Self { direct: Self::nearest(ui, view, cards, kinds, material), others: Vec::new() }
+        Self { direct: Self::nearest(ui, view, cards, kinds, material), others: Vec::new(), zoom: Some(view.zoom as f32) }
     }
 
     /// A connector belongs to its card even where the circle extends past the edge.
@@ -80,8 +81,17 @@ impl PortHover {
         let dot = kind.shape() == NodeShape::Dot;
         let label = if dot { String::new() } else { kind.port_name(index) };
         let text_size = title_size(&cx, zoom, !material.is_empty()) * zoom;
-        let label =
-            PortLabel { center: pos, side: kind.port_side(index), tone: kind.port_tone(index, &cx)?, label, mark, dot, text_size, radius, direct: true };
+        let label = PortLabel {
+            center: pos,
+            side: kind.port_side(index),
+            tone: kind.port_tone(index, &cx)?,
+            label,
+            mark,
+            dot,
+            text_size,
+            radius,
+            direct_port: Some(kind.port_direction(index)),
+        };
         Some((row, index, label))
     }
 
@@ -130,32 +140,58 @@ impl PortHover {
                     dot: false,
                     text_size,
                     radius,
-                    direct: false,
+                    direct_port: None,
                 })
             })
             .collect();
     }
 
     pub(crate) fn paint(self, ui: &Ui, canvas: Rect) {
+        // Read the actual wire drag after the graph has handled the press. Exports have no hover view
+        let drag = self.zoom.filter(|_| ui.input(|input| input.pointer.primary_down())).and_then(|zoom| {
+            let (wire, at) = craft_ui::runtime::drag::dragging::<WireDrag>(ui.ctx())?;
+            canvas.contains(at).then_some((wire, at, zoom))
+        });
+        if self.direct.is_none() && self.others.is_empty() && drag.is_none() {
+            return;
+        }
+
+        // Bring one clipped layer above all the graph's card, annotation and wire layers.
+        // Reuse it for all labels and draw the directly hovered pin last.
+        let layer = egui::LayerId::new(ui.layer_id().order, ui.scope_id().with("hovered-port"));
+        ui.ctx().set_sublayer(ui.layer_id(), layer);
+        ui.ctx().move_to_top(layer);
+        let painter = ui.ctx().layer_painter(layer).with_clip_rect(canvas.intersect(ui.clip_rect()));
+        let env = Env::of(ui);
+        let cx = StyleCx::of_env(ui.ctx(), &env);
         for label in self.others {
-            label.paint(ui, canvas);
+            label.paint(&painter, &cx);
+        }
+
+        if let Some((wire, at, zoom)) = drag {
+            let snapped = self.direct.as_ref().is_some_and(|(row, _, active)| {
+                wire.from.node.0 as usize != *row
+                    && active.direct_port.is_some_and(|direction| direction == PortDirection::Any || direction != wire.from_direction)
+            });
+            if !snapped {
+                // Keep the free end visible at overview zoom without enlarging any node sockets
+                let accent = rgba_color(cx.tokens.color.accent.fill);
+                let rim = Stroke::new(cx.tokens.stroke.thin, cx.ink_on(DataColor::new(accent)).egui());
+                let radius = (port_radius(&cx) * zoom).max(cx.tokens.stroke.medium);
+                painter.circle(at, radius, accent, rim);
+            }
         }
         if let Some((_, _, active)) = self.direct {
-            active.paint(ui, canvas);
+            active.paint(&painter, &cx);
         }
     }
 }
 
 impl PortLabel {
-    fn paint(self, ui: &Ui, canvas: Rect) {
-        let env = Env::of(ui);
-        let cx = StyleCx::of_env(ui.ctx(), &env);
-        let colors = NodeColors::for_ports(&cx);
+    fn paint(self, painter: &Painter, cx: &StyleCx<'_>) {
+        let colors = NodeColors::for_ports(cx);
         let fill = rgba_color(colors.hover_outline());
-        let ink = if self.direct { cx.ink_on(DataColor::new(fill)).egui() } else { rgba_color(cx.tokens.color.text.muted) };
-        let layer = egui::LayerId::new(ui.layer_id().order, ui.scope_id().with("hovered-port"));
-        ui.ctx().set_sublayer(ui.layer_id(), layer);
-        let painter = ui.ctx().layer_painter(layer).with_clip_rect(canvas.intersect(ui.clip_rect()));
+        let ink = if self.direct_port.is_some() { cx.ink_on(DataColor::new(fill)).egui() } else { rgba_color(cx.tokens.color.text.muted) };
         let radius = self.radius;
         let inner = radius * 0.75;
         if self.dot {
@@ -172,18 +208,22 @@ impl PortLabel {
             let font = FontId::new(self.text_size, FontFamily::Name(craft_ui::fonts::SEMIBOLD.into()));
             let galley = painter.layout_no_wrap(self.label, font, ink);
             let size = galley.size();
+            let pad = vec2(radius, cx.tokens.stroke.thin);
+            let gap = vec2(radius * 2.0, radius * 1.5);
+            let offset = gap + size * 0.5;
             let center = self.center
                 + match self.side {
-                    PortSide::Left => vec2(-radius * 2.0 - size.x / 2.0, 0.0),
-                    PortSide::Top => vec2(0.0, -radius * 1.5 - size.y / 2.0),
-                    PortSide::Bottom => vec2(0.0, radius * 1.5 + size.y / 2.0),
-                    _ => vec2(radius * 2.0 + size.x / 2.0, 0.0),
+                    PortSide::Left => vec2(-offset.x, 0.0),
+                    PortSide::Top => vec2(0.0, -offset.y),
+                    PortSide::Bottom => vec2(0.0, offset.y),
+                    _ => vec2(offset.x, 0.0),
                 };
             let text = Rect::from_center_size(center, size);
-            plate = plate.union(text.expand2(vec2(radius, cx.tokens.stroke.thin)));
+            let bounds = text.expand2(pad);
+            plate = plate.union(bounds);
             Some((text.min, galley))
         };
-        if self.direct {
+        if self.direct_port.is_some() {
             painter.rect_filled(plate, radius, fill);
             painter.circle_filled(self.center, inner, self.tone.0);
             if self.mark.split {

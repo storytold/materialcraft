@@ -2,11 +2,8 @@
 
 use craft_theme::Rgba;
 
-use crate::theme::Brightness;
-
-const fn rgb(hex: u32) -> Rgba {
-    Rgba::rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
-}
+use super::accent_colors::AccentColors;
+use crate::theme::{Accent, Brightness, rgb};
 
 pub(crate) struct Palette {
     pub window: Rgba,
@@ -16,52 +13,86 @@ pub(crate) struct Palette {
     pub pressed: Rgba,
     pub muted: Rgba,
     pub text: Rgba,
-    pub accent: Rgba,
+    pub toolbar_glyph: Rgba,
+    pub toolbar_disabled: Rgba,
+    pub asset_hover: Rgba,
+    pub accent: AccentColors,
 }
 
 impl Brightness {
     pub(crate) const fn palette(self) -> Palette {
+        self.palette_for(Accent::Theme)
+    }
+
+    pub(crate) const fn palette_for(self, choice: Accent) -> Palette {
+        const MEDIUM_LIGHT_WINDOW: Rgba = rgb(0xe2e3e4);
+        const DARK_RAISED: Rgba = rgb(0x33353c);
+        const DARK_MUTED: Rgba = rgb(0xa8a8ac);
+        const MEDIUM_DARK_RAISED: Rgba = rgb(0x434750);
+        const MEDIUM_DARK_MUTED: Rgba = rgb(0xb7bbc4);
+
         match self {
             Self::Dark => Palette {
                 window: rgb(0x111215),
                 canvas: rgb(0x1b1c20),
                 panel: rgb(0x222328),
-                raised: rgb(0x33353c),
+                raised: DARK_RAISED,
                 pressed: rgb(0x494b53),
-                muted: rgb(0xa8a8ac),
+                muted: DARK_MUTED,
                 text: rgb(0xe8e8eb),
-                accent: rgb(0x416b98),
+                toolbar_glyph: rgb(0xafafb3),
+                toolbar_disabled: rgb(0x6f7178),
+                asset_hover: DARK_RAISED,
+                accent: AccentColors::dark(choice, DARK_MUTED, DARK_RAISED),
             },
             Self::MediumDark => Palette {
                 window: rgb(0x1f2127),
                 canvas: rgb(0x2b2e35),
                 panel: rgb(0x33363e),
-                raised: rgb(0x434750),
+                raised: MEDIUM_DARK_RAISED,
                 pressed: rgb(0x565b67),
-                muted: rgb(0xb7bbc4),
+                muted: MEDIUM_DARK_MUTED,
                 text: rgb(0xf7f8fa),
-                accent: rgb(0x46719e),
+                toolbar_glyph: rgb(0xbec1c7),
+                toolbar_disabled: rgb(0x80848e),
+                asset_hover: MEDIUM_DARK_RAISED,
+                accent: AccentColors::medium_dark(choice, MEDIUM_DARK_MUTED, MEDIUM_DARK_RAISED),
             },
             Self::MediumLight => Palette {
-                window: rgb(0xcbd0d9),
-                canvas: rgb(0xb5bbc6),
-                panel: rgb(0xa6adba),
-                raised: rgb(0x959da9),
-                pressed: rgb(0x828c9b),
-                muted: rgb(0x272f3b),
-                text: rgb(0x10151d),
-                accent: rgb(0x274a6e),
+                window: MEDIUM_LIGHT_WINDOW,
+                canvas: rgb(0x808284),
+                panel: rgb(0xc4c5c6),
+                raised: rgb(0xabadaf),
+                pressed: rgb(0x96989a),
+                muted: rgb(0x343536),
+                text: rgb(0x0a0c0d),
+                toolbar_glyph: rgb(0x37393a),
+                toolbar_disabled: rgb(0x67696b),
+                asset_hover: MEDIUM_LIGHT_WINDOW,
+                accent: AccentColors::medium_light(choice),
             },
             Self::Light => Palette {
                 window: rgb(0xfafbfc),
-                canvas: rgb(0xeff1f5),
+                canvas: rgb(0xc9ced4),
                 panel: rgb(0xe6e9ee),
                 raised: rgb(0xd2d7df),
                 pressed: rgb(0xb6bfcd),
                 muted: rgb(0x525967),
                 text: rgb(0x22262e),
-                accent: rgb(0x345f8d),
+                toolbar_glyph: rgb(0x545963),
+                toolbar_disabled: rgb(0x7c8491),
+                asset_hover: rgb(0xe8eaed),
+                accent: AccentColors::light(choice),
             },
+        }
+    }
+
+    /// Keep neutral control fills and dialog titles separate from the light workspaces.
+    pub(super) const fn title_surface(self) -> Rgba {
+        match self {
+            Self::Light => rgb(0xeff1f5),
+            Self::MediumLight => rgb(0xb5bbc6),
+            Self::Dark | Self::MediumDark => self.palette().canvas,
         }
     }
 

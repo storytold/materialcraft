@@ -34,12 +34,10 @@ pub(crate) fn show_at(
     target: &materialcraft_engine::FunctionGraphTarget,
     id: u32,
 ) -> bool {
-    let Ok(graph) = document_graph.get(&app.session).and_then(|graph| target.in_graph(graph)) else { return false };
+    let Ok(snapshot) = document_graph.get(&app.session).cloned() else { return false };
+    let Ok(graph) = target.in_graph(&snapshot) else { return false };
     let Some(node) = graph.node(id) else { return false };
-    let op = node.op.clone();
-    let value = node.value.clone();
-    let instance = node.instance.clone();
-    let source = node.source.clone();
+    let op = &node.op;
     let missing = node.missing.is_some();
     let portal = (op == "passthrough").then(|| {
         let peers = graph
@@ -51,14 +49,13 @@ pub(crate) fn show_at(
         (node.portal.clone(), node.inputs.first().copied().flatten().map(u64::from), peers)
     });
 
-    // Match the material panel inset and leave the node name to the title
     let salt = (document_graph, target, "function-node", id);
-    crate::properties::inspect(app, ui, salt, |app, ui| {
-        if let Some(instance) = &instance {
+    let fields = |app: &mut MaterialCraftApp, ui: &mut Ui| {
+        if let Some(instance) = &node.instance {
             let package = if instance.package.is_empty() { tr("This package") } else { tr(&instance.package) };
             let _ = craft_ui::display::Text::new(format!("{}: {package}", tr("Source"))).show(ui);
             let _ = craft_ui::display::Text::new(tr(&instance.graph).to_owned()).show(ui);
-            if let Some(Err(error)) = &source {
+            if let Some(Err(error)) = &node.source {
                 let _ = craft_ui::display::Text::new(error.clone()).tone(craft_theme::variant::Tone::Bad).show(ui);
             }
         }
@@ -95,11 +92,11 @@ pub(crate) fn show_at(
         }
 
         // Ignore legacy constants on operations without parameters
-        if materialcraft_engine::nodes::function::default_value(&op).is_none() {
+        if materialcraft_engine::nodes::function::default_value(op).is_none() {
             return;
         }
 
-        let Some(value) = &value else { return };
+        let Some(value) = &node.value else { return };
         if document_graph != materialcraft_engine::GraphTarget::active(&app.session) {
             crate::properties::caption::variable(ui, tr("Value"), false);
             let _ = craft_ui::display::Text::new(crate::graph::value_text::value_text(value)).show(ui);
@@ -129,7 +126,7 @@ pub(crate) fn show_at(
         } else {
             None
         };
-        let events = if let Some(events) = super::node_setting::show(ui, &op, value, scope, images.as_deref()) {
+        let events = if let Some(events) = super::node_setting::show(ui, op, value, scope, images.as_deref()) {
             events
         } else if variable && let Value::Text(name) = value {
             crate::properties::caption::variable(ui, tr("Variable name"), false);
@@ -171,7 +168,13 @@ pub(crate) fn show_at(
             "graph.function.edit",
             |value| serde_json::json!({"target":target, "edit":{"action":"value", "id":id, "value":value}, "merge":true}),
         );
-    });
+    };
+    // The portal's disclosure spans the dock and supplies its own field insets.
+    if portal.is_some() && !missing {
+        crate::properties::inspect(app, ui, salt, fields);
+    } else {
+        crate::properties::inspect_fields(app, ui, salt, fields);
+    }
     true
 }
 

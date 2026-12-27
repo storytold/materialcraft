@@ -1,15 +1,17 @@
 //! A parameter's caption above its control, and whether its value has unsaved changes.
 
 use crate::MaterialCraftApp;
+use craft_behavior::IconId;
 use craft_behavior::value::EditEvents;
+use craft_theme::variant::Tone;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, FieldLayout, Gap, LabelKind, LeastHeight, Props as _, Show as _, ShowContainer as _, SideLabel};
 use craft_ui::display::Text;
 use craft_ui::form::Field;
 use craft_ui::layout_components::{Row, Stack};
-use craft_ui::primitives::{ContentPainterCx, TextRun};
+use craft_ui::primitives::{ContentPainterCx, IconSpec, TextRun};
 use craft_ui::runtime::env::{Env, Label};
-use craft_ui::style::{Ink, TypeRole};
+use craft_ui::style::{Ink, StyleCx, TypeRole};
 use egui::{Ui, UiBuilder, UiStackInfo};
 use materialcraft_engine::core::{Node, NodeId};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,15 +46,39 @@ pub(crate) fn caption(ui: &mut Ui, label: &str, unsaved: bool) {
     let _ = text.role(TypeRole::BodyStrong).show(ui);
 }
 
+/// Keep the diagnostic beside its caption. Keyboard activation also announces it.
+pub(crate) fn with_warning(app: &mut MaterialCraftApp, ui: &mut Ui, warning: Option<&str>, mut caption: impl FnMut(&mut Ui)) {
+    let Some(message) = warning else { return caption(ui) };
+    let mut pressed = false;
+    Row::new().gap(Gap::Tight).show(ui, |ui, _| {
+        caption(ui);
+        pressed |= warning_button(ui, message);
+    });
+    if pressed {
+        app.toast_only(message.to_owned(), true);
+    }
+}
+
+pub(super) fn warning_button(ui: &mut Ui, message: &str) -> bool {
+    let ink = StyleCx::of_env(ui.ctx(), &Env::of(ui)).tone(Tone::Bad);
+    let icon = IconSpec::svg(IconId::new("mc-warning")).color(ink);
+    crate::toolbar::option_button(icon).label(message.to_owned()).tooltip(message.to_owned()).show(ui).clicked()
+}
+
 /// Separate adjacent parameters with function menus, including parameters already driven by a function.
 pub(super) fn function_parameter(ui: &mut Ui) {
     if previous_variable(ui).is_some_and(|previous| previous.swap(true, Ordering::Relaxed)) {
-        let pad = &Env::of(ui).tokens.space.pad;
-        let space = (pad.regular + pad.control) * 0.5;
-        ui.add_space(space);
-        craft_ui::display::Divider::horizontal().show(ui);
-        ui.add_space(space);
+        parameter_gap(ui);
     }
+}
+
+/// Separate independent parameter editors while keeping each caption close to its control.
+pub(crate) fn parameter_gap(ui: &mut Ui) {
+    let pad = &Env::of(ui).tokens.space.pad;
+    let space = (pad.regular + pad.control) * 0.5;
+    ui.add_space(space);
+    craft_ui::display::Divider::horizontal().show(ui);
+    ui.add_space(space);
 }
 
 /// A caption with no trailing actions.
@@ -123,10 +149,12 @@ pub(crate) fn marked(title: &str, unsaved: bool) -> String {
     if unsaved { format!("{title} *") } else { title.to_owned() }
 }
 
-/// Node `id` of the open graph as the package was last saved or opened; `None` for a node or graph added since, or
-/// once the undo history no longer holds that state.
-pub(crate) fn saved_node(app: &MaterialCraftApp, id: NodeId) -> Option<&Node> {
+/// The open graph as last saved or opened, while its snapshot remains in history.
+pub(crate) fn saved_graph(app: &MaterialCraftApp) -> Option<&materialcraft_engine::core::Graph> {
     let graph = app.session.graph().ok()?;
-    let saved = app.session.saved_package()?.graphs.get(app.session.graph).filter(|saved| saved.name == graph.name)?;
-    saved.node(id).ok()
+    app.session.saved_package()?.graphs.get(app.session.graph).filter(|saved| saved.name == graph.name)
+}
+
+pub(crate) fn saved_node(app: &MaterialCraftApp, id: NodeId) -> Option<&Node> {
+    saved_graph(app)?.node(id).ok()
 }

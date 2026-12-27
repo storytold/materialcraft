@@ -10,6 +10,7 @@ use crate::state::Prefs;
 use crate::theme::{Accent, Brightness};
 
 pub(crate) mod graphite;
+pub(crate) mod motion;
 pub(crate) use graphite::{graph_theme, is_graphite, is_graphite_style};
 
 /// Preserve the IDs already stored in preferences and used by automation.
@@ -113,8 +114,15 @@ pub(crate) struct InspectorThemes {
     pub number_underline: Option<craft_theme::Rgba>,
 }
 
-/// All dock captions share the graphite surface, including detached graph windows.
+pub(crate) fn accent_dock(env: &craft_ui::runtime::env::Env) -> bool {
+    is_graphite(env) && env.view().mode() == Mode::Light
+}
+
+/// Only the dock rail changes. Dialogs and the Library use the original title surface.
 pub(crate) fn dock_title_fill(env: &craft_ui::runtime::env::Env) -> craft_theme::Rgba {
+    if accent_dock(env) {
+        return env.tokens.color.accent.fill;
+    }
     if is_graphite(env) {
         return env.tokens.color.surface.title;
     }
@@ -127,6 +135,27 @@ pub(crate) fn dock_title_fill(env: &craft_ui::runtime::env::Env) -> craft_theme:
         shade.to_rgba()
     } else {
         canvas
+    }
+}
+
+pub(crate) fn dock_title_ink(env: &craft_ui::runtime::env::Env, active: bool) -> craft_theme::Rgba {
+    let text = &env.tokens.color.text;
+    match (accent_dock(env), active) {
+        (true, true) => graphite::ACTIVE_GLYPH,
+        (true, false) => text.on_accent_fill,
+        (false, true) => text.normal,
+        (false, false) => text.muted,
+    }
+}
+
+/// Selected and hovered tabs share their shades across graph documents and panel groups.
+pub(crate) fn dock_tab_fill(env: &craft_ui::runtime::env::Env, active: bool) -> craft_theme::Rgba {
+    let colors = &env.tokens.color;
+    match (accent_dock(env), active) {
+        (true, true) => colors.accent.fill_hover,
+        (true, false) => graphite::palette(env).accent.tab_hover,
+        (false, true) => colors.surface.background,
+        (false, false) => colors.surface.control,
     }
 }
 
@@ -148,6 +177,10 @@ pub(crate) fn dock_themes(ui: &egui::Ui, prefs: &Prefs) -> (craft_ui::contract::
             let colors = &mut shell.pins.get_mut(mode).colors;
             colors.insert(craft_theme::ColorToken::SurfaceBackground, window);
             colors.insert(craft_theme::ColorToken::LineDivider, window);
+            if mode == Mode::Light {
+                // The dock's tab strip and its empty drag area use the shell panel fill.
+                colors.insert(craft_theme::ColorToken::SurfacePanel, graphite::accent_fill(level, prefs.accent));
+            }
         }
         shell.pins.get_mut(mode).colors.insert(craft_theme::ColorToken::LineBorder, craft_theme::Rgba::TRANSPARENT);
         let scopes = (ThemeScope::new().theme(Arc::new(shell)), ThemeScope::new().theme(Arc::new(theme)));
@@ -193,7 +226,9 @@ pub(crate) fn inspector_themes(ui: &egui::Ui, prefs: &Prefs) -> InspectorThemes 
         let (choices, choices_pressed) = if graphite {
             // In a segmented row the buttons already rest on the raised gray.
             let mut choices = theme.clone();
-            choices.pins.get_mut(mode).colors.extend([
+            let pins = choices.pins.get_mut(mode);
+            pins.refs.insert(ColorToken::AccentFillPressed, ColorToken::AccentFillHover);
+            pins.colors.extend([
                 (ColorToken::StateHover, colors.state.pressed),
                 (ColorToken::LineControlEdge, craft_theme::Rgba::TRANSPARENT),
                 (ColorToken::AccentBorder, craft_theme::Rgba::TRANSPARENT),
@@ -226,18 +261,16 @@ pub(crate) fn inspector_themes(ui: &egui::Ui, prefs: &Prefs) -> InspectorThemes 
 }
 
 /// Resolve swatches for the staged brightness, including the theme's actual default.
-/// Cache the small palette so opening the list does not rebuild a theme for every row or frame.
+/// Built-in swatches are direct lookups. Cache only external themes that need resolving per accent.
 pub(crate) fn accent_swatches(ui: &egui::Ui, prefs: &Prefs) -> [egui::Color32; Accent::ALL.len()] {
     use craft_theme::{Appearance, Contrast, Mode};
     let (id, mode, size) = selection(prefs);
+    if let Some(level) = Brightness::matching(&id, mode) {
+        return Accent::ALL.map(|accent| craft_ui::style::rgba_color(graphite::accent_fill(level, accent)));
+    }
     let light = mode == ModeChoice::Light;
     let key = egui::Id::unique(("accent-swatches", &id, light, size));
     if let Some(swatches) = ui.data(|data| data.get_temp(key)) {
-        return swatches;
-    }
-    if let Some(level) = Brightness::matching(&id, mode) {
-        let swatches = Accent::ALL.map(|accent| craft_ui::style::rgba_color(graphite::accent_fill(level, accent)));
-        ui.data_mut(|data| data.insert_temp(key, swatches));
         return swatches;
     }
     let appearance = Appearance {
@@ -249,7 +282,7 @@ pub(crate) fn accent_swatches(ui: &egui::Ui, prefs: &Prefs) -> [egui::Color32; A
     };
     let theme = app_theme(&id, appearance.mode, Accent::Theme);
     let swatches = Accent::ALL.map(|accent| {
-        let Some(theme) = &theme else { return accent.colors(!light).0 };
+        let Some(theme) = &theme else { return craft_ui::style::rgba_color(accent.fallback(!light)) };
         let accented = accent.seeds().map(|seeds| theme.with_accents(seeds));
         let colors = craft_theme::resolve(accented.as_ref().unwrap_or(theme), appearance, None).tokens.color;
         craft_ui::style::rgba_color(colors.accent.fill)
@@ -263,7 +296,11 @@ pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     let (id, mode, density) = selection(prefs);
     let level = Brightness::matching(&id, mode);
     let mut root = RootEnv::new().theme(id).mode(mode).density(density).scale(Scale::new(prefs.ui_scale));
+    // Graphs draw the same socket and label above the wire as on direct hover
+    root.values.set(craft_ui::runtime::drag::CustomDropMark::for_payload::<craft_ui::graph::WireDrag>());
     if let Some(level) = level {
+        root.control_motion = Some(&motion::CONTROLS);
+        root.motion = craft_theme::MotionChoice::System;
         root.set_library_theme(Arc::clone(graphite::root(level, prefs.accent)));
         root.values.set(graphite::Graphite(Some((level, prefs.accent))));
         root.values.set(craft_ui::buttons::ActiveLook::Solid);
