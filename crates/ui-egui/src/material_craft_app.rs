@@ -135,7 +135,6 @@ pub struct MaterialCraftApp {
     pub graph: graph::GraphView,
     pub(crate) navigation_drag: Option<crate::canvas_navigation::Drag>,
     pub(crate) pointer_press: crate::canvas_navigation::Press,
-    pub(crate) recorded_button: Option<egui::PointerButton>,
     pub view3d: view3d::View3dState,
     pub view2d: view2d::View2dState,
     /// Embedded graph editors in the main graph panel
@@ -221,6 +220,8 @@ impl MaterialCraftApp {
         system: Arc<dyn craft_window::system::WindowSystem>,
         links: bool,
     ) -> Result<craft_ui::fonts::Stack, craft_ui::InstallError> {
+        // Consume recorded trackpad input before the runtime scrolls the preferences page
+        ctx.add_plugin(crate::preferences::TrackpadCapture::default());
         craft_ui::install(ctx, Self::install_spec(frame, system, links))?;
         let fonts = appearance::ui_font_stack();
         fonts.install(ctx);
@@ -398,7 +399,6 @@ impl MaterialCraftApp {
             graph: graph::GraphView::default(),
             navigation_drag: None,
             pointer_press: Default::default(),
-            recorded_button: None,
             view3d: view3d::View3dState::default(),
             view2d: view2d::View2dState::default(),
             function_editor: None,
@@ -973,7 +973,6 @@ impl eframe::App for MaterialCraftApp {
             return;
         }
 
-        crate::preferences::record(self, ctx, raw);
         let navigation = crate::toolbar::navigation(ctx, raw);
         crate::graph::toolbar::variables_shortcut(self, ctx, raw);
         crate::explorer::route_row_keys(self, ctx, raw);
@@ -985,6 +984,10 @@ impl eframe::App for MaterialCraftApp {
             commands::states(self, ctx, &mut states);
             self.command_states = states;
             let mut root = appearance::root_env(&self.ui.prefs);
+            // Like undocked panels, dialogs stay in the captured window during control sessions.
+            if !cfg!(target_arch = "wasm32") && self.control.is_none() {
+                root.values.set(craft_ui::dialog::DialogPlacement::Viewport);
+            }
             root.values.set(navigation);
             root.values.set(crate::toolbar::ButtonHeld::from_input(ctx, raw));
             let mut input = craft_ui::runtime::frame::FrameInput::new(root);

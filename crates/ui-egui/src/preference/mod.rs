@@ -16,6 +16,7 @@ mod shortcut_response;
 mod shortcut_slots;
 mod shortcut_tab;
 mod shortcuts_page;
+mod trackpad_capture;
 mod view3d_page;
 
 use std::ops::RangeInclusive;
@@ -28,9 +29,9 @@ use egui::Ui;
 
 #[cfg(any(target_os = "macos", test))]
 pub(crate) use general_page::{brightness, set_brightness};
-pub(crate) use gesture_rows::record;
 pub(crate) use preferences_page::PAGES;
 pub(crate) use preferences_state::{Draft, State, merge_shortcuts};
+pub(crate) use trackpad_capture::TrackpadCapture;
 
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
