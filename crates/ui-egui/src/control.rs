@@ -296,29 +296,31 @@ pub fn handle_agent(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &st
 #[cfg(not(target_arch = "wasm32"))]
 fn agent_files(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: &crate::agents::AgentScope) -> Result<Value, String> {
     let mut params = params.clone();
-    let rel = |folder: Option<&std::path::Path>, path: &str| relative_in(folder, std::path::Path::new(path));
     match method {
         // The package's own file, when it is in the write folder
         "package.save" if params.get("path").is_none_or(Value::is_null) => {
-            let own = app.session.path.clone().ok_or("the package has no file yet: give `path`, relative to the write folder (agent_folders)")?;
-            let inside = rel(scope.write_folder(), &own)
+            let own = app
+                .session
+                .file_identity(app.session.document_id)
+                .ok_or("the package has no file yet: give `path`, relative to the write folder (agent_folders)")?;
+            let inside = scope
+                .workspace
+                .relative_save_name(std::path::Path::new(own))
                 .ok_or("the package's own file is outside the folder agents can save to: give `path`, relative to the write folder (agent_folders)")?;
             params["path"] = json!(inside);
         }
         // A package the window already has open from the read folder is brought forward, not opened twice
         "package.open" => {
-            // Only a path the workspace accepts (relative, inside the read folder) may name an open package; any other goes
-            // to the confined open below, which refuses it
-            if let (Some(folder), Some(path)) = (scope.read_folder(), params.get("path").and_then(Value::as_str))
-                && let Ok(relative) = materialcraft_automation::workspace::relative_path(path)
+            // Resolve through the same read capability as a fresh open, including aliases of the configured folder.
+            if let Some(path) = params.get("path").and_then(Value::as_str)
+                && let Ok(full) = scope.workspace.document_path(path)
+                && let Some(identity) = full.to_str()
+                && let Some((document, ..)) = app.session.open_packages().into_iter().find(|entry| app.session.file_identity(entry.0) == Some(identity))
             {
-                let full = folder.join(relative).display().to_string();
-                if let Some((document, ..)) = app.session.open_packages().into_iter().find(|entry| entry.2 == Some(full.as_str())) {
-                    if document != app.session.document_id {
-                        app.run("package.activate", json!({"document": document})).ok_or("the package is no longer open")?;
-                    }
-                    return Ok(materialcraft_engine::inspect::session(&app.session, None));
+                if document != app.session.document_id {
+                    app.run("package.activate", json!({"document": document})).ok_or("the package is no longer open")?;
                 }
+                return Ok(materialcraft_engine::inspect::session(&app.session, None));
             }
         }
         _ => {}
@@ -353,14 +355,6 @@ fn agent_files(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: 
         app.session.dirty = true;
     }
     Ok(result)
-}
-
-/// `path` relative to `folder` with forward slashes, when it lies below it.
-#[cfg(not(target_arch = "wasm32"))]
-fn relative_in(folder: Option<&std::path::Path>, path: &std::path::Path) -> Option<String> {
-    let rel = path.strip_prefix(folder?).ok()?;
-    let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// Agents in the open window: where the link stands (`port`, `launchFlags`, `problem`), the suite's

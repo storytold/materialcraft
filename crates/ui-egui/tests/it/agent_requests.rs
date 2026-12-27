@@ -24,10 +24,19 @@ fn path_text(path: &std::path::Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// Exercise the two spellings of a Windows short-name temp folder on any platform.
+/// Only the configured folder uses the alias. An agent still has to supply a relative name.
+fn folder_alias(folder: &std::path::Path) -> std::path::PathBuf {
+    let child = folder.join("child");
+    std::fs::create_dir(&child).unwrap();
+    child.join("..")
+}
+
 #[test]
 fn an_agent_opens_and_saves_only_in_its_folders() {
     let (folder, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let scope = scope(folder.path());
+    let configured = folder_alias(folder.path());
+    let scope = scope(&configured);
     let ctx = egui::Context::default();
     let mut app = app();
     let agent = |app: &mut MaterialCraftApp, method: &str, params: Value| handle_agent(app, &ctx, method, &params, &scope);
@@ -44,7 +53,7 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
     // Inside the folder: saved there, and the window keeps the file's real path for Save and the title.
     let saved = agent(&mut app, "package.save", json!({"path": "made.sbs"}));
     assert_eq!(saved["ok"], true, "{saved}");
-    let made = folder.path().join("made.sbs");
+    let made = folder.path().canonicalize().unwrap().join("made.sbs");
     assert!(made.is_file());
     assert_eq!(app.session.path.as_deref(), Some(path_text(&made).as_str()));
     // Without a path: the package's own file, which is in the folder now.
@@ -54,7 +63,7 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
     assert_eq!(app.session.path.as_deref(), Some(path_text(&made).as_str()));
 
     let folders = agent(&mut app, "agent.folders", json!({}));
-    assert_eq!(folders["result"]["write_folder"], json!(path_text(folder.path())), "{folders}");
+    assert_eq!(folders["result"]["write_folder"], json!(path_text(&configured)), "{folders}");
     assert_eq!(folders["result"]["confined"], true);
     assert!(!app.agent_driven(), "nothing an agent sent is still running");
 
@@ -118,7 +127,7 @@ fn activating_an_open_package_clears_the_previous_function_selection() {
 
 fn check_agent_package_switch(already_open: bool) {
     let folder = tempfile::tempdir().unwrap();
-    let scope = scope(folder.path());
+    let scope = scope(&folder_alias(folder.path()));
     let ctx = egui::Context::default();
     let mut app = app();
 
