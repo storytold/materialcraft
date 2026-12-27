@@ -1,6 +1,7 @@
 //! Keyboard focus for the compact Graphite buttons and checkboxes.
 
 use craft_ui::buttons::Button;
+use craft_ui::choice::Checkbox;
 use craft_ui::contract::Component as _;
 use craft_ui::style::UiTokens;
 use egui::Ui;
@@ -57,7 +58,8 @@ pub(crate) fn finish(ui: &Ui) {
     let stop = focus.stop;
 
     // Leave text fields, value controls and the active parts of composite controls alone
-    if stop.host || stop.text || stop.part.is_some() || stop.keys != Button::KEYS {
+    let button = stop.keys == Button::KEYS || stop.keys == Checkbox::KEYS;
+    if stop.host || stop.text || stop.part.is_some() || !button {
         return;
     }
 
