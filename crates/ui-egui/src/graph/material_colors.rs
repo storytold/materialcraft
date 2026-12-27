@@ -36,8 +36,8 @@ macro_rules! node_palette {
 
                 let mut palette = Self {
                     ink_light: crate::appearance::graphite::ACTIVE_GLYPH,
-                    ink_dark: crate::appearance::graphite::WINDOW,
-                    title_dark: crate::appearance::graphite::WINDOW,
+                    ink_dark: crate::appearance::graphite::DARK_INK,
+                    title_dark: crate::appearance::graphite::DARK_INK,
                     $($($field: rgb($graphite),)+)+
                     ..Self::derive(cx.tokens)
                 };

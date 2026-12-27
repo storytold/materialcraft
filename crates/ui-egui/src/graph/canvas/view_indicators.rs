@@ -28,9 +28,9 @@ pub(super) fn paint(app: &MaterialCraftApp, ui: &Ui, canvas: Rect, zoom: f32, to
     let layer = egui::LayerId::new(ui.layer_id().order, ui.scope_id().with("node-view-indicators"));
     ui.ctx().set_sublayer(ui.layer_id(), layer);
     let painter = ui.ctx().layer_painter(layer).with_clip_rect(canvas.intersect(ui.clip_rect()));
-    let ink = rgba_color(tokens.color.text.on_selected);
+    let ink = rgba_color(tokens.color.text.normal);
     let fill = rgba_color(tokens.color.surface.panel);
-    let edge = Stroke::new(tokens.stroke.thin * zoom, rgba_color(tokens.color.text.normal));
+    let edge = Stroke::new(tokens.stroke.thin * zoom, ink);
     let gap = tokens.space.gap.tight * zoom;
     let side = tokens.size.control.sm * zoom;
     let size = tokens.size.icon.sm * zoom;

@@ -73,6 +73,14 @@ enum Face {
     Toggle,
 }
 
+/// A held accent button keeps its light label or glyph. Use the darker of the
+/// two neutrals so the mark stays legible when the canvas is light.
+pub(crate) fn held_accent_fill(colors: &craft_theme::ColorTokens) -> craft_theme::Rgba {
+    let canvas = colors.surface.canvas;
+    let muted = colors.text.muted;
+    if craft_theme::relative_luminance(canvas) < craft_theme::relative_luminance(muted) { canvas } else { muted }
+}
+
 fn button_style<C: craft_ui::contract::Component>(cx: &StyleCx<'_>, key: C::StyleKey, face: Face) -> C::Style {
     let mut tokens = cx.tokens.tokens().as_ref().clone();
     let colors = &mut tokens.color;
@@ -105,12 +113,12 @@ fn button_style<C: craft_ui::contract::Component>(cx: &StyleCx<'_>, key: C::Styl
         colors.state.pressed = colors.state.hover;
     }
     if cx.env::<ButtonHeld>().0 {
-        // Keep the lighter gray for hover, slider thumbs and Library rows.
+        // Neutral buttons keep the panel's ink. Selected buttons keep the accent's ink.
         colors.state.pressed = colors.surface.canvas;
-        colors.accent.fill_pressed = colors.surface.canvas;
-        colors.surface.primary_pressed = colors.surface.canvas;
+        colors.accent.fill_pressed = held_accent_fill(colors);
+        colors.surface.primary_pressed = colors.accent.fill_pressed;
         if cx.variant == Variant::DANGER {
-            // Destructive buttons normally use dark text on red. The held face needs light ink.
+            // Pair the neutral held face with its own ink instead of the status ink.
             styled = cx.with_variant(HELD_DANGER);
         }
     } else if cx.variant == Variant::DANGER {
@@ -134,7 +142,7 @@ fn glyph_look(tokens: &craft_theme::Tokens) -> craft_theme::VariantLook {
     look.fill.hover = look.fill.rest;
     look.fill.pressed = tokens.color.state.pressed;
     look.text.rest = crate::appearance::graphite::toolbar_ink(tokens);
-    look.text.hover = ACTIVE_GLYPH;
+    look.text.hover = crate::appearance::graphite::highlight_ink(tokens);
     look.text.pressed = look.text.hover;
     look.edge = None;
     look

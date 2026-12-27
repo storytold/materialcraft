@@ -99,7 +99,7 @@ impl CardPaint {
             return;
         }
         let ctx = ui.ctx();
-        let colors = StyleCx::of_env(ctx, &env).token_group::<NodeColors>();
+        let colors = NodeColors::for_ports(&StyleCx::of_env(ctx, &env));
         let layers: Vec<_> = ctx.memory(|memory| memory.areas().child_layers(ui.layer_id()).collect());
         for layer in layers {
             let transform = ctx.layer_transform_to_global(layer).unwrap_or_default();
@@ -187,12 +187,12 @@ impl CardPaint {
                     // Craft adds a thin stroke after filling the handle. Cards and Dot
                     // centres already paint their own rim. A Dot has no controls pass,
                     // so keep its native connector and put its only rim inside the disk.
-                    let ground = rgba_color(colors.ground());
+                    let rim = rgba_color(if socket.is_some() { colors.port_rim } else { colors.ground() });
                     if socket == Some(&NodeShape::Dot) {
                         if circle.stroke.is_empty() {
                             circle.radius *= 0.75;
                         } else {
-                            circle.stroke = egui::Stroke::new(radius * 0.25, ground);
+                            circle.stroke = egui::Stroke::new(radius * 0.25, rim);
                             circle.radius -= circle.stroke.width * 0.5;
                         }
                     } else {
@@ -200,7 +200,7 @@ impl CardPaint {
                         // even after removing its stroke. Keep just the intended rim.
                         let body = self.dots.contains(&key);
                         let selected = body && circle.fill == rgba_color(colors.hover_outline());
-                        if (body || socket.is_some()) && circle.fill != ground && !selected {
+                        if (body || socket.is_some()) && circle.fill != rim && !selected {
                             clipped.shape = Shape::Noop;
                             return;
                         }

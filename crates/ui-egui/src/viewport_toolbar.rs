@@ -123,7 +123,7 @@ pub(crate) fn show(
                 Place::Right => rect.with_max_x(rect.left() + stroke),
                 Place::Floating(_) => Rect::NOTHING,
             };
-            let color = if crate::appearance::is_graphite(&Env::of(ui)) { crate::appearance::graphite::WINDOW } else { tokens.color.line.divider };
+            let color = if crate::appearance::is_graphite(&Env::of(ui)) { tokens.color.surface.sunken } else { tokens.color.line.divider };
             bar.painter().rect_filled(edge, 0.0, rgba_color(color));
             moving
         };

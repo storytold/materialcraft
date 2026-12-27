@@ -29,6 +29,7 @@ pub(super) struct LibraryTileFace {
     /// The glyph shown when the entry has no picture.
     pub(super) icon: IconId,
     pub(super) dimmed: bool,
+    pub(super) selected: bool,
 }
 
 /// Paint the thumbnail or icon in a square and centre the name in the remaining room.
@@ -68,7 +69,8 @@ pub(super) fn paint(cx: &ContentPainterCx, rect: Rect, face: &LibraryTileFace, p
     let run = TextRun::new(face.name.as_str()).role(TypeRole::Label).wrap(wrap);
     let run = if face.hue.is_none() {
         let style = cx.style_cx();
-        run.color(style.color(style.tokens.color.text.normal))
+        let ink = if face.selected { style.tokens.color.text.on_selected } else { style.tokens.color.text.normal };
+        run.color(style.color(ink))
     } else {
         run
     };

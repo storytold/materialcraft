@@ -11,14 +11,14 @@ use craft_ui::runtime::env::{Env, Label, with_values};
 use craft_ui::style::{UiTokens, rgba_color};
 use egui::Ui;
 
-/// Checked and empty indicators share the same held fill.
+/// Pair a held check or radio mark with the same neutral as a held accent button.
 fn indicator_colors(colors: &mut craft_theme::ColorTokens, held: bool) {
     colors.text.on_accent_indicator = super::ACTIVE_GLYPH;
     colors.text.on_accent_fill = super::ACTIVE_GLYPH;
     if held {
         colors.state.pressed = colors.surface.canvas;
-        colors.accent.indicator_pressed = colors.surface.canvas;
-        colors.accent.fill_pressed = colors.surface.canvas;
+        colors.accent.indicator_pressed = super::held_accent_fill(colors);
+        colors.accent.fill_pressed = colors.accent.indicator_pressed;
     } else {
         colors.state.pressed = colors.surface.sunken;
     }
@@ -90,7 +90,8 @@ pub(crate) fn show_at(ui: &mut Ui, check: Checkbox<'_>, slot: egui::Rect, checke
         let radius = env.tokens.shape.radius.control;
         // Craft can still report a press on the release frame. Only a held pointer gets the pressed fill.
         if env.enabled && !env.read_only && pressed(&out.response) && super::ButtonHeld::visible(&env) {
-            ui.painter().set(backing, egui::Shape::rect_filled(slot, radius, rgba_color(colors.surface.canvas)));
+            let fill = if checked { super::held_accent_fill(colors) } else { colors.surface.canvas };
+            ui.painter().set(backing, egui::Shape::rect_filled(slot, radius, rgba_color(fill)));
         } else if out.events.landed().copied().unwrap_or(checked) {
             let fill = if env.enabled { colors.accent.fill } else { colors.text.disabled };
             ui.painter().set(backing, egui::Shape::rect_filled(slot, radius, rgba_color(fill)));

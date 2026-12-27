@@ -74,9 +74,17 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     // Keep the existing Cancel label for the framework's Close action
     let cancel = WordRows::new().row(Word::keyed("newDocument.close", "Close"), tr("Cancel"));
+    let graphite = crate::appearance::is_graphite(&Env::of(ui));
     let output = with_env(
         ui,
-        |overrides| overrides.words = Some(WordsOverride::Overlay(cancel)),
+        |overrides| {
+            overrides.words = Some(WordsOverride::Overlay(cancel));
+            // NewDocumentDialog puts its tabs directly after the heading, with no
+            // reserved space for a padded title band. Keep the strip above the tabs.
+            if graphite {
+                overrides.values.set(craft_ui::dialog::DialogHeaderLook::Flat);
+            }
+        },
         |ui| {
             NewDocumentDialog::over(Bind::bound(&mut graph))
                 .title(title)

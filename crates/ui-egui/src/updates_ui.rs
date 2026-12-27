@@ -97,7 +97,9 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         if result_window_shows(updater.status(), pending_prompt) {
             let mut opened = false;
             if host.get::<UpdateCheckDialog>().is_none() {
-                host.open(UpdateCheckDialog::new(materialcraft_engine::VERSION));
+                let mut dialog = UpdateCheckDialog::new(materialcraft_engine::VERSION);
+                dialog.set_app(&crate::UPDATE_APP);
+                host.open(dialog);
                 opened = true;
             }
             if let Some(dialog) = host.get_mut::<UpdateCheckDialog>() {

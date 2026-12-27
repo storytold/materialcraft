@@ -1141,6 +1141,7 @@ impl MaterialCraftApp {
     /// Draw the whole window into `ui`, once per pass: the title bar with the menus, the dock, the status
     /// bar and the app's windows, under the drop veil. Files dropped in this pass are opened in this pass.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
+        appearance::graphite::sync_text_cursor(ui);
         crate::annotation::activate(self, crate::annotation::target(self));
         let t0 = now_ms();
         let system_frame = matches!(craft_ui::runtime::windows::WindowHost::of(ui.ctx()).frame(), craft_ui::shell::Frame::Native);

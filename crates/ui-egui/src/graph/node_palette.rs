@@ -31,7 +31,7 @@ impl NodePalette {
         if self.graphite { crate::appearance::graphite::node_fill(tone) } else { tone }
     }
 
-    /// A colored tile, menu badge and node title share one foreground in Dark.
+    /// A colored tile, menu badge and node title share one foreground at every Graphite brightness.
     /// Resolve against the final band, including theme overrides and missing operations.
     pub(crate) fn swatch_ink(&self, tone: Rgba, cx: &StyleCx<'_>) -> Rgba {
         if self.graphite { self.material.swatch_ink(tone, craft_theme::text_contrast_min(cx.contrast())) } else { self.material.glyph_ink(tone, cx.contrast()) }

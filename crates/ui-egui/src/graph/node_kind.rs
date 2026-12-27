@@ -86,7 +86,7 @@ impl CardFace {
             }
 
             let colors = NodeColors::for_ports(cx);
-            let dark = DataColor::new(rgba_color(colors.ground()));
+            let rim = DataColor::new(rgba_color(colors.port_rim));
             let active = self.selected.get() || self.over.get();
             if !self.failed.get() && (active || !crate::appearance::is_graphite_style(cx)) {
                 let ink = if self.selected.get() {
@@ -107,7 +107,7 @@ impl CardFace {
                 let radius = port_radius(cx);
                 let inner = radius * 0.75;
                 let mark = mark(port);
-                draw.data_fill(&PaintShape::Circle(at, radius), dark);
+                draw.data_fill(&PaintShape::Circle(at, radius), rim);
                 draw.data_fill(&PaintShape::Circle(at, inner), tone);
                 if mark.split {
                     draw.data_fill(&PaintShape::Polygon(InputMark::half(at, inner)), DataColor::new(rgba_color(colors.port(PortKind::Color))));

@@ -359,6 +359,52 @@ fn dark_node_headers_and_tools_use_white_until_the_pale_families() {
 }
 
 #[test]
+fn switching_brightness_keeps_operation_colours_and_readable_graph_markings() {
+    use super::node_colors::NodeColors;
+    use craft_theme::contrast_ratio;
+    use craft_ui::{contract::ShowContainer as _, layout_components::Stack, runtime::env::Env, style::StyleCx};
+    use materialcraft_engine::{core::PatternNodeKind, nodes::PortKind};
+
+    // Reuse one context so the canvas scope cache sees consecutive changes of brightness.
+    let ctx = egui::Context::default();
+    crate::MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+    let mut app = crate::MaterialCraftApp::headless(new_session(), crate::UiState::default());
+    let mut original = None;
+    let kinds = [NodeType::Material("blur"), NodeType::Material("blend"), NodeType::Function("min"), NodeType::Pattern(PatternNodeKind::Quadrant)];
+    for (theme, mode) in crate::appearance::brightness_choices() {
+        app.ui.prefs.appearance.theme = Some(theme);
+        app.ui.prefs.appearance.mode = Some(mode);
+        eframe::App::raw_input_hook(&mut app, &ctx, &mut egui::RawInput::default());
+        let mut swatches = None;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let root = Env::of(ui);
+            let theme = crate::appearance::graph_theme(ui, &app.ui.prefs);
+            Stack::new().theme(theme).show(ui, |ui, _| {
+                let env = Env::of(ui);
+                let cx = StyleCx::of_env(ui.ctx(), &env);
+                let colors = NodeColors::for_ports(&cx);
+                let palette = super::NodePalette::from_style(&cx);
+                let bands = kinds.map(|kind| {
+                    let band = palette.tone(kind);
+                    (band, palette.header_ink(band, &cx))
+                });
+                swatches = Some((bands, colors.port(PortKind::Color)));
+                assert_eq!(colors.ground(), root.tokens.color.surface.canvas);
+                assert!(contrast_ratio(colors.selected_caption, colors.card_fill) >= 4.5);
+                assert!(contrast_ratio(colors.wire, colors.ground()) >= 3.0);
+                assert!(contrast_ratio(colors.wire_selected, colors.ground()) >= 3.0);
+                assert!(contrast_ratio(colors.hover_outline(), colors.ground()) >= 3.0);
+                assert!(contrast_ratio(colors.port_rim, colors.port(PortKind::Gray)) >= 3.0);
+            });
+        })
+        .textures_delta
+        .clear();
+        let swatches = swatches.expect("drawn canvas");
+        assert_eq!(swatches, *original.get_or_insert(swatches));
+    }
+}
+
+#[test]
 fn material_node_titles_contrast_with_their_bands() {
     let mut frames = Frames::new(new_session());
     for (index, def) in ["uniform", "input_value", "blend", "output", "pixel_processor"].into_iter().enumerate() {

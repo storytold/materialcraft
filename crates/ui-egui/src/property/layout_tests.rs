@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use crate::{MaterialCraftApp, UiState};
 use craft_host::{PickKind, Picked, ScriptedFiles};
+use craft_ui::runtime::env::Env;
+use craft_ui::style::rgba_color;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{By, NodeT as _, Queryable};
@@ -123,7 +125,6 @@ fn inherited_dropdowns_stay_closed_on_press_and_allow_picks_once_absolute() {
 fn section_bands_keep_titles_and_disclosures_readable_in_each_theme() {
     use craft_ui::contract::ShowContainer as _;
     use craft_ui::layout_components::Stack;
-    use craft_ui::runtime::env::Env;
 
     let ctx = egui::Context::default();
     MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
@@ -212,15 +213,23 @@ fn slider_marks(h: &Harness<'_, MaterialCraftApp>, bounds: egui::Rect) -> Vec<(e
 }
 
 fn painted_text<'a>(h: &'a Harness<'_, MaterialCraftApp>, field: egui::Rect) -> &'a egui::epaint::TextShape {
-    fn readout(shape: &egui::Shape, field: egui::Rect) -> Option<&egui::epaint::TextShape> {
+    painted_matching_text(h, field, None)
+}
+
+fn painted_matching_text<'a>(h: &'a Harness<'_, MaterialCraftApp>, field: egui::Rect, label: Option<&str>) -> &'a egui::epaint::TextShape {
+    fn readout<'a>(shape: &'a egui::Shape, field: egui::Rect, label: Option<&str>) -> Option<&'a egui::epaint::TextShape> {
         match shape {
-            egui::Shape::Vec(shapes) => shapes.iter().find_map(|part| readout(part, field)),
-            egui::Shape::PaintChunk(shapes) => shapes.iter().find_map(|part| readout(&part.shape, field)),
-            egui::Shape::Text(text) if field.contains(text.galley.rect.translate(text.pos.to_vec2()).center()) => Some(text),
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|part| readout(part, field, label)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().find_map(|part| readout(&part.shape, field, label)),
+            egui::Shape::Text(text)
+                if field.contains(text.galley.rect.translate(text.pos.to_vec2()).center()) && label.is_none_or(|s| text.galley.text() == s) =>
+            {
+                Some(text)
+            }
             _ => None,
         }
     }
-    h.output().shapes.iter().find_map(|entry| readout(&entry.shape, field)).expect("painted text")
+    h.output().shapes.iter().find_map(|entry| readout(&entry.shape, field, label)).expect("painted text")
 }
 
 #[test]
@@ -335,7 +344,7 @@ fn a_slider_loses_its_accent_while_linked() {
     let thumb =
         |h: &Harness<'_, MaterialCraftApp>, bounds| slider_marks(h, bounds).into_iter().map(|(_, ink)| ink).find(|ink| ink.a() == u8::MAX).expect("thumb");
     let linked = thumb(&h, height.rect());
-    assert_eq!(linked, craft_ui::style::rgba_color(crate::appearance::graphite::PRESSED));
+    assert_eq!(linked, rgba_color(Env::of_root(&h.ctx).tokens.color.state.pressed));
     assert!(painted_rects(&h, height.rect()).iter().any(|r| r.rect.width() > r.rect.height() * 2.0 && r.fill == linked), "linked rail and thumb differ");
     h.get_by_role_and_label(Role::Button, "Link width and height").click();
     h.run();
@@ -355,7 +364,7 @@ fn hovering_a_slider_changes_the_thumb_fill_without_adding_a_ring() {
     slider.hover();
     h.run();
     let hovered = slider_marks(&h, bounds);
-    let primary = craft_ui::style::rgba_color(crate::appearance::graphite::TEXT);
+    let primary = rgba_color(Env::of_root(&h.ctx).tokens.color.text.normal);
     assert_eq!(idle.len(), hovered.len(), "hover added an extra mark");
     assert!(idle.iter().zip(&hovered).any(|((a, old), (b, new))| a == b && old != new && *new == primary));
 
@@ -363,7 +372,7 @@ fn hovering_a_slider_changes_the_thumb_fill_without_adding_a_ring() {
     h.step();
     let pressed = slider_marks(&h, bounds);
     assert_eq!(idle.len(), pressed.len());
-    let gray = craft_ui::style::rgba_color(crate::appearance::graphite::PRESSED);
+    let gray = rgba_color(Env::of_root(&h.ctx).tokens.color.state.pressed);
     assert!(hovered.iter().zip(&pressed).any(|((a, old), (b, new))| a == b && *old == primary && *new == gray));
 
     h.event(egui::Event::PointerButton { pos: bounds.center(), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
@@ -846,7 +855,7 @@ fn table_headings_stay_plain_and_only_an_active_dropdown_gets_an_accent_edge() {
     assert!(h.get_by_role_and_label(Role::ComboBox, "Components").is_focused());
     assert!(h.query_by_role_and_label(Role::ListBox, "Components").is_some());
     let open = face(&h);
-    let accent = craft_ui::style::rgba_color(crate::appearance::graphite::ACCENT);
+    let accent = rgba_color(Env::of_root(&h.ctx).tokens.color.accent.fill);
     let active = |r: &egui::epaint::RectShape| r.stroke.color == accent && !r.stroke.is_empty();
     assert!(!idle.iter().any(active) && open.iter().any(active), "the open dropdown needs a focus edge");
     // Only the arrow slot takes the accent fill. The text stays on the same background.
@@ -858,7 +867,16 @@ fn table_headings_stay_plain_and_only_an_active_dropdown_gets_an_accent_edge() {
 
 #[test]
 fn dropdown_highlight_follows_pointer_and_keyboard_without_double_filling_the_saved_choice() {
-    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    for (theme, mode) in crate::appearance::brightness_choices() {
+        let mut ui = UiState::default();
+        ui.prefs.appearance.theme = Some(theme);
+        ui.prefs.appearance.mode = Some(mode);
+        check_dropdown_highlight(ui);
+    }
+}
+
+fn check_dropdown_highlight(ui: UiState) {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), ui);
     app.ui.windows.home = false;
     let mut h = Harness::builder().with_size(egui::vec2(1920.0, 1200.0)).build_eframe(move |cc| {
         MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
@@ -872,7 +890,7 @@ fn dropdown_highlight_follows_pointer_and_keyboard_without_double_filling_the_sa
 
     let highlighted = |h: &Harness<'_, MaterialCraftApp>, label: &str| {
         let row = h.get_by_role_and_label(Role::ListBoxOption, label).rect();
-        let accent = craft_ui::style::rgba_color(crate::appearance::graphite::ACCENT);
+        let accent = rgba_color(Env::of_root(&h.ctx).tokens.color.accent.fill);
         painted_rects(h, row).iter().any(|r| r.fill == accent && r.rect.contains(row.center()) && r.corner_radius == egui::CornerRadius::ZERO)
     };
     let saved = "sRGB (default)";
@@ -888,6 +906,17 @@ fn dropdown_highlight_follows_pointer_and_keyboard_without_double_filling_the_sa
     h.run_steps(3);
     assert!(highlighted(&h, other) && !highlighted(&h, saved));
     assert_eq!(h.get_by_role_and_label(Role::ListBoxOption, saved).accesskit_node().data().is_selected(), Some(true));
+
+    // Only the highlighted row carries light text on a light theme. The saved option
+    // remains selected in the accessibility tree but sits on the popup's plain surface.
+    let env = Env::of_root(&h.ctx);
+    for (label, ink) in [(saved, env.tokens.color.text.normal), (other, env.tokens.color.text.on_accent_fill)] {
+        let row = h.get_by_role_and_label(Role::ListBoxOption, label).rect();
+        let text = painted_matching_text(&h, row, Some(label));
+        let color = text.galley.job.sections[0].format.color;
+        let color = text.override_text_color.unwrap_or(if color == egui::Color32::PLACEHOLDER { text.fallback_color } else { color });
+        assert_eq!(color, rgba_color(ink), "{label} in {:?}", env.view().mode());
+    }
 }
 
 #[test]
@@ -1020,7 +1049,7 @@ fn a_slider_press_changes_only_the_thumb_until_release() {
     let rail = track(&h);
     assert!(rail.iter().any(|(_, ink)| *ink == idle), "the thumb and filled rail share the accent");
     let disabled = painted_rects(&h, linked);
-    let gray = craft_ui::style::rgba_color(crate::appearance::graphite::PRESSED);
+    let gray = rgba_color(Env::of_root(&h.ctx).tokens.color.state.pressed);
 
     h.hover_at(slider.center());
     h.step();

@@ -153,7 +153,7 @@ pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: Panel
         let icon = TitleGlyph { icon: IconId::new("mc-close") };
         let mut spec = IconSpec::glyph(&icon);
         if graphite {
-            let ink = if over_close { crate::appearance::graphite::ACTIVE_GLYPH } else { colors.line.grip };
+            let ink = if over_close { crate::appearance::graphite::highlight_ink(&env.tokens) } else { colors.line.grip };
             spec = spec.data_color(craft_ui::style::rgba_color(ink).into());
         }
         paint_icon(&painter, &env.tokens, env.direction, glyph, &spec);

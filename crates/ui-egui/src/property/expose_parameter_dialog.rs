@@ -88,8 +88,8 @@ impl ExposeParameterDialog {
         let issue = validation(&draft.0, app);
         let mut form = FormDialog::new(tr("Expose Parameter"), Bind::bound(&mut draft)).held(&mut held).ok_enabled(issue.is_none());
         let env = Env::of(ui);
-        let dark = crate::appearance::is_graphite(&env);
-        if dark {
+        let graphite = crate::appearance::is_graphite(&env);
+        if graphite {
             // Keep the footer in place when the chosen editor adds or removes its limits.
             // Allow eleven field rows, the extra description lines, help and a validation message.
             let tokens = &env.tokens;
@@ -105,11 +105,11 @@ impl ExposeParameterDialog {
             with_values(
                 ui,
                 |values| {
-                    if dark {
+                    if graphite {
                         values.set(NumberLook::Plain);
                     }
                 },
-                |ui| fields(app, ui, &mut draft.0, dark),
+                |ui| fields(app, ui, &mut draft.0, graphite),
             );
             validation(&draft.0, app).is_none()
         });
@@ -144,7 +144,7 @@ fn row(label: &'static str, issue: Option<(&'static str, &'static str)>) -> Fiel
     }
 }
 
-fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedParameter, dark: bool) {
+fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedParameter, graphite: bool) {
     let issue = validation(input, app);
     let groups: std::collections::BTreeSet<String> =
         app.session.graph().into_iter().flat_map(|graph| &graph.exposed).map(|exposed| exposed.group.clone()).filter(|group| !group.is_empty()).collect();
@@ -154,7 +154,7 @@ fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedPara
     let with_limits = matches!(editor, ParameterEditor::Slider | ParameterEditor::Input | ParameterEditor::Color);
 
     let group = FieldGroup::new(tr("Expose Parameter"));
-    let group = if dark { group.labels(LabelScheme::Inspector) } else { group };
+    let group = if graphite { group.labels(LabelScheme::Inspector) } else { group };
     let _ = group.show(ui, |ui, _| {
         let _ = row("Identifier", issue).show(ui, |ui, _| {
             let _ = TextField::new(tr("Identifier"), Bind::bound(&mut input.id)).show(ui);
@@ -220,7 +220,7 @@ fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedPara
             });
         }
         let note = tr("Changes take effect when the graph input is created.");
-        if dark {
+        if graphite {
             Field::new(note).side(SideLabel::new().kind(LabelKind::Hidden)).show(ui, |ui, _| {
                 Text::new(note).shade(Shade::Muted).show(ui);
             });

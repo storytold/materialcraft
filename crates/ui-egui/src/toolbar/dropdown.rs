@@ -163,6 +163,8 @@ pub(super) fn install(looks: &mut Looks) {
                 key.command = true;
                 tokens.color.state.selected = craft_theme::Rgba::TRANSPARENT;
                 tokens.color.state.selected_hover = craft_theme::Rgba::TRANSPARENT;
+                // A saved choice off the highlight sits on the popup, even in a light theme.
+                tokens.color.text.on_selected = tokens.color.text.normal;
             }
         } else if !key.command {
             // Preserve a list's existing hover color until the actual selection changes.

@@ -1,5 +1,6 @@
 //! Data colours used by the material graph.
 
+use crate::appearance::graphite;
 use craft_theme::{Rgba, Tokens};
 use craft_ui::style::TokenGroup;
 use materialcraft_engine::{
@@ -21,6 +22,7 @@ pub(crate) struct NodeColors {
     port_integer: Rgba,
     port_boolean: Rgba,
     port_text: Rgba,
+    pub(super) port_rim: Rgba,
     pub(super) port_primary: Rgba,
     pub(super) dot_body: Rgba,
     pub(super) dot_hover: Rgba,
@@ -59,6 +61,7 @@ pub(crate) struct NodeColors {
 
 impl NodeColors {
     fn derive(tokens: &Tokens) -> Self {
+        let highlight = graphite::highlight_ink(tokens);
         Self {
             header_instance: Rgba::rgb(0xa2, 0x3f, 0x4a),
             header_title: tokens.color.text.on_picture,
@@ -69,6 +72,7 @@ impl NodeColors {
             port_integer: Rgba::rgb(112, 160, 253),
             port_boolean: Rgba::rgb(241, 105, 130),
             port_text: Rgba::rgb(250, 196, 86),
+            port_rim: tokens.color.surface.canvas,
             port_primary: Rgba::rgb(105, 105, 105),
             dot_body: Rgba::rgb(85, 85, 85),
             dot_hover: Rgba::rgb(127, 127, 127),
@@ -90,16 +94,16 @@ impl NodeColors {
             fx_symbol_color: Rgba::rgb(35, 35, 35),
             fx_port_color: Rgba::rgb(172, 175, 255),
             fx_root_color: Rgba::rgb(255, 215, 0),
-            grid_line: Rgba([0xff, 0xff, 0xff, 22]),
+            grid_line: highlight.with_alpha(22),
             grid_dot: tokens.color.surface.raised,
             major_dot: tokens.color.state.pressed,
             wire_selected: tokens.color.accent.indicator,
             wire: tokens.color.line.mark,
-            selected_caption: tokens.color.text.on_selected,
+            selected_caption: tokens.color.text.normal,
             card_fill: tokens.color.surface.raised,
             card_shadow: tokens.color.surface.shadow,
             ground_color: tokens.color.surface.canvas,
-            hover_outline: Rgba::WHITE,
+            hover_outline: highlight,
         }
     }
 
@@ -116,16 +120,17 @@ impl NodeColors {
         self.header_title
     }
 
-    /// Keep the ArtCraft image-type blue independent of the selected wire's indicator.
+    /// Keep the image-type blue independent of the canvas palette and selected wire.
     /// A user-selected accent and explicit node colours still take precedence.
     pub(super) fn for_ports(cx: &craft_ui::style::StyleCx<'_>) -> Self {
         if !crate::appearance::is_graphite_style(cx) {
             return cx.token_group();
         }
 
-        let accent = cx.tokens.color.accent.fill;
-        let port_color = if accent == crate::appearance::graphite::ACCENT { Rgba::rgb(0x37, 0x8e, 0xf0) } else { accent };
-        let mut colors = Self { port_color, ..Self::derive(cx.tokens) };
+        let port_color = if graphite::custom_accent(cx) { cx.tokens.color.accent.fill } else { Rgba::rgb(0x37, 0x8e, 0xf0) };
+        // A light canvas would hide the outline around pale sockets, especially grayscale inputs.
+        let port_rim = if cx.mode() == craft_theme::Mode::Light { cx.tokens.color.text.normal } else { cx.tokens.color.surface.canvas };
+        let mut colors = Self { port_color, port_rim, ..Self::derive(cx.tokens) };
         craft_theme::TokenGroup::overlay(&mut colors, cx.tokens.groups());
         colors
     }

@@ -6,7 +6,7 @@ use egui::{Color32, CornerRadius};
 
 /// The brightness names used by legacy preferences and the control channel.
 /// Keep the fallback last so unknown values load with the app's Dark appearance.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, craft_ui::contract::MemoProps, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Brightness {
     MediumDark,
@@ -15,6 +15,10 @@ pub enum Brightness {
     #[default]
     #[serde(other)]
     Dark,
+}
+
+impl Brightness {
+    pub(crate) const ALL: [Self; 4] = [Self::Dark, Self::MediumDark, Self::MediumLight, Self::Light];
 }
 
 /// Preferences › General › Accent color. The theme supplies the accent unless the user selects a colour.
@@ -115,6 +119,8 @@ const fn hex(s: u32) -> Color32 {
 /// hard-code a colour elsewhere.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
+    /// Preset used when applying an accent outside the running workspace.
+    pub brightness: Brightness,
     /// Light lettering on dark faces (false for the light brightness levels).
     pub dark: bool,
     /// The window's frame: menu bar, status bar and the margins around the cards.
@@ -124,7 +130,7 @@ pub struct Tokens {
     /// Insets on a card: list rows, output templates.
     pub row: Color32,
     pub row_hover: Color32,
-    /// Selected rows: the panel tinted towards the accent.
+    /// Selected row background.
     pub row_selected: Color32,
     /// Hairlines inside cards.
     pub separator: Color32,
@@ -135,7 +141,7 @@ pub struct Tokens {
     pub accent: Color32,
     /// Buttons filled with the accent (white lettering).
     pub accent_strong: Color32,
-    /// Accent-tinted fills: selected buttons and text, drop targets.
+    /// Selection and drop target fills.
     pub accent_dim: Color32,
     /// Text fields.
     pub field: Color32,
@@ -144,16 +150,16 @@ pub struct Tokens {
     pub button: Color32,
     /// Slider rails and outlines that must show on a card.
     pub button_border: Color32,
-    /// The well behind an active tool or a toggled button (accent-tinted).
+    /// The well behind an active tool or a toggled button.
     pub tool_active: Color32,
     pub danger: Color32,
     /// Warnings and the mask-view marker.
     pub warning: Color32,
-    /// The 3D and 2D views' background: a neutral studio grey in every brightness.
+    /// Background shared by the canvas and both previews.
     pub viewport: Color32,
-    /// Lettering drawn over the views (always on their dark grey).
+    /// Lettering drawn over the views.
     pub viewport_text: Color32,
-    /// The accent drawn over the views (its dark-panel shade, whatever the brightness).
+    /// The accent drawn over the views.
     pub viewport_accent: Color32,
     pub radius: u8,
 }
@@ -166,11 +172,12 @@ impl Default for Tokens {
 
 impl Tokens {
     /// Adapt the resolved theme for hand-painted controls and graph markers.
-    fn graphite(tokens: &craft_theme::Tokens) -> Self {
+    fn resolved(tokens: &craft_theme::Tokens, brightness: Brightness) -> Self {
         use craft_ui::style::rgba_color as ink;
         let c = &tokens.color;
         Self {
-            dark: true,
+            brightness,
+            dark: brightness.mode() == craft_theme::Mode::Dark,
             chrome: ink(c.surface.chrome),
             panel: ink(c.surface.panel),
             row: ink(c.surface.panel),
@@ -197,118 +204,27 @@ impl Tokens {
         }
     }
 
-    /// Resolve Dark once for contexts outside the running app. Keep the older levels' palettes.
-    pub fn for_brightness(b: Brightness) -> Self {
-        let base = Tokens {
-            dark: true,
-            chrome: hex(0x0b0d12),
-            panel: hex(0x181b22),
-            row: hex(0x13161c),
-            row_hover: hex(0x262b35),
-            row_selected: hex(0x3a2a2c),
-            separator: hex(0x232832),
-            text: hex(0xdfe4ec),
-            text_dim: hex(0x969faf),
-            text_strong: hex(0xffffff),
-            accent: hex(0x4cc6de),
-            accent_strong: hex(0x168aa3),
-            accent_dim: hex(0x5a3e30),
-            field: hex(0x0f1116),
-            field_border: hex(0x2c323e),
-            button: hex(0x282d37),
-            button_border: hex(0x4a5363),
-            tool_active: hex(0x2f3541),
-            danger: hex(0xe0554a),
-            warning: hex(0xe0b040),
-            viewport: hex(0x2a2a2a),
-            viewport_text: hex(0x969696),
-            viewport_accent: hex(0x4cc6de),
-            radius: 5,
-        };
-        let light = Tokens { dark: false, text: hex(0x1b1f27), text_strong: hex(0x000000), danger: hex(0xc8372d), warning: hex(0x8f5f00), ..base };
-        match b {
-            Brightness::Dark => {
-                use craft_theme::{Appearance, Contrast, Mode, Size};
-                use std::sync::LazyLock;
-                static DARK: LazyLock<Option<Tokens>> = LazyLock::new(|| {
-                    let theme = crate::appearance::graphite::ROOT.as_deref()?;
-                    let appearance = Appearance {
-                        mode: Mode::Dark,
-                        contrast: Contrast::Standard,
-                        size: Size::Compact,
-                        text_size: Default::default(),
-                        reduced_motion: false,
-                    };
-                    Some(Tokens::graphite(&craft_theme::resolve(theme, appearance, None).tokens))
-                });
-                DARK.unwrap_or(base)
-            }
-            Brightness::MediumDark => Tokens {
-                chrome: hex(0x1b1f27),
-                panel: hex(0x272c36),
-                row: hex(0x21262f),
-                row_hover: hex(0x353c49),
-                separator: hex(0x323946),
-                text: hex(0xe4e9f1),
-                text_dim: hex(0x99a2b2),
-                field: hex(0x1a1e26),
-                field_border: hex(0x3a414e),
-                button: hex(0x39404d),
-                button_border: hex(0x5a6476),
-                tool_active: hex(0x3d4553),
-                ..base
-            },
-            Brightness::MediumLight => Tokens {
-                chrome: hex(0xc4cad4),
-                panel: hex(0xd3d8e0),
-                row: hex(0xc9cfd8),
-                row_hover: hex(0xc5ccd6),
-                separator: hex(0xbcc3ce),
-                text_dim: hex(0x4a5160),
-                field: hex(0xe9ecf1),
-                field_border: hex(0x9aa2b0),
-                button: hex(0xc9d0da),
-                button_border: hex(0x8a93a2),
-                tool_active: hex(0xb6bec9),
-                ..light
-            },
-            Brightness::Light => Tokens {
-                chrome: hex(0xe6e9ee),
-                panel: hex(0xf3f5f8),
-                row: hex(0xe9ecf1),
-                row_hover: hex(0xe3e7ed),
-                separator: hex(0xdde1e8),
-                text_dim: hex(0x58606e),
-                field: hex(0xffffff),
-                field_border: hex(0xc3c9d3),
-                button: hex(0xe3e7ed),
-                button_border: hex(0xa4abb8),
-                tool_active: hex(0xd5dbe3),
-                ..light
-            },
-        }
+    /// Headless views and the running app draw from the same definitions.
+    pub fn for_brightness(level: Brightness) -> Self {
+        use crate::appearance::graphite;
+        use craft_theme::{Appearance, Contrast, Size};
+        use std::sync::OnceLock;
+        static TOKENS: [OnceLock<Tokens>; Brightness::ALL.len()] = [const { OnceLock::new() }; Brightness::ALL.len()];
+        *TOKENS[level as usize].get_or_init(|| {
+            let mode = level.mode();
+            let theme = graphite::root(level, Accent::Theme);
+            let appearance = Appearance { mode, contrast: Contrast::Standard, size: Size::Compact, text_size: Default::default(), reduced_motion: false };
+            Self::resolved(&craft_theme::resolve_sized(theme, appearance, None, graphite::sizes()).tokens, level)
+        })
     }
 
-    /// These tokens with `accent`: the accent, buttons filled with it, and selected rows, active
-    /// tools and selections (the panel tinted towards it).
+    /// Apply an explicit accent to the same controls as the running app.
     pub fn with_accent(self, accent: Accent) -> Self {
         if accent == Accent::Theme {
             return self;
         }
-        let (a, strong) = accent.colors(self.dark);
-        let tint = |k: f32| {
-            let mix = |p: u8, q: u8| (f32::from(p) + (f32::from(q) - f32::from(p)) * k).round() as u8;
-            Color32::from_rgb(mix(self.panel.r(), a.r()), mix(self.panel.g(), a.g()), mix(self.panel.b(), a.b()))
-        };
-        Tokens {
-            accent: a,
-            accent_strong: strong,
-            accent_dim: tint(0.4),
-            row_selected: tint(if self.dark { 0.24 } else { 0.2 }),
-            tool_active: tint(if self.dark { 0.3 } else { 0.24 }),
-            viewport_accent: accent.colors(true).0,
-            ..self
-        }
+        let fill = craft_ui::style::rgba_color(crate::appearance::graphite::accent_fill(self.brightness, accent));
+        Self { accent: fill, accent_strong: fill, accent_dim: fill, row_selected: fill, tool_active: fill, viewport_accent: fill, ..self }
     }
 
     /// Follow the running app's accent, including a change applied in Preferences.
@@ -317,10 +233,7 @@ impl Tokens {
             return tokens;
         }
         let env = craft_ui::runtime::env::Env::of_root(ctx);
-        if crate::appearance::is_graphite(&env) {
-            return Self::graphite(env.tokens.tokens());
-        }
-        Self::for_brightness(Brightness::MediumDark).with_accent(Accent::Cyan)
+        Self::resolved(env.tokens.tokens(), crate::appearance::graphite::brightness(&env))
     }
 
     pub fn cr(&self) -> CornerRadius {

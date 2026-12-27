@@ -178,7 +178,7 @@ fn property_table(ui: &Ui, name: &str, columns: Vec<ColumnSpec>) -> Table<'stati
 fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, rows: &[UsageBinding]) {
     let id = node.id;
     let value_port = node.def == "input_value";
-    // Give the Components caption and the Usage value equal room in the Dark dock.
+    // Give the Components caption and the Usage value equal room in the Properties dock.
     let (mask_width, usage_width, edge) = if !value_port && crate::appearance::is_graphite(&Env::of(ui)) { (1.2, 1.2, 1.1) } else { (1.0, 1.3, 1.2) };
     let mut columns = vec![
         ColumnSpec::new(GRIP, "", ColumnWidth::Controls(edge)),

@@ -32,18 +32,6 @@ fn parse_eframe_slot(slots: &[craft_settings::migrate::LegacyInput<'_>]) -> Resu
     }
 }
 
-impl Brightness {
-    /// Its place in `appearance::brightness_choices()`, which lists the levels darkest first.
-    fn index(self) -> usize {
-        match self {
-            Brightness::Dark => 0,
-            Brightness::MediumDark => 1,
-            Brightness::MediumLight => 2,
-            Brightness::Light => 3,
-        }
-    }
-}
-
 /// The `Prefs` fields eframe-era files held that `Prefs` no longer has.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -85,10 +73,9 @@ pub(crate) fn apply_brightness(ui: &mut UiState, level: serde_json::Value) {
 }
 
 fn apply_level(ui: &mut UiState, level: Brightness) {
-    if let Some((theme, mode)) = crate::appearance::brightness_choices().get(level.index()).cloned() {
-        ui.prefs.appearance.theme = Some(theme);
-        ui.prefs.appearance.mode = Some(mode);
-    }
+    let (theme, mode) = level.choice();
+    ui.prefs.appearance.theme = Some(theme);
+    ui.prefs.appearance.mode = Some(mode);
 }
 
 fn apply_legacy_prefs(ui: &mut UiState, legacy: LegacyPrefs) {

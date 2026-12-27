@@ -492,11 +492,15 @@ mod tests {
 
     #[test]
     fn dock_title_actions_follow_the_selected_graph_tab_and_hold_the_properties_target() {
-        check_dock_title_actions(true);
-        check_dock_title_actions(false);
+        for (theme, mode) in crate::appearance::brightness_choices() {
+            check_dock_title_actions(theme, mode, true);
+        }
+        // A suite theme outside the brightness presets retains its own hover fills.
+        let studio = craft_theme::ThemePair::same(craft_theme::ThemeId::parse("craft.studio").unwrap());
+        check_dock_title_actions(studio, craft_theme::ModeChoice::Dark, false);
     }
 
-    fn check_dock_title_actions(graphite: bool) {
+    fn check_dock_title_actions(theme: craft_theme::ThemePair, mode: craft_theme::ModeChoice, graphite: bool) {
         use crate::docking::Panel;
 
         fn painted(shape: &egui::Shape, clip: egui::Rect, matches: &impl Fn(egui::Rect, egui::Color32) -> bool) -> Option<egui::Color32> {
@@ -521,11 +525,10 @@ mod tests {
         }
 
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-        if !graphite {
-            let (theme, mode) = crate::appearance::brightness_choices()[1].clone();
-            app.ui.prefs.appearance.theme = Some(theme);
-            app.ui.prefs.appearance.mode = Some(mode);
-        }
+        app.ui.prefs.appearance.theme = Some(theme);
+        app.ui.prefs.appearance.mode = Some(mode);
+        let highlight =
+            if mode == craft_theme::ModeChoice::Light { craft_ui::style::rgba_color(crate::appearance::graphite::DARK_INK) } else { egui::Color32::WHITE };
         app.run("graph.rename", json!({"name":"Surface"})).unwrap();
         app.run("file.new", json!({"name":"Detail","template":"empty"})).unwrap();
         let detail = app.session.graph;
@@ -575,7 +578,7 @@ mod tests {
             if graphite {
                 assert!(fill.is_none(), "{action} in {panel} leaves its background unchanged");
                 let glyph = h.output().shapes.iter().find_map(|s| icon_in(&s.shape, button.intersect(s.clip_rect))).expect("hovered glyph");
-                assert!(glyph.vertices.iter().all(|v| v.color == egui::Color32::WHITE), "{action} in {panel} lights its glyph");
+                assert!(glyph.vertices.iter().all(|v| v.color == highlight), "{action} in {panel} highlights its glyph");
             } else {
                 let fill = fill.unwrap_or_else(|| panic!("{action} in {panel} needs a hover fill"));
                 assert_eq!(*button_hover.get_or_insert(fill), fill, "corresponding title buttons share their hover fill");

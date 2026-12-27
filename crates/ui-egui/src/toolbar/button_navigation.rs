@@ -1,4 +1,4 @@
-//! Keyboard focus for the compact Dark buttons and checkboxes.
+//! Keyboard focus for the compact Graphite buttons and checkboxes.
 
 use craft_ui::buttons::Button;
 use craft_ui::contract::Component as _;

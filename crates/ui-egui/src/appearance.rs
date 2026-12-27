@@ -1,18 +1,18 @@
 //! The app's look as the framework resolves it: theme defaults, the root environment and the interface fonts.
 
-use craft_theme::{AppDefaults, AppSizes, ComponentSet, ModeChoice, Size, ThemeId, ThemePair};
+use craft_theme::{AppDefaults, AppSizes, ComponentSet, Mode, ModeChoice, Size, ThemeId, ThemePair};
 use craft_ui::fonts::{FontRef, I18nScripts, Stack, UiFonts};
 use craft_ui::runtime::env::{RootEnv, Scale};
 use std::sync::{Arc, LazyLock};
 
 use crate::i18n::{self, tr};
 use crate::state::Prefs;
-use crate::theme::Accent;
+use crate::theme::{Accent, Brightness};
 
 pub(crate) mod graphite;
 pub(crate) use graphite::{graph_theme, is_graphite, is_graphite_style};
 
-/// Dark uses the app palette on the ArtCraft theme. The other levels retain the suite palettes.
+/// Preserve the IDs already stored in preferences and used by automation.
 const PRO: &str = "craft.pro";
 const ARTCRAFT: &str = "craft.artcraft";
 const PRO_LIGHT_GRAY: &str = "craft.pro-light-gray";
@@ -40,15 +40,34 @@ pub(crate) fn app_defaults() -> AppDefaults {
     }
 }
 
-/// Brightness in Preferences, automation and legacy settings, from Dark through Light.
-/// Graphite is the default Dark option. Saved theme IDs still refer to the same palettes.
+impl Brightness {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Dark => ARTCRAFT,
+            Self::MediumDark | Self::Light => PRO,
+            Self::MediumLight => PRO_LIGHT_GRAY,
+        }
+    }
+
+    pub(crate) fn mode(self) -> Mode {
+        match self {
+            Self::Dark | Self::MediumDark => Mode::Dark,
+            Self::MediumLight | Self::Light => Mode::Light,
+        }
+    }
+
+    pub(crate) fn choice(self) -> (ThemePair, ModeChoice) {
+        (ThemePair::same(theme(self.id())), self.mode().into())
+    }
+
+    fn matching(id: &ThemeId, mode: ModeChoice) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| id.as_str() == level.id() && mode == ModeChoice::from(level.mode()))
+    }
+}
+
+/// Keep the Preferences list, saved selections and automation in the same order.
 pub(crate) fn brightness_choices() -> [(ThemePair, ModeChoice); 4] {
-    [
-        (ThemePair::same(theme(ARTCRAFT)), ModeChoice::Dark),
-        (ThemePair::same(theme(PRO)), ModeChoice::Dark),
-        (ThemePair::same(theme(PRO_LIGHT_GRAY)), ModeChoice::Light),
-        (ThemePair::same(theme(PRO)), ModeChoice::Light),
-    ]
+    Brightness::ALL.map(Brightness::choice)
 }
 
 /// The names of [`brightness_choices`], in the same order, in the UI language.
@@ -57,25 +76,26 @@ pub(crate) fn brightness_labels() -> [&'static str; 4] {
 }
 
 fn selection(prefs: &Prefs) -> (ThemeId, ModeChoice, Size) {
-    let defaults = app_defaults();
+    static DEFAULTS: LazyLock<AppDefaults> = LazyLock::new(app_defaults);
     let choice = &prefs.appearance;
-    let pair = choice.theme.clone().unwrap_or(defaults.theme);
-    let mode = choice.mode.unwrap_or(defaults.mode);
+    let pair = choice.theme.as_ref().unwrap_or(&DEFAULTS.theme);
+    let mode = choice.mode.unwrap_or(DEFAULTS.mode);
     // The root holds one theme: a light mode takes the light slot; dark and the OS's mode take the dark one, the
     // app's own fallback mode.
-    let id = if mode == ModeChoice::Light { pair.light } else { pair.dark };
-    (id, mode, choice.size.unwrap_or(defaults.size))
+    let id = if mode == ModeChoice::Light { &pair.light } else { &pair.dark };
+    (id.clone(), mode, choice.size.unwrap_or(DEFAULTS.size))
 }
 
 /// Dock bodies use the two bar surfaces for sections and tools. The outer shell keeps its window fill.
-pub(crate) fn app_theme(id: &ThemeId, accent: Accent) -> Option<craft_theme::ThemeDef> {
-    if id.as_str() == ARTCRAFT {
-        let mut theme = graphite::root(accent)?.as_ref().clone();
+pub(crate) fn app_theme(id: &ThemeId, mode: Mode, accent: Accent) -> Option<craft_theme::ThemeDef> {
+    if let Some(level) = Brightness::matching(id, mode.into()) {
+        let mut theme = graphite::root(level, accent).as_ref().clone();
+        let palette = level.palette();
         use craft_theme::ColorToken;
-        theme.pins.get_mut(craft_theme::Mode::Dark).colors.extend([
-            (ColorToken::SurfaceBackground, graphite::RAISED),
-            (ColorToken::SurfaceChrome, graphite::PANEL),
-            (ColorToken::LineDivider, graphite::RAISED),
+        theme.pins.get_mut(mode).colors.extend([
+            (ColorToken::SurfaceBackground, palette.raised),
+            (ColorToken::SurfaceChrome, palette.panel),
+            (ColorToken::LineDivider, palette.raised),
         ]);
         return Some(theme);
     }
@@ -121,12 +141,13 @@ pub(crate) fn dock_themes(ui: &egui::Ui, prefs: &Prefs) -> (craft_ui::contract::
         if let Some(scopes) = data.get_temp::<(ThemeScope, ThemeScope)>(key) {
             return Some(scopes);
         }
-        let theme = app_theme(&id, prefs.accent)?;
+        let theme = app_theme(&id, mode, prefs.accent)?;
         let mut shell = theme.clone();
-        if id.as_str() == ARTCRAFT && mode == craft_theme::Mode::Dark {
+        if let Some(level) = Brightness::matching(&id, mode.into()) {
+            let window = level.palette().window;
             let colors = &mut shell.pins.get_mut(mode).colors;
-            colors.insert(craft_theme::ColorToken::SurfaceBackground, graphite::WINDOW);
-            colors.insert(craft_theme::ColorToken::LineDivider, graphite::WINDOW);
+            colors.insert(craft_theme::ColorToken::SurfaceBackground, window);
+            colors.insert(craft_theme::ColorToken::LineDivider, window);
         }
         shell.pins.get_mut(mode).colors.insert(craft_theme::ColorToken::LineBorder, craft_theme::Rgba::TRANSPARENT);
         let scopes = (ThemeScope::new().theme(Arc::new(shell)), ThemeScope::new().theme(Arc::new(theme)));
@@ -160,7 +181,7 @@ pub(crate) fn inspector_themes(ui: &egui::Ui, prefs: &Prefs) -> InspectorThemes 
         if let Some(themes) = data.get_temp::<InspectorThemes>(key) {
             return Some(themes);
         }
-        let mut theme = app_theme(&id, prefs.accent)?;
+        let mut theme = app_theme(&id, mode, prefs.accent)?;
         let pins = &mut theme.pins.get_mut(mode).colors;
         if contrast == craft_theme::Contrast::Standard {
             pins.insert(ColorToken::StateDisabledFill, colors.surface.sunken);
@@ -180,7 +201,8 @@ pub(crate) fn inspector_themes(ui: &egui::Ui, prefs: &Prefs) -> InspectorThemes 
             let rest = ThemeScope::new().theme(Arc::new(choices.clone()));
             let pressed = choices.pins.get_mut(mode);
             pressed.colors.insert(ColorToken::StatePressed, canvas);
-            pressed.refs.insert(ColorToken::AccentFillPressed, ColorToken::StatePressed);
+            pressed.refs.remove(&ColorToken::AccentFillPressed);
+            pressed.colors.insert(ColorToken::AccentFillPressed, crate::toolbar::held_accent_fill(colors));
             (rest, ThemeScope::new().theme(Arc::new(choices)))
         } else {
             (ThemeScope::default(), ThemeScope::default())
@@ -213,12 +235,11 @@ pub(crate) fn accent_swatches(ui: &egui::Ui, prefs: &Prefs) -> [egui::Color32; A
     if let Some(swatches) = ui.data(|data| data.get_temp(key)) {
         return swatches;
     }
-    if id.as_str() == ARTCRAFT && mode == ModeChoice::Dark {
-        let swatches = Accent::ALL.map(|accent| craft_ui::style::rgba_color(graphite::accent_fill(accent)));
+    if let Some(level) = Brightness::matching(&id, mode) {
+        let swatches = Accent::ALL.map(|accent| craft_ui::style::rgba_color(graphite::accent_fill(level, accent)));
         ui.data_mut(|data| data.insert_temp(key, swatches));
         return swatches;
     }
-    let theme = app_theme(&id, Accent::Theme);
     let appearance = Appearance {
         mode: if light { Mode::Light } else { Mode::Dark },
         contrast: Contrast::Standard,
@@ -226,6 +247,7 @@ pub(crate) fn accent_swatches(ui: &egui::Ui, prefs: &Prefs) -> [egui::Color32; A
         text_size: Default::default(),
         reduced_motion: false,
     };
+    let theme = app_theme(&id, appearance.mode, Accent::Theme);
     let swatches = Accent::ALL.map(|accent| {
         let Some(theme) = &theme else { return accent.colors(!light).0 };
         let accented = accent.seeds().map(|seeds| theme.with_accents(seeds));
@@ -239,21 +261,19 @@ pub(crate) fn accent_swatches(ui: &egui::Ui, prefs: &Prefs) -> [egui::Color32; A
 /// The root environment each frame, including the app's repeating shortcuts and number fields that keep Enter.
 pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     let (id, mode, density) = selection(prefs);
-    let seeds = if id.as_str() == ARTCRAFT && mode == ModeChoice::Dark { None } else { prefs.accent.seeds() };
-    let mut root = RootEnv::new().theme(id).mode(mode).density(density).scale(Scale::new(prefs.ui_scale)).accents(seeds);
-    root.sizes = app_sizes().clone();
-    if root.theme_id().as_str() == ARTCRAFT
-        && let Some(theme) = graphite::root(prefs.accent)
-    {
-        root.set_library_theme(Arc::clone(theme));
-        root.values.set(graphite::Graphite(Some(prefs.accent)));
+    let level = Brightness::matching(&id, mode);
+    let mut root = RootEnv::new().theme(id).mode(mode).density(density).scale(Scale::new(prefs.ui_scale));
+    if let Some(level) = level {
+        root.set_library_theme(Arc::clone(graphite::root(level, prefs.accent)));
+        root.values.set(graphite::Graphite(Some((level, prefs.accent))));
         root.values.set(craft_ui::buttons::ActiveLook::Solid);
         root.values.set(craft_ui::style::TrackFill::Accent);
-        if mode == ModeChoice::Dark {
-            root.sizes = graphite::sizes().clone();
-            root.values.set(craft_ui::dialog::DialogHeaderLook::Band);
-            root.values.set(craft_ui::runtime::env::LayerSize::Root);
-        }
+        root.sizes = graphite::sizes().clone();
+        root.values.set(craft_ui::dialog::DialogHeaderLook::Band);
+        root.values.set(craft_ui::runtime::env::LayerSize::Root);
+    } else {
+        root = root.accents(prefs.accent.seeds());
+        root.sizes = app_sizes().clone();
     }
     // App shortcuts repeat while held, as a held zoom key keeps zooming.
     root.shortcuts_repeat = true;
@@ -265,20 +285,7 @@ pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
 
 /// The interface fonts, with the interface language.
 pub(crate) fn ui_fonts() -> UiFonts<'static> {
-    let fonts = UiFonts::new(&I18nScripts).ui_language(i18n::current().code);
-    #[cfg(graphite_fonts)]
-    let fonts = {
-        use craft_ui::fonts::Family;
-        use egui::FontData;
-
-        let regular = include_bytes!(concat!(env!("GRAPHITE_FONTS"), "/inter/Inter_400Regular.ttf"));
-        let bold = include_bytes!(concat!(env!("GRAPHITE_FONTS"), "/inter/Inter_700Bold.ttf"));
-        fonts
-            .app_face("Inter Regular", FontData::from_static(regular), &[FontRef::proportional()])
-            .app_face("Inter Bold", FontData::from_static(bold), &[FontRef::named(craft_ui::fonts::SEMIBOLD)])
-            .family(Family::named(craft_ui::fonts::SEMIBOLD).weight(700))
-    };
-    fonts
+    UiFonts::new(&I18nScripts).ui_language(i18n::current().code)
 }
 
 /// The interface font stack: [`ui_fonts`] with the Phosphor icon faces right after the first face of each family the
@@ -287,12 +294,6 @@ pub(crate) fn ui_fonts() -> UiFonts<'static> {
 /// have is left out: given only icon faces, its text would draw nothing.
 pub(crate) fn ui_font_stack() -> Stack {
     let mut stack = ui_fonts().stack();
-    #[cfg(graphite_fonts)]
-    {
-        // Keep the default monospace symbol and emoji fallbacks available to native diagnostics.
-        let mono = include_bytes!(concat!(env!("GRAPHITE_FONTS"), "/dm-mono/DMMono_400Regular.ttf"));
-        stack.insert(&FontRef::monospace(), 0, "DM Mono", egui::FontData::from_static(mono));
-    }
     let families = [FontRef::proportional(), FontRef::named(craft_ui::fonts::SEMIBOLD), FontRef::named(craft_ui::fonts::TAB_TITLE)];
     let families: Vec<FontRef> = families.into_iter().filter(|family| !stack.chain(family).is_empty()).collect();
     for (name, data) in crate::theme::icon_faces() {

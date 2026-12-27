@@ -1150,7 +1150,14 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                 };
                 let dimmed = !target.takes(entry);
                 let mut tile = if labels && compact {
-                    let face = library_tile_face::LibraryTileFace { name: entry.label.clone(), lines, hue: tint, icon: entry_icon(entry), dimmed };
+                    let face = library_tile_face::LibraryTileFace {
+                        name: entry.label.clone(),
+                        lines,
+                        hue: tint,
+                        icon: entry_icon(entry),
+                        dimmed,
+                        selected: item.row.selected,
+                    };
                     let picture = pictures.of(entry);
                     tile.plateless().thumb(ThumbAspect::of_size(size.x, size.y), move |cx, rect| library_tile_face::paint(cx, rect, &face, picture))
                 } else if graphite {

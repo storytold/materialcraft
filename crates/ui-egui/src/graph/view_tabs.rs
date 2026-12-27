@@ -157,6 +157,11 @@ pub(crate) fn show_in(app: &mut MaterialCraftApp, id: usize, focused: bool, draw
     }
 
     if let Some((_, preview)) = &mut tab.preview {
+        // A brightness or accent change does not advance the document's preview generation.
+        if preview.ui.prefs.appearance != app.ui.prefs.appearance {
+            preview.ui.prefs.appearance.clone_from(&app.ui.prefs.appearance);
+        }
+        preview.ui.prefs.accent = app.ui.prefs.accent;
         draw(preview);
     }
 }
@@ -514,6 +519,25 @@ mod tests {
         let devices = outputs.iter().filter(|(_, _, device)| device.upgrade().is_some()).count();
         eprintln!("hidden tabs={} retained host bytes={retained} retained device handles={devices}", outputs.len());
         assert_eq!((retained, devices), (0, 0));
+    }
+
+    #[test]
+    fn inactive_canvas_follows_appearance_changes_without_a_new_cook() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), Default::default());
+        let first = app.view_tabs.active_id();
+        assert!(duplicate_current(&mut app));
+        assert!(toggle_float(&mut app, first));
+        show_in(&mut app, first, false, |_| {});
+
+        let (theme, mode) = crate::appearance::brightness_choices()[3].clone();
+        app.ui.prefs.appearance.theme = Some(theme);
+        app.ui.prefs.appearance.mode = Some(mode);
+        app.ui.prefs.accent = crate::theme::Accent::Green;
+        let mut seen = None;
+        show_in(&mut app, first, false, |preview| {
+            seen = Some((preview.ui.prefs.appearance.clone(), preview.ui.prefs.accent));
+        });
+        assert_eq!(seen, Some((app.ui.prefs.appearance.clone(), app.ui.prefs.accent)));
     }
 
     #[test]
