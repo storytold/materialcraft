@@ -61,9 +61,6 @@ pub(crate) const EXPLORER_IMPORT: &[Row] =
     &[sub(PACKAGE, "Import", "Bitmap", "file.importBitmap", None), sub(PACKAGE, "Import", "Vector graphics", "file.importVector", None)];
 pub(crate) const EXPLORER_RESOURCE: &[Row] = &[it(RESOURCE, "Add to graph", "graph.resource.add", None)];
 
-/// Linking keeps a resource outside the package; MaterialCraft only embeds resources so far
-pub(crate) const EXPLORER_LINK: &[Row] =
-    &[sub(PACKAGE, "Link", "Bitmap", EXPLORER_UNAVAILABLE, None), sub(PACKAGE, "Link", "Vector graphics", EXPLORER_UNAVAILABLE, None)];
 pub(crate) const EXPLORER_SEND_TO: &[Row] = &[sub(PACKAGE, "Send to", "TextureCraft", "file.sendToTextureCraft", None)];
 /// Explorer actions that wrap engine commands or the operating system: computing every output,
 /// showing the package file and opening the packages it depends on
@@ -74,12 +71,9 @@ pub(crate) const EXPLORER_VIEW_OUTPUTS: &str = "ui.explorer.viewOutputs";
 pub(crate) const EXPLORER_EXPORT_OUTPUTS: &str = "ui.explorer.exportOutputs";
 pub(crate) const EXPLORER_EXPORT_MATERIAL: &str = "ui.explorer.exportMaterial";
 pub(crate) const EXPLORER_EXPORT_MATERIALX: &str = "ui.explorer.exportMaterialX";
-/// The command of an Explorer row MaterialCraft does not offer yet: shown, never enabled
-pub(crate) const EXPLORER_UNAVAILABLE: &str = "ui.explorer.unavailable";
 const PACKAGE_PARTS: &[&[Row]] = &[
     EXPLORER_NEW,
     EXPLORER_IMPORT,
-    EXPLORER_LINK,
     &[
         sep(PACKAGE),
         it(PACKAGE, "Reload", "file.reload", None),
@@ -87,9 +81,6 @@ const PACKAGE_PARTS: &[&[Row]] = &[
         it(PACKAGE, "Save as...", "file.saveAs", None),
         it(PACKAGE, "Save a copy as...", "file.saveCopyAs", None),
         sep(PACKAGE),
-        it(PACKAGE, "Publish .sbsar file", EXPLORER_UNAVAILABLE, None),
-        it(PACKAGE, "Republish .sbsar file", EXPLORER_UNAVAILABLE, None),
-        it(PACKAGE, "Export with dependencies...", EXPLORER_UNAVAILABLE, None),
         it(PACKAGE, "Export material...", "file.exportMaterial", None),
     ],
     EXPLORER_SEND_TO,
@@ -101,7 +92,6 @@ const PACKAGE_PARTS: &[&[Row]] = &[
         sep(PACKAGE),
         it(PACKAGE, "Compute Outputs", EXPLORER_COMPUTE, None),
         it(PACKAGE, "Show in folder...", EXPLORER_SHOW_IN_FOLDER, None),
-        it(PACKAGE, "Dependency Manager", EXPLORER_UNAVAILABLE, None),
         it(PACKAGE, "Open dependencies", EXPLORER_OPEN_DEPENDENCIES, None),
     ],
 ];

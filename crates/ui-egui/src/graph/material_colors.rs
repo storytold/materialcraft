@@ -35,8 +35,9 @@ macro_rules! node_palette {
                 }
 
                 let mut palette = Self {
-                    ink_dark: Rgba::rgb(0x1c, 0x1c, 0x1d),
-                    title_dark: Rgba::rgb(0x14, 0x14, 0x16),
+                    ink_light: crate::appearance::graphite::ACTIVE_GLYPH,
+                    ink_dark: crate::appearance::graphite::WINDOW,
+                    title_dark: crate::appearance::graphite::WINDOW,
                     $($($field: rgb($graphite),)+)+
                     ..Self::derive(cx.tokens)
                 };
@@ -89,5 +90,10 @@ impl MaterialColors {
         let ink =
             if craft_theme::contrast_ratio(self.ink_light, tone) > craft_theme::contrast_ratio(self.ink_dark, tone) { self.ink_light } else { self.ink_dark };
         craft_theme::ensure_contrast(ink, tone, craft_theme::non_text_contrast_min(contrast))
+    }
+
+    /// Prefer white for both a node title and its glyph until the fill gets too bright for text.
+    pub(super) fn swatch_ink(&self, tone: Rgba, minimum: f64) -> Rgba {
+        if craft_theme::contrast_ratio(self.ink_light, tone) >= minimum { self.ink_light } else { craft_theme::ensure_contrast(self.ink_dark, tone, minimum) }
     }
 }

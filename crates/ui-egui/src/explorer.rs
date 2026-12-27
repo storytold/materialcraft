@@ -2,9 +2,8 @@
 
 use craft_behavior::IconId;
 use craft_ui::{
-    bars::{Bar, BarKind},
     buttons::{IconButton, PopupMark},
-    contract::{Gap, Pad, PopupKind, Props as _, Show as _, ShowContainer as _},
+    contract::{Gap, PopupKind, Props as _, Show as _, ShowContainer as _},
     layout_components::Stack,
     menu::MenuItem,
     primitives::IconSpec,
@@ -16,6 +15,7 @@ mod context_menu;
 mod explorer_state;
 mod explorer_target;
 mod explorer_tree;
+mod graph_warnings;
 mod read_only_package;
 pub(crate) use actions::is_package_file;
 pub(crate) use context_menu::target as row_target;
@@ -223,20 +223,6 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, ctx: &egui::Context, target: Exp
     }
 }
 
-/// A button of a bar whose function MaterialCraft does not have yet: shown as the reference lays it out, never enabled,
-/// and its tooltip says so.
-fn unavailable(ui: &mut Ui, icon: &'static str, name: &'static str, menu: bool) {
-    let name = tr(name);
-    let tip = format!("{name}\n{}", tr("Not available yet"));
-    let button = IconButton::new(IconSpec::svg(IconId::new(icon))).label(name).tooltip(tip).enabled(false);
-
-    if menu {
-        button.popup(PopupKind::Menu).popup_mark(PopupMark::Menu).show(ui)
-    } else {
-        button.show(ui)
-    };
-}
-
 /// Only an inactive selection needs a package target to activate before saving.
 pub(crate) fn inactive_package_save(app: &MaterialCraftApp) -> Option<(u64, craft_keymap::CommandRef)> {
     let document = app.ui.explorer.selected.as_ref()?.document();
@@ -337,53 +323,25 @@ pub(crate) fn run_package_shortcut(app: &mut MaterialCraftApp, action: &str) {
     actions::invoke(app, ExplorerTarget::Package { document }, action);
 }
 
-/// The toolbar under the header, left to right: Save, the Export menu, Republish and Remove unused nodes. Save and the
-/// export rows fire the registered commands the menus run.
+/// Save the highlighted package and offer the working export commands.
 fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
     let has_package = app.session.has_package();
 
-    crate::toolbar::section("Explorer tools").show(ui, |ui, _| {
+    crate::toolbar::section(ui, "Explorer tools").show(ui, |ui, _| {
         let (document, save) = inactive_package_save(app).unwrap_or_else(|| (app.session.document_id, craft_keymap::CommandRef::new("file.save")));
         let saveable = has_package && !bundled(app, ui.ctx(), document);
 
         IconButton::command(IconSpec::svg(IconId::new("save")), save).tooltip(tr("Save selected element")).enabled(saveable).show(ui);
         export_menu(ui, has_package);
-        unavailable(ui, "refresh", "Republish .sbsar file", false);
-        unavailable(ui, "brush_cleaning", "Remove unused nodes", true);
     });
-}
-
-/// The strip under the tree: Dependencies and Information.
-fn strip(ui: &mut Ui) {
-    let bar = Bar::new(tr("Explorer information"), BarKind::Options)
-        .surface(craft_ui::style::SurfaceKind::Panel)
-        .control_size(craft_theme::ControlSize::Sm)
-        .pad(Pad::Control)
-        .gap(Gap::Tight)
-        .show(ui, |ui, _| {
-            unavailable(ui, "network", "Dependencies", false);
-            unavailable(ui, "info", "Information", false);
-        });
-    let rect = bar.output.response.rect;
-    let tokens = &craft_ui::runtime::env::Env::of(ui).tokens;
-    let inset = tokens.space.pad.regular;
-    let edge = rect.shrink2(egui::vec2(inset, 0.0));
-    if edge.is_positive() {
-        ui.painter()
-            .line_segment([edge.left_top(), edge.right_top()], egui::Stroke::new(tokens.stroke.thin, craft_ui::style::rgba_color(tokens.color.line.divider)));
-    }
 }
 
 /// The Export button and its menu of the ways to export the open package's material.
 fn export_menu(ui: &mut Ui, has_package: bool) {
     let name = tr("Export menu");
-    let opener = IconButton::new(IconSpec::svg(IconId::new("export")))
-        .label(name)
-        .tooltip(name)
-        .popup(PopupKind::Menu)
-        .popup_mark(PopupMark::Menu)
-        .enabled(has_package)
-        .show(ui);
+    let export = IconButton::new(IconSpec::svg(IconId::new("export"))).label(name).tooltip(name).enabled(has_package);
+    let button = if has_package { crate::toolbar::menu_tool(ui, export) } else { export.popup(PopupKind::Menu).popup_mark(PopupMark::Menu) };
+    let opener = button.show(ui);
 
     // Measurement must preserve the open menu and its shortcuts
     if !craft_ui::runtime::measure::effect(ui.ctx(), "Explorer export menu") {
@@ -410,7 +368,6 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             .command_scope(crate::commands::EXPLORER_SCOPE)
             .show(ui, |ui, _| crate::docking::list_body(ui, |ui| explorer_tree::show(app, ui)))
             .inner;
-        strip(ui);
     });
 
     let Some(output) = output else { return };
@@ -486,6 +443,35 @@ mod tests {
             .query_all_by_label_contains(label)
             .find(|node| node.accesskit_node().role() == Role::MenuItem && node.accesskit_node().label().is_some_and(|name| name.starts_with(label)))
             .unwrap_or_else(|| panic!("no menu row named {label}"))
+    }
+
+    #[test]
+    fn explorer_selection_fills_the_entire_tree_row() {
+        fn full_row(shape: &egui::Shape, bounds: egui::Rect, accent: egui::Color32) -> bool {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().any(|shape| full_row(shape, bounds, accent)),
+                egui::Shape::PaintChunk(shapes) => shapes.iter().any(|part| full_row(&part.shape, bounds, accent)),
+                egui::Shape::Rect(r) => r.rect == bounds && r.fill == accent && r.corner_radius == egui::CornerRadius::ZERO,
+                _ => false,
+            }
+        }
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+        let graph = app.session.pkg.graphs[0].name.clone();
+        app.run("file.new", json!({"folder": "", "kind": "material", "name": "Second", "template": "empty"})).unwrap();
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+            app
+        });
+        harness.run_steps(4);
+
+        harness.get(row(&graph)).click();
+        harness.run_steps(3);
+
+        let item = harness.get(row(&graph));
+        assert_eq!(item.accesskit_node().is_selected(), Some(true));
+        let accent = craft_ui::style::rgba_color(crate::appearance::graphite::ACCENT);
+        assert!(harness.output().shapes.iter().any(|part| full_row(&part.shape, item.rect(), accent)));
     }
 
     /// A row of a graph's menu fires its command through the board with the right-clicked graph, not the open one, and

@@ -1,7 +1,7 @@
 //! The viewport's data colours: one set of values for every theme.
 
 use craft_theme::{Rgba, Tokens};
-use craft_ui::style::TokenGroup;
+use craft_ui::style::{StyleCx, TokenGroup};
 use egui::Color32;
 
 /// The ink of the 2D and 3D viewports: lettering, axes, bounds, selection, light and grid. `accent` follows the
@@ -34,6 +34,17 @@ pub(crate) struct ViewportInk {
 }
 
 impl ViewportInk {
+    /// Keep picture data independent of the UI. Only lettering follows the workspace.
+    pub(crate) fn of(cx: &StyleCx<'_>) -> Self {
+        if !crate::appearance::is_graphite_style(cx) {
+            return cx.token_group();
+        }
+        let colors = &cx.tokens.color;
+        let mut ink = Self { text: colors.text.faint, text_shadow: colors.surface.shadow, ..Self::derive(cx.tokens) };
+        craft_theme::TokenGroup::overlay(&mut ink, cx.tokens.groups());
+        ink
+    }
+
     /// The group's defaults from the resolved tokens.
     fn derive(tokens: &Tokens) -> Self {
         ViewportInk {
@@ -90,7 +101,7 @@ mod tests {
                 let env = Env::of(ui);
                 let cx = StyleCx::of_env(ui.ctx(), &env);
                 key = cx.tokens.key();
-                ratio = craft_theme::contrast_ratio(cx.token_group::<ViewportInk>().text, cx.tokens.color.surface.canvas);
+                ratio = craft_theme::contrast_ratio(ViewportInk::of(&cx).text, cx.tokens.color.surface.canvas);
             })
             .textures_delta
             .clear();

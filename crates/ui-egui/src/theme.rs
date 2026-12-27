@@ -4,22 +4,24 @@
 
 use egui::{Color32, CornerRadius};
 
-/// The greys of the interface. The 3D and 2D views keep their studio grey in every level (they
-/// show a render, not chrome).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// The brightness names used by legacy preferences and the control channel.
+/// Keep the fallback last so unknown values load with the app's Dark appearance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Brightness {
-    Dark,
+    MediumDark,
     MediumLight,
     Light,
-    /// Charcoal, the default.
     #[default]
-    MediumDark,
+    #[serde(other)]
+    Dark,
 }
 
 /// Preferences › General › Accent color. The theme supplies the accent unless the user selects a colour.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, craft_ui::contract::MemoProps, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Accent {
+    Graphite,
     Cyan,
     Copper,
     Coral,
@@ -36,13 +38,24 @@ pub enum Accent {
 
 impl Accent {
     /// The choices in the order the Preferences list shows them.
-    pub const ALL: [Accent; 9] =
-        [Accent::Theme, Accent::Cyan, Accent::Copper, Accent::Coral, Accent::Blue, Accent::Violet, Accent::Green, Accent::Amber, Accent::Pink];
+    pub const ALL: [Accent; 10] = [
+        Accent::Theme,
+        Accent::Graphite,
+        Accent::Cyan,
+        Accent::Copper,
+        Accent::Coral,
+        Accent::Blue,
+        Accent::Violet,
+        Accent::Green,
+        Accent::Amber,
+        Accent::Pink,
+    ];
 
     /// The English label (translated where it is shown).
     pub fn label(self) -> &'static str {
         match self {
             Accent::Theme => "Theme default",
+            Accent::Graphite => "Graphite blue",
             Accent::Cyan => "Cyan",
             Accent::Copper => "Copper",
             Accent::Coral => "Coral",
@@ -68,6 +81,10 @@ impl Accent {
     /// with white lettering. Cyan is MaterialCraft's own; the others are VectorCraft's.
     pub(crate) fn colors(self, dark: bool) -> (Color32, Color32) {
         let (a, strong) = match (self, dark) {
+            (Accent::Graphite, _) => {
+                let blue = craft_ui::style::rgba_color(crate::appearance::graphite::ACCENT);
+                return (blue, blue);
+            }
             // Legacy drawing outside the framework keeps the app icon's teal as its fallback.
             (Accent::Cyan | Accent::Theme, true) => (0x4cc6de, 0x178a9c),
             (Accent::Cyan | Accent::Theme, false) => (0x0e7489, 0x13788f),
@@ -143,13 +160,44 @@ pub struct Tokens {
 
 impl Default for Tokens {
     fn default() -> Self {
-        Tokens::for_brightness(Brightness::default()).with_accent(Accent::default())
+        Self::for_brightness(Brightness::default())
     }
 }
 
 impl Tokens {
-    /// The greys of brightness `b` (VectorCraft's values, mapped onto these names); the accent
-    /// colours are placeholders until [`Tokens::with_accent`].
+    /// Adapt the resolved theme for hand-painted controls and graph markers.
+    fn graphite(tokens: &craft_theme::Tokens) -> Self {
+        use craft_ui::style::rgba_color as ink;
+        let c = &tokens.color;
+        Self {
+            dark: true,
+            chrome: ink(c.surface.chrome),
+            panel: ink(c.surface.panel),
+            row: ink(c.surface.panel),
+            row_hover: ink(c.state.hover),
+            row_selected: ink(c.state.selected),
+            separator: ink(c.line.divider),
+            text: ink(c.text.normal),
+            text_dim: ink(c.text.muted),
+            text_strong: ink(c.text.normal),
+            accent: ink(c.accent.indicator),
+            accent_strong: ink(c.accent.fill),
+            accent_dim: ink(c.accent.soft),
+            field: ink(c.surface.sunken),
+            field_border: ink(c.line.control_edge),
+            button: ink(c.surface.control),
+            button_border: ink(c.line.button_edge),
+            tool_active: ink(c.state.selected),
+            danger: ink(c.status.bad.text),
+            warning: ink(c.status.warn.text),
+            viewport: ink(c.surface.canvas),
+            viewport_text: ink(c.text.normal),
+            viewport_accent: ink(c.accent.indicator),
+            radius: tokens.shape.radius.control.round() as u8,
+        }
+    }
+
+    /// Resolve Dark once for contexts outside the running app. Keep the older levels' palettes.
     pub fn for_brightness(b: Brightness) -> Self {
         let base = Tokens {
             dark: true,
@@ -179,7 +227,22 @@ impl Tokens {
         };
         let light = Tokens { dark: false, text: hex(0x1b1f27), text_strong: hex(0x000000), danger: hex(0xc8372d), warning: hex(0x8f5f00), ..base };
         match b {
-            Brightness::Dark => base,
+            Brightness::Dark => {
+                use craft_theme::{Appearance, Contrast, Mode, Size};
+                use std::sync::LazyLock;
+                static DARK: LazyLock<Option<Tokens>> = LazyLock::new(|| {
+                    let theme = crate::appearance::graphite::ROOT.as_deref()?;
+                    let appearance = Appearance {
+                        mode: Mode::Dark,
+                        contrast: Contrast::Standard,
+                        size: Size::Compact,
+                        text_size: Default::default(),
+                        reduced_motion: false,
+                    };
+                    Some(Tokens::graphite(&craft_theme::resolve(theme, appearance, None).tokens))
+                });
+                DARK.unwrap_or(base)
+            }
             Brightness::MediumDark => Tokens {
                 chrome: hex(0x1b1f27),
                 panel: hex(0x272c36),
@@ -229,6 +292,9 @@ impl Tokens {
     /// These tokens with `accent`: the accent, buttons filled with it, and selected rows, active
     /// tools and selections (the panel tinted towards it).
     pub fn with_accent(self, accent: Accent) -> Self {
+        if accent == Accent::Theme {
+            return self;
+        }
         let (a, strong) = accent.colors(self.dark);
         let tint = |k: f32| {
             let mix = |p: u8, q: u8| (f32::from(p) + (f32::from(q) - f32::from(p)) * k).round() as u8;
@@ -245,10 +311,16 @@ impl Tokens {
         }
     }
 
-    /// The tokens stored in the context (the defaults: nothing stores others since the app styles
-    /// itself through the framework theme).
+    /// Follow the running app's accent, including a change applied in Preferences.
     pub fn get(ctx: &egui::Context) -> Tokens {
-        ctx.data(|d| d.get_temp::<Tokens>(egui::Id::NULL)).unwrap_or_default()
+        if let Some(tokens) = ctx.data(|d| d.get_temp::<Tokens>(egui::Id::NULL)) {
+            return tokens;
+        }
+        let env = craft_ui::runtime::env::Env::of_root(ctx);
+        if crate::appearance::is_graphite(&env) {
+            return Self::graphite(env.tokens.tokens());
+        }
+        Self::for_brightness(Brightness::MediumDark).with_accent(Accent::Cyan)
     }
 
     pub fn cr(&self) -> CornerRadius {

@@ -135,7 +135,7 @@ impl Frames {
         let cx = StyleCx::of_env(&self.ctx, &env);
         let palette = super::NodePalette::from_style(&cx);
         let tone = palette.tone(node);
-        let ink = rgba_color(palette.material.glyph_ink(tone, cx.contrast()));
+        let ink = rgba_color(palette.swatch_ink(tone, &cx));
         let square = shapes
             .iter()
             .find_map(|shape| match &shape.shape {

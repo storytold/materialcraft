@@ -2,7 +2,10 @@
 //! SVG (MIT, `assets/icons/phosphor/LICENSE.txt`), named by its Phosphor file name, which no catalog meaning uses, so
 //! none is refused at registration; the few Phosphor has no drawing for are our own.
 
+mod sign_glyph;
+
 use craft_ui::primitives::{AppIcons, register_app_icons};
+pub(crate) use sign_glyph::{add_icon, zoom_icon};
 
 /// The icons of the set, each its name and the SVG compiled into the binary: Phosphor's, then our own.
 macro_rules! icons {

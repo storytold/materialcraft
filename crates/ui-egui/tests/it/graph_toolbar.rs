@@ -105,11 +105,16 @@ fn stack_has_the_alignment_button_size_and_toggles_from_the_keyboard() {
     let button = bar.get_by_role_and_label(Role::Button, "More alignment tools");
     assert_eq!(stack.rect().size(), button.rect().size());
     assert!((stack.rect().center().y - button.rect().center().y).abs() <= 1.0);
+    let tools = button.rect();
+    let caption = bar.get_by_role_and_label(Role::Label, "Stack").rect();
+    assert!((caption.center().y - tools.center().y).abs() <= 1.0, "center the label with the toolbar tools");
     stack.focus();
     harness.run_steps(2);
     harness.key_press(egui::Key::Space);
     harness.run_steps(2);
     assert_ne!(harness.state().ui.prefs.align_stack, before);
+    assert_eq!(harness.get_by_role_and_label(Role::Button, "More alignment tools").rect(), tools, "toggling Stack should not move the next tool");
+    assert_eq!(harness.get_by_role_and_label(Role::Label, "Stack").rect(), caption, "toggling Stack should preserve the label's click target");
 
     harness.get_by_role_and_label(Role::Label, "Stack").click();
     harness.run_steps(2);

@@ -136,10 +136,12 @@ impl NodeKind<()> for FxMapKind {
         };
 
         let colors = Self::colors(cx);
-        let tone = NodePalette::from_style(cx).tone(NodeType::Pattern(self.kind));
+        let palette = NodePalette::from_style(cx);
+        let tone = palette.tone(NodeType::Pattern(self.kind));
+        let ink = if crate::appearance::is_graphite_style(cx) { palette.swatch_ink(tone, cx) } else { colors.fx_symbol() };
         draw.data_fill(&PaintShape::Rect(rect, CornerRadius::ZERO), data(tone));
         let side = SYMBOL_SIZE.min(rect.width()).min(rect.height());
-        draw.data_icon(Rect::from_center_size(rect.center(), Vec2::splat(side)), &IconSpec::svg(icon), data(colors.fx_symbol()));
+        draw.data_icon(Rect::from_center_size(rect.center(), Vec2::splat(side)), &IconSpec::svg(icon), data(ink));
         if self.root {
             let corner = Pos2::new(rect.max.x - STAR_INSET, rect.min.y + STAR_INSET);
             let star = Rect::from_min_max(Pos2::new(corner.x - STAR_SIZE, corner.y), Pos2::new(corner.x, corner.y + STAR_SIZE));
@@ -172,7 +174,10 @@ impl NodeKind<()> for FxMapKind {
 
     fn controls(&self, ui: &mut craft_ui::contract::PaintUi<'_>, rect: Rect) -> Option<()> {
         self.face.finish(ui, rect, self);
-        crate::graph::paint_title(ui, rect, self.title(), None, |cx| cx.token_group::<NodeColors>().header_title());
+        self.face.paint_title(ui, rect, self.title(), |cx| {
+            let palette = NodePalette::from_style(cx);
+            palette.header_ink(palette.tone(NodeType::Pattern(self.kind)), cx)
+        });
         None
     }
 

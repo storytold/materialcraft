@@ -95,9 +95,15 @@ fn hovering_a_socket_draws_in_front_of_the_selected_neighbor() {
 fn check_title_hover(frames: &mut Frames, id: NodeId, kind: NodeType<'_>) {
     let card = frames.app.graph.rects.iter().find(|(node, _)| *node == id).unwrap().1;
     let header = Rect::from_min_size(card.min, egui::vec2(card.width(), card.height() * super::node_kind::HEADER_HEIGHT / super::NODE_W));
-    let (title, bounds, _, font) = frames.canvas_runs.iter().find(|(_, run, ..)| header.contains(run.center())).expect("visible title");
+    let (title, bounds, ink, font) = frames.canvas_runs.iter().find(|(_, run, ..)| header.contains(run.center())).expect("visible title");
 
     assert_eq!(font, &egui::FontFamily::Name(craft_ui::fonts::SEMIBOLD.into()), "{title} should use the emphasis face");
+    let env = craft_ui::runtime::env::Env::of_root(&frames.ctx);
+    let cx = craft_ui::style::StyleCx::of_env(&frames.ctx, &env);
+    let palette = super::NodePalette::from_style(&cx);
+    let band = palette.tone(kind);
+    assert_eq!(*ink, craft_ui::style::rgba_color(palette.swatch_ink(band, &cx)), "{title} and its tool must use the same ink");
+    assert!(craft_theme::contrast_ratio((*ink).into(), band) >= craft_theme::text_contrast_min(cx.contrast()));
     let title = title.clone();
     let left_gap = bounds.left() - card.left();
 
@@ -130,6 +136,29 @@ fn check_title_hover(frames: &mut Frames, id: NodeId, kind: NodeType<'_>) {
     assert!(title_visible(frames), "{title} should return when the pointer leaves");
 }
 
+/// Every editor uses the same hover outline and a single, persistent selection edge.
+fn check_card_outlines(frames: &mut Frames, card: Rect) {
+    frames.run(vec![egui::Event::PointerMoved(card.center())], Modifiers::NONE);
+    settle(frames);
+    assert!(frames.paints_hover_outline(card));
+
+    frames.click(card.center(), Modifiers::NONE);
+    frames.run(vec![egui::Event::PointerGone], Modifiers::NONE);
+    settle(frames);
+    let outlines: Vec<_> = frames
+        .draw_frame(Vec::new(), Modifiers::NONE)
+        .into_iter()
+        .filter_map(|part| match part.shape {
+            egui::Shape::Rect(r) if !r.stroke.is_empty() && r.rect.expand(1.0).contains_rect(card) && card.expand(1.0).contains_rect(r.rect) => {
+                Some(r.stroke.color)
+            }
+            _ => None,
+        })
+        .collect();
+    let env = craft_ui::runtime::env::Env::of_root(&frames.ctx);
+    assert_eq!(outlines, [craft_ui::style::rgba_color(env.tokens.color.text.normal)]);
+}
+
 #[test]
 fn hover_outlines_the_card_without_covering_the_selection() {
     let mut frames = Frames::new(new_session());
@@ -152,6 +181,7 @@ fn hover_outlines_the_card_without_covering_the_selection() {
     settle(&mut frames);
     assert!(!frames.paints_hover_outline(other));
     assert!(!frames.paints_hover_outline(chosen));
+    check_card_outlines(&mut frames, other);
 }
 
 #[test]
@@ -196,6 +226,34 @@ fn material_card_titles_clear_on_hover_with_or_without_a_thumbnail() {
 
     check_title_hover(&mut frames, image, NodeType::Material("uniform"));
     check_title_hover(&mut frames, value, NodeType::Material("input_value"));
+}
+
+#[test]
+fn fractional_zoom_rasterises_titles_at_whole_pixel_sizes_inside_the_band() {
+    let mut frames = Frames::new(new_session());
+    let id = add(&mut frames, "uniform", [0.0, 0.0]);
+    frames.app.run("graph.node.rename", json!({"id": id.0, "label": "Tint"})).unwrap();
+    let mut previous = 0.0;
+    for zoom in [0.83, 1.25, 1.47] {
+        frames.app.ui.graph_camera.zoom = zoom;
+        settle(&mut frames);
+        let shapes = frames.draw_frame(Vec::new(), Modifiers::NONE);
+        let card = frames.app.graph.rects.iter().find(|(node, _)| *node == id).unwrap().1;
+        let band = Rect::from_min_size(card.min, egui::vec2(card.width(), super::node_kind::HEADER_HEIGHT * zoom));
+        let title = shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(run) if run.galley.text() == "Tint" && band.contains(run.pos) && run.galley.job.sections[0].format.color.a() > 0 => Some(run),
+                _ => None,
+            })
+            .expect("visible node title");
+
+        let pixels = title.galley.job.sections[0].format.font_id.size * frames.ctx.pixels_per_point();
+        assert!((pixels - pixels.round()).abs() < 0.001, "fractional title size at {zoom}: {pixels}");
+        assert!(pixels > previous);
+        assert!(band.contains_rect(title.galley.mesh_bounds.translate(title.pos.to_vec2())));
+        previous = pixels;
+    }
 }
 
 #[test]
@@ -272,6 +330,8 @@ fn fx_map_card_title_stays_visible_on_hover() {
 
     check_title_hover(&mut frames, node, NodeType::Pattern(PatternNodeKind::Quadrant));
     check_port_hover(&mut frames, node, None);
+    let card = frames.app.graph.rects.iter().find(|(id, _)| *id == node).unwrap().1;
+    check_card_outlines(&mut frames, card);
 }
 
 #[test]
@@ -329,6 +389,8 @@ fn function_cards_keep_their_titles_on_hover_and_show_values_without_fields() {
     assert!(frames.canvas_text.iter().any(|text| text.contains("2.5")), "the value shows as text: {:?}", frames.canvas_text);
     check_title_hover(&mut frames, NodeId(u64::from(constant)), NodeType::Function("const_float1"));
     check_port_hover(&mut frames, NodeId(u64::from(constant)), None);
+    let card = frames.app.graph.rects.iter().find(|(id, _)| id.0 == u64::from(constant)).unwrap().1;
+    check_card_outlines(&mut frames, card);
 }
 
 #[test]
@@ -360,34 +422,72 @@ fn information_menu_highlights_and_runs_the_row_under_the_pointer() {
 }
 
 #[test]
-fn brightness_value_footer_tracks_the_live_value_and_format_switch() {
+fn function_information_menu_only_offers_supported_options() {
+    use egui::accesskit::Role;
+
+    let mut session = new_session();
+    materialcraft_engine::execute(&mut session, "file.new", &json!({"kind": "function"})).unwrap();
+    let mut frames = Frames::new(session);
+    frames.app.ui.dock.close(crate::docking::Panel::Explorer);
+    settle(&mut frames);
+    frames.click(frames.rect_of(Role::Button, "Information").center(), Modifiers::NONE);
+    settle(&mut frames);
+
+    let tree = frames.access.as_ref().unwrap();
+    for key in tree.keys() {
+        assert!(!matches!(tree.name_of(key), Some("Display node format" | "Display timings" | "Display node badges")));
+    }
+    let previous = frames.app.ui.prefs.display_connector_names;
+    frames.click(frames.rect_of(Role::MenuItemCheckBox, "Display connector name").center(), Modifiers::NONE);
+    assert_ne!(frames.app.ui.prefs.display_connector_names, previous);
+}
+
+#[test]
+fn node_format_only_captions_images_and_leaves_live_values_in_the_card() {
     let mut session = materialcraft_engine::sample_session();
     let graph = session.graph().unwrap();
     let input = graph.nodes.iter().find(|n| n.def == "input_value").unwrap().id;
+    let image = graph.nodes.iter().find(|n| n.def == "pixel_processor").unwrap().id;
     let output = graph.nodes.iter().find(|n| n.def == "output" && materialcraft_engine::eval::identifier(n) == "brightness_value").unwrap().id;
     session.cook();
     let mut frames = Frames::new(session);
     frames.app.ui.frame_all = true;
     settle(&mut frames);
 
-    let caption = |frames: &Frames| {
-        let card = frames.app.graph.rects.iter().find(|(id, _)| *id == output).unwrap().1;
+    let card = |frames: &Frames, node| frames.app.graph.rects.iter().find(|(id, _)| *id == node).unwrap().1;
+    let caption = |frames: &Frames, node| {
+        let rect = card(frames, node);
         frames
             .canvas_runs
             .iter()
-            .find(|(_, bounds, ..)| card.contains(bounds.center()) && bounds.center().y > card.center().y + card.height() * 0.25)
+            .find(|(_, bounds, ..)| rect.contains(bounds.center()) && bounds.center().y > rect.center().y + rect.height() * 0.25)
             .map(|(text, ..)| text.clone())
     };
-    assert_eq!(caption(&frames).as_deref(), Some("Float · 0.7"));
+    let check_value = |frames: &Frames, node, value: &str| {
+        let rect = card(frames, node);
+        let (_, bounds, ..) = frames
+            .canvas_runs
+            .iter()
+            .find(|(text, bounds, ..)| text == value && rect.contains(bounds.center()))
+            .unwrap_or_else(|| panic!("missing live value {value}"));
+        let mut body = rect;
+        body.min.y += super::node_kind::HEADER_HEIGHT * rect.width() / super::NODE_W;
+        assert!(body.center().distance(bounds.center()) <= 1.0, "center {value} in the body below the title");
+        assert_eq!(caption(frames, node), None, "a scalar has no image format");
+    };
+    check_value(&frames, input, "0.35");
+    check_value(&frames, output, "0.7");
+    assert!(caption(&frames, image).unwrap().contains(" - L"));
 
     frames.app.run("graph.node.param", json!({"id": input, "param": "default", "value": 0.25})).unwrap();
     frames.app.session.cook();
     settle(&mut frames);
-    assert_eq!(caption(&frames).as_deref(), Some("Float · 0.5"));
+    check_value(&frames, output, "0.5");
 
     frames.app.ui.prefs.display_node_format = false;
     settle(&mut frames);
-    assert!(caption(&frames).is_none());
+    check_value(&frames, output, "0.5");
+    assert!(caption(&frames, image).is_none());
 }
 
 #[test]

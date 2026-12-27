@@ -3,17 +3,20 @@ mod metadata_field_edit;
 use metadata_field_edit::MetadataFieldEdit;
 
 use super::{caption, node::specific_row, section};
-use crate::{MaterialCraftApp, edit_commit, i18n::tr};
+use crate::{
+    MaterialCraftApp, edit_commit,
+    i18n::tr,
+    toolbar::{dropdown::Arrow, table},
+};
 use craft_behavior::value::EditEvents;
 use craft_behavior::{ColumnKey, ColumnWidth, IconId};
-use craft_ui::buttons::{Button, IconButton};
-use craft_ui::contract::{
-    Bind, CollectionEvent, ColumnSpec, Entry, Props as _, ReorderRule, RowAlign, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
-};
-use craft_ui::display::{Elide, Icon, Text};
+use craft_ui::buttons::IconButton;
+use craft_ui::contract::{Bind, CollectionEvent, ColumnSpec, Entry, Props as _, ReorderRule, RowAlign, SelectMode, Show as _, ShowContainer as _, Sizing};
+use craft_ui::display::Icon;
 use craft_ui::list::ListRow;
 use craft_ui::pickers::{ComboBox, Select};
 use craft_ui::primitives::IconSpec;
+use craft_ui::runtime::env::Env;
 use craft_ui::table::Table;
 use craft_ui::text::TextField;
 use egui::Ui;
@@ -168,24 +171,21 @@ fn reorder<T>(keys: &mut Vec<usize>, rows: &mut Vec<T>, remove: Option<usize>, e
     false
 }
 
-fn property_table(name: &str, columns: Vec<ColumnSpec>) -> Table<'static, usize> {
-    let headings: Vec<_> = columns.iter().map(|column| (column.key.clone(), column.header.clone())).collect();
-    let mut table = Table::new(name.to_owned(), columns).plain_header_menu(true).select(SelectMode::Single).natural_height(true).reorder(ReorderRule::new());
-    for (key, heading) in headings {
-        table = table.header_field(key, Text::new(heading).role(craft_ui::style::TypeRole::Label).elide(Elide::End), |_| {});
-    }
-    table
+fn property_table(ui: &Ui, name: &str, columns: Vec<ColumnSpec>) -> Table<'static, usize> {
+    table::captions(ui, name, columns).select(SelectMode::Single).natural_height(true).reorder(ReorderRule::new())
 }
 
 fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, rows: &[UsageBinding]) {
     let id = node.id;
     let value_port = node.def == "input_value";
+    // Give the Components caption and the Usage value equal room in the Dark dock.
+    let (mask_width, usage_width, edge) = if !value_port && crate::appearance::is_graphite(&Env::of(ui)) { (1.2, 1.2, 1.1) } else { (1.0, 1.3, 1.2) };
     let mut columns = vec![
-        ColumnSpec::new(GRIP, "", ColumnWidth::Controls(1.2)),
-        ColumnSpec::new(MASK, tr("Components"), ColumnWidth::fill(1.0)),
-        ColumnSpec::new(USAGE, tr("Usage"), ColumnWidth::fill(1.3)),
+        ColumnSpec::new(GRIP, "", ColumnWidth::Controls(edge)),
+        ColumnSpec::new(MASK, tr("Components"), ColumnWidth::fill(mask_width)),
+        ColumnSpec::new(USAGE, tr("Usage"), ColumnWidth::fill(usage_width)),
         ColumnSpec::new(SPACE, tr("Color space"), ColumnWidth::fill(1.1)),
-        ColumnSpec::new(REMOVE, "", ColumnWidth::Controls(1.2)),
+        ColumnSpec::new(REMOVE, "", ColumnWidth::Controls(edge)),
     ];
     if value_port {
         columns.remove(3);
@@ -213,7 +213,10 @@ fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, rows: &[UsageBin
     let source = craft_behavior::keyed(&keys, |key| *key);
     let edits = RefCell::new(Vec::new());
     let delete = std::cell::Cell::new(None);
-    let result = property_table(tr("Usages"), columns).show_items(ui, &source, &mut |key, cx| {
+    let arrow = Arrow::new(ui);
+    let table = property_table(ui, tr("Usages"), columns);
+    let result = table::show(ui, table, &source, &mut |key, cx| {
+        let arrow = &arrow;
         let index = keys.iter().position(|k| k == key).unwrap_or_default();
         let data = &rows[index];
         let edits = &edits;
@@ -222,6 +225,7 @@ fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, rows: &[UsageBin
             .cells(cx.cells())
             .cell_field(GRIP, Icon::new(crate::viewport_toolbar::grip_icon()), |_| {})
             .cell_field(MASK, Select::new(label("Components", index), Bind::given(data.components.clone().unwrap_or_default()), &masks), move |out| {
+                arrow.paint(&out.response, false);
                 if !out.events.is_empty() {
                     edits.borrow_mut().push((index, MASK, out.events));
                 }
@@ -229,18 +233,21 @@ fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, rows: &[UsageBin
         let usage_label = label(if value_port { "Usage" } else { "Component Usage" }, index);
         let item = if let Some(known) = ComponentUsage::ALL.iter().find(|v| v.id.eq_ignore_ascii_case(&data.name)) {
             item.cell_field(USAGE, Select::new(usage_label, Bind::given(known.id.to_owned()), &semantics), move |out| {
+                arrow.paint(&out.response, false);
                 if !out.events.is_empty() {
                     edits.borrow_mut().push((index, USAGE, out.events));
                 }
             })
         } else {
             item.cell_field(USAGE, ComboBox::new(usage_label, Bind::given(data.name.clone()), &semantics), move |out| {
+                arrow.paint(&out.edit.response, true);
                 if !out.edit.events.is_empty() {
                     edits.borrow_mut().push((index, USAGE, out.edit.events));
                 }
             })
         };
         item.cell_field(SPACE, ComboBox::new(label("Color space", index), Bind::given(data.color_space.clone().unwrap_or_default()), &spaces), move |out| {
+            arrow.paint(&out.edit.response, true);
             if !out.edit.events.is_empty() {
                 edits.borrow_mut().push((index, SPACE, out.edit.events));
             }
@@ -270,8 +277,14 @@ fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, rows: &[UsageBin
     }
     app.controls_for(id).usage_keys = keys;
 
+    // Mirror the section's bottom inset above the action, in addition to the usual row gap.
+    let env = Env::of(ui);
+    if crate::appearance::is_graphite(&env) {
+        ui.add_space(env.tokens.space.pad.control + env.tokens.space.gap.tight);
+    }
     craft_ui::layout_components::Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
-        if Button::new(tr("Add item")).icon(IconSpec::svg(IconId::new("mc-plus"))).show(ui).clicked() {
+        let icon = crate::app_icons::add_icon(ui, "mc-plus");
+        if super::section::action_button(ui, tr("Add item"), icon) {
             let mut live = current(app, id);
             live.push(UsageBinding { name: ComponentUsage::ANY.id.into(), components: (!value_port).then(|| "RGBA".into()), color_space: None });
             replace(app, id, &live);
@@ -325,7 +338,10 @@ fn metadata(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
             ColumnSpec::new(REMOVE, "", ColumnWidth::Controls(1.2)),
         ];
         let source = craft_behavior::keyed(&keys, |k| *k);
-        let result = property_table(tr("Metadata entries"), columns).show_items(ui, &source, &mut |key, cx| {
+        let arrow = Arrow::new(ui);
+        let table = property_table(ui, tr("Metadata entries"), columns);
+        let result = table::show(ui, table, &source, &mut |key, cx| {
+            let arrow = &arrow;
             let i = keys.iter().position(|k| k == key).unwrap_or_default();
             let row = &rows[i];
             let edits = &edits;
@@ -334,6 +350,7 @@ fn metadata(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
                 .cells(cx.cells())
                 .cell_field(GRIP, Icon::new(crate::viewport_toolbar::grip_icon()), |_| {})
                 .cell_field(KIND, Select::new(label("Metadata type", i), Bind::given(row.kind), &kinds), move |out| {
+                    arrow.paint(&out.response, false);
                     if !out.events.is_empty() {
                         edits.borrow_mut().push((i, MetadataFieldEdit::Type(out.events)));
                     }
@@ -353,6 +370,7 @@ fn metadata(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
                     VALUE,
                     Select::new(label("Metadata resource", i), Bind::given((row.value.clone(), row.package.clone())), &resources),
                     move |out| {
+                        arrow.paint(&out.response, false);
                         if !out.events.is_empty() {
                             edits.borrow_mut().push((i, MetadataFieldEdit::Resource(out.events)));
                         }

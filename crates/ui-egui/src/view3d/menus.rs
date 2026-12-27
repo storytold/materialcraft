@@ -4,9 +4,7 @@ use std::cell::RefCell;
 
 use craft_ui::contract::{Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::Divider;
-use craft_ui::list::ListRow;
 use craft_ui::menu::{Menu, MenuBar, MenuItem, MenuTitle};
-use craft_ui::style::TypeRole;
 use egui::Ui;
 use materialcraft_engine::Viewpoint;
 use materialcraft_engine::geom::view::{HeightTechnique, MeshInfo, Shader};
@@ -49,7 +47,7 @@ pub(super) fn context(app: &mut MaterialCraftApp, ui: &mut Ui, opener: &egui::Re
 
 /// A noninteractive heading in the same type as the menu choices
 fn heading(ui: &mut Ui, label: &'static str) {
-    ListRow::new(tr(label)).caption_head().role(TypeRole::Body).show(ui);
+    crate::toolbar::dropdown::heading(ui, tr(label));
 }
 
 fn lights(app: &mut MaterialCraftApp, ui: &mut Ui) {
@@ -109,11 +107,6 @@ fn toggle(app: &mut MaterialCraftApp, ui: &mut Ui, label: &'static str, paramete
 /// The regular primitives and the material preview meshes.
 const SCENE_GROUPS: [&[&str]; 2] =
     [&["cube", "cylinder", "plane", "plane_hi_res", "sphere"], &["cloth", "material_ball", "rounded_cube", "rounded_cylinder", "sphere_2_tiles", "torus"]];
-
-/// A menu row for a feature the view does not have yet: shown switched off, with a tooltip that says so
-fn unavailable(ui: &mut Ui, label: &'static str) {
-    MenuItem::new(tr(label)).enabled(false).tooltip(tr("Not available yet")).show(ui);
-}
 
 fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
     for (index, group) in SCENE_GROUPS.iter().enumerate() {
@@ -229,8 +222,6 @@ fn material_menu(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, parts: &
     }
 
     Divider::horizontal().show(ui);
-    unavailable(ui, "Load shader definition...");
-    Divider::horizontal().show(ui);
     if MenuItem::new(tr("Reset Common Parameters")).show(ui).ran {
         app.run("view.3d.resetMaterial", for_material(index, json!({"common": true})));
     }
@@ -244,13 +235,11 @@ fn material_menu(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, parts: &
         }
     }
     Divider::horizontal().show(ui);
-    unavailable(ui, "Create graph from texture inputs");
     if index == 0 {
         command(app, ui, "Clear material assignments", "view.3d.clear");
         return;
     }
 
-    Divider::horizontal().show(ui);
     heading(ui, "Mesh parts");
     if parts.is_empty() {
         MenuItem::new(tr("The mesh has no parts")).enabled(false).show(ui);

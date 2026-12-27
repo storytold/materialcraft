@@ -1,3 +1,4 @@
+use crate::toolbar::dropdown::Picker as _;
 use crate::{MaterialCraftApp, graph::node_selection, i18n::tr};
 use craft_ui::contract::{Props as _, Show as _};
 use egui::Ui;
@@ -140,7 +141,7 @@ pub(crate) fn show_at(
             let output = craft_ui::pickers::ComboBox::new(tr("Variable name"), craft_ui::contract::Bind::bound(&mut shown), &entries)
                 .placeholder(tr("Variable name"))
                 .sizing(craft_ui::contract::Sizing::FillWidth)
-                .show(ui);
+                .show_picker(ui);
             output.edit.events.map(Value::Text)
         } else {
             if !matches!(value, Value::Bool(_)) {

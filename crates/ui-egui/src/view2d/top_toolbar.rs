@@ -42,7 +42,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let full_image = shown.is_some_and(|image| image.refining_to.is_none());
     let mut acts = Vec::new();
 
-    crate::toolbar::section("2D view tools").show(ui, |ui, _| {
+    crate::toolbar::section(ui, "2D view tools").show(ui, |ui, _| {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let name = tr("Background Image");
@@ -67,7 +67,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
 
         // Only the Scene menu can enable UV display
         let mut uv = view.uv;
-        ToggleButton::new("UV", Bind::bound(&mut uv)).trailing_icon(icon("chevron_down")).tooltip("UV").enabled(view.uv).show(ui);
+        let mut arrow = icon("chevron_down");
+        if view.uv && crate::appearance::is_graphite(&craft_ui::runtime::env::Env::of(ui)) {
+            arrow = arrow.data_color(craft_ui::style::rgba_color(crate::appearance::graphite::ACTIVE_GLYPH).into());
+        }
+        ToggleButton::new("UV", Bind::bound(&mut uv)).trailing_icon(arrow).tooltip("UV").enabled(view.uv).show(ui);
         if uv != view.uv {
             acts.push(Act::View(json!({"uv": uv})));
         }

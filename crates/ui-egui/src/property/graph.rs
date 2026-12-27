@@ -116,7 +116,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum InputTab {
+pub(super) enum InputTab {
     Parameters,
     Preview,
     Presets,

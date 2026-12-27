@@ -224,8 +224,9 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let graphite = crate::appearance::is_graphite(&Env::of(ui));
     let Some(mut list) = node_list(app, &layers, moving, graphite) else { return };
 
-    // Prioritize the Explorer jump and keep the current zoom
-    if let Some((target, node)) = app.graph.center_output.take()
+    // A sizing pass does not publish its camera. Preserve the Explorer jump for the visible canvas.
+    if !craft_ui::runtime::measure::active(&ctx)
+        && let Some((target, node)) = app.graph.center_output.take()
         && target == materialcraft_engine::GraphTarget::active(&app.session)
         && let Some(card) = list.topology.rows.get(&node).and_then(|row| list.positions.get(*row))
     {
@@ -295,6 +296,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                         let env = craft_ui::runtime::env::Env::of(ui);
                         let label_ctx = ui.ctx().clone();
                         let label_style = craft_ui::style::StyleCx::of_env(&label_ctx, &env);
+                        let title_size = crate::graph::title_size(&label_style, space.view.zoom as f32, true);
                         let mut graph = NodeGraph::new(&list.positions, &kinds, &list.topology.wires)
                             .label(tr("Node graph"))
                             .command_scope(crate::graph::editor_target::EditorTarget::Material.node_scope())
@@ -313,7 +315,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             .takes_drop(DropKind::new(DropPlace::Spot, |_: &LibraryDrag, _| true));
                         graph = graph.zoom(crate::state::graph_transform(&space.view));
                         let thumbnails = app.thumbs.nodes(&ctx);
-                        let mut paint = CardPaint::material(graphite);
+                        let mut paint = CardPaint::new(graphite);
                         let response: NodeGraphResponse<()> = graph.show_items(ui, &source, &mut |id, item| {
                             let at = id.0 as usize;
                             let failed = list.failed.get(at).copied().unwrap_or(false);
@@ -322,9 +324,8 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             if over && app.ui.prefs.display_connector_names {
                                 hover.card(&space.view, list.positions[at], kinds[at], &label_style, true);
                             }
-                            list.kinds[at].face.prepare(over, item.row.selected, failed);
+                            list.kinds[at].face.prepare(over, item.row.selected, failed, title_size);
                             list.kinds[at].dragging.set(dragging);
-                            list.kinds[at].zoom.set(space.view.zoom as f32);
                             list.kinds[at].prepare_thumbnail(app, &ctx, list.topology.ids[at], &thumbnails);
                             let node = Node::new(*id, kinds[at]);
                             node.failed(failed).bypassed(list.bypassed.get(at).copied().unwrap_or(false))

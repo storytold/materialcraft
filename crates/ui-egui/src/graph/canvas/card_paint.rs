@@ -15,8 +15,9 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub(crate) struct CardPaint {
+    graphite: bool,
     cards: HashMap<[i64; 2], Rect>,
-    previews: Option<HashMap<[i64; 2], Rect>>,
+    previews: HashMap<[i64; 2], Rect>,
     selected_captions: HashSet<[i64; 2]>,
     ports: HashMap<[i64; 2], NodeShape>,
     dots: HashSet<[i64; 2]>,
@@ -52,8 +53,8 @@ fn accent_marquee(ui: &Ui, env: &Env) {
 }
 
 impl CardPaint {
-    pub(super) fn material(graphite: bool) -> Self {
-        Self { previews: graphite.then(HashMap::new), ..Self::default() }
+    pub(crate) fn new(graphite: bool) -> Self {
+        Self { graphite, ..Self::default() }
     }
 
     pub(crate) fn add(&mut self, rect: Rect, kind: &dyn NodeKind<()>) {
@@ -70,8 +71,7 @@ impl CardPaint {
     /// Keep the same square source when a title clears on hover. Only lift the clip.
     pub(super) fn add_material(&mut self, mut body: Rect, kind: &dyn NodeKind<()>, header: bool, selected: bool) {
         self.add(body, kind);
-        let Some(previews) = &mut self.previews else { return };
-        if kind.shape() != NodeShape::Card {
+        if !self.graphite || kind.shape() != NodeShape::Card {
             return;
         }
 
@@ -87,12 +87,12 @@ impl CardPaint {
             const HEADER_GAP: f32 = 4.0 * GRAPH_UNIT;
             body.min.y += HEADER_HEIGHT + HEADER_GAP;
         }
-        previews.insert(center, body);
+        self.previews.insert(center, body);
     }
 
     pub(crate) fn finish(self, ui: &Ui, canvas: Rect, radius: f32) {
         let env = Env::of(ui);
-        if self.previews.is_some() && ui.input(|i| i.pointer.primary_down()) {
+        if self.graphite && ui.input(|i| i.pointer.primary_down()) {
             accent_marquee(ui, &env);
         }
         if self.cards.is_empty() && self.ports.is_empty() {
@@ -109,15 +109,15 @@ impl CardPaint {
                 let Some(list) = graphics.get_mut(layer) else { return };
                 for index in 0..list.next_idx().0 {
                     list.mutate_shape(egui::layers::ShapeIdx(index), |shape| {
-                        self.adjust(shape, clip, feather, radius, &colors);
+                        self.adjust(shape, clip, feather, radius, &colors, env.tokens.elevation.popup);
                     });
                 }
             });
         }
     }
 
-    fn adjust(&self, clipped: &mut egui::epaint::ClippedShape, clip: Rect, feather: f32, radius: f32, colors: &NodeColors) {
-        let graphite = self.previews.is_some();
+    fn adjust(&self, clipped: &mut egui::epaint::ClippedShape, clip: Rect, feather: f32, radius: f32, colors: &NodeColors, elevation: craft_theme::Elevation) {
+        let graphite = self.graphite;
         let corners = if graphite { GRAPHITE_CORNERS } else { CARD_CORNERS };
         let center = match &mut clipped.shape {
             // The native footer retains its accessible description and truncation at every zoom
@@ -144,16 +144,14 @@ impl CardPaint {
                             }
                         }
                         if graphite && fill.fill == rgba_color(colors.card_fill) {
-                            // The soft shadow belongs behind this card, above the existing wires
-                            let shadow = |down: f32, blur: f32, ink| {
-                                let rect = card.translate(egui::vec2(0.0, down * GRAPH_UNIT));
-                                Shape::Rect(RectShape::filled(rect, corners, rgba_color(ink)).with_blur_width(blur * GRAPH_UNIT))
-                            };
-                            let far = shadow(6.0, 16.0, colors.card_shadow);
-                            let near = shadow(1.5, 3.2, colors.contact_shadow);
-                            clipped.clip_rect = clipped.clip_rect.union(far.visual_bounding_rect()).intersect(clip);
+                            // Cast the popup shadow in graph units behind the card, above the wires.
+                            let offset = egui::Vec2::from(elevation.offset) * GRAPH_UNIT;
+                            let rect = card.translate(offset).expand(elevation.spread * GRAPH_UNIT);
+                            let shadow =
+                                Shape::Rect(RectShape::filled(rect, corners, rgba_color(colors.card_shadow)).with_blur_width(elevation.blur * GRAPH_UNIT));
+                            clipped.clip_rect = clipped.clip_rect.union(shadow.visual_bounding_rect()).intersect(clip);
                             let body = std::mem::replace(&mut clipped.shape, Shape::Noop);
-                            clipped.shape = Shape::Vec(vec![far, near, body]);
+                            clipped.shape = Shape::Vec(vec![shadow, body]);
                         }
                     } else if (fill.rect.height() - HEADER_HEIGHT).abs() < 0.5 {
                         fill.corner_radius = egui::CornerRadius { sw: 0, se: 0, ..corners };
@@ -166,7 +164,7 @@ impl CardPaint {
                 let bounds = mesh.calc_bounds();
                 let first = mesh.vertices[0];
                 let mut uv = Rect::from_min_max(first.uv, mesh.vertices[3].uv);
-                if let Some(body) = self.previews.as_ref().and_then(|previews| previews.get(&point(bounds.center())))
+                if let Some(body) = self.previews.get(&point(bounds.center()))
                     && (bounds.width() - NODE_W).abs() < 0.5
                 {
                     const PREVIEW_PADDING: f32 = 5.0 * GRAPH_UNIT;

@@ -114,7 +114,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 
     let (mut route, active) = displayed(app);
     let mut navigation = None;
-    crate::toolbar::section("Graph path").gap(Gap::None).show(ui, |ui, _| {
+    crate::toolbar::section(ui, "Graph path").gap(Gap::None).show(ui, |ui, _| {
         let ctx = ui.ctx().clone();
         let env = Env::of(ui);
         let cx = StyleCx::of_env(&ctx, &env);
@@ -129,8 +129,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                 let mut button = ToggleButton::new(label.clone(), Bind::given(index == active));
                 if !graphite {
                     button = button.icon(IconSpec::svg(IconId::new(segment.editor.icon(graph))));
-                } else if index == active {
-                    button = button.role(craft_ui::style::TypeRole::BodyStrong);
                 }
                 let button = button.active_look(ActiveLook::Bare).tooltip(label.clone()).variant(BREADCRUMB_FACE).show(ui);
                 if let Some(outline) = outline {
@@ -725,7 +723,14 @@ mod tests {
         assert_eq!(h.state().session.graph, detail);
         assert_eq!(crate::properties::title(h.state()), title);
 
-        h.get(By::new().role(Role::Button).label(&control("Unpin {title}", &title))).click();
+        let name = control("Unpin {title}", &title);
+        let unpin = h.get(By::new().role(Role::Button).label(&name));
+        if graphite {
+            let pin = unpin.rect();
+            let glyph = h.output().shapes.iter().find_map(|s| icon_in(&s.shape, pin.intersect(s.clip_rect))).expect("selected pin");
+            assert!(glyph.vertices.iter().all(|v| v.color == egui::Color32::WHITE), "a pinned control keeps its white glyph after hover");
+        }
+        unpin.click();
         h.run_steps(3);
 
         assert_eq!(crate::properties::title(h.state()), "Surface - Properties");

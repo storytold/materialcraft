@@ -198,7 +198,7 @@ fn empty(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let given = CanvasView::new(ui.available_rect_before_wrap(), Point::ZERO, 1.0);
     Canvas::new(tr("2D view")).pasteboard(pasteboard(ui)).view(Bind::given(given)).show(ui, |ui, body| {
         let paint = AppPaint::new(|painter, view: CanvasView| {
-            let ink: ViewportInk = painter.style_cx().token_group();
+            let ink = ViewportInk::of(&painter.style_cx());
             let style = painter.style_cx().tokens.typography.get(craft_theme::TypeRole::Body);
             crate::view_lettering::write(painter, &ink, view.rect.center(), Align2::CENTER_CENTER, text, style, false);
         });
@@ -532,7 +532,7 @@ impl CanvasTool for SamplerTool {
 
 /// The tile edge while tiled, the UV layout and the sampler mark, over the image `view` shows
 fn paint_overlays(painter: &ContentPainterCx<'_>, view: &CanvasView, size: [u32; 2], tiled: bool, edges: Option<&[[Pos2; 2]]>, sampler: Option<[f32; 2]>) {
-    let ink: ViewportInk = painter.style_cx().token_group();
+    let ink = ViewportInk::of(&painter.style_cx());
     let tile = tile(view, size);
     if tiled {
         painter.data_shapes([Shape::rect_stroke(tile, 0.0, Stroke::new(1.0, rgba_color(ink.accent)), StrokeKind::Outside)]);
@@ -595,7 +595,7 @@ fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, information: bool, held: Op
 
     let env = Env::of(ui);
     let cx = StyleCx::of_env(ui.ctx(), &env);
-    let ink: ViewportInk = cx.token_group();
+    let ink = ViewportInk::of(&cx);
     let size = cx.tokens.typography.get(craft_theme::TypeRole::Caption).size;
     let inset = env.tokens.space.pad.regular;
     let pad = env.tokens.space.pad.control;

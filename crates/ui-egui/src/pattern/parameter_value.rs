@@ -1,6 +1,7 @@
+use crate::toolbar::dropdown::Picker as _;
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::value::EditEvents;
-use craft_ui::contract::{Props as _, Show as _, Sizing};
+use craft_ui::contract::{Props as _, Sizing};
 use egui::Ui;
 use materialcraft_engine::core::Value;
 use materialcraft_engine::nodes::ParameterDefinition;
@@ -43,7 +44,7 @@ pub(super) fn show(
         let entries: Vec<_> = images.iter().map(|index| craft_ui::contract::Entry::new(*index, index.to_string())).collect();
         let label = tr(definition.label);
         crate::properties::caption::line(ui, |ui| crate::properties::caption::caption(ui, label, unsaved), actions);
-        let picked = craft_ui::pickers::Select::new(label, craft_ui::contract::Bind::given(current), &entries).sizing(Sizing::FillWidth).show(ui);
+        let picked = craft_ui::pickers::Select::new(label, craft_ui::contract::Bind::given(current), &entries).sizing(Sizing::FillWidth).show_picker(ui);
         send(app, &picked.events.map(Value::Int));
         return;
     }
@@ -115,7 +116,7 @@ pub(super) fn show(
         let response = craft_ui::pickers::Select::new(tr(definition.label).to_owned(), craft_ui::contract::Bind::given(current), &entries)
             .placeholder(tr("Custom"))
             .sizing(Sizing::FillWidth)
-            .show(ui);
+            .show_picker(ui);
         send(app, &response.events.map(Value::Int));
     }
 }

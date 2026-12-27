@@ -103,7 +103,6 @@ const EXPLORER_ONLY: &[(&str, &str)] = &[
     (menus::EXPLORER_EXPORT_OUTPUTS, "Export outputs..."),
     (menus::EXPLORER_EXPORT_MATERIAL, "Export material..."),
     (menus::EXPLORER_EXPORT_MATERIALX, "Export as MaterialX..."),
-    (menus::EXPLORER_UNAVAILABLE, "Not available yet"),
 ];
 
 /// Annotation commands the toolbar and menus run with the parameters of the moment, with their icons; the bare id
@@ -456,7 +455,6 @@ fn explorer_enabled(app: &MaterialCraftApp, now: &Now, target: &crate::explorer:
     let session = &app.session;
     let package = session.package(target.document()).ok();
     match id {
-        menus::EXPLORER_UNAVAILABLE => false,
         "explorer.paste" => package.is_some() && session.explorer_clipboard.is_some(),
         "file.reload" | menus::EXPLORER_SHOW_IN_FOLDER => {
             session.open_packages().into_iter().any(|(document, _, path, _)| document == target.document() && path.is_some())

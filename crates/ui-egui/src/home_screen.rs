@@ -57,6 +57,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         .resizable(true)
         .overlay(|overlay| overlay.body_scroll(false).size(initial_size))
         .opened(Bind::bound(&mut open))
+        .footer(|ui, _| crate::toolbar::checkbox::bound(ui, tr("Show at startup"), show_home))
         .show(ui, |ui, _| {
             // Home starts with the newest packages and does not save these choices
             let (mut view, mut sort) = (RecentView::List, RecentSort::Opened);
@@ -80,9 +81,6 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                     .shade(Shade::Muted)
                     .show(ui);
                     Text::new(version.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
-                })
-                .section(StartPlace::AfterSections, |ui, _| {
-                    crate::toolbar::checkbox::bound(ui, tr("Show at startup"), show_home);
                 })
                 .show(ui)
                 .actions

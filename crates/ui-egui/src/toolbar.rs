@@ -1,40 +1,228 @@
 //! Shared toolbar controls and the status bar at the bottom of the window.
 
+mod button_navigation;
 pub(crate) mod checkbox;
 pub(crate) mod dropdown;
+pub(crate) mod table;
 
-use craft_theme::{ControlSize, CustomVariant, Rgba, Variant, variant::Tone};
+use button_navigation::ButtonNavigation;
+pub(crate) use button_navigation::{finish, navigation};
+use craft_theme::{ControlSize, CustomVariant, Variant, variant::Tone};
 use craft_ui::bars::{Bar, BarKind, StatusMessage};
-use craft_ui::buttons::{ActiveLook, IconButton, ToggleButton};
+use craft_ui::buttons::{ActiveLook, Button, IconButton, ToggleButton};
 use craft_ui::contract::{Bind, BodyCx, Component as _, Looks, Meta, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::{Shade, Spinner, Text};
 use craft_ui::primitives::IconSpec;
-use craft_ui::style::{GlyphRole, SurfaceKind};
+use craft_ui::style::{GlyphRole, StyleCx, SurfaceKind, UiTokens};
 use egui::Ui;
 
 use crate::MaterialCraftApp;
+use crate::appearance::graphite::ACTIVE_GLYPH;
 use crate::i18n::tr;
+
+/// Delay only the paint, so fast clicks go straight from hover to the committed state.
+/// The control still handles input immediately and decides whether it owns the press.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, craft_ui::runtime::env::EnvValue, craft_ui::contract::MemoProps)]
+#[env(style)]
+pub(crate) struct ButtonHeld(bool);
+
+impl ButtonHeld {
+    const DELAY: std::time::Duration = std::time::Duration::from_millis(120);
+
+    pub(crate) fn from_input(ctx: &egui::Context, raw: &egui::RawInput) -> Self {
+        // Before egui processes the events its pointer still describes the previous frame.
+        // A new press, a release and a same-frame click all start with the ordinary face.
+        if !raw.focused
+            || raw
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::PointerButton { button: egui::PointerButton::Primary, .. } | egui::Event::WindowFocused(false)))
+        {
+            return Self(false);
+        }
+        Self(ctx.input(|i| {
+            let now = raw.time.unwrap_or(i.time + f64::from(raw.predicted_dt));
+            i.pointer.primary_down() && i.pointer.press_start_time().is_some_and(|start| now - start >= Self::DELAY.as_secs_f64())
+        }))
+    }
+
+    /// A stationary pointer produces no events to wake a long press.
+    pub(crate) fn repaint_when_due(ctx: &egui::Context) {
+        let remaining = ctx.input(|i| {
+            if !i.pointer.primary_down() {
+                return None;
+            }
+            let elapsed = i.time - i.pointer.press_start_time()?;
+            Some(Self::DELAY.as_secs_f64() - elapsed)
+        });
+        if let Some(delay) = remaining.filter(|delay| *delay > 0.0 && *delay <= Self::DELAY.as_secs_f64()) {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(delay));
+        }
+    }
+
+    pub(crate) fn visible(env: &craft_ui::runtime::env::Env) -> bool {
+        env.view().get::<Self>().0
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Face {
+    Action,
+    Glyph,
+    Menu,
+    Toggle,
+}
+
+fn button_style<C: craft_ui::contract::Component>(cx: &StyleCx<'_>, key: C::StyleKey, face: Face) -> C::Style {
+    let mut tokens = cx.tokens.tokens().as_ref().clone();
+    let colors = &mut tokens.color;
+    if cx.env::<ButtonNavigation>().0 {
+        colors.line.focus = craft_theme::Rgba::TRANSPARENT;
+    }
+    let mut styled = *cx;
+    if matches!(face, Face::Glyph | Face::Menu | Face::Toggle) {
+        colors.text.on_accent_fill = ACTIVE_GLYPH;
+        if matches!(face, Face::Menu) {
+            colors.text.faint = if cx.variant == SELECTED_MENU_TOOL { ACTIVE_GLYPH } else { colors.accent.fill };
+        }
+        if matches!(face, Face::Toggle) {
+            tokens.space.gap.inline = 0.0;
+        }
+        styled.size = ControlSize::Sm;
+        colors.state.pressed = craft_theme::Rgba::TRANSPARENT;
+    } else {
+        if cx.variant == Variant::SECONDARY {
+            styled = cx.with_variant(Variant::look(craft_theme::variant::Emphasis::Filled, Tone::Neutral));
+            colors.line.control_edge = craft_theme::Rgba::TRANSPARENT;
+            colors.accent.border = craft_theme::Rgba::TRANSPARENT;
+            colors.state.hover = colors.state.pressed;
+        }
+        // Keep the label at its regular weight and size the face independently of the text
+        if cx.variant == Variant::SECONDARY || cx.variant == Variant::PRIMARY || cx.variant == Variant::DANGER {
+            tokens.size.dialog.button_height = tokens.size.button;
+            tokens.space.pad.control = tokens.size.button * 0.5;
+        }
+        colors.state.pressed = colors.state.hover;
+    }
+    if cx.env::<ButtonHeld>().0 {
+        // Keep the lighter gray for hover, slider thumbs and Library rows.
+        colors.state.pressed = colors.surface.canvas;
+        colors.accent.fill_pressed = colors.surface.canvas;
+        colors.surface.primary_pressed = colors.surface.canvas;
+        if cx.variant == Variant::DANGER {
+            // Destructive buttons normally use dark text on red. The held face needs light ink.
+            styled = cx.with_variant(HELD_DANGER);
+        }
+    } else if cx.variant == Variant::DANGER {
+        colors.status.bad.solid_pressed = colors.status.bad.solid_hover;
+    }
+    let tokens = UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
+    styled.tokens = &tokens;
+    C::style(&styled, key)
+}
+
+const HELD_DANGER: Variant = Variant::Custom(CustomVariant::new::<<Button<'static> as Meta>::StyleKey>("materialcraft.held-danger", |tokens| {
+    let mut look = Variant::DANGER.resolve(tokens);
+    look.fill.pressed = tokens.color.surface.canvas;
+    look.text.pressed = tokens.color.text.normal;
+    look
+}));
 
 /// Use a single glyph treatment even for command buttons created by BarItems.
 fn glyph_look(tokens: &craft_theme::Tokens) -> craft_theme::VariantLook {
     let mut look = Variant::GHOST.resolve(tokens);
     look.fill.hover = look.fill.rest;
-    look.text.rest = crate::appearance::graphite::TEXT;
-    look.text.hover = Rgba::WHITE;
+    look.fill.pressed = tokens.color.state.pressed;
+    look.text.rest = crate::appearance::graphite::toolbar_ink(tokens);
+    look.text.hover = ACTIVE_GLYPH;
+    look.text.pressed = look.text.hover;
     look.edge = None;
     look
 }
 
-/// Dock actions share the toolbar hover state and use the grip gray at rest.
-pub(crate) const DOCK_BUTTON: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.dock-button", |tokens| {
+fn dock_look(tokens: &craft_theme::Tokens) -> craft_theme::VariantLook {
     let mut look = glyph_look(tokens);
     look.text.rest = tokens.color.line.grip;
     look
-}));
+}
+
+const TOOL_BUTTON: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.tool", glyph_look));
+pub(crate) const DOCK_BUTTON: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.dock", dock_look));
+const MENU_TOOL: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.menu-tool", glyph_look));
+const SELECTED_MENU_TOOL: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.menu-tool-on", glyph_look));
+
+/// Keep the trailing menu indicator separate from the icon's hover treatment.
+pub(crate) fn menu_tool<'a>(ui: &Ui, button: IconButton<'a>) -> IconButton<'a> {
+    let marked = button.popup(craft_ui::contract::PopupKind::Menu).popup_mark(craft_ui::buttons::PopupMark::Menu);
+    if crate::appearance::is_graphite(&craft_ui::runtime::env::Env::of(ui)) { marked.variant(MENU_TOOL) } else { marked }
+}
+
+/// The menu chevron has a fixed ink. Select it with the button so it stays visible on blue.
+pub(crate) fn selectable_menu_tool<'a>(ui: &Ui, button: IconButton<'a>, selected: bool) -> IconButton<'a> {
+    let button = menu_tool(ui, button.selected(selected));
+    if selected && crate::appearance::is_graphite(&craft_ui::runtime::env::Env::of(ui)) { button.variant(SELECTED_MENU_TOOL) } else { button }
+}
+
+/// Search, text edits and dropdowns draw two hairlines inside their frames.
+/// Use one toolbar button for their inner height and for the trailing slot.
+pub(crate) fn field_height(tokens: &craft_theme::Tokens) -> f32 {
+    tokens.size.control.sm + 2.0 * tokens.stroke.thin
+}
+
+fn field<C: craft_ui::contract::Component>(looks: &mut Looks) {
+    looks.style::<C>(|cx, key| {
+        if !crate::appearance::is_graphite_style(cx) {
+            return C::style(cx, key);
+        }
+        let mut tokens = cx.tokens.tokens().as_ref().clone();
+        let height = field_height(&tokens);
+        tokens.size.control.sm = height;
+        tokens.size.control.md = height;
+        let tokens = craft_ui::style::UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
+        let mut field = *cx;
+        field.tokens = &tokens;
+        C::style(&field, key)
+    });
+}
 
 pub(crate) fn looks() -> Looks {
     let mut looks = Looks::new();
+    crate::widgets::install_slider_looks(&mut looks);
+    crate::properties::install_button_choices(&mut looks);
     checkbox::install(&mut looks);
+    dropdown::install(&mut looks);
+    // Keycaps use chip padding above and below the caption. Leave a gap between adjacent shortcut rows.
+    looks.style::<craft_ui::display::Kbd>(|cx, key| {
+        use craft_ui::display::Kbd;
+        if !crate::appearance::is_graphite_style(cx) {
+            return Kbd::style(cx, key);
+        }
+        let mut tokens = cx.tokens.tokens().as_ref().clone();
+        tokens.space.pad.chip *= 0.5;
+        let tokens = UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
+        let mut compact = *cx;
+        compact.tokens = &tokens;
+        Kbd::style(&compact, key)
+    });
+    looks.style::<craft_ui::tile_grid::Tile<'_>>(|cx, key| {
+        use craft_ui::tile_grid::Tile;
+        if !crate::appearance::is_graphite_style(cx) {
+            return Tile::style(cx, key);
+        }
+        let mut tokens = cx.tokens.tokens().as_ref().clone();
+        tokens.color.state.hover = tokens.color.state.pressed;
+        tokens.color.status.bad.on_neutral = tokens.color.text.normal;
+        if key.caption == craft_ui::tile_grid::CaptionPlace::None {
+            tokens.shape.radius.control = 0.0;
+        }
+        let tokens = UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
+        let mut tile = *cx;
+        tile.tokens = &tokens;
+        Tile::style(&tile, key)
+    });
+    field::<craft_ui::text::TextField<'_>>(&mut looks);
+    field::<craft_ui::pickers::SelectFace<'_>>(&mut looks);
+    field::<craft_ui::pickers::ComboBox<'_>>(&mut looks);
     // An inactive dock tab delegates its close target to the shared panel tab.
     looks.style::<craft_ui::tabs::Tab<'_>>(|cx, key| {
         use craft_ui::tabs::{Tab, TabKind};
@@ -48,31 +236,44 @@ pub(crate) fn looks() -> Looks {
         sized.tokens = &tokens;
         Tab::style(&sized, key)
     });
+    looks.style::<Button<'_>>(|cx, key| {
+        if crate::appearance::is_graphite_style(cx) { button_style::<Button<'_>>(cx, key, Face::Action) } else { Button::style(cx, key) }
+    });
     looks.style::<IconButton<'_>>(|cx, key| {
-        if !crate::appearance::is_graphite_style(cx) || cx.variant != Variant::GHOST {
+        if !crate::appearance::is_graphite_style(cx) {
             return IconButton::style(cx, key);
         }
-        let mut face = cx.with_variant(Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.tool", glyph_look)));
-        face.size = ControlSize::Sm;
-        IconButton::style(&face, key)
-    });
-    looks.style::<ToggleButton<'_>>(|cx, mut key| {
-        if !key.icon_only || !crate::appearance::is_graphite_style(cx) {
-            return ToggleButton::style(cx, key);
+        if cx.variant == MENU_TOOL || cx.variant == SELECTED_MENU_TOOL {
+            return button_style::<IconButton<'_>>(cx, key, Face::Menu);
+        }
+        if cx.variant == Variant::GHOST || cx.variant == DOCK_BUTTON {
+            let variant = if cx.variant == DOCK_BUTTON { DOCK_BUTTON } else { TOOL_BUTTON };
+            return button_style::<IconButton<'_>>(&cx.with_variant(variant), key, Face::Glyph);
+        }
+        // Graph insertion buttons and the Search arrow supply their own faces.
+        if !cx.env::<ButtonNavigation>().0 {
+            return IconButton::style(cx, key);
         }
 
-        // The built-in icon-only style forces the stock hover fill. Use a square tile for
-        // the style only. The widget retains its icon-only contents, binding and semantics.
+        let mut tokens = cx.tokens.tokens().as_ref().clone();
+        tokens.color.line.focus = craft_theme::Rgba::TRANSPARENT;
+        let tokens = UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
+        let mut styled = *cx;
+        styled.tokens = &tokens;
+        IconButton::style(&styled, key)
+    });
+    looks.style::<ToggleButton<'_>>(|cx, mut key| {
+        if !crate::appearance::is_graphite_style(cx) {
+            return ToggleButton::style(cx, key);
+        }
+        if !key.icon_only {
+            return button_style::<ToggleButton<'_>>(cx, key, Face::Action);
+        }
+        // Style as a square tile to avoid the kit's built-in icon hover fill.
         key.icon_only = false;
         key.active_look = Some(ActiveLook::Solid);
-        let mut tokens = cx.tokens.tokens().as_ref().clone();
-        tokens.space.gap.inline = 0.0;
-        tokens.color.accent.fill_hover = tokens.color.accent.fill;
-        let tokens = craft_ui::style::UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
-        let mut face = cx.with_variant(Variant::Custom(CustomVariant::new::<<ToggleButton<'static> as Meta>::StyleKey>("materialcraft.toggle", glyph_look)));
-        face.tokens = &tokens;
-        face.size = ControlSize::Sm;
-        ToggleButton::style(&face, key)
+        let variant = CustomVariant::new::<<ToggleButton<'static> as Meta>::StyleKey>("materialcraft.toggle", glyph_look);
+        button_style::<ToggleButton<'_>>(&cx.with_variant(Variant::Custom(variant)), key, Face::Toggle)
     });
     looks
 }
@@ -82,9 +283,10 @@ pub(crate) fn tools<'a>(label: &'static str) -> Bar<'a> {
     Bar::new(tr(label), BarKind::Tool).control_size(ControlSize::Sm)
 }
 
-/// The first row under a panel title has its own surface.
-pub(crate) fn section<'a>(label: &'static str) -> Bar<'a> {
-    tools(label).surface(SurfaceKind::Background)
+/// Graphite toolbars share the panel fill, including the first toolbar in a dock.
+pub(crate) fn section<'a>(ui: &Ui, label: &'static str) -> Bar<'a> {
+    let bar = tools(label);
+    if crate::appearance::is_graphite(&craft_ui::runtime::env::Env::of(ui)) { bar } else { bar.surface(SurfaceKind::Background) }
 }
 
 /// The same centered glyph and square for compact toolbar actions.

@@ -2,6 +2,7 @@
 //! `edit_commit::send`, so one gesture is one undo step.
 
 use super::caption::{caption, line, marked};
+use crate::toolbar::dropdown::Picker as _;
 use crate::view3d::property_colors::{self, Channels};
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::IconId;
@@ -468,7 +469,7 @@ pub(crate) fn param_row_with(
                     })
                     .map(|resource| Entry::new(resource.name.clone(), resource.name.clone())),
             );
-            let events = craft_ui::pickers::ComboBox::new(label, Bind::bound(&mut text), &entries).sizing(Sizing::FillWidth).show(ui).edit.events;
+            let events = craft_ui::pickers::ComboBox::new(label, Bind::bound(&mut text), &entries).sizing(Sizing::FillWidth).show_picker(ui).edit.events;
             send(app, out, &events, |shown| json!(shown));
         }
         Value::Text(text) => {

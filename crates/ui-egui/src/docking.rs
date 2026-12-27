@@ -120,10 +120,12 @@ fn split(axis: SplitAxis, ratio: f32, first: Node<Panel>, second: Node<Panel>) -
 /// middle; properties on the right. Console and history are closed and open floating.
 pub fn default_workspace() -> Workspace {
     use Panel::*;
+    // Room for the Library's folder names and a column of previews, even in a compact workspace.
+    const LEFT_DOCK_SHARE: f32 = 0.20;
     let left = split(SplitAxis::Y, 0.36, tabs(&[Explorer]), tabs(&[Library]));
     let views = split(SplitAxis::X, 0.5, tabs(&[View3d]), tabs(&[View2d]));
     let center = split(SplitAxis::Y, 0.52, tabs(&[Graph]), views);
-    let root = split(SplitAxis::X, 0.15, left, split(SplitAxis::X, 0.8, center, tabs(&[Properties])));
+    let root = split(SplitAxis::X, LEFT_DOCK_SHARE, left, split(SplitAxis::X, 0.8, center, tabs(&[Properties])));
     // The image tools start below the 2D view. Hidden anchors let either one open first.
     let mut image_row = Location::new(Some(View2d), DockPlacement::Split(DockSide::Bottom));
     image_row.size = Some(SplitSize::Ratio(0.6));
@@ -963,6 +965,8 @@ mod tests {
     #[test]
     fn library_list_thumb_scrolls() {
         let mut h = overflow_window(1.0);
+        // Compact list rows fit many more entries than the tile grid. Keep enough overflow for a full drag.
+        h.state_mut().ui.library_category = "Filters".into();
         h.state_mut().ui.prefs.library_list = true;
         h.run_steps(6);
         assert_scrolls(&mut h, 0.0, |h| h.state().ui.dock.body_rect(Panel::Library).unwrap());

@@ -178,7 +178,8 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     let mut shown = None;
 
     // Scope graph keys to the focused canvas and its node graph
-    let _ = craft_ui::layout_components::Stack::new().fill().command_scope(crate::commands::GRAPH_SCOPE).show(ui, |ui, _| {
+    let theme = crate::appearance::graph_theme(ui, &app.ui.prefs);
+    let _ = craft_ui::layout_components::Stack::new().fill().theme(theme).command_scope(crate::commands::GRAPH_SCOPE).show(ui, |ui, _| {
         shown = Some(with_env(
             ui,
             |scope| {
@@ -200,6 +201,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
                         let env = craft_ui::runtime::env::Env::of(ui);
                         let label_ctx = ui.ctx().clone();
                         let label_style = craft_ui::style::StyleCx::of_env(&label_ctx, &env);
+                        let title_size = crate::graph::title_size(&label_style, space.view.zoom as f32, false);
                         let mut nodes = NodeGraph::new(&rects, &kind_refs, &graph_wires)
                             .label(tr("FX-Map nodes"))
                             .command_scope(crate::graph::editor_target::EditorTarget::Pattern.node_scope())
@@ -214,7 +216,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
                             .annotation_selection(Bind::given(annotation))
                             .takes_drop(DropKind::new::<LibraryDrag>(DropPlace::Spot, |_, _| true));
                         nodes = nodes.zoom(crate::state::graph_transform(&space.view));
-                        let mut paint = CardPaint::default();
+                        let mut paint = CardPaint::new(crate::appearance::is_graphite(&env));
                         let response = nodes.show_items(ui, &source, &mut |key, item| {
                             let kind = &kinds[key.0 as usize];
                             paint.add(item.rect, kind);
@@ -222,7 +224,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
                             if over && show_names {
                                 hover.card(&space.view, rects[key.0 as usize], kind, &label_style, false);
                             }
-                            kind.face.prepare(over, item.row.selected, false);
+                            kind.face.prepare(over, item.row.selected, false, title_size);
                             Node::new(*key, kind)
                         });
                         let radius = crate::graph::port_radius(&label_style);

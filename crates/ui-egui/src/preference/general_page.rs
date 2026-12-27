@@ -1,12 +1,11 @@
 //! Preferences ▸ General: recent packages, history, language, appearance, views, autosave, previews and CPU resources.
 
 use craft_theme::{ModeChoice, ThemePair};
-use craft_ui::contract::Entry;
 use craft_ui::patterns::preferences::{GroupSpec, PageSpec, PrefValue, RowKind, RowSpec};
 use egui::Ui;
 
 use super::preferences_page::{GENERAL, GENERAL_TITLE};
-use super::{Texts, slider, whole};
+use super::{Texts, choice, slider, whole};
 use crate::i18n::tr;
 use crate::state::{AppearancePrefs, Prefs};
 use crate::theme::Accent;
@@ -32,11 +31,7 @@ const RESERVED_CORES: &str = "general.reservedCores";
 fn cook_cache_range() -> std::ops::RangeInclusive<i64> {
     0..=i64::from(materialcraft_engine::CookResources::MAX_CACHE_MIB)
 }
-/// The Brightness options' ids: the index of each `appearance::brightness_choices` entry.
-const BRIGHTNESS_IDS: [&str; 4] = ["0", "1", "2", "3"];
 const ACCENT: &str = "general.accent";
-/// The Accent color options' ids, in the order of `Accent::ALL`: the names the settings file stores.
-const ACCENT_IDS: [&str; 9] = ["theme", "cyan", "copper", "coral", "blue", "violet", "green", "amber", "pink"];
 
 /// The most undo steps the history slider reaches
 const MAX_UNDO_STEPS: f64 = 10_000.0;
@@ -74,27 +69,24 @@ pub(crate) fn brightness(appearance: &AppearancePrefs) -> usize {
 }
 
 pub(super) fn page<'a>(prefs: &'a Prefs, _texts: &'a Texts) -> PageSpec<'a> {
-    let languages = crate::i18n::offered().iter().map(|language| Entry::new(language.code, language.name)).collect();
-    let brightness_value = BRIGHTNESS_IDS.get(brightness(&prefs.appearance)).copied().unwrap_or(BRIGHTNESS_IDS[0]);
-    let brightness_options = BRIGHTNESS_IDS.iter().zip(crate::appearance::brightness_labels()).map(|(id, label)| Entry::new(*id, tr(label))).collect();
-    let accent_value = Accent::ALL.iter().position(|accent| *accent == prefs.accent).and_then(|at| ACCENT_IDS.get(at)).copied().unwrap_or(ACCENT_IDS[0]);
-    let accent_options = ACCENT_IDS.iter().zip(Accent::ALL).map(|(id, accent)| Entry::new(*id, tr(accent.label()))).collect();
     let mut groups = vec![
         GroupSpec::new(
-            Some(tr("Recent documents")),
-            vec![RowSpec::new(RECENT, tr("Recent packages list contains"), RowKind::int(prefs.recent_limit as i64, recent_range()))],
+            Some(tr("Documents and history")),
+            vec![
+                RowSpec::new(RECENT, tr("Recent packages list contains"), RowKind::int(prefs.recent_limit as i64, recent_range())),
+                RowSpec::new(UNDO, tr("Undo history (steps)"), RowKind::Custom),
+            ],
         ),
-        GroupSpec::new(Some(tr("History")), vec![RowSpec::new(UNDO, tr("Undo history (steps)"), RowKind::Custom)]),
-        GroupSpec::new(Some(tr("Language")), vec![RowSpec::new(LANGUAGE, tr("Language"), RowKind::choice(prefs.language.as_str(), languages))]),
         GroupSpec::new(
             Some(tr("Appearance")),
             vec![
-                RowSpec::new(BRIGHTNESS, tr("Brightness"), RowKind::choice(brightness_value, brightness_options)),
-                RowSpec::new(ACCENT, tr("Accent color"), RowKind::choice(accent_value, accent_options)),
+                RowSpec::new(LANGUAGE, tr("Language"), RowKind::Custom),
+                RowSpec::new(BRIGHTNESS, tr("Brightness"), RowKind::Custom),
+                RowSpec::new(ACCENT, tr("Accent color"), RowKind::Custom),
                 RowSpec::new(SCALE, tr("Interface scale"), RowKind::Custom),
+                RowSpec::new(INVERT_ZOOM, tr("Views"), RowKind::Custom).keywords(tr("Invert zoom in views")),
             ],
         ),
-        GroupSpec::new(Some(tr("Views")), vec![RowSpec::new(INVERT_ZOOM, tr("Invert zoom in views"), RowKind::Bool(prefs.invert_zoom))]),
     ];
     #[cfg(not(target_arch = "wasm32"))]
     groups.push(GroupSpec::new(
@@ -111,7 +103,8 @@ pub(super) fn page<'a>(prefs: &'a Prefs, _texts: &'a Texts) -> PageSpec<'a> {
             RowSpec::new(COOK_CACHE, tr("Cook cache limit (MiB, 0 = off)"), RowKind::int(i64::from(prefs.cook_resources.cache_mib), cook_cache_range()))
                 .help(tr("Memory for reusing previous node outputs. Open previews also hold their displayed images.")),
             #[cfg(not(target_arch = "wasm32"))]
-            RowSpec::new(GPU_FILTERS, tr("Allow GPU filters"), RowKind::Bool(prefs.cook_resources.gpu_filters))
+            RowSpec::new(GPU_FILTERS, tr("Acceleration"), RowKind::Custom)
+                .keywords(tr("Allow GPU filters"))
                 .help(tr("Eligible filters can use the GPU. Other filters run on the CPU.")),
         ],
     ));
@@ -148,17 +141,6 @@ pub(super) fn set(prefs: &mut Prefs, key: &str, value: PrefValue) {
                 prefs.recent_limit = count;
             }
         }
-        (LANGUAGE, PrefValue::Choice(code)) => prefs.language = code,
-        (BRIGHTNESS, PrefValue::Choice(id)) => {
-            if let Ok(at) = id.parse() {
-                set_brightness(&mut prefs.appearance, at);
-            }
-        }
-        (ACCENT, PrefValue::Choice(id)) => {
-            if let Some(accent) = ACCENT_IDS.iter().position(|known| *known == id).and_then(|at| Accent::ALL.get(at)) {
-                prefs.accent = *accent;
-            }
-        }
         (INVERT_ZOOM, PrefValue::Bool(on)) => prefs.invert_zoom = on,
         #[cfg(not(target_arch = "wasm32"))]
         (VERSIONS, PrefValue::Int(count)) => {
@@ -172,6 +154,42 @@ pub(super) fn set(prefs: &mut Prefs, key: &str, value: PrefValue) {
 
 pub(super) fn custom_row(prefs: &mut Prefs, ui: &mut Ui, key: &str) -> bool {
     match key {
+        INVERT_ZOOM => super::check(ui, tr("Invert zoom in views"), &mut prefs.invert_zoom),
+        #[cfg(not(target_arch = "wasm32"))]
+        GPU_FILTERS => super::check(ui, tr("Allow GPU filters"), &mut prefs.cook_resources.gpu_filters),
+        LANGUAGE => {
+            let languages = crate::i18n::offered().iter().map(|language| (language.code.to_owned(), language.name));
+            choice(ui, tr("Language"), &mut prefs.language, languages)
+        }
+        BRIGHTNESS => {
+            let mut index = brightness(&prefs.appearance);
+            let changed = choice(ui, tr("Brightness"), &mut index, crate::appearance::brightness_labels().into_iter().enumerate());
+            if changed {
+                set_brightness(&mut prefs.appearance, index);
+            }
+            changed
+        }
+        ACCENT => {
+            use crate::toolbar::dropdown::Picker as _;
+            use craft_ui::contract::{Bind, Entry};
+            use craft_ui::pickers::Select;
+            let colors = crate::appearance::accent_swatches(ui, prefs);
+            let entries = Accent::ALL.map(|accent| Entry::new(accent, tr(accent.label())));
+            Select::new(tr("Accent color"), Bind::bound(&mut prefs.accent), &entries)
+                .picture(move |accent, cx, rect| {
+                    if let Some(i) = Accent::ALL.iter().position(|value| value == accent) {
+                        let style = cx.style_cx();
+                        let side = rect.width().min(rect.height()).min(style.tokens.size.icon.sm);
+                        let square = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(side));
+                        let edge = egui::Stroke::new(style.tokens.stroke.thin, craft_ui::style::rgba_color(style.tokens.color.text.muted));
+                        cx.painter.rect(square, 0.0, colors[i], edge, egui::StrokeKind::Inside);
+                    }
+                })
+                .show_picker(ui)
+                .events
+                .landed()
+                .is_some()
+        }
         UNDO => {
             let mut steps = f64::from(prefs.history.undo_limit);
             let changed = slider(ui, tr("Undo history (steps)"), &mut steps, 1.0..=MAX_UNDO_STEPS, 1.0, 0);

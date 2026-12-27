@@ -75,7 +75,7 @@ pub(crate) fn keyboard_navigation(ctx: &egui::Context) -> bool {
 
 pub(crate) fn focus_ring(ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect) {
     let env = Env::of(ui);
-    let ink = if crate::appearance::is_graphite(&env) { crate::appearance::graphite::TITLE_TEXT } else { env.tokens.color.text.normal };
+    let ink = env.tokens.color.text.normal;
     let stroke = egui::Stroke::new(env.tokens.stroke.focus, craft_ui::style::rgba_color(ink));
     painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
 }
@@ -153,7 +153,7 @@ pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: Panel
         let icon = TitleGlyph { icon: IconId::new("mc-close") };
         let mut spec = IconSpec::glyph(&icon);
         if graphite {
-            let ink = if over_close { Rgba::WHITE } else { colors.line.grip };
+            let ink = if over_close { crate::appearance::graphite::ACTIVE_GLYPH } else { colors.line.grip };
             spec = spec.data_color(craft_ui::style::rgba_color(ink).into());
         }
         paint_icon(&painter, &env.tokens, env.direction, glyph, &spec);
@@ -195,7 +195,7 @@ pub(crate) fn heading(bar: &egui::Ui, painter: &egui::Painter, target: PanelTitl
     let icon = egui::Rect::from_center_size(egui::pos2(rect.left() + side / 2.0, rect.center().y), egui::Vec2::splat(side));
     let mut glyph = IconSpec::svg(IconId::new(title_actions::glyph(target)));
     let strong = active && crate::appearance::is_graphite(&env);
-    let title_color = craft_ui::style::rgba_color(crate::appearance::graphite::TITLE_TEXT);
+    let title_color = craft_ui::style::rgba_color(env.tokens.color.text.normal);
     if strong {
         glyph = glyph.data_color(title_color.into());
     }

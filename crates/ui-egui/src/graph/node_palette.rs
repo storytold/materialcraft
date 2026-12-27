@@ -29,6 +29,28 @@ impl NodePalette {
         }
     }
 
+    /// A colored tile, menu badge and node title share one foreground in Dark.
+    /// Resolve against the final band, including theme overrides and missing operations.
+    pub(crate) fn swatch_ink(&self, tone: Rgba, cx: &StyleCx<'_>) -> Rgba {
+        if crate::appearance::is_graphite_style(cx) {
+            self.material.swatch_ink(tone, craft_theme::text_contrast_min(cx.contrast()))
+        } else {
+            self.material.glyph_ink(tone, cx.contrast())
+        }
+    }
+
+    /// An operation without a preview sits on the neutral card, independent of its title band.
+    pub(crate) fn card_ink(cx: &StyleCx<'_>) -> Option<craft_ui::style::StyleColor> {
+        crate::appearance::is_graphite_style(cx).then(|| {
+            let palette = Self::from_style(cx);
+            cx.color(palette.swatch_ink(palette.graph.card_fill, cx))
+        })
+    }
+
+    pub(crate) fn header_ink(&self, tone: Rgba, cx: &StyleCx<'_>) -> Rgba {
+        if crate::appearance::is_graphite_style(cx) { self.swatch_ink(tone, cx) } else { self.graph.header_title() }
+    }
+
     pub(super) fn material_title_ink(&self, tone: Rgba, contrast: craft_theme::Contrast) -> Rgba {
         let preferred = self.graph.header_title();
         let minimum = craft_theme::text_contrast_min(contrast);
@@ -108,6 +130,27 @@ mod tests {
 
         assert_eq!(palette.tone(NodeType::Material("dot")), routing_dot);
         assert_eq!(palette.tone(NodeType::Function("passthrough")), routing_dot);
+    }
+
+    #[test]
+    fn node_labels_prefer_white_until_it_loses_text_contrast() {
+        let appearance =
+            Appearance { mode: Mode::Dark, contrast: Contrast::Standard, size: Size::default(), text_size: TextSize::default(), reduced_motion: false };
+        let tokens = resolve(&builtins()[0], appearance, None).tokens;
+        let mut colors = <MaterialColors as TokenGroup>::derive(&tokens);
+        let mut overrides = craft_theme::GroupValues::new();
+        overrides.set_color(MaterialColors::PATH, "ink_dark", Rgba::BLACK);
+        colors.overlay(&overrides);
+        let minimum = text_contrast_min(appearance.contrast);
+
+        // With this override both inks can pass on the same grey
+        for level in 0..=255 {
+            let tone = Rgba::rgb(level, level, level);
+            let ink = colors.swatch_ink(tone, minimum);
+
+            assert_eq!(ink == Rgba::WHITE, contrast_ratio(Rgba::WHITE, tone) >= minimum, "{tone:?}");
+            assert!(contrast_ratio(ink, tone) >= minimum);
+        }
     }
 
     #[test]

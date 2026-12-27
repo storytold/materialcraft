@@ -2,13 +2,13 @@
 //! package it goes in on the right
 
 use crate::app_icons::link_toggle;
+use crate::toolbar::dropdown::Picker as _;
 use craft_ui::contract::{Bind, Entry, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::form::Field;
 use craft_ui::layout_components::Row;
 use craft_ui::patterns::form_dialogs::{CardCx, CardSource, DetailsCx, DocumentCard, DocumentSettings, DocumentTabs, NewDocumentDialog, PresetCategory};
 use craft_ui::pickers::Select;
-use craft_ui::runtime::env::Label;
-use craft_ui::runtime::env::{Word, WordRows, WordsOverride, with_env};
+use craft_ui::runtime::env::{Env, Label, Word, WordRows, WordsOverride, with_env};
 use craft_ui::shell::ThumbKey;
 use egui::Ui;
 use materialcraft_engine::core::GraphKind;
@@ -251,13 +251,19 @@ impl DocumentSettings for NewGraph {
         if values.kind == GraphKind::Material {
             let sides: Vec<Entry<u32>> = SIDES.iter().map(|&side| Entry::new(side, format!("{side} px"))).collect();
             Field::new(tr("Size")).layout(FieldLayout::Above).id_salt("size").show(ui, |ui, _| {
-                Row::new().show(ui, |ui, _| {
-                    let _ = Select::new(tr("Width"), Bind::bound(&mut values.width), &sides).sizing(Sizing::FillWidth).show(ui);
-                    let _ = link_toggle(tr("Keep the width and height the same"), Bind::bound(&mut values.linked)).show(ui);
+                let dark = crate::appearance::is_graphite(&Env::of(ui));
+                let row = if dark { Row::new().fill_width() } else { Row::new() };
+                row.show(ui, |ui, _| {
+                    let _ = Select::new(tr("Width"), Bind::bound(&mut values.width), &sides).sizing(Sizing::FillWidth).show_picker(ui);
+                    let label = tr("Keep the width and height the same");
+                    let link = link_toggle(label, Bind::bound(&mut values.linked));
+                    let link = if dark { link.size(craft_theme::ControlSize::Sm).glyphs(craft_ui::style::GlyphRole::Tool).tooltip(label) } else { link };
+                    let _ = link.show(ui);
                     if values.linked {
                         values.height = values.width;
                     }
-                    let _ = Select::new(tr("Height"), Bind::bound(&mut values.height), &sides).enabled(!values.linked).sizing(Sizing::FillWidth).show(ui);
+                    let _ =
+                        Select::new(tr("Height"), Bind::bound(&mut values.height), &sides).enabled(!values.linked).sizing(Sizing::FillWidth).show_picker(ui);
                 });
             });
         }
@@ -269,7 +275,7 @@ impl DocumentSettings for NewGraph {
             let _ = Select::new(tr("Create graph in"), Bind::bound(&mut values.package), &destinations)
                 .placeholder(tr("Choose a package"))
                 .sizing(Sizing::FillWidth)
-                .show(ui);
+                .show_picker(ui);
         });
     }
 }

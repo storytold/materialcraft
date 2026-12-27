@@ -8,8 +8,6 @@ use egui::emath::{GuiRounding as _, TSTransform};
 use egui::{Color32, Painter, Rect, Vec2};
 use egui_phosphor::regular as icon;
 
-pub(super) const PADDING: f32 = 6.0;
-
 /// A function symbol such as the Dot product's letters is an SVG. Craft keys
 /// its raster by the size passed to the painter, before egui zooms the graph.
 #[derive(craft_ui::contract::MemoProps)]

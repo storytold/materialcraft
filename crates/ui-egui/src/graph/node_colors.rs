@@ -51,7 +51,6 @@ pub(crate) struct NodeColors {
     pub(super) selected_caption: Rgba,
     pub(super) card_fill: Rgba,
     pub(super) card_shadow: Rgba,
-    pub(super) contact_shadow: Rgba,
     /// The graph editors' ground: match the theme's canvas surround unless overridden.
     ground_color: Rgba,
     /// The pointer identifies the card independently of its type or selection.
@@ -62,7 +61,7 @@ impl NodeColors {
     fn derive(tokens: &Tokens) -> Self {
         Self {
             header_instance: Rgba::rgb(0xa2, 0x3f, 0x4a),
-            header_title: Rgba::rgb(0xff, 0xff, 0xff),
+            header_title: tokens.color.text.on_picture,
             port_gray: Rgba::rgb(217, 217, 217),
             port_color: tokens.color.accent.indicator,
             port_value: Rgba::rgb(102, 255, 102),
@@ -92,14 +91,13 @@ impl NodeColors {
             fx_port_color: Rgba::rgb(172, 175, 255),
             fx_root_color: Rgba::rgb(255, 215, 0),
             grid_line: Rgba([0xff, 0xff, 0xff, 22]),
-            grid_dot: Rgba::rgb(0x38, 0x38, 0x3a),
-            major_dot: Rgba::rgb(0x4b, 0x4b, 0x4d),
+            grid_dot: tokens.color.surface.raised,
+            major_dot: tokens.color.state.pressed,
             wire_selected: tokens.color.accent.indicator,
             wire: tokens.color.line.mark,
             selected_caption: tokens.color.text.on_selected,
             card_fill: tokens.color.surface.raised,
-            card_shadow: Rgba([0, 0, 0, 102]),
-            contact_shadow: Rgba([0, 0, 0, 82]),
+            card_shadow: tokens.color.surface.shadow,
             ground_color: tokens.color.surface.canvas,
             hover_outline: Rgba::WHITE,
         }
@@ -121,11 +119,13 @@ impl NodeColors {
     /// Keep the ArtCraft image-type blue independent of the selected wire's indicator.
     /// A user-selected accent and explicit node colours still take precedence.
     pub(super) fn for_ports(cx: &craft_ui::style::StyleCx<'_>) -> Self {
-        if !crate::appearance::is_graphite_style(cx) || cx.tokens.color.accent.fill != crate::appearance::graphite::ACCENT {
+        if !crate::appearance::is_graphite_style(cx) {
             return cx.token_group();
         }
 
-        let mut colors = Self { port_color: Rgba::rgb(0x37, 0x8e, 0xf0), ..Self::derive(cx.tokens) };
+        let accent = cx.tokens.color.accent.fill;
+        let port_color = if accent == crate::appearance::graphite::ACCENT { Rgba::rgb(0x37, 0x8e, 0xf0) } else { accent };
+        let mut colors = Self { port_color, ..Self::derive(cx.tokens) };
         craft_theme::TokenGroup::overlay(&mut colors, cx.tokens.groups());
         colors
     }

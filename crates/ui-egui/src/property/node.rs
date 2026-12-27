@@ -1,4 +1,5 @@
 mod base_section;
+use crate::toolbar::dropdown::Picker as _;
 use base_section::base_section;
 
 use super::caption::marked;
@@ -17,7 +18,6 @@ use craft_ui::layout_components::Row;
 use craft_ui::menu::Menu;
 use craft_ui::notices::Notice;
 use craft_ui::pickers::Select;
-use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::env::Env;
 use craft_ui::style::{StyleCx, TypeRole};
 use craft_ui::text::TextField;
@@ -182,7 +182,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
                         vec![Entry::new(0, tr("Luminance"))]
                     };
                     let mut selected = if color { app.controls_for(node.id).curve_channel } else { 0 };
-                    let _ = craft_ui::pickers::Select::new(tr("Curve channel"), Bind::bound(&mut selected), &choices).show(ui);
+                    let _ = craft_ui::pickers::Select::new(tr("Curve channel"), Bind::bound(&mut selected), &choices).show_picker(ui);
                     if color {
                         app.controls_for(node.id).curve_channel = selected;
                     }
@@ -415,7 +415,7 @@ fn instance_params(
         subgraph.exposed.iter().filter(|entry| materialcraft_engine::core::visibility::visible(&entry.visible_if, value)).collect();
     drop(indexed);
 
-    if Button::new(tr("Open graph")).icon(IconSpec::svg(IconId::new("mc-edit-graph"))).show(ui).clicked() {
+    if super::section::action_button(ui, tr("Open graph"), IconId::new("mc-edit-graph")) {
         app.run("graph.select", json!({"ids": [node.id.0]}));
         let ctx = ui.ctx().clone();
         crate::menus::invoke(app, &ctx, "graph.node.edit");

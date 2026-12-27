@@ -1,4 +1,5 @@
 use super::NodePalette;
+use crate::toolbar::dropdown::Picker as _;
 use crate::toolbar::{dropdown, option_button, option_toggle};
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::DocKey;
@@ -10,12 +11,9 @@ use craft_ui::runtime::focus::{self, FocusPolicy, FocusTarget, Initial};
 use craft_ui::shell::WindowDialogs;
 use craft_ui::{
     bars::{BarItem, BarItems},
-    buttons::PopupMark,
     canvas::{ViewCommands, ViewRequest},
     choice::Checkbox,
-    contract::{
-        Bind, Entry, Gap, LeastWidth, POPUP_PAD, PopupKind, Props as _, Show as _, ShowContainer as _, Sizing, TooltipSpec, Trigger, overlay::Anchor, pad_of,
-    },
+    contract::{Bind, Entry, Gap, LeastWidth, POPUP_PAD, PopupKind, Props as _, Show as _, ShowContainer as _, Sizing, Trigger, overlay::Anchor, pad_of},
     display::{Divider, Shade, Text},
     layout_components::{Row, Stack},
     menu::{Menu, MenuItem},
@@ -31,10 +29,6 @@ use serde_json::json;
 
 /// The align and distribute modes of the alignment tools, in the toolbar's order.
 pub(super) const ALIGN_MODES: [&str; 8] = ["left", "hcenter", "right", "top", "vcenter", "bottom", "hdistribute", "vdistribute"];
-
-/// The row 1 tool after Link creation mode MaterialCraft has no feature for yet: (tooltip, icon). It shows disabled,
-/// its tooltip saying so.
-const UNAVAILABLE_MIDDLE: (&str, &str) = ("Rectangle links", "mc-rectangular");
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let function = app.function_editor.is_some();
@@ -56,7 +50,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     }
 
     let prefs = &app.ui.prefs;
-    if !prefs.show_node_toolbar && (function || !prefs.show_parent_toolbar) && !prefs.show_align_tools && !prefs.show_thumbs_toolbar {
+    if !prefs.show_node_toolbar && (function || pattern || !prefs.show_parent_toolbar) && !prefs.show_align_tools {
         return;
     }
 
@@ -125,6 +119,9 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
             field = field.description(format!("{count} {}", tr("matching node(s)")));
         }
 
+        if crate::appearance::is_graphite(&Env::of(ui)) {
+            field = field.trailing_arrow();
+        }
         let field = field.show(ui);
         if navigate && field.submitted {
             super::find::submit(app, ui.ctx());
@@ -137,13 +134,8 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 
     let filtered = app.graph.filter.kind.is_some();
     let label = tr("Node type");
-    let button = option_button(IconSpec::svg(IconId::new("mc-filter")))
-        .label(label)
-        .tooltip(label)
-        .selected(filtered)
-        .popup(PopupKind::Menu)
-        .popup_mark(PopupMark::Menu)
-        .show(ui);
+    let filter = option_button(IconSpec::svg(IconId::new("mc-filter"))).label(label).tooltip(label);
+    let button = crate::toolbar::selectable_menu_tool(ui, filter, filtered).show(ui);
     dropdown::values(ui, label, &button.response, |ui| {
         if MenuItem::new(tr("All")).check(!filtered).show(ui).ran {
             app.graph.filter.kind = None;
@@ -167,11 +159,41 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     });
 }
 
+const SEARCH_ARROW: craft_theme::CustomVariant =
+    craft_theme::CustomVariant::new::<craft_ui::buttons::icon_button::IconButtonStyleKey>("materialcraft.search-variables", |tokens| {
+        let mut look = craft_theme::Variant::GHOST.resolve(tokens);
+        let colors = &tokens.color;
+        look.edge = None;
+        look.fill.rest = colors.surface.sunken;
+        look.fill.hover = colors.surface.sunken;
+        look.fill.pressed = colors.surface.sunken;
+        look.text.rest = colors.accent.fill;
+        look.text.hover = colors.accent.fill;
+        look.text.pressed = colors.accent.fill;
+        look
+    });
+
 /// The arrow at the search field's end, which Alt+Down in the field presses too, and the list it opens: the variables
 /// built into the active editor's finder. A pick becomes the search.
 fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Response) {
     let label = tr("Variables");
-    let arrow = option_button(tool_icon("mc-chevron")).label(label).tooltip(label).selected(app.graph.variables_open).popup(PopupKind::Menu).show(ui);
+    let env = Env::of(ui);
+    let arrow = if crate::appearance::is_graphite(&env) {
+        // The field reserves its trailing slot after the clear button. Keep the menu button inside
+        // its frame, with its own accessible name and keyboard stop.
+        let square = dropdown::arrow_slot(&env, field.rect);
+        let glyph = dropdown::arrow_icon();
+        let glyph = if app.graph.variables_open { glyph.data_color(rgba_color(crate::appearance::graphite::ACTIVE_GLYPH).into()) } else { glyph };
+        option_button(glyph)
+            .label(label)
+            .tooltip(label)
+            .variant(craft_theme::Variant::Custom(SEARCH_ARROW))
+            .selected(app.graph.variables_open)
+            .popup(PopupKind::Menu)
+            .show_at(ui, square)
+    } else {
+        option_button(tool_icon("mc-chevron")).label(label).tooltip(label).selected(app.graph.variables_open).popup(PopupKind::Menu).show(ui)
+    };
     if arrow.clicked() {
         app.graph.variables_open = !app.graph.variables_open;
         app.graph.focus_first_variable = app.graph.variables_open;
@@ -181,6 +203,9 @@ fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Re
         return;
     }
 
+    if crate::appearance::is_graphite(&env) && !craft_ui::runtime::measure::active(ui.ctx()) {
+        dropdown::focus_edge(ui.painter(), field.rect, &env.tokens);
+    }
     let mut open = true;
     let bounds = field.rect.union(arrow.response.rect);
     let inner_width = (bounds.width() - 2.0 * pad_of(&Env::of(ui).tokens, POPUP_PAD)).round() as u16;
@@ -251,8 +276,7 @@ fn node_types(app: &MaterialCraftApp) -> Vec<(&'static str, &'static str)> {
     types
 }
 
-/// The Bitmap or SVG quick button's menu, at the pointer that pressed it: the node's image comes from a file, or from a
-/// new resource.
+/// The Bitmap or SVG quick button's menu opens at the pointer.
 pub(super) fn import_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, strip: &egui::Response) {
     let Some(vector) = app.graph.import_menu else { return };
     let mut open = true;
@@ -263,7 +287,6 @@ pub(super) fn import_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, strip: 
         .anchor(Anchor::Pointer)
         .show(ui, |ui, _| {
             from_file = MenuItem::new(tr("From file...")).show(ui).ran;
-            let _ = MenuItem::new(format!("{} ({})", tr("From new resource..."), tr("Not available yet"))).enabled(false).show(ui);
         });
     if from_file || !open || shown.output.closed.is_some() {
         app.graph.import_menu = None;
@@ -272,12 +295,6 @@ pub(super) fn import_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, strip: 
     if from_file {
         crate::windows::import_node(app, vector);
     }
-}
-
-/// A disabled tool: its tooltip names it and says it is not available yet.
-fn unavailable(ui: &mut egui::Ui, (tooltip, icon): (&'static str, &'static str)) {
-    let name = tr(tooltip);
-    option_button(IconSpec::svg(IconId::new(icon))).label(name).tooltip(TooltipSpec::new(name).disabled_text(tr("Not available yet"))).enabled(false).show(ui);
 }
 
 /// Row 1, in the reference order: frame, zoom, the view and display tools, the toolbar toggles and the graph tools.
@@ -301,16 +318,13 @@ fn graph_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     option_button(icon("mc-camera")).command("ui.graph.exportView").label(export).tooltip(export).show(ui);
     information_menu(app, ui);
     Divider::vertical().show(ui);
-    unavailable(ui, ("Highlight flow", "mc-flow"));
     let prefs = &mut app.ui.prefs;
     toolbar_toggle(ui, "Node toolbar", "mc-flow", &mut prefs.show_node_toolbar);
     toolbar_toggle(ui, "Parent toolbar", "mc-copy", &mut prefs.show_parent_toolbar);
     link_mode_menu(ui);
-    unavailable(ui, UNAVAILABLE_MIDDLE);
     Divider::vertical().show(ui);
     reset_menu(app, ui);
     tools_menu(app, ui);
-    toolbar_toggle(ui, "Thumbs toolbar", "mc-thumbs", &mut app.ui.prefs.show_thumbs_toolbar);
     remove_unused_menu(app, ui);
     toolbar_toggle(ui, "Node alignment tools", "mc-alignment", &mut app.ui.prefs.show_align_tools);
 }
@@ -328,43 +342,34 @@ fn tool_icon(name: &'static str) -> IconSpec<'static> {
 
 /// A row-1 button that opens its menu, an arrow at its corner: `icon`, named and tooltipped `label`.
 fn menu_button(ui: &mut egui::Ui, icon: IconSpec<'static>, label: &'static str) -> egui::Response {
-    let button = option_button(icon).label(label).tooltip(label).popup(PopupKind::Menu).popup_mark(PopupMark::Menu);
+    let button = crate::toolbar::menu_tool(ui, option_button(icon).label(label).tooltip(label));
     button.show(ui).response
-}
-
-/// A menu entry MaterialCraft has no feature for yet: disabled, its text saying so.
-fn soon(ui: &mut egui::Ui, text: &str) {
-    let _ = MenuItem::new(format!("{} ({})", tr(text), tr("Not available yet"))).enabled(false).show(ui);
 }
 
 /// Information: what the graph's node cards show.
 fn information_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let label = tr("Information");
-    let badges = material_graph(app) && crate::appearance::is_graphite(&Env::of(ui));
+    let material = material_graph(app);
+    let badges = material && crate::appearance::is_graphite(&Env::of(ui));
     let button = menu_button(ui, tool_icon("mc-info"), label);
     dropdown::show(ui, label, &button, |ui| {
         let prefs = &mut app.ui.prefs;
-        for (text, on) in [
-            ("Display connector name", &mut prefs.display_connector_names),
-            ("Display node format", &mut prefs.display_node_format),
-            ("Display timings", &mut prefs.display_timings),
-        ] {
+        let mut option = |text: &'static str, on: &mut bool| {
             if MenuItem::new(tr(text)).check(*on).show(ui).ran {
                 *on = !*on;
             }
+        };
+        option("Display connector name", &mut prefs.display_connector_names);
+        if material {
+            option("Display node format", &mut prefs.display_node_format);
+            option("Display timings", &mut prefs.display_timings);
         }
         if badges {
-            if MenuItem::new(tr("Display node badges")).check(prefs.display_node_badges).show(ui).ran {
-                prefs.display_node_badges = !prefs.display_node_badges;
-            }
-        } else {
-            soon(ui, "Display node badges");
+            option("Display node badges", &mut prefs.display_node_badges);
         }
     });
 }
 
-/// Link creation mode: wires are made the Standard way; the Material and Compact material modes show as not
-/// available yet until how they differ is known.
 fn link_mode_menu(ui: &mut egui::Ui) {
     let label = tr("Link creation mode");
     let icon = tool_icon("mc-link-mode");
@@ -372,13 +377,10 @@ fn link_mode_menu(ui: &mut egui::Ui) {
     let button = menu_button(ui, icon, label);
     dropdown::values(ui, label, &button, |ui| {
         let _ = MenuItem::new(tr("Standard")).radio_mark(true).show(ui);
-        soon(ui, "Material");
-        soon(ui, "Compact material");
     });
 }
 
-/// Reset: Reset all drops the computed node images and timings and computes the graph again
-/// (`graph.resetComputed`); Reset timings shows as not available yet until what it resets is known.
+/// Reset all drops the computed node images and timings and computes the graph again.
 fn reset_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let label = tr("Reset");
     let button = menu_button(ui, tool_icon("mc-timing"), label);
@@ -386,7 +388,6 @@ fn reset_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let graph = app.session.graph().is_ok();
     dropdown::show(ui, label, &button, |ui| {
         reset = MenuItem::new(tr("Reset all")).enabled(graph).show(ui).ran;
-        soon(ui, "Reset timings");
     });
     if reset {
         app.run("graph.resetComputed", json!({}));
@@ -427,7 +428,7 @@ fn remove_unused_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     }
 }
 
-/// Tools: the graph's export and clean-up entries; those MaterialCraft has no feature for yet show disabled.
+/// The graph's export and clean-up commands.
 fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let label = tr("Tools");
     let button = menu_button(ui, tool_icon("mc-wrench"), label);
@@ -444,11 +445,9 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         if MenuItem::new(tr("Reexport outputs")).enabled(material).show(ui).ran {
             reexport = true;
         }
-        Divider::horizontal().show(ui);
-        if cfg!(target_arch = "wasm32") {
-            soon(ui, "Export layered PSD...");
-        } else if MenuItem::new(tr("Export layered PSD...")).enabled(material).show(ui).ran {
-            psd = true;
+        if !cfg!(target_arch = "wasm32") {
+            Divider::horizontal().show(ui);
+            psd = MenuItem::new(tr("Export layered PSD...")).enabled(material).show(ui).ran;
         }
     });
     if clean {
@@ -464,34 +463,39 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     }
 }
 
-/// The alignment tools and node image cache at the end of the FX-Map toolbar.
+/// The alignment tools at the end of the FX-Map toolbar.
 fn node_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
-    Row::new().show(ui, |ui, _| {
-        if app.ui.prefs.show_align_tools {
+    if app.ui.prefs.show_align_tools {
+        Row::new().show(ui, |ui, _| {
             stack_checkbox(app, ui);
             alignment_tools(ui);
-        }
-
-        if app.ui.prefs.show_thumbs_toolbar {
-            node_image_cache(ui);
-        }
-    });
+        });
+    }
 }
 
 /// Stack: whether the alignment tools, and their shortcuts, move the nodes that would overlap apart.
 pub(super) fn stack_checkbox(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let tooltip = tr("When enabled, nodes that would overlap when aligned will neatly stack.");
-    if !crate::appearance::is_graphite(&Env::of(ui)) {
-        let _ = Checkbox::new(Bind::bound(&mut app.ui.prefs.align_stack)).label(tr("Stack")).tooltip(tooltip).show(ui);
+    let env = Env::of(ui);
+    let name = tr("Stack");
+    if !crate::appearance::is_graphite(&env) {
+        let _ = Checkbox::new(Bind::bound(&mut app.ui.prefs.align_stack)).label(name).tooltip(tooltip).show(ui);
         return;
     }
 
     // Craft measures the box from the icon token. Allocate a full button square and keep one keyboard stop.
-    let side = Env::of(ui).tokens.size.control.sm;
-    let square = Row::new().least_points(side).least_height(craft_ui::contract::LeastHeight::Points(side)).show(ui, |_, _| {}).output.rect;
-    let check =
-        Checkbox::new(Bind::bound(&mut app.ui.prefs.align_stack)).size(craft_theme::ControlSize::Sm).label(tr("Stack")).tooltip(tooltip).show_at(ui, square);
-    let label = Text::new(tr("Stack")).tooltip(tooltip).show(ui);
+    let slot = |ui: &mut egui::Ui, size: egui::Vec2| {
+        Row::new().least_points(size.x).least_height(craft_ui::contract::LeastHeight::Points(size.y)).show(ui, |_, _| {}).output.rect
+    };
+    let square = slot(ui, egui::Vec2::splat(env.tokens.size.control.sm));
+    let checked = app.ui.prefs.align_stack;
+    let stack = Checkbox::new(Bind::bound(&mut app.ui.prefs.align_stack)).label(name).tooltip(tooltip);
+    let check = crate::toolbar::checkbox::show_at(ui, stack, square, checked);
+
+    let room = crate::toolbar::checkbox::caption_size(ui, name);
+    let mut rect = slot(ui, room);
+    rect.set_center(egui::pos2(rect.center().x, square.center().y));
+    let label = Text::new(name).tooltip(tooltip).show_at(ui, rect);
     if label.rect.is_positive()
         && !craft_ui::runtime::measure::active(ui.ctx())
         && ui.interact(label.rect, label.id.with("toggle"), egui::Sense::CLICK).clicked()
@@ -531,13 +535,6 @@ pub(super) fn alignment_tools(ui: &mut egui::Ui) {
     BarItems::new(items).glyphs(GlyphRole::Tool).show(ui);
 }
 
-/// What the cache setting changes is not known yet: it shows ticked, as it starts, and stays disabled.
-pub(super) fn node_image_cache(ui: &mut egui::Ui) {
-    let cache = tr("Enable node image cache");
-    let tooltip = TooltipSpec::new(cache).disabled_text(tr("Not available yet"));
-    let _ = Checkbox::new(Bind::given(true)).label(cache).tooltip(tooltip).enabled(false).show(ui);
-}
-
 fn selection(app: &MaterialCraftApp, function: bool, pattern: bool) -> Vec<u64> {
     if pattern {
         app.pattern_editor.as_ref().map(|editor| editor.selection.iter().copied().map(u64::from).collect()).unwrap_or_default()
@@ -561,6 +558,11 @@ fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, pattern: bool) {
     });
 }
 
+pub(super) fn parent_size_label(ui: &egui::Ui) -> Text {
+    let label = Text::new(tr("Parent size:"));
+    if crate::appearance::is_graphite(&Env::of(ui)) { label } else { label.shade(Shade::Muted) }
+}
+
 pub(super) fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let Ok(graph) = app.session.graph() else { return };
 
@@ -568,9 +570,9 @@ pub(super) fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let [width, height] = graph.size.map(|level| level.min(MAX_SIZE_LOG2));
     let entries: Vec<_> = (MIN_SIZE_LOG2..=MAX_SIZE_LOG2).map(|level| Entry::new(level, (1u32 << level).to_string())).collect();
     Row::new().gap(Gap::Tight).show(ui, |ui, _| {
-        Text::new(tr("Parent size:")).shade(Shade::Muted).show(ui);
+        parent_size_label(ui).show(ui);
         let linked = app.ui.parent_size_linked;
-        let picked = Select::new(tr("Parent width"), Bind::given(width), &entries).look(SelectLook::Fitted).show(ui).events;
+        let picked = Select::new(tr("Parent width"), Bind::given(width), &entries).look(SelectLook::Fitted).show_picker(ui).events;
         let _ = crate::edit_commit::send(app, &picked, "graph.size", |value| json!({"log2": [*value, if linked { *value } else { height }]}));
 
         let icon = |name: &'static str| IconSpec::svg(IconId::new(name));
@@ -581,7 +583,7 @@ pub(super) fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
             crate::edit_commit::run_alone(app, "graph.size", json!({"log2": [width, width]}));
         }
 
-        let picked = Select::new(tr("Parent height"), Bind::given(height), &entries).look(SelectLook::Fitted).show(ui).events;
+        let picked = Select::new(tr("Parent height"), Bind::given(height), &entries).look(SelectLook::Fitted).show_picker(ui).events;
         let _ = crate::edit_commit::send(app, &picked, "graph.size", |value| json!({"log2": [if linked { *value } else { width }, *value]}));
         let reset = tr("Reset to default value");
         if option_button(icon("mc-undo")).label(reset).tooltip(reset).show(ui).clicked() && [width, height] != [DEFAULT_PARENT_SIZE.ilog2(); 2] {

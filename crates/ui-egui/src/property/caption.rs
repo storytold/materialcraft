@@ -9,7 +9,7 @@ use craft_ui::form::Field;
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::primitives::{ContentPainterCx, TextRun};
 use craft_ui::runtime::env::{Env, Label};
-use craft_ui::style::{DataColor, Ink, TypeRole, rgba_color};
+use craft_ui::style::{Ink, TypeRole};
 use egui::{Ui, UiBuilder, UiStackInfo};
 use materialcraft_engine::core::{Node, NodeId};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,12 +41,7 @@ pub(super) fn break_group(ui: &Ui) {
 /// `label` as a caption over its control: italic with a trailing " *" while the value has unsaved changes.
 pub(crate) fn caption(ui: &mut Ui, label: &str, unsaved: bool) {
     let text = if unsaved { Text::new(marked(label, true)).italic() } else { Text::new(label.to_owned()) };
-    let _ = setting(ui, text).show(ui);
-}
-
-fn setting(ui: &Ui, text: Text) -> Text {
-    let text = text.role(TypeRole::BodyStrong);
-    if crate::appearance::is_graphite(&Env::of(ui)) { text.hue(DataColor::new(rgba_color(crate::appearance::graphite::TITLE_TEXT)).into()) } else { text }
+    let _ = text.role(TypeRole::BodyStrong).show(ui);
 }
 
 /// Separate adjacent parameters with function menus, including parameters already driven by a function.
@@ -74,7 +69,6 @@ pub(crate) fn field(ui: &mut Ui, label: impl Into<Label>) -> Field<'static> {
     let env = Env::of(ui);
     ContentPainterCx::new(ui.painter().clone(), &env, Ink::OnPanel).with_draw(|draw| {
         let run = TextRun::new(label.as_str()).role(TypeRole::BodyStrong);
-        let run = if crate::appearance::is_graphite(&env) { run.data_color(DataColor::new(rgba_color(crate::appearance::graphite::TITLE_TEXT))) } else { run };
         let layout = draw.layout(&run, ui.available_width());
         let (_, rect) = ui.allocate_space(layout.galley.size());
         draw.galley(egui::pos2(draw.text_x(rect, &run, &layout), rect.top()), &layout);
@@ -92,14 +86,13 @@ pub(crate) fn compound_field(ui: &mut Ui, label: &'static str) -> Field<'static>
 pub(crate) fn checkbox(ui: &mut Ui, label: impl Into<Label>, value: bool, enabled: bool) -> EditEvents<bool> {
     let label = label.into();
     if crate::appearance::is_graphite(&Env::of(ui)) {
-        let ink = DataColor::new(rgba_color(crate::appearance::graphite::TITLE_TEXT));
-        return crate::toolbar::checkbox::square(ui, label.clone(), value, enabled, || Text::new(label.clone()).role(TypeRole::BodyStrong).hue(ink.into()));
+        return crate::toolbar::checkbox::square(ui, label.clone(), value, enabled, || Text::new(label.clone()).role(TypeRole::BodyStrong));
     }
     Row::new()
         .enabled(enabled)
         .show(ui, |ui, body| {
             let side = SideLabel::new().kind(LabelKind::Hidden).layout(FieldLayout::After);
-            let text = setting(ui, Text::new(label.clone()));
+            let text = Text::new(label.clone()).role(TypeRole::BodyStrong);
             body.labelled_with(ui, "flag", label.clone(), side, Checkbox::new(Bind::given(value)), text).events
         })
         .inner
@@ -114,7 +107,7 @@ pub(crate) fn line<R>(ui: &mut Ui, mut lead: impl FnMut(&mut Ui) -> R, mut actio
     let env = Env::of(ui);
     let mut row = Row::new().gap(Gap::Tight).fill_width();
     if crate::appearance::is_graphite(&env) {
-        row = row.least_height(LeastHeight::Points(env.tokens.size.button));
+        row = row.least_height(LeastHeight::Points(crate::toolbar::field_height(&env.tokens)));
     }
     row.show(ui, |ui, _| {
         let shown = Stack::new().fill_width().show(ui, |ui, _| lead(ui)).inner;

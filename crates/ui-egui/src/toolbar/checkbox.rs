@@ -1,17 +1,47 @@
 //! Match Graphite checkboxes to the square toolbar buttons, leaving icons and slider thumbs alone.
 
 use craft_behavior::value::{EditEvent, EditEvents, Mixed};
-use craft_theme::ControlSize;
-use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, Gap, LeastHeight, Props as _, Show as _, ShowContainer as _};
-use craft_ui::contract::{Component as _, Looks};
+use craft_theme::{ControlSize, Rgba};
+use craft_ui::choice::{Checkbox, ChoiceLook, Radio};
+use craft_ui::contract::{Bind, EditResponse, Gap, LeastHeight, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Component as _, Looks, pressed};
 use craft_ui::display::Text;
 use craft_ui::layout_components::Row;
-use craft_ui::runtime::env::{Env, Label};
-use craft_ui::style::UiTokens;
+use craft_ui::runtime::env::{Env, Label, with_values};
+use craft_ui::style::{UiTokens, rgba_color};
 use egui::Ui;
 
+/// Checked and empty indicators share the same held fill.
+fn indicator_colors(colors: &mut craft_theme::ColorTokens, held: bool) {
+    colors.text.on_accent_indicator = super::ACTIVE_GLYPH;
+    colors.text.on_accent_fill = super::ACTIVE_GLYPH;
+    if held {
+        colors.state.pressed = colors.surface.canvas;
+        colors.accent.indicator_pressed = colors.surface.canvas;
+        colors.accent.fill_pressed = colors.surface.canvas;
+    } else {
+        colors.state.pressed = colors.surface.sunken;
+    }
+}
+
+fn radio<T: craft_behavior::Value>(looks: &mut Looks) {
+    looks.style::<Radio<T>>(|cx, key| {
+        if !crate::appearance::is_graphite_style(cx) {
+            return Radio::style(cx, key);
+        }
+        let mut tokens = cx.tokens.tokens().as_ref().clone();
+        indicator_colors(&mut tokens.color, cx.env::<super::ButtonHeld>().0);
+        let tokens = UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
+        let mut face = *cx;
+        face.tokens = &tokens;
+        Radio::style(&face, key)
+    });
+}
+
 pub(super) fn install(looks: &mut Looks) {
+    radio::<String>(looks);
+    #[cfg(target_arch = "wasm32")]
+    radio::<bool>(looks);
     looks.style::<Checkbox<'_>>(|cx, key| {
         if key.quiet || !crate::appearance::is_graphite_style(cx) {
             return Checkbox::style(cx, key);
@@ -19,7 +49,20 @@ pub(super) fn install(looks: &mut Looks) {
 
         // Craft draws the well at the icon size. Change just this style's copy of the tokens.
         let mut tokens = cx.tokens.tokens().as_ref().clone();
-        let side = cx.control_of(ControlSize::Sm).height;
+        if cx.env::<super::ButtonNavigation>().0 {
+            tokens.color.line.focus = Rgba::TRANSPARENT;
+        }
+        indicator_colors(&mut tokens.color, cx.env::<super::ButtonHeld>().0);
+        let mut side = cx.control_of(ControlSize::Sm).height;
+        if cx.env::<ChoiceLook>() == ChoiceLook::Fill {
+            // Keep the native mark and focus ring. The full-sized backing supplies the fill and edge.
+            side -= tokens.space.gap.tight;
+            tokens.stroke.medium = 0.0;
+            tokens.color.surface.sunken = Rgba::TRANSPARENT;
+            tokens.color.state.pressed = Rgba::TRANSPARENT;
+            tokens.color.accent.fill = Rgba::TRANSPARENT;
+            tokens.color.accent.fill_pressed = Rgba::TRANSPARENT;
+        }
         tokens.size.icon.sm = side;
         tokens.size.icon.md = side;
         let tokens = UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
@@ -27,6 +70,36 @@ pub(super) fn install(looks: &mut Looks) {
         sized.tokens = &tokens;
         Checkbox::style(&sized, key)
     });
+}
+
+/// Use the same sunken well and hairline as Search, and fill the entire square when checked.
+pub(crate) fn show_at(ui: &mut Ui, check: Checkbox<'_>, slot: egui::Rect, checked: bool) -> EditResponse<bool> {
+    let env = Env::of(ui);
+    // Craft draws the new check mark on the release frame. Resolve its backing from the same
+    // edit, since the caller's value still describes the frame before the click.
+    let backing = (!craft_ui::runtime::measure::active(ui.ctx())).then(|| ui.painter().add(egui::Shape::Noop));
+    let out = with_values(
+        ui,
+        |values| {
+            values.set(if env.enabled || checked { ChoiceLook::Fill } else { ChoiceLook::Well });
+        },
+        |ui| check.size(ControlSize::Sm).show_at(ui, slot),
+    );
+    if let Some(backing) = backing {
+        let colors = &env.tokens.color;
+        let radius = env.tokens.shape.radius.control;
+        // Craft can still report a press on the release frame. Only a held pointer gets the pressed fill.
+        if env.enabled && !env.read_only && pressed(&out.response) && super::ButtonHeld::visible(&env) {
+            ui.painter().set(backing, egui::Shape::rect_filled(slot, radius, rgba_color(colors.surface.canvas)));
+        } else if out.events.landed().copied().unwrap_or(checked) {
+            let fill = if env.enabled { colors.accent.fill } else { colors.text.disabled };
+            ui.painter().set(backing, egui::Shape::rect_filled(slot, radius, rgba_color(fill)));
+        } else if env.enabled {
+            let edge = egui::Stroke::new(env.tokens.stroke.thin, rgba_color(colors.line.control_edge));
+            ui.painter().set(backing, egui::epaint::RectShape::new(slot, radius, rgba_color(colors.surface.sunken), edge, egui::StrokeKind::Inside));
+        }
+    }
+    out
 }
 
 pub(crate) fn bound(ui: &mut Ui, label: &'static str, value: &mut bool) {
@@ -43,15 +116,22 @@ pub(crate) fn toggle(ui: &mut Ui, label: &'static str, value: bool) -> EditEvent
     }
 }
 
+/// Reserve the existing toolbar targets and picker columns even when regular text is narrower.
+pub(crate) fn caption_size(ui: &Ui, label: &'static str) -> egui::Vec2 {
+    let regular = Text::new(label).measure_in(ui, craft_behavior::Proposal::Ideal);
+    let strong = Text::new(label).role(craft_ui::style::TypeRole::BodyStrong).measure_in(ui, craft_behavior::Proposal::Ideal);
+    regular.max(strong)
+}
+
 /// A field can supply the label separately from the square.
-pub(crate) fn indicator(ui: &mut Ui, check: Checkbox<'_>) -> EditEvents<bool> {
+pub(crate) fn indicator(ui: &mut Ui, check: Checkbox<'_>, checked: bool) -> EditEvents<bool> {
     let env = Env::of(ui);
     if !crate::appearance::is_graphite(&env) {
         return check.show(ui).events;
     }
     let side = env.tokens.size.control.sm;
     let slot = Row::new().least_points(side).least_height(LeastHeight::Points(side)).show(ui, |_, _| {}).output.rect;
-    check.size(ControlSize::Sm).show_at(ui, slot).events
+    show_at(ui, check, slot, checked).events
 }
 
 /// Use a toolbar-sized checkbox in a full control row. Craft's default label
@@ -67,7 +147,7 @@ pub(crate) fn square(ui: &mut Ui, label: Label, value: bool, enabled: bool, text
                 egui::Rect::from_center_size(slot.center(), size)
             };
             let slot = cell(ui, egui::Vec2::splat(control.sm));
-            let mut check = Checkbox::new(Bind::given(value)).size(ControlSize::Sm).label(label.clone()).show_at(ui, slot);
+            let mut check = show_at(ui, Checkbox::new(Bind::given(value)).label(label.clone()), slot, value);
             let mut text = text();
             let size = text.measure_in(ui, craft_behavior::Proposal::Ideal);
             let label_rect = cell(ui, size);
@@ -88,4 +168,46 @@ pub(crate) fn square(ui: &mut Ui, label: Label, value: bool, enabled: bool, text
         })
         .inner
         .unwrap_or_default()
+}
+
+#[test]
+fn stack_shows_its_outer_ring_for_keyboard_focus_but_not_a_click() {
+    use crate::{MaterialCraftApp, UiState};
+    use egui::accesskit::Role;
+    use egui_kittest::{Harness, kittest::Queryable as _};
+
+    let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.ui.windows.home = false;
+        app
+    });
+    harness.run_steps(4);
+
+    let ring = |h: &Harness<'_, MaterialCraftApp>| {
+        let slot = h.get_by_role_and_label(Role::CheckBox, "Stack").rect();
+        h.output().shapes.iter().any(|s| {
+            let egui::Shape::Rect(r) = &s.shape else { return false };
+            r.rect.contains_rect(slot)
+                && r.rect.center().distance(slot.center()) < 1.0
+                && r.rect.width() > slot.width()
+                && !r.stroke.is_empty()
+                && s.clip_rect.contains_rect(r.rect)
+        })
+    };
+
+    harness.get_by_role_and_label(Role::CheckBox, "Stack").focus();
+    harness.run_steps(2);
+    assert!(ring(&harness));
+
+    let before = harness.state().ui.prefs.align_stack;
+    harness.key_press(egui::Key::Space);
+    harness.run_steps(2);
+    assert_ne!(harness.state().ui.prefs.align_stack, before);
+    assert!(ring(&harness));
+
+    harness.get_by_role_and_label(Role::CheckBox, "Stack").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().ui.prefs.align_stack, before);
+    assert!(!ring(&harness));
 }

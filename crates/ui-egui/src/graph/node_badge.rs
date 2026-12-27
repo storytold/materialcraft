@@ -11,7 +11,7 @@ use egui::{Color32, CornerRadius, Painter, Rect};
 #[derive(craft_ui::contract::MemoProps)]
 pub(crate) struct NodeBadge {
     glyph: Option<IconId>,
-    routing_dot: bool,
+    routing_dot: Option<IconSpec<'static>>,
     tone: Color32,
     ink: Color32,
 }
@@ -19,19 +19,25 @@ pub(crate) struct NodeBadge {
 impl NodeBadge {
     pub(super) fn new(node: NodeType<'_>, palette: &NodePalette, cx: &StyleCx<'_>) -> Self {
         let tone = palette.tone(node);
-        let ink = palette.material.glyph_ink(tone, cx.contrast());
+        let ink = palette.swatch_ink(tone, cx);
 
         // Each vector includes its optical margins. Give it the entire leading slot.
-        Self { glyph: node.icon(), routing_dot: node.is_routing_dot(), tone: rgba_color(tone), ink: rgba_color(ink) }
+        let glyph = node.icon();
+        let routing_dot = glyph.as_ref().filter(|_| node.is_routing_dot()).map(|id| Self::dot_icon(id.clone(), palette, cx));
+        Self { glyph, routing_dot, tone: rgba_color(tone), ink: rgba_color(ink) }
+    }
+
+    /// Routing dots have no coloured square, so contrast them against the panel itself.
+    pub(super) fn dot_icon(id: IconId, palette: &NodePalette, cx: &StyleCx<'_>) -> IconSpec<'static> {
+        let icon = IconSpec::svg(id);
+        if crate::appearance::is_graphite_style(cx) { icon.data_color(rgba_color(palette.swatch_ink(cx.tokens.color.surface.panel, cx)).into()) } else { icon }
     }
 
     pub(super) fn icon(&self) -> IconSpec<'_> {
-        if self.routing_dot
-            && let Some(glyph) = &self.glyph
-        {
-            return IconSpec::svg(glyph.clone());
+        match &self.routing_dot {
+            Some(icon) => icon.clone(),
+            None => IconSpec::glyph(self),
         }
-        IconSpec::glyph(self)
     }
 }
 

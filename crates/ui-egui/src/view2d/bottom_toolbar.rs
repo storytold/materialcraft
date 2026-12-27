@@ -3,21 +3,19 @@
 use craft_behavior::IconId;
 use craft_behavior::kurbo::Size;
 use craft_ui::bars::{Bar, BarKind};
-use craft_ui::buttons::PopupMark;
 use craft_ui::canvas::{ViewCommands, ViewTarget};
-use craft_ui::contract::{Gap, Pad, PopupKind, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Gap, Pad, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::Divider;
 use craft_ui::menu::MenuItem;
-use craft_ui::primitives::{Glyph, IconSpec};
+use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::env::Env;
-use craft_ui::style::UiTokens;
 use craft_ui::text::ZoomField;
-use egui::emath::GuiRounding as _;
 use egui::{Rect, Sense, Ui, vec2};
 use serde_json::json;
 
 use super::shown::Shown;
 use crate::MaterialCraftApp;
+use crate::app_icons::zoom_icon;
 use crate::i18n::{tr, trf};
 use crate::state::ImageCamera;
 use crate::toolbar::{option_button, option_toggle};
@@ -38,41 +36,11 @@ enum Act {
     Fit,
 }
 
-/// The size of the zoom field, in points
-const ZOOM_FIELD: egui::Vec2 = vec2(76.0, 22.0);
+/// Space for the percentage and unit. Height follows the adjacent toolbar buttons.
+const ZOOM_WIDTH: f32 = 76.0;
 
 fn icon(name: &'static str) -> IconSpec<'static> {
     IconSpec::svg(IconId::new(name))
-}
-
-/// Draw the ring and sign at the final display scale. The small SVG left only a
-/// fraction of a pixel for the crossbar at 1×, especially beside a fractional split.
-#[derive(craft_ui::contract::MemoProps)]
-struct ZoomGlyph {
-    plus: bool,
-}
-
-impl Glyph for ZoomGlyph {
-    fn paint(&self, painter: &egui::Painter, tokens: &UiTokens, rect: Rect, ink: egui::Color32, _: bool) {
-        let scale = painter.pixels_per_point();
-        let center = rect.center().round_to_pixels(scale);
-        let side = tokens.size.icon.lg;
-        let edge = tokens.stroke.medium;
-        painter.circle_stroke(center, (side - edge) * 0.5, egui::Stroke::new(edge, ink));
-        let bar = vec2(side * 0.5, tokens.stroke.thick);
-        painter.rect_filled(Rect::from_center_size(center, bar).round_to_pixels(scale), 0, ink);
-        if self.plus {
-            painter.rect_filled(Rect::from_center_size(center, vec2(bar.y, bar.x)).round_to_pixels(scale), 0, ink);
-        }
-    }
-}
-
-fn zoom_icon(ui: &Ui, plus: bool) -> IconSpec<'static> {
-    if crate::appearance::is_graphite(&Env::of(ui)) {
-        IconSpec::glyph(if plus { &ZoomGlyph { plus: true } } else { &ZoomGlyph { plus: false } })
-    } else {
-        icon(if plus { "plus-circle" } else { "minus-circle" })
-    }
 }
 
 /// A toggle button for one boolean `view.2d` setting, named by its tooltip text
@@ -139,14 +107,8 @@ fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
 
     // The icon alone cannot identify the active channel
     let tooltip = trf("Channels shown: {channel}", &[("channel", &tr(label))]);
-    let opener = option_button(icon("mc-layers"))
-        .label(name)
-        .tooltip(tooltip)
-        .popup(PopupKind::Menu)
-        .popup_mark(PopupMark::Menu)
-        .choice(tr(label))
-        .selected(current != "rgba")
-        .show(ui);
+    let button = option_button(icon("mc-layers")).label(name).tooltip(tooltip).choice(tr(label));
+    let opener = crate::toolbar::selectable_menu_tool(ui, button, current != "rgba").show(ui);
 
     // The measuring pass has no rows and would clear the open menu's keyboard shortcuts
     if !craft_ui::runtime::measure::effect(ui.ctx(), "2D channel menu") {
@@ -197,9 +159,8 @@ fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engi
         acts.push(Act::Zoom(ViewCommands::ZoomOut));
     }
 
-    let (slot, _) = ui.allocate_exact_size(vec2(ZOOM_FIELD.x, Env::of(ui).tokens.size.control.sm), Sense::hover());
-    let field = ZoomField::new(tr("Zoom"), image.map(|(view, _)| view), image.map_or(Size::ZERO, |(_, document)| document))
-        .show_at(ui, Rect::from_center_size(slot.center(), ZOOM_FIELD));
+    let (slot, _) = ui.allocate_exact_size(vec2(ZOOM_WIDTH, Env::of(ui).tokens.size.control.sm), Sense::hover());
+    let field = ZoomField::new(tr("Zoom"), image.map(|(view, _)| view), image.map_or(Size::ZERO, |(_, document)| document)).show_at(ui, slot);
     if let Some(view) = field.view.value() {
         acts.push(Act::Field(*view));
     }

@@ -5,7 +5,7 @@ use craft_ui::contract::{Props as _, Show as _};
 use craft_ui::display::{Shade, Text};
 use craft_ui::notices::Notice;
 use craft_ui::runtime::env::Env;
-use egui::{Align, LayerId, Layout, Rect, Ui, UiBuilder};
+use egui::{Align, Layout, Rect, Ui, UiBuilder};
 use materialcraft_engine::{
     FunctionGraphTarget,
     core::{FunctionGraph, Graph},
@@ -36,9 +36,9 @@ pub(super) fn show(ui: &mut Ui, canvas: Rect, document: &Graph, target: &Functio
         .ceil()
         .min(area.width());
 
-    let layer = LayerId::new(ui.layer_id().order, ui.scope_id().with("function-output"));
-    ui.ctx().set_sublayer(ui.layer_id(), layer);
-    let mut corner = ui.new_child(UiBuilder::new().layer_id(layer).max_rect(area.with_max_x(area.left() + width)).layout(Layout::bottom_up(Align::Min)));
+    // A separate interaction layer would intercept clicks that should focus the canvas.
+    let mut corner =
+        ui.new_child(UiBuilder::new().id_salt("function-output").max_rect(area.with_max_x(area.left() + width)).layout(Layout::bottom_up(Align::Min)));
     corner.set_clip_rect(ui.clip_rect().intersect(canvas));
     corner.spacing_mut().item_spacing.y = env.tokens.space.gap.tight;
     for warning in warnings.into_iter().rev() {

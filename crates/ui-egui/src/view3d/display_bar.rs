@@ -1,9 +1,9 @@
 //! The bar under the 3D view: what the picture shows (shading data or the lit material, the channels, the color
 //! space) on the left, how far the render is on the right
 
+use crate::toolbar::dropdown::Picker as _;
 use craft_behavior::IconId;
-use craft_ui::buttons::PopupMark;
-use craft_ui::contract::{Bind, Entry, PopupKind, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft_ui::menu::MenuItem;
 use craft_ui::pickers::Select;
 use craft_ui::primitives::IconSpec;
@@ -35,22 +35,19 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
         moving = Toolbar::Display.grip(ui, &mut app.ui.view_toolbars);
         shading_menu(app, ui);
         channel_menu(app, ui);
-        color_space_menu(app, ui, side);
+        color_space_menu(app, ui);
     });
     moving
 }
 
 /// Keep the menu mark in the square so the glyph stays centered like its neighbors.
 fn menu_button(ui: &mut Ui, glyph: &'static str, name: &'static str, shown: &'static str, unusual: bool) -> egui::Response {
-    crate::toolbar::option_button(IconSpec::svg(IconId::new(glyph)))
-        .label(tr(name))
-        .description(tr(shown).to_string())
-        .tooltip(format!("{}: {}", tr(name), tr(shown)))
-        .selected(unusual)
-        .popup(PopupKind::Menu)
-        .popup_mark(PopupMark::Menu)
-        .show(ui)
-        .response
+    let button = crate::toolbar::option_button(IconSpec::svg(IconId::new(glyph))).label(tr(name)).description(tr(shown).to_string()).tooltip(format!(
+        "{}: {}",
+        tr(name),
+        tr(shown)
+    ));
+    crate::toolbar::selectable_menu_tool(ui, button, unusual).show(ui).response
 }
 
 /// Choose shading data of the mesh to show in place of the lit material
@@ -85,11 +82,19 @@ fn channel_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 /// Choose how rendered light becomes display colors
-fn color_space_menu(app: &mut MaterialCraftApp, ui: &mut Ui, height: f32) {
+fn color_space_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let env = Env::of(ui);
+    let side = env.tokens.size.control.sm;
     let entries: Vec<Entry<String>> = ColorSpace::ALL.iter().map(|space| Entry::new(space.id().to_string(), tr(space.label()))).collect();
     let current = app.session.view3d.color_space.id().to_string();
-    let (rect, _) = ui.allocate_exact_size(vec2(COLOR_SPACE_WIDTH, height), Sense::hover());
-    let picked = Select::new(tr("Color space"), Bind::given(current), &entries).show_at(ui, rect);
+    // The toolbar clips to the button height. Center the field's two edges in the bar padding.
+    let (slot, _) = ui.allocate_exact_size(vec2(COLOR_SPACE_WIDTH, side), Sense::hover());
+    let edge = if crate::appearance::is_graphite(&env) { (crate::toolbar::field_height(&env.tokens) - side) * 0.5 } else { 0.0 };
+    let inset = vec2(0.0, edge);
+    let clip = ui.clip_rect();
+    ui.set_clip_rect(clip.expand2(inset));
+    let picked = Select::new(tr("Color space"), Bind::given(current), &entries).show_picker_at(ui, slot.expand2(inset));
+    ui.set_clip_rect(clip);
     if let Some(space) = picked.events.committed() {
         app.run("view.3d", json!({"colorSpace": space}));
     }
@@ -106,8 +111,7 @@ fn render_progress(ui: &mut Ui, height: f32, fraction: Option<f32>) {
     let env = Env::of(ui);
     let colors = env.tokens.color;
     let radius = env.tokens.shape.radius.control;
-    let swatch = if crate::appearance::is_graphite(&env) { crate::appearance::graphite::FOOTER_SWATCH } else { colors.surface.control };
-    ui.painter().rect_filled(rect, radius, rgba_color(swatch));
+    ui.painter().rect_filled(rect, radius, rgba_color(colors.surface.control));
     if let Some(done) = fraction {
         let filled = Rect::from_min_size(rect.min, vec2(rect.width() * done, rect.height()));
         ui.painter().rect_filled(filled, radius, rgba_color(colors.accent.indicator));

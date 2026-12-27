@@ -443,6 +443,7 @@ fn graph_search_takes_a_listed_variable_and_its_options() {
     let search = harness.get_by_label("Search in the graph").rect();
     let arrow = harness.get(By::new().role(egui::accesskit::Role::Button).label("Variables")).rect();
     let menu = harness.get(By::new().role(egui::accesskit::Role::Dialog).label("Variables")).rect();
+    assert!(search.contains_rect(arrow), "the Variables button {arrow:?} belongs inside Graph Search {search:?}");
     assert!((menu.left() - search.left()).abs() < 2.0 && (menu.right() - arrow.right()).abs() < 2.0, "menu {menu:?}, search {search:?}, arrow {arrow:?}");
     harness.get(By::new().role(egui::accesskit::Role::MenuItem).label("$size")).click();
     harness.run_steps(3);

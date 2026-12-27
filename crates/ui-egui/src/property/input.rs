@@ -17,20 +17,68 @@ use std::ops::RangeInclusive;
 /// The captions of a vector's components, in index order.
 const AXES: [&str; 4] = ["X", "Y", "Z", "W"];
 
-/// Give every choice a button face while keeping one keyboard stop for the group.
-pub(super) fn button_choices<'a, T: craft_behavior::Value>(ui: &mut Ui, label: impl Into<Label>, value: Bind<'a, T>, entries: &'a [Entry<T>]) -> EditEvents<T> {
-    let env = craft_ui::runtime::env::Env::of(ui);
-    // Share a plate between neighbours without changing their individual hit targets or focus rings
-    let plate = crate::appearance::is_graphite(&env).then(|| ui.painter().add(egui::Shape::Noop));
-    let shown = Segmented::new(label, value, entries).look(SegmentedLook::Buttons).sizing(Sizing::FillWidth).show(ui);
-    if let Some(plate) = plate
-        && shown.response.rect.height() <= env.tokens.size.control.md
-    {
-        let radius = craft_ui::style::UiTokens::corner(env.tokens.shape.radius.button);
-        let fill = craft_ui::style::rgba_color(env.tokens.color.surface.control);
-        ui.painter().set(plate, egui::Shape::rect_filled(shown.response.rect, radius, fill));
+/// Craft lays out segments with the height of an input. Button groups share the push button height.
+pub(crate) fn install_button_choices(looks: &mut craft_ui::contract::Looks) {
+    fn install<T: craft_behavior::Value>(looks: &mut craft_ui::contract::Looks) {
+        use craft_ui::{contract::Component as _, style::UiTokens};
+        looks.style::<Segmented<'_, T>>(|cx, key| {
+            if !crate::appearance::is_graphite_style(cx) {
+                return Segmented::style(cx, key);
+            }
+
+            let mut tokens = cx.tokens.tokens().as_ref().clone();
+            tokens.size.control.sm = tokens.size.button;
+            tokens.size.control.md = tokens.size.button;
+            let tokens = UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
+            let mut sized = *cx;
+            sized.tokens = &tokens;
+            Segmented::style(&sized, key)
+        });
     }
-    shown.events
+    install::<bool>(looks);
+    install::<i32>(looks);
+    install::<super::graph::InputTab>(looks);
+}
+
+/// Give every choice a button face while keeping one keyboard stop for the group.
+pub(super) fn button_choices<'a, T: craft_behavior::Value>(
+    ui: &mut Ui,
+    label: impl Into<Label>,
+    mut value: Bind<'a, T>,
+    entries: &'a [Entry<T>],
+) -> EditEvents<T> {
+    let label = label.into();
+    let mut show = |ui: &mut Ui| Segmented::new(label.clone(), value.reborrowed(), entries).look(SegmentedLook::Buttons).sizing(Sizing::FillWidth).show(ui);
+    let env = craft_ui::runtime::env::Env::of(ui);
+    if !crate::appearance::is_graphite(&env) {
+        return show(ui).events;
+    }
+    // Craft retains a segment's pressed flag through the release pass. Use the pressed
+    // shade only while the pointer is down so a click on the selected choice ends blue.
+    let held = crate::toolbar::ButtonHeld::visible(&env);
+    let theme = super::section::themes(ui).map(|themes| if held { themes.choices_pressed } else { themes.choices }).unwrap_or_default();
+    Stack::new()
+        .fill_width()
+        .theme(theme)
+        .show(ui, |ui, _| {
+            // Keep a continuous plate across the gaps, with one native keyboard stop for the row.
+            let plate = ui.painter().add(egui::Shape::Noop);
+            let shown = show(ui);
+
+            // The faces and radio states come from the selection before this pass's edit.
+            // Let the caller apply the edit, then show the updated selection in the same frame.
+            if shown.events.landed().is_some() {
+                craft_ui::runtime::frame::discard_pass(ui.ctx(), "Properties choice changed");
+            }
+            if shown.response.rect.height() <= env.tokens.size.button {
+                let radius = craft_ui::style::UiTokens::corner(env.tokens.shape.radius.button);
+                let fill = craft_ui::style::rgba_color(env.tokens.color.surface.control);
+                ui.painter().set(plate, egui::Shape::rect_filled(shown.response.rect, radius, fill));
+            }
+            shown.events
+        })
+        .inner
+        .unwrap_or_default()
 }
 
 /// One control per exposed input value under its caption, italic with a trailing " *" while `unsaved`, with `actions`

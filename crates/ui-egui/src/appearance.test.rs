@@ -27,12 +27,19 @@ fn labels_remain_readable_on_fields_panels_and_active_controls() {
     use craft_theme::{Appearance, Contrast, Mode, Size, contrast_ratio, resolve};
 
     for (id, mode) in [(super::ARTCRAFT, Mode::Dark), (super::PRO, Mode::Light)] {
-        let theme = super::app_theme(&super::theme(id)).expect("built-in theme");
+        let theme = super::app_theme(&super::theme(id), super::Accent::Theme).expect("built-in theme");
         let appearance = Appearance { mode, contrast: Contrast::Standard, size: Size::Compact, text_size: Default::default(), reduced_motion: false };
         let colors = resolve(&theme, appearance, None).tokens.color;
+        for status in [colors.status.good, colors.status.warn, colors.status.bad, colors.status.info] {
+            assert!(contrast_ratio(status.text, status.soft) >= 4.5);
+            for fill in [status.solid, status.solid_hover, status.solid_pressed] {
+                assert!(contrast_ratio(colors.text.on_status, fill) >= 4.5, "status action on {fill:?} in {mode:?}");
+            }
+        }
         for (ink, surface) in [
             (colors.text.normal, colors.surface.panel),
             (colors.text.muted, colors.surface.panel),
+            (colors.text.muted, colors.surface.raised),
             (colors.text.normal, colors.surface.sunken),
             (colors.text.normal, colors.surface.background),
             (colors.text.on_selected, colors.state.selected),
@@ -40,5 +47,22 @@ fn labels_remain_readable_on_fields_panels_and_active_controls() {
         ] {
             assert!(contrast_ratio(ink, surface) >= 4.5, "{ink:?} on {surface:?} in {mode:?}");
         }
+    }
+}
+
+#[test]
+fn graphite_accents_keep_controls_and_text_readable_across_scopes() {
+    use craft_theme::{Appearance, Contrast, Mode, Size, contrast_ratio, resolve};
+    let appearance = Appearance { mode: Mode::Dark, contrast: Contrast::Standard, size: Size::Compact, text_size: Default::default(), reduced_motion: false };
+    for accent in super::Accent::ALL {
+        let theme = super::app_theme(&super::theme(super::ARTCRAFT), accent).unwrap();
+        let colors = resolve(&theme, appearance, None).tokens.color;
+        let fill = colors.accent.fill;
+        assert_eq!(fill, super::graphite::accent_fill(accent), "{accent:?} swatch");
+        for color in [colors.surface.knob, colors.accent.indicator, colors.line.focus, colors.state.selected, colors.surface.primary] {
+            assert_eq!(color, fill, "{accent:?} control ink");
+        }
+        assert!(contrast_ratio(colors.text.normal, fill) >= 4.5, "{accent:?} text on {fill:?}");
+        assert!(contrast_ratio(fill, colors.surface.sunken) >= 3.0, "{accent:?} against a field");
     }
 }

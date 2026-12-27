@@ -5,14 +5,15 @@ use craft_color_ui::ui::{AreaMode, ChannelRow, ChannelRule, ColorArea, ColorStri
 use craft_theme::{ModelValues, Srgba};
 use craft_ui::buttons::IconButton;
 use craft_ui::choice::{Checkbox, SwatchFace};
-use craft_ui::contract::{Bind, Gap, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Gap, LabelScheme, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::dialog::Dialog;
-use craft_ui::display::{Picture, PictureSize};
+use craft_ui::display::{Picture, PictureSize, Text};
+use craft_ui::form::FieldGroup;
 use craft_ui::layout_components::{Grid, Row, Stack};
 use craft_ui::list::{ThumbAspect, ThumbSize};
 use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
-use craft_ui::runtime::env::Env;
-use craft_ui::text::TextField;
+use craft_ui::runtime::env::{Env, with_values};
+use craft_ui::text::{NumberLook, TextField};
 use egui::Ui;
 use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
 
@@ -136,14 +137,13 @@ pub(crate) fn display_input(
 }
 
 fn mode_checkboxes(ui: &mut Ui, modes: &mut ColorModes, stacked: bool) {
-    // Measure the body caption separately from the checkbox indicator
     let env = Env::of(ui);
-    let indicator =
-        if crate::appearance::is_graphite(&env) { env.tokens.size.control.sm } else { Checkbox::new(Bind::given(false)).measure_in(ui, Proposal::Ideal).x };
+    let dark = crate::appearance::is_graphite(&env);
+    let indicator = if dark { env.tokens.size.control.sm } else { Checkbox::new(Bind::given(false)).measure_in(ui, Proposal::Ideal).x };
     let gap = env.tokens.space.gap.inline;
     let caption = ["sRGB", "Float", "HSV"]
         .into_iter()
-        .map(|name| craft_ui::display::Text::new(tr(name)).role(craft_ui::style::TypeRole::Body).measure_in(ui, Proposal::Ideal).x)
+        .map(|name| if dark { crate::toolbar::checkbox::caption_size(ui, tr(name)).x } else { Text::new(tr(name)).measure_in(ui, Proposal::Ideal).x })
         .fold(0.0, f32::max);
     let width = indicator.ceil() + gap + caption.ceil() + gap;
     let columns = vec![ColumnWidth::Fixed(width.ceil()); if stacked { 1 } else { 2 }];
@@ -359,7 +359,7 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, m
                 .show(ui);
             Row::new().show(ui, |ui, _| {
                 eyedropper(app, ui, control.id);
-                if icon(ui, "circle-half", "Invert") {
+                if icon(ui, "adjustment_invert", "Invert") {
                     control.set(Srgba::from_rgb_array(color.to_rgb_array().map(|v| 1.0 - v)).with_alpha(color.a));
                 }
                 if icon(ui, "circle-half-tilt", "Grayscale") {
@@ -375,7 +375,7 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, m
                 if icon(ui, "copy", "Copy color") && clipboard.offer(&[ClipItem::Text(color.to_hex().into())]).is_err() {
                     app.toast(tr("Could not copy the color"), true);
                 }
-                if icon(ui, "clipboard", "Paste color") {
+                if icon(ui, "import", "Paste color") {
                     match clipboard.read_text().ok().flatten().and_then(|s| Srgba::from_hex(&s)) {
                         Some(paste) => control.set(paste),
                         None => app.toast(tr("The clipboard contains no hex color"), true),
@@ -384,14 +384,28 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, m
             });
             mode_checkboxes(ui, modes, false);
         });
-        Stack::new().fill_width().show(ui, |ui, _| {
-            channels(control, ui, modes, false, control.channels != Channels::Rgb);
-            channels(control, ui, modes, true, false);
+        let dark = crate::appearance::is_graphite(&Env::of(ui));
+        let group = FieldGroup::new(tr("Color channels"));
+        let group = if dark { group.labels(LabelScheme::Inspector) } else { group };
+        group.show(ui, |ui, _| {
+            with_values(
+                ui,
+                |values| {
+                    if dark {
+                        values.set(NumberLook::Plain);
+                    }
+                },
+                |ui| {
+                    channels(control, ui, modes, false, control.channels != Channels::Rgb);
+                    channels(control, ui, modes, true, false);
+                },
+            );
             if control.channels == Channels::Swatch {
-                craft_ui::display::Text::new(tr("Alpha is saved with the swatch only. It does not affect the render.")).show(ui);
+                Text::new(tr("Alpha is saved with the swatch only. It does not affect the render.")).show(ui);
             }
 
-            let hex = TextField::new(tr("Hex color"), Bind::given(color.to_hex())).show(ui);
+            let hex = TextField::new(tr("Hex color"), Bind::given(color.to_hex()));
+            let hex = if dark { hex.sizing(Sizing::FillWidth) } else { hex }.show(ui);
             if let Some(text) = hex.events.committed() {
                 if let Some(chosen) = Srgba::from_hex(text) {
                     control.set(chosen);

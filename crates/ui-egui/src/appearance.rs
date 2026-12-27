@@ -7,6 +7,7 @@ use std::sync::{Arc, LazyLock};
 
 use crate::i18n::{self, tr};
 use crate::state::Prefs;
+use crate::theme::Accent;
 
 pub(crate) mod graphite;
 pub(crate) use graphite::{graph_theme, is_graphite, is_graphite_style};
@@ -67,15 +68,14 @@ fn selection(prefs: &Prefs) -> (ThemeId, ModeChoice, Size) {
 }
 
 /// Dock bodies use the two bar surfaces for sections and tools. The outer shell keeps its window fill.
-pub(crate) fn app_theme(id: &ThemeId) -> Option<craft_theme::ThemeDef> {
+pub(crate) fn app_theme(id: &ThemeId, accent: Accent) -> Option<craft_theme::ThemeDef> {
     if id.as_str() == ARTCRAFT {
-        let mut theme = graphite::ROOT.as_deref()?.clone();
+        let mut theme = graphite::root(accent)?.as_ref().clone();
         use craft_theme::ColorToken;
         theme.pins.get_mut(craft_theme::Mode::Dark).colors.extend([
-            (ColorToken::SurfaceBackground, graphite::SECTION),
-            (ColorToken::SurfaceChrome, graphite::TOOLBAR),
-            (ColorToken::LineDivider, graphite::PANEL_DIVIDER),
-            (ColorToken::TextNormal, graphite::TEXT),
+            (ColorToken::SurfaceBackground, graphite::RAISED),
+            (ColorToken::SurfaceChrome, graphite::PANEL),
+            (ColorToken::LineDivider, graphite::RAISED),
         ]);
         return Some(theme);
     }
@@ -88,7 +88,8 @@ pub(crate) fn app_theme(id: &ThemeId) -> Option<craft_theme::ThemeDef> {
 pub(crate) struct InspectorThemes {
     pub body: craft_ui::contract::ThemeScope,
     pub header: craft_ui::contract::ThemeScope,
-    pub picker: craft_ui::contract::ThemeScope,
+    pub choices: craft_ui::contract::ThemeScope,
+    pub choices_pressed: craft_ui::contract::ThemeScope,
     pub number_underline: Option<craft_theme::Rgba>,
 }
 
@@ -115,12 +116,12 @@ pub(crate) fn dock_themes(ui: &egui::Ui, prefs: &Prefs) -> (craft_ui::contract::
     use craft_ui::contract::ThemeScope;
     let (id, _, _) = selection(prefs);
     let mode = craft_ui::runtime::env::Env::of(ui).view().mode();
-    let key = egui::Id::unique(("dock-surfaces", &id, mode));
+    let key = egui::Id::unique(("dock-surfaces", &id, mode, prefs.accent));
     ui.data_mut(|data| {
         if let Some(scopes) = data.get_temp::<(ThemeScope, ThemeScope)>(key) {
             return Some(scopes);
         }
-        let theme = app_theme(&id)?;
+        let theme = app_theme(&id, prefs.accent)?;
         let mut shell = theme.clone();
         if id.as_str() == ARTCRAFT && mode == craft_theme::Mode::Dark {
             let colors = &mut shell.pins.get_mut(mode).colors;
@@ -159,29 +160,30 @@ pub(crate) fn inspector_themes(ui: &egui::Ui, prefs: &Prefs) -> InspectorThemes 
         if let Some(themes) = data.get_temp::<InspectorThemes>(key) {
             return Some(themes);
         }
-        let mut theme = app_theme(&id)?;
+        let mut theme = app_theme(&id, prefs.accent)?;
         let pins = &mut theme.pins.get_mut(mode).colors;
         if contrast == craft_theme::Contrast::Standard {
             pins.insert(ColorToken::StateDisabledFill, colors.surface.sunken);
         }
-        if graphite {
-            pins.insert(ColorToken::SurfaceChrome, colors.surface.panel);
-            // A disabled track shares the disabled text ink. Keep inherited values legible in the same neutral grey.
-            let inactive = craft_theme::ensure_contrast(colors.text.disabled, colors.surface.panel, craft_theme::text_contrast_min(contrast));
-            pins.insert(ColorToken::TextDisabled, inactive);
-        } else if darken {
+        if !graphite && darken {
             pins.insert(ColorToken::LineDivider, canvas);
         }
         let body = ThemeScope::new().theme(Arc::new(theme.clone()));
-        let picker = if graphite {
-            let mut picker = theme.clone();
-            let pins = &mut picker.pins.get_mut(mode).colors;
-            pins.insert(ColorToken::TextMuted, accent);
-            pins.insert(ColorToken::TextDisabled, colors.text.muted);
-            pins.insert(ColorToken::LineDivider, colors.line.control_edge);
-            ThemeScope::new().theme(Arc::new(picker))
+        let (choices, choices_pressed) = if graphite {
+            // In a segmented row the buttons already rest on the raised gray.
+            let mut choices = theme.clone();
+            choices.pins.get_mut(mode).colors.extend([
+                (ColorToken::StateHover, colors.state.pressed),
+                (ColorToken::LineControlEdge, craft_theme::Rgba::TRANSPARENT),
+                (ColorToken::AccentBorder, craft_theme::Rgba::TRANSPARENT),
+            ]);
+            let rest = ThemeScope::new().theme(Arc::new(choices.clone()));
+            let pressed = choices.pins.get_mut(mode);
+            pressed.colors.insert(ColorToken::StatePressed, canvas);
+            pressed.refs.insert(ColorToken::AccentFillPressed, ColorToken::StatePressed);
+            (rest, ThemeScope::new().theme(Arc::new(choices)))
         } else {
-            ThemeScope::default()
+            (ThemeScope::default(), ThemeScope::default())
         };
         let pins = &mut theme.pins.get_mut(mode).colors;
         let text = craft_theme::ensure_contrast(colors.text.normal, band, craft_theme::text_contrast_min(contrast));
@@ -190,9 +192,10 @@ pub(crate) fn inspector_themes(ui: &egui::Ui, prefs: &Prefs) -> InspectorThemes 
         pins.insert(ColorToken::TextMuted, disclosure);
         let themes = InspectorThemes {
             body,
+            choices,
+            choices_pressed,
             header: ThemeScope::new().theme(Arc::new(theme)),
-            picker,
-            number_underline: graphite.then_some(crate::properties::NUMBER_UNDERLINE),
+            number_underline: graphite.then_some(colors.surface.sunken),
         };
         data.insert_temp(key, themes.clone());
         Some(themes)
@@ -200,19 +203,57 @@ pub(crate) fn inspector_themes(ui: &egui::Ui, prefs: &Prefs) -> InspectorThemes 
     .unwrap_or_default()
 }
 
+/// Resolve swatches for the staged brightness, including the theme's actual default.
+/// Cache the small palette so opening the list does not rebuild a theme for every row or frame.
+pub(crate) fn accent_swatches(ui: &egui::Ui, prefs: &Prefs) -> [egui::Color32; Accent::ALL.len()] {
+    use craft_theme::{Appearance, Contrast, Mode};
+    let (id, mode, size) = selection(prefs);
+    let light = mode == ModeChoice::Light;
+    let key = egui::Id::unique(("accent-swatches", &id, light, size));
+    if let Some(swatches) = ui.data(|data| data.get_temp(key)) {
+        return swatches;
+    }
+    if id.as_str() == ARTCRAFT && mode == ModeChoice::Dark {
+        let swatches = Accent::ALL.map(|accent| craft_ui::style::rgba_color(graphite::accent_fill(accent)));
+        ui.data_mut(|data| data.insert_temp(key, swatches));
+        return swatches;
+    }
+    let theme = app_theme(&id, Accent::Theme);
+    let appearance = Appearance {
+        mode: if light { Mode::Light } else { Mode::Dark },
+        contrast: Contrast::Standard,
+        size,
+        text_size: Default::default(),
+        reduced_motion: false,
+    };
+    let swatches = Accent::ALL.map(|accent| {
+        let Some(theme) = &theme else { return accent.colors(!light).0 };
+        let accented = accent.seeds().map(|seeds| theme.with_accents(seeds));
+        let colors = craft_theme::resolve(accented.as_ref().unwrap_or(theme), appearance, None).tokens.color;
+        craft_ui::style::rgba_color(colors.accent.fill)
+    });
+    ui.data_mut(|data| data.insert_temp(key, swatches));
+    swatches
+}
+
 /// The root environment each frame, including the app's repeating shortcuts and number fields that keep Enter.
 pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     let (id, mode, density) = selection(prefs);
-    let mut root = RootEnv::new().theme(id).mode(mode).density(density).scale(Scale::new(prefs.ui_scale)).accents(prefs.accent.seeds());
+    let seeds = if id.as_str() == ARTCRAFT && mode == ModeChoice::Dark { None } else { prefs.accent.seeds() };
+    let mut root = RootEnv::new().theme(id).mode(mode).density(density).scale(Scale::new(prefs.ui_scale)).accents(seeds);
+    root.sizes = app_sizes().clone();
     if root.theme_id().as_str() == ARTCRAFT
-        && let Some(theme) = graphite::ROOT.as_ref()
+        && let Some(theme) = graphite::root(prefs.accent)
     {
         root.set_library_theme(Arc::clone(theme));
-        root.values.set(graphite::Graphite(true));
+        root.values.set(graphite::Graphite(Some(prefs.accent)));
         root.values.set(craft_ui::buttons::ActiveLook::Solid);
         root.values.set(craft_ui::style::TrackFill::Accent);
+        if mode == ModeChoice::Dark {
+            root.sizes = graphite::sizes().clone();
+            root.values.set(craft_ui::dialog::DialogHeaderLook::Band);
+        }
     }
-    root.sizes = app_sizes().clone();
     // App shortcuts repeat while held, as a held zoom key keeps zooming.
     root.shortcuts_repeat = true;
     // Enter in a number field commits it and leaves the window open, as production's windows never closed on Enter.

@@ -6,6 +6,7 @@ mod function_card;
 mod graph;
 mod graph_attributes;
 mod input;
+pub(crate) use input::install_button_choices;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
@@ -38,8 +39,6 @@ pub(crate) use pinned_properties::{PinnedProperties, is_pinned, toggle_pin};
 pub(crate) use section::{
     enabled_fields, number_events, picker, picker_field, plain_page, section, section_closed, show_slider, slider_events, slider_underline, with_controls,
 };
-
-pub(crate) const NUMBER_UNDERLINE: craft_theme::Rgba = craft_theme::Rgba::rgb(0x0c, 0x0c, 0x0d);
 
 use crate::{MaterialCraftApp, graph::editor_target::EditorTarget, i18n::tr};
 use craft_ui::buttons::{ActiveLook, TextToggleLook};

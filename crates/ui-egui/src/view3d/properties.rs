@@ -528,7 +528,7 @@ fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, index: 
     Row::new().show(ui, |ui, _| {
         Field::new(name.clone()).side(SideLabel::new().kind(LabelKind::Hidden)).sizing(Sizing::Content).show(ui, |ui, _| {
             let check = Checkbox::new(Bind::given(enabled)).label(name.clone()).tooltip(tr("Use this parameter; off reads as if the material had none"));
-            switched = crate::toolbar::checkbox::indicator(ui, check);
+            switched = crate::toolbar::checkbox::indicator(ui, check, enabled);
         });
         Stack::new().fill_width().show(ui, |ui, _| {
             if !parameter.rendered {

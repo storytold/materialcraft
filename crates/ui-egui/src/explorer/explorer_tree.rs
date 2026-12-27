@@ -1,17 +1,21 @@
 use super::{
     ExplorerState, ExplorerTarget, context_menu,
+    graph_warnings::GraphWarnings,
     read_only_package::{READ_ONLY_HINT, ReadOnlyPackage},
 };
-use crate::{MaterialCraftApp, graph_drag_payload::GraphDragPayload, i18n::tr};
+use crate::{
+    MaterialCraftApp,
+    graph_drag_payload::GraphDragPayload,
+    i18n::{tr, trf},
+};
 use craft_behavior::{DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
 use craft_theme::variant::Tone;
 use craft_ui::{
-    contract::{Bind, CollectionEvent, DropAt, DropKind, DropPlace, HoverKeys, LeadSource, ListDrag, Props as _, SelectMode, ShowContainer as _, ShownRow},
+    contract::{Bind, CollectionEvent, DropAt, DropKind, DropPlace, HoverKeys, LeadSource, ListDrag, Props as _, SelectMode, ShowContainer as _},
     list::{List, ListRow},
     menu::Menu,
     primitives::IconSpec,
     runtime::env::Env,
-    style::{StyleCx, rgba_color},
 };
 use egui::Ui;
 use materialcraft_engine::{
@@ -61,13 +65,6 @@ struct Row {
     modified: bool,
 }
 
-/// Links between visible tree rows, including siblings separated by an expanded subtree.
-#[derive(Clone, Copy, Default)]
-struct Branch {
-    parent: Option<usize>,
-    continues: bool,
-}
-
 /// The rows of every open package, in display order; rebuilt each pass from the session.
 struct ExplorerRows {
     rows: Vec<Row>,
@@ -93,22 +90,30 @@ pub(crate) fn package_row_name(package: &materialcraft_engine::core::Package, pa
 }
 
 impl ExplorerRows {
-    fn new(session: &Session, closed: &HashSet<ExplorerTarget>) -> Self {
+    fn new(session: &Session, closed: &HashSet<ExplorerTarget>, ctx: &egui::Context, preview_ready: bool) -> Self {
         let mut rows = Vec::new();
         let mut graph_paths = HashMap::new();
+        let cache_id = list_id().with("graph-warnings");
+        let mut cache = ctx.data_mut(|data| data.remove_temp::<HashMap<ExplorerTarget, GraphWarnings>>(cache_id)).unwrap_or_default();
         for (document, package, path, modified) in session.open_packages() {
+            let mut warnings = Vec::with_capacity(package.graphs.len());
+            let mut package_warnings = Vec::new();
             for (index, graph) in package.graphs.iter().enumerate() {
-                graph_paths.insert(ExplorerTarget::Graph { document, index }, graph.sbs_path());
+                let target = ExplorerTarget::Graph { document, index };
+                graph_paths.insert(target.clone(), graph.sbs_path());
+                let preview = if preview_ready && session.document_id == document {
+                    session.preview_cooked(index).map(|cooked| (session.preview_generation(), cooked))
+                } else {
+                    None
+                };
+                let warning = cache.entry(target).or_default().message(graph, preview);
+                if !warning.is_empty() {
+                    package_warnings.push(trf("{graph}: {warning}", &[("graph", &graph.name), ("warning", &warning)]));
+                }
+                warnings.push(warning);
             }
 
-            let warnings: Vec<String> = package
-                .graphs
-                .iter()
-                .map(|graph| {
-                    materialcraft_engine::function_inspection::warnings(graph).into_iter().flat_map(|(_, messages)| messages).collect::<Vec<_>>().join("\n")
-                })
-                .collect();
-            let package_warning = warnings.iter().filter(|warning| !warning.is_empty()).cloned().collect::<Vec<_>>().join("\n");
+            let package_warning = package_warnings.join("\n");
 
             let name = package_row_name(package, path, modified);
             let walk = Walk { document, package, folders: package.folder_paths(), warnings, closed };
@@ -120,6 +125,9 @@ impl ExplorerRows {
             rows.push(Row { target, name, icon: "mc-cube", depth: 0, has_children, open, warning: package_warning, path: path.map(str::to_string), modified });
             rows.append(&mut children);
         }
+
+        cache.retain(|target, _| graph_paths.contains_key(target));
+        ctx.data_mut(|data| data.insert_temp(cache_id, cache));
 
         let index = rows.iter().enumerate().map(|(at, row)| (row.target.clone(), at)).collect();
         ExplorerRows { rows, index, graph_paths: Arc::new(graph_paths) }
@@ -136,79 +144,27 @@ impl ExplorerRows {
             _ => row.icon,
         };
         let line = ListRow::new(row.name.clone()).depth(row.depth).icon(IconSpec::svg(IconId::new(icon)));
-        let line = if matches!(row.target, ExplorerTarget::Package { .. }) { line.strong(true).italic(row.modified) } else { line };
+        let line = if matches!(row.target, ExplorerTarget::Package { .. }) { line.strong(!graphite).italic(row.modified) } else { line };
         let line = if row.has_children { line.group(row.open) } else { line };
 
+        let mut warning = row.warning.clone();
         let line = match &row.path {
             Some(path) if ReadOnlyPackage::for_path(ctx, path) => {
                 let hint = tr(READ_ONLY_HINT);
-                line.icon(IconSpec::glyph(&ReadOnlyPackage)).description(hint).tooltip(format!("{path}\n{hint}"))
+                let line = line.icon(IconSpec::glyph(&ReadOnlyPackage)).tooltip(format!("{path}\n{hint}"));
+                if warning.is_empty() {
+                    line.description(hint)
+                } else {
+                    // The trailing icon supplies the row's description, including its read-only status
+                    warning = format!("{hint}\n{warning}");
+                    line
+                }
             }
             Some(path) => line.tooltip(path.clone()),
             None => line,
         };
 
-        if row.warning.is_empty() { line } else { line.trailing_icon(IconSpec::svg(IconId::new("mc-warning")), row.warning.clone()).trailing_tone(Tone::Warn) }
-    }
-
-    /// Keep the last row at each depth on the current path. A peer continues its branch
-    /// through the preceding subtree, even if those descendants are scrolled out of view.
-    fn branch_links(&self) -> Vec<Branch> {
-        let mut links = vec![Branch::default(); self.rows.len()];
-        let mut path: Vec<usize> = Vec::new();
-        for (at, row) in self.rows.iter().enumerate() {
-            if let Some(&peer) = path.get(row.depth) {
-                links[peer].continues = true;
-            }
-            path.truncate(row.depth);
-            links[at].parent = path.last().copied();
-            path.push(at);
-        }
-        links
-    }
-
-    /// Keep the elbow to the left of the disclosure, at the same column for every sibling.
-    /// The list retains all hit areas, focus and drag handling.
-    fn branches(&self, ui: &Ui, env: &Env, shown: &[ShownRow<ExplorerTarget>], selection: &Selection<ExplorerTarget>) {
-        let control = StyleCx::of_env(ui.ctx(), env).control();
-        let colors = &env.tokens.color;
-        let rtl = env.view().direction().is_rtl();
-        let links = self.branch_links();
-        for item in shown {
-            let Some(&at) = self.index.get(&item.key) else { continue };
-            let row = &self.rows[at];
-            if row.depth == 0 || !item.visible_rect.is_positive() {
-                continue;
-            }
-
-            // A deep tree gives up its indent before the icon and label. Leave compressed rows clear.
-            let disclosure = control.pad_x + (row.depth as f32 + 0.5) * control.icon;
-            let label = env.tokens.size.control.sm;
-            if disclosure + 1.5 * control.icon + control.gap + label + control.pad_x > item.rect.width() {
-                continue;
-            }
-            let painter = ui.painter().with_clip_rect(item.visible_rect);
-            let column = |depth: usize| {
-                let offset = control.pad_x + (depth as f32 - 0.5) * control.icon;
-                if rtl { item.rect.right() - offset } else { item.rect.left() + offset }
-            };
-            let x = column(row.depth);
-            let y = item.rect.center().y;
-            let end = if links[at].continues { item.rect.bottom() } else { y };
-            let ink = if selection.contains(&item.key) { colors.text.on_selected } else { colors.line.control_edge };
-            let stroke = egui::Stroke::new(env.tokens.stroke.thin, rgba_color(ink));
-            let mut parent = links[at].parent;
-            while let Some(ancestor) = parent {
-                let depth = self.rows[ancestor].depth;
-                if depth > 0 && links[ancestor].continues {
-                    painter.vline(column(depth), item.rect.y_range(), stroke);
-                }
-                parent = links[ancestor].parent;
-            }
-            let arm = control.icon * if row.has_children { 0.4 } else { 1.4 };
-            painter.vline(x, item.rect.top()..=end, stroke);
-            painter.hline(if rtl { x - arm..=x } else { x..=x + arm }, y, stroke);
-        }
+        if warning.is_empty() { line } else { line.trailing_icon(IconSpec::svg(IconId::new("mc-warning")), warning).trailing_tone(Tone::Warn) }
     }
 }
 
@@ -328,6 +284,10 @@ impl DisplayOrder<ExplorerTarget> for ExplorerRows {
         self.rows[at].target.clone()
     }
 
+    fn index_of(&self, key: &ExplorerTarget) -> Option<usize> {
+        self.index.get(key).copied()
+    }
+
     fn depth(&self, at: usize) -> usize {
         self.rows[at].depth
     }
@@ -394,7 +354,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
     let list = {
         let session = &app.session;
         let state = &app.ui.explorer;
-        let rows = ExplorerRows::new(session, &state.closed);
+        let rows = ExplorerRows::new(session, &state.closed, ui.ctx(), crate::cook::preview_ready(app));
 
         // Highlight the open graph until the user picks a row
         let selected = state.selected.clone().or_else(|| {
@@ -432,13 +392,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                 matches!(at, DropAt::Onto(target) if takes_drops(target) && target.document() == payload.document())
             }))
             .selection(Bind::bound(&mut selection));
-        let env = Env::of(ui);
-        let graphite = crate::appearance::is_graphite(&env);
-        let response = crate::sidebar::tree(ui, list, &rows, |key| rows.row(key, &ctx, graphite));
-        if graphite {
-            rows.branches(ui, &env, &response.shown, &selection);
-        }
-        response
+        let graphite = crate::appearance::is_graphite(&Env::of(ui));
+        crate::sidebar::tree(ui, list, &rows, |key| rows.row(key, &ctx, graphite))
     };
 
     let (session, state) = (&app.session, &mut app.ui.explorer);
@@ -534,6 +489,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn material_warnings_follow_edits_even_when_the_package_is_closed() {
+        let mut package = Package::new("Materials");
+        package.graphs.push(Graph::new("Brick"));
+        let mut session = Session::new(package);
+        let document = session.document_id;
+        let package = ExplorerTarget::Package { document };
+        let material = ExplorerTarget::Graph { document, index: 0 };
+        let ctx = egui::Context::default();
+        let expanded = |session: &Session| ExplorerRows::new(session, &HashSet::new(), &ctx, false);
+
+        let empty = expanded(&session);
+        assert!(!empty.rows[empty.index[&material]].warning.is_empty());
+
+        let graph = session.graph_mut().unwrap();
+        let source = graph.add_node("uniform", [0.0; 2]);
+        let output = graph.add_node("output", [0.0; 2]);
+        graph.node_mut(output).unwrap().label = "Mortar".into();
+        let closed = ExplorerRows::new(&session, &HashSet::from([package.clone()]), &ctx, false);
+        let warning = &closed.rows[closed.index[&package]].warning;
+        assert!(warning.contains("Brick") && warning.contains("Mortar"));
+
+        session.graph_mut().unwrap().connect(source, "output", output, "input").unwrap();
+        let repaired = expanded(&session);
+        assert!(repaired.rows[repaired.index[&material]].warning.is_empty());
+        assert!(repaired.rows[repaired.index[&package]].warning.is_empty());
+
+        let graph = session.graph_mut().unwrap();
+        let missing = graph.add_node(materialcraft_engine::core::MISSING_NODE, [0.0; 2]);
+        graph.node_mut(missing).unwrap().label = "Unknown filter".into();
+        let incomplete = expanded(&session);
+        assert!(incomplete.rows[incomplete.index[&material]].warning.contains("Unknown filter"));
+    }
+
+    #[test]
+    fn preview_failures_only_mark_their_own_graph_and_leave_function_diagnostics_intact() {
+        let mut material = Graph::new("Broken");
+        material.size = [3; 2];
+        let source = material.add_node("uniform", [0.0; 2]);
+        let output = material.add_node("output", [0.0; 2]);
+        material.connect(source, "output", output, "input").unwrap();
+        let healthy = material.clone();
+        material.node_mut(source).unwrap().def = "unknown_source".into();
+        let mut function = Graph::new("Function");
+        function.function = Some(Default::default());
+        let mut package = Package::new("Graphs");
+        package.graphs.extend([material, healthy, function]);
+        let mut session = Session::new(package);
+        let document = session.document_id;
+        let ctx = egui::Context::default();
+        let warning = |rows: &ExplorerRows, index| rows.rows[rows.index[&ExplorerTarget::Graph { document, index }]].warning.clone();
+
+        let before = ExplorerRows::new(&session, &HashSet::new(), &ctx, false);
+        let error = session.cook().nodes[&source].error.clone().unwrap();
+        let after = ExplorerRows::new(&session, &HashSet::new(), &ctx, true);
+
+        assert!(!warning(&before, 0).contains(&error));
+        assert!(warning(&after, 0).contains(&error));
+        assert!(warning(&after, 1).is_empty());
+        assert!(!warning(&after, 2).is_empty());
+        assert_eq!(warning(&before, 2), warning(&after, 2));
+    }
+
+    #[test]
     fn a_function_graph_continues_the_package_branch_past_material_outputs() {
         let mut material = Graph::new("Material");
         let node = material.add_node("output", [0.0; 2]);
@@ -543,8 +561,8 @@ mod tests {
         package.graphs.extend([material, function]);
         let session = Session::new(package);
         let document = session.document_id;
-        let rows = ExplorerRows::new(&session, &HashSet::new());
-        let links = rows.branch_links();
+        let rows = ExplorerRows::new(&session, &HashSet::new(), &egui::Context::default(), false);
+        let links = crate::sidebar::branch_links(&rows);
         let graph = rows.index[&ExplorerTarget::Graph { document, index: 0 }];
         let function = rows.index[&ExplorerTarget::Graph { document, index: 1 }];
         let output = rows.index[&ExplorerTarget::Node { document, graph: 0, node }];
@@ -567,13 +585,14 @@ mod tests {
         let target = ExplorerTarget::Graph { document, index: 0 };
         let port = ExplorerTarget::Node { document, graph: 0, node };
 
-        let expanded = ExplorerRows::new(&session, &HashSet::new());
+        let ctx = egui::Context::default();
+        let expanded = ExplorerRows::new(&session, &HashSet::new(), &ctx, false);
         let graph_row = expanded.index[&target];
         assert_eq!(expanded.key(graph_row + 1), port);
         assert!(expanded.depth(graph_row + 1) > expanded.depth(graph_row));
 
         let folder = ExplorerTarget::Folder { document, path: "Group0".to_string() };
-        let collapsed = ExplorerRows::new(&session, &HashSet::from([folder.clone()]));
+        let collapsed = ExplorerRows::new(&session, &HashSet::from([folder.clone()]), &ctx, false);
         assert!(collapsed.has_children(collapsed.index[&folder]));
         assert!(!collapsed.index.contains_key(&target));
     }

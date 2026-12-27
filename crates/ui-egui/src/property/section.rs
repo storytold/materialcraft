@@ -1,10 +1,12 @@
 use super::caption;
 use crate::appearance::InspectorThemes;
+use crate::toolbar::dropdown::{Picker as _, block_disabled_press};
 use craft_behavior::value::EditEvents;
 use craft_ui::contract::{Gap, Pad, PadEdges, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::form::{Field, SliderField, SliderFieldOutput};
 use craft_ui::layout_components::Stack;
 use craft_ui::pickers::Select;
+use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::env::Env;
 use craft_ui::runtime::memory::SaveKey;
 use craft_ui::sections::{HeaderStrength, Section};
@@ -34,18 +36,19 @@ pub(super) fn themed(ui: &mut Ui, themes: InspectorThemes, mut body: impl FnMut(
     );
 }
 
-fn themes(ui: &Ui) -> Option<InspectorThemes> {
+pub(super) fn themes(ui: &Ui) -> Option<InspectorThemes> {
     Env::of(ui).view().get::<InspectorStyle>().themes
 }
 
-/// A full-width picker uses the muted role for its arrow. Keep this tint away from the setting's label.
-fn picker_scope<T>(ui: &mut Ui, show: impl Fn(&mut Ui) -> EditEvents<T>) -> EditEvents<T> {
-    let theme = themes(ui).map(|themes| themes.picker).unwrap_or_default();
-    Stack::new().fill_width().theme(theme).show(ui, |ui, _| show(ui)).inner.unwrap_or_default()
+/// A primary action in a Properties section.
+pub(super) fn action_button(ui: &mut Ui, label: &'static str, icon: impl Into<IconSpec<'static>>) -> bool {
+    let button = craft_ui::buttons::Button::new(label).icon(icon);
+    let button = if crate::appearance::is_graphite(&Env::of(ui)) { button.variant(craft_theme::Variant::PRIMARY) } else { button };
+    button.show(ui).clicked()
 }
 
 pub(crate) fn picker<'a, T: craft_behavior::Value>(ui: &mut Ui, build: impl Fn() -> Select<'a, T>) -> EditEvents<T> {
-    picker_scope(ui, |ui| picker_events(ui, build().sizing(Sizing::FillWidth)))
+    picker_events(ui, build().sizing(Sizing::FillWidth))
 }
 
 /// Keep Select directly under Field so the caption names the accessible editor only once.
@@ -54,18 +57,11 @@ pub(crate) fn picker_field<'a, T: craft_behavior::Value>(
     field: impl Fn(&mut Ui) -> Field<'static>,
     build: impl Fn() -> Select<'a, T>,
 ) -> EditEvents<T> {
-    picker_scope(ui, |ui| field(ui).show(ui, |ui, _| picker_events(ui, build().sizing(Sizing::FillWidth))).inner.unwrap_or_default())
+    field(ui).show(ui, |ui, _| picker_events(ui, build().sizing(Sizing::FillWidth))).inner.unwrap_or_default()
 }
 
-/// In the dock's shared pointer arena a disabled Select's face still toggles its popup on
-/// pointer down, one frame before the disabled control closes it. Catch just that press,
-/// without adding a focus stop or replacing the disabled combo box in the access tree.
 pub(super) fn picker_events<T: craft_behavior::Value>(ui: &mut Ui, select: Select<'_, T>) -> EditEvents<T> {
-    let shown = select.show(ui);
-    if !shown.response.enabled() {
-        block_disabled_press(ui, &shown.response);
-    }
-    shown.events
+    select.show_picker(ui).events
 }
 
 /// A disabled egui child cannot catch a press. When the entire property is disabled,
@@ -76,12 +72,6 @@ pub(crate) fn enabled_fields<T>(ui: &mut Ui, enabled: bool, body: impl FnOnce(&m
         block_disabled_press(ui, &fields.response);
     }
     fields.inner
-}
-
-fn block_disabled_press(ui: &Ui, field: &egui::Response) {
-    if ui.is_enabled() && ui.is_rect_visible(field.rect) && Env::of(ui).arena.is_some() && !craft_ui::runtime::measure::active(ui.ctx()) {
-        ui.interact(field.rect, field.id.with("disabled-field"), egui::Sense::CLICK);
-    }
 }
 
 /// Craft's editable plain number uses the label face. Set only its resting run in the numeric face.
@@ -163,7 +153,7 @@ fn number_face(ui: &Ui, field: &egui::Response, env: &Env) {
 fn underline(ui: &Ui, field: &egui::Response) {
     let env = Env::of(ui);
     let ink = themes(ui).map_or_else(
-        || (crate::appearance::is_graphite(&env) && env.view().get::<NumberLook>() == NumberLook::Plain).then_some(super::NUMBER_UNDERLINE),
+        || (crate::appearance::is_graphite(&env) && env.view().get::<NumberLook>() == NumberLook::Plain).then_some(env.tokens.color.surface.sunken),
         |themes| themes.number_underline,
     );
     if let Some(ink) = ink
@@ -308,7 +298,7 @@ pub(super) fn with_add(ui: &mut Ui, id: &str, title: &str, action: &str, body: i
         id,
         title,
         |ui| {
-            add |= crate::toolbar::option_button(craft_behavior::IconId::new("plus")).label(action.to_owned()).show(ui).clicked();
+            add |= crate::toolbar::option_button(crate::app_icons::add_icon(ui, "plus")).label(action.to_owned()).show(ui).clicked();
         },
         body,
     );

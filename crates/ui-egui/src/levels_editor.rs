@@ -1,3 +1,4 @@
+use crate::toolbar::dropdown::Picker as _;
 use craft_behavior::value::{EditEvent, EditEvents, Mixed};
 use craft_imaging::ui::adjust::{Levels, LevelsEditor, LevelsFields, LevelsPart};
 use craft_imaging::ui::histogram::{ChannelColor, HistogramData};
@@ -170,7 +171,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui, n: &Node) {
     let mut channel = app.controls_for(n.id).histogram_channel;
     let choices: Vec<_> =
         HistogramChannel::ALL.into_iter().filter(|c| *c != HistogramChannel::Rgb).map(|c| craft_ui::contract::Entry::new(c, tr(c.label()))).collect();
-    let _ = craft_ui::pickers::Select::new(tr("Histogram channel"), Bind::bound(&mut channel), &choices).show(ui);
+    let _ = craft_ui::pickers::Select::new(tr("Histogram channel"), Bind::bound(&mut channel), &choices).show_picker(ui);
     app.controls_for(n.id).histogram_channel = channel;
     let current = settings(n, channel);
     let levels = Levels::new(f64::from(current[0]), gamma_of(current[1]), f64::from(current[2]), f64::from(current[3]), f64::from(current[4]));

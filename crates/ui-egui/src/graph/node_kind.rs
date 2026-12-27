@@ -4,10 +4,10 @@ use craft_behavior::IconId;
 use craft_ui::{
     graph::{NodeFooter, NodeHeader, NodeKind, NodeShape, PortDirection},
     primitives::{Draw, IconSpec, PaintShape, StrokePlace, StrokeWidth, TextRun, Thumbnails},
-    style::{Corners, DataColor, StyleCx, SurfaceKind, rgba_color},
+    style::{DataColor, StyleCx, rgba_color},
 };
 use materialcraft_engine::{
-    core::{Node, NodeId, ValueType},
+    core::{Node, NodeId},
     eval::{NodeOutput, Port},
     nodes::PortKind,
 };
@@ -59,29 +59,24 @@ pub(crate) struct CardFace {
     over: Cell<bool>,
     selected: Cell<bool>,
     failed: Cell<bool>,
+    title_size: Cell<f32>,
 }
 
 impl CardFace {
-    pub(crate) fn prepare(&self, over: bool, selected: bool, failed: bool) {
+    pub(crate) fn prepare(&self, over: bool, selected: bool, failed: bool, title_size: f32) {
         self.over.set(over);
         self.selected.set(selected);
         self.failed.set(failed);
+        self.title_size.set(title_size);
     }
 
     /// Draw the edge after the header and preview, keeping the sockets above the edge.
     /// A failed node keeps Craft's error outline even while hovered or selected.
     pub(crate) fn finish(&self, ui: &craft_ui::contract::PaintUi<'_>, controls: egui::Rect, kind: &dyn NodeKind<()>) {
-        self.finish_with(ui, controls, kind, false, |_| InputMark::default());
+        self.finish_with(ui, controls, kind, |_| InputMark::default());
     }
 
-    fn finish_with(
-        &self,
-        ui: &craft_ui::contract::PaintUi<'_>,
-        controls: egui::Rect,
-        kind: &dyn NodeKind<()>,
-        graphite: bool,
-        mark: impl Fn(usize) -> InputMark,
-    ) {
+    fn finish_with(&self, ui: &craft_ui::contract::PaintUi<'_>, controls: egui::Rect, kind: &dyn NodeKind<()>, mark: impl Fn(usize) -> InputMark) {
         ui.with_style(craft_theme::Variant::GHOST, |cx| {
             let draw = ui.draw();
             let mut card = controls.expand(cx.control().pad_x);
@@ -93,7 +88,7 @@ impl CardFace {
             let colors = NodeColors::for_ports(cx);
             let dark = DataColor::new(rgba_color(colors.ground()));
             let active = self.selected.get() || self.over.get();
-            if !self.failed.get() && (active || !graphite) {
+            if !self.failed.get() && (active || !crate::appearance::is_graphite_style(cx)) {
                 let ink = if self.selected.get() {
                     cx.tokens.color.accent.indicator
                 } else if self.over.get() {
@@ -140,32 +135,44 @@ pub(crate) fn node_header(tone: craft_theme::Rgba) -> NodeHeader {
     NodeHeader::new(DataColor::new(rgba_color(tone)), HEADER_HEIGHT).ink(DataColor::new(egui::Color32::TRANSPARENT))
 }
 
-/// The port names use the title's zoom limits and type size.
-pub(super) fn title_size(cx: &StyleCx<'_>, zoom: Option<f32>) -> f32 {
-    let size = cx.tokens.typography.caption.size.min(HEADER_HEIGHT * 0.46);
-    zoom.filter(|zoom| *zoom > 0.0).map_or(size, |zoom| {
+/// Size the title and port labels once in display pixels. Craft rasterises at the
+/// layer zoom, so return the corresponding size in graph units.
+pub(crate) fn title_size(cx: &StyleCx<'_>, zoom: f32, material: bool) -> f32 {
+    let graphite = crate::appearance::is_graphite_style(cx);
+    let height = if graphite { HEADER_HEIGHT * 0.5 } else { HEADER_HEIGHT * 0.46 };
+    let size = cx.tokens.typography.caption.size.min(height);
+    let mut screen = size * zoom;
+    if graphite {
+        let pixels = cx.frame_ctx().pixels_per_point();
+        if screen * pixels >= 1.0 {
+            screen = (screen * pixels).round() / pixels;
+        }
+    }
+    if material {
         let (least, most) = super::canvas::node_text(zoom).title;
-        (size * zoom).clamp(least, most) / zoom
-    })
+        screen = screen.clamp(least, most);
+    }
+    screen / zoom
 }
 
-/// Draws the title in the header directly above the inline-control area. Both areas
-/// use the card's horizontal padding. Only material cards constrain title size at zoom.
-pub(crate) fn paint_title(
-    ui: &craft_ui::contract::PaintUi<'_>,
-    controls: egui::Rect,
-    title: &str,
-    zoom: Option<f32>,
-    ink: impl FnOnce(&StyleCx<'_>) -> craft_theme::Rgba,
-) {
-    use craft_ui::style::TypeRole;
-    ui.with_style(craft_theme::Variant::GHOST, |cx| {
-        let bottom = controls.top() - cx.control().pad_x;
-        let band = egui::Rect::from_x_y_ranges(controls.x_range(), bottom - HEADER_HEIGHT..=bottom);
-        let size = title_size(cx, zoom);
-        let run = TextRun::new(title).role(TypeRole::BodyStrong).size_scale(size / cx.tokens.typography.body_strong.size).elide();
-        ui.draw().text(band, &run.data_color(DataColor::new(craft_ui::style::rgba_color(ink(cx)))));
-    });
+impl CardFace {
+    /// Keep the title above the inline controls, with their horizontal padding.
+    pub(crate) fn paint_title(
+        &self,
+        ui: &craft_ui::contract::PaintUi<'_>,
+        controls: egui::Rect,
+        title: &str,
+        ink: impl FnOnce(&StyleCx<'_>) -> craft_theme::Rgba,
+    ) {
+        use craft_ui::style::TypeRole;
+        ui.with_style(craft_theme::Variant::GHOST, |cx| {
+            let bottom = controls.top() - cx.control().pad_x;
+            let band = egui::Rect::from_x_y_ranges(controls.x_range(), bottom - HEADER_HEIGHT..=bottom);
+            let scale = self.title_size.get() / cx.tokens.typography.body_strong.size;
+            let run = TextRun::new(title).role(TypeRole::BodyStrong).size_scale(scale).elide();
+            ui.draw().text(band, &run.data_color(DataColor::new(craft_ui::style::rgba_color(ink(cx)))));
+        });
+    }
 }
 
 /// Leave space between the move handle and each connector, including its hover rim.
@@ -195,7 +202,6 @@ pub(crate) struct MaterialKind {
     preview_port: usize,
     texture: OnceCell<Option<(egui::TextureId, egui::Rect)>>,
     pub(super) face: CardFace,
-    pub(super) zoom: Cell<f32>,
     pub(super) dragging: Cell<bool>,
     rendered: Option<Arc<Vec<NodeOutput>>>,
     value: Option<String>,
@@ -257,11 +263,11 @@ impl NodeKind<()> for MaterialKind {
 
     fn controls(&self, ui: &mut craft_ui::contract::PaintUi<'_>, rect: egui::Rect) -> Option<()> {
         if self.dragging.get() || !self.face.over.get() {
-            paint_title(ui, rect, &self.title, Some(self.zoom.get()), |cx| {
+            self.face.paint_title(ui, rect, &self.title, |cx| {
                 let palette = NodePalette::from_style(cx);
                 let tone = palette.tone(NodeType::Material(&self.def));
-                if self.graphite && craft_theme::contrast_ratio(tone, cx.tokens.color.text.on_selected) >= craft_theme::text_contrast_min(cx.contrast()) {
-                    cx.tokens.color.text.on_selected
+                if self.graphite {
+                    palette.swatch_ink(tone, cx)
                 } else if matches!(self.def.as_str(), "fx_map" | "pixel_processor" | "value_processor")
                     && craft_theme::contrast_ratio(tone, craft_theme::Rgba::WHITE) >= craft_theme::non_text_contrast_min(cx.contrast())
                 {
@@ -271,7 +277,7 @@ impl NodeKind<()> for MaterialKind {
                 }
             });
         }
-        self.face.finish_with(ui, rect, self, self.graphite, |port| self.input_mark(port));
+        self.face.finish_with(ui, rect, self, |port| self.input_mark(port));
         None
     }
     fn footer(&self) -> Option<NodeFooter<'_>> {
@@ -302,7 +308,6 @@ impl NodeKind<()> for MaterialKind {
         if self.dragging.get() {
             rect.min.y -= HEADER_HEIGHT;
         }
-        let text_inset = cx.tokens.space.gap.inline;
         if let Some((id, uv)) = self.texture.get().copied().flatten() {
             // A long list of ports can lengthen the card. Keep the thumbnail square.
             let rect = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(rect.width().min(rect.height())));
@@ -316,13 +321,14 @@ impl NodeKind<()> for MaterialKind {
             let mut body = rect;
             body.min.y += HEADER_HEIGHT;
             if let Some(value) = &self.value {
-                draw.surface(body.shrink(text_inset), SurfaceKind::Well, Corners::All);
-                draw.text(body.shrink(text_inset * 2.0), &TextRun::new(value.clone()));
+                super::value_text::paint_card_text(draw, body, cx, value, None);
             } else if let Some(status) = &self.status {
                 Self::paint_status(draw, body, cx, status);
             } else if let Some(icon) = NodeType::Material(&self.def).icon() {
                 let side = cx.tokens.size.control.md.min(body.width()).min(body.height());
-                draw.icon(egui::Rect::from_center_size(body.center(), egui::Vec2::splat(side)), &IconSpec::svg(icon));
+                let glyph = IconSpec::svg(icon);
+                let glyph = if let Some(ink) = NodePalette::card_ink(cx) { glyph.color(ink) } else { glyph };
+                draw.icon(egui::Rect::from_center_size(body.center(), egui::Vec2::splat(side)), &glyph);
             }
         }
     }
@@ -347,25 +353,20 @@ impl MaterialKind {
     /// Build the graph face from a node and the evaluated port lists.
     pub(super) fn new(app: &MaterialCraftApp, node: &Node, ins: Arc<[Port]>, outs: Arc<[Port]>, graphite: bool) -> Self {
         let result = crate::cook::display_node(app, node.id);
+
         // A graph instance may expose values before its first image. The caption and thumbnail
         // describe the same output, including its own precision
         let preview_port = result.and_then(|r| r.outputs.iter().position(|output| !output.is_value())).unwrap_or(0);
-        let output = result.and_then(|r| r.outputs.get(preview_port));
-        let ready = output.and_then(NodeOutput::ready_value);
-        let value = ready.map(super::value_text::value_text);
-        let format = output.filter(|_| app.ui.prefs.display_node_format).and_then(|output| {
-            if let Some(([w, h], kind)) = output.image_info() {
-                let bits = result?.output_base(preview_port)?.format.bits();
-                let channels = if kind == materialcraft_engine::image::Kind::Gray { "L" } else { "C" };
-                return Some(format!("{w}x{h} - {channels}{bits}"));
-            }
 
-            let kind = ready.and_then(ValueType::of).or_else(|| outs.get(preview_port)?.value_type);
-            let label = crate::i18n::tr(kind.map_or("Value", ValueType::label));
-            match value.as_deref().and_then(|s| s.lines().next()).filter(|s| !s.is_empty()) {
-                Some(text) => Some(format!("{label} · {text}")),
-                None => Some(label.into()),
-            }
+        // A failed cook's fallback image or value must leave the warning visible
+        let output = result.filter(|r| r.error.is_none()).and_then(|r| r.outputs.get(preview_port));
+        // Values already appear in the body. Only image outputs have a size and pixel format.
+        let value = output.and_then(NodeOutput::ready_value).map(super::value_text::value_text).filter(|text| !text.trim().is_empty());
+        let format = output.filter(|_| app.ui.prefs.display_node_format).and_then(|output| {
+            let ([w, h], kind) = output.image_info()?;
+            let bits = result?.output_base(preview_port)?.format.bits();
+            let channels = if kind == materialcraft_engine::image::Kind::Gray { "L" } else { "C" };
+            Some(format!("{w}x{h} - {channels}{bits}"))
         });
 
         // Lead with the last cook time so it survives caption clipping
@@ -399,7 +400,6 @@ impl MaterialKind {
             preview_port,
             texture: OnceCell::new(),
             face: CardFace::default(),
-            zoom: Cell::new(1.0),
             dragging: Cell::new(false),
             rendered: result.map(|r| r.outputs.clone()),
             value,
@@ -460,4 +460,47 @@ fn tooltip(app: &MaterialCraftApp, node: &Node) -> Option<String> {
     // The hint names the node over its description.
     let description = materialcraft_engine::nodes::find(&node.def).map(|definition| crate::i18n::tr(definition.description).to_string());
     description.filter(|text| !text.is_empty()).map(|text| format!("{}\n{text}", super::node_style::node_label(node)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn node_format_omits_empty_values_and_failed_image_fallbacks() {
+        fn card(app: &MaterialCraftApp, id: NodeId) -> MaterialKind {
+            let graph = app.session.graph().unwrap();
+            let node = graph.node(id).unwrap();
+            let (inputs, outputs) = materialcraft_engine::eval::ports(&app.session.pkg, graph, node);
+            MaterialKind::new(app, node, inputs.into(), outputs.into(), true)
+        }
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let text = json!({"def": "input_value", "params": {"default": {"t": "text", "v": ""}}});
+        let empty = NodeId(app.run("graph.node.add", text).unwrap()["id"].as_u64().unwrap());
+        let image = NodeId(app.run("graph.node.add", json!({"def": "uniform"})).unwrap()["id"].as_u64().unwrap());
+        app.session.cook();
+
+        assert!(app.session.cooked.nodes[&empty].outputs[0].is_value());
+        assert!(card(&app, empty).footer().is_none());
+        let result = &app.session.cooked.nodes[&image];
+        let ([w, h], _) = result.outputs[0].image_info().unwrap();
+        let bits = result.output_base(0).unwrap().format.bits();
+        assert_eq!(card(&app, image).footer().unwrap().text, format!("{w}x{h} - C{bits}"));
+
+        // Timings remain available independently of an image format.
+        app.ui.prefs.display_timings = true;
+        assert!(card(&app, empty).footer().unwrap().text.ends_with(" ms"));
+        app.ui.prefs.display_timings = false;
+
+        // Simulate a failed cook retaining an earlier image or scalar
+        app.session.cooked.nodes.get_mut(&empty).unwrap().outputs = Arc::new(vec![NodeOutput::Value(materialcraft_engine::core::Value::Float(1.0))]);
+        for id in [image, empty] {
+            app.session.cooked.nodes.get_mut(&id).unwrap().error = Some("Cook failed".into());
+            let failed = card(&app, id);
+            assert!(failed.footer().is_none() && failed.value.is_none());
+            assert_eq!(failed.tooltip().as_deref(), Some("Cook failed"));
+        }
+    }
 }

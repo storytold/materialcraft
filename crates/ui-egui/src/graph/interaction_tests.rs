@@ -1367,6 +1367,28 @@ fn mac_trackpad_scroll_pans_the_graph_while_pinching_and_wheeling_zoom() {
 }
 
 #[test]
+fn an_old_thumbs_preference_cannot_keep_an_empty_toolbar_above_the_canvas() {
+    let mut frames = Frames::new(new_session());
+    let with_tools = frames.app.graph.view.height();
+    let prefs = &mut frames.app.ui.prefs;
+    prefs.show_node_toolbar = false;
+    prefs.show_parent_toolbar = false;
+    prefs.show_align_tools = false;
+    prefs.show_thumbs_toolbar = true;
+    for _ in 0..3 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+
+    assert!(frames.app.graph.view.height() > with_tools);
+    let tree = frames.access.as_ref().unwrap();
+    let shown = |name: &str| tree.keys().into_iter().any(|key| tree.name_of(key) == Some(name));
+    assert!(shown("Graph tools") && shown("Node toolbar") && shown("Remove unused nodes"));
+    for name in ["Quick nodes", "Thumbs toolbar", "Enable node image cache", "Highlight flow", "Rectangle links", "Explorer information"] {
+        assert!(!shown(name), "{name} should not reserve an inactive toolbar control");
+    }
+}
+
+#[test]
 fn function_and_processor_quick_toolbars_contain_only_graph_helpers_and_add_a_dot() {
     use craft_ui::runtime::access::Role;
     use std::collections::BTreeSet;

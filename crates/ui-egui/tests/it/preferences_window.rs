@@ -78,7 +78,51 @@ fn type_number(harness: &mut Harness<'static, MaterialCraftApp>, label: &str, te
     harness.run_steps(4);
 }
 
-/// Picks `option` on the choice row named `row`, a segment or an entry of its drop-down.
+#[test]
+fn dark_opens_with_its_own_blue_and_accent_swatches_preview_the_applied_color() {
+    use materialcraft_ui_egui::theme::{Accent, Tokens};
+
+    let mut harness = app_harness(app());
+    open(&mut harness);
+    let brightness = harness.get_by_role_and_label(Role::ComboBox, "Brightness");
+    assert_eq!(brightness.value().as_deref(), Some("Dark"));
+
+    let swatch = |h: &Harness<'_, MaterialCraftApp>, role: Role, name: &str| {
+        let row = h.get_by_role_and_label(role, name).rect();
+        h.output()
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if row.contains_rect(r.rect) && r.rect.width() == r.rect.height() && r.fill.is_opaque() && !r.stroke.is_empty() => {
+                    Some(r.fill)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no swatch in {name}"))
+    };
+    let displayed = |h: &Harness<'_, MaterialCraftApp>| swatch(h, Role::ComboBox, "Accent color");
+    let original = displayed(&harness);
+    assert_eq!(original, Tokens::default().accent);
+    click(&mut harness, Role::ComboBox, "Accent color");
+    for color in Accent::ALL {
+        let shown = swatch(&harness, Role::ListBoxOption, color.label());
+        assert_eq!(shown == original, matches!(color, Accent::Graphite | Accent::Theme), "{color:?}");
+    }
+    let violet = swatch(&harness, Role::ListBoxOption, "Violet");
+    click(&mut harness, Role::ListBoxOption, "Violet");
+    assert_eq!(displayed(&harness), violet);
+    assert_eq!(harness.state().ui.prefs.accent, Accent::Theme);
+    click(&mut harness, Role::Button, "Apply");
+    assert_eq!(harness.state().ui.prefs.accent, Accent::Violet);
+    assert_eq!(Tokens::get(&harness.ctx).accent_strong, violet);
+
+    click(&mut harness, Role::ComboBox, "Accent color");
+    click(&mut harness, Role::ListBoxOption, "Graphite blue");
+    click(&mut harness, Role::Button, "OK");
+    assert_eq!(harness.state().ui.prefs.accent, Accent::Graphite);
+    assert_eq!(Tokens::get(&harness.ctx).accent_strong, original);
+}
+
 #[test]
 fn draft_limits_preserve_recents_and_undo_until_applied() {
     let mut harness = window_harness(app());

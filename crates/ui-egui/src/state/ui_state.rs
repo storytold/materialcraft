@@ -41,8 +41,6 @@ pub struct UiState {
     pub library_editor: bool,
     /// The graph types the Library's Filter by type keeps
     pub library_types: crate::library::LibraryTypes,
-    /// The Library's list view sorts its names from Z to A
-    pub library_descending: bool,
     /// The tree row whose menu is open, which the memoized tree reads so it runs while the menu shows
     #[serde(skip)]
     pub library_tree_menu: Option<String>,
@@ -110,7 +108,6 @@ impl Default for UiState {
             library_user: Default::default(),
             library_editor: false,
             library_types: Default::default(),
-            library_descending: false,
             library_tree_menu: None,
             library_reveal: None,
             recent: Vec::new(),

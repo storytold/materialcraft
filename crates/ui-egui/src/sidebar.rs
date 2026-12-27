@@ -3,18 +3,16 @@
 use std::hash::Hash;
 
 use craft_behavior::ItemSource;
-use craft_ui::contract::{CollectionResponse, ShowCollection as _};
-use craft_ui::list::{HueTarget, LabelLeast, List, ListRow, RowEvent};
+use craft_ui::contract::{CollectionResponse, ShowCollection as _, ShownRow};
+use craft_ui::list::{HueTarget, LabelLeast, List, ListRow, RowEvent, TreeLeaves};
 use craft_ui::runtime::env::Env;
 use craft_ui::style::{DataColor, StyleCx, rgba_color};
-use egui::{Color32, Rect, Shape, Stroke, Ui, vec2};
+use egui::{Color32, Rect, Shape, Stroke, Ui};
 
-const ROW_INSET: egui::Vec2 = vec2(6.0, 2.0);
-const ROW_RADIUS: u8 = 5;
 const DISCLOSURE_STROKE: f32 = 1.6;
 
 /// Keep the shared list's row layout, hit targets, rename editor and focus rings.
-/// Its tree rows are square, so inset just the painted fill, after the list has resolved selection.
+/// Reserve the disclosure column for leaves too. The list paints hover and selection over the full row.
 pub(crate) fn tree<K: Clone + Eq + Hash + Send + Sync + 'static>(
     ui: &mut Ui,
     list: List<'_, K>,
@@ -32,11 +30,12 @@ pub(crate) fn tree<K: Clone + Eq + Hash + Send + Sync + 'static>(
     let muted = DataColor::new(rgba_color(colors.text.muted));
     let control = StyleCx::of_env(ui.ctx(), &env).control();
     let rtl = env.view().direction().is_rtl();
-    let mut selected = None;
     let mut disclosures = Vec::new();
-    let out = list.show_items(ui, rows, &mut |key, cx| {
+    let mut links = branch_links(rows);
+    let out = list.tree_leaves(TreeLeaves::Aligned).show_items(ui, rows, &mut |key, cx| {
         // On narrow splits, elide the name before it runs behind the scrollbar
         let item = row(key).label_least(LabelLeast::Short).hue(muted, HueTarget::Icon);
+        links[cx.at].selected = cx.row.selected;
         if rows.has_children(cx.at) {
             let offset = control.pad_x + (cx.depth as f32 + 0.5) * control.icon;
             let x = if rtl { cx.rect.right() - offset } else { cx.rect.left() + offset };
@@ -44,38 +43,94 @@ pub(crate) fn tree<K: Clone + Eq + Hash + Send + Sync + 'static>(
             let ink = if cx.row.selected { colors.text.on_selected } else { colors.accent.fill };
             disclosures.push((Rect::from_center_size(center, egui::Vec2::splat(control.icon)), rgba_color(ink)));
         }
-        if cx.row.selected {
-            // The list paints its row in logical coordinates, even when a split falls between pixels
-            selected = Some(cx.rect);
-            item.strong(true)
-        } else {
-            item
-        }
+        item
     });
 
     ui.ctx().graphics_mut(|layers| {
         let Some(shapes) = layers.get_mut(layer) else { return };
         for i in start..shapes.next_idx().0 {
             shapes.mutate_shape(egui::layers::ShapeIdx(i), |clipped| {
-                tree_shape(&mut clipped.shape, selected, &disclosures);
+                tree_shape(&mut clipped.shape, &disclosures);
             });
         }
     });
+    branches(ui, &env, rows, &out.shown, &links);
     out
 }
 
-fn tree_shape(shape: &mut Shape, selected: Option<Rect>, disclosures: &[(Rect, Color32)]) {
+/// Links between visible tree rows, including siblings separated by an expanded subtree.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Branch {
+    pub(crate) parent: Option<usize>,
+    pub(crate) continues: bool,
+    selected: bool,
+}
+
+/// Keep the last row at each depth on the current path. A peer continues its branch
+/// through the preceding subtree, even if those descendants are scrolled out of view.
+pub(crate) fn branch_links<K>(rows: &dyn ItemSource<K>) -> Vec<Branch> {
+    let mut links = vec![Branch::default(); rows.len()];
+    let mut path: Vec<usize> = Vec::new();
+    for at in 0..rows.len() {
+        let depth = rows.depth(at);
+        if let Some(&peer) = path.get(depth) {
+            links[peer].continues = true;
+        }
+        path.truncate(depth);
+        links[at].parent = path.last().copied();
+        path.push(at);
+    }
+    links
+}
+
+/// Keep the elbow to the left of the disclosure, at the same column for every sibling.
+/// The list retains all hit areas, focus and drag handling.
+fn branches<K: Eq>(ui: &Ui, env: &Env, rows: &dyn ItemSource<K>, shown: &[ShownRow<K>], links: &[Branch]) {
+    let control = StyleCx::of_env(ui.ctx(), env).control();
+    let colors = &env.tokens.color;
+    let rtl = env.view().direction().is_rtl();
+    for item in shown {
+        let Some(at) = rows.index_of(&item.key) else { continue };
+        let depth = rows.depth(at);
+        if depth == 0 || !item.visible_rect.is_positive() {
+            continue;
+        }
+
+        // A deep tree gives up its indent before the icon and label. Leave compressed rows clear.
+        let disclosure = control.pad_x + (depth as f32 + 0.5) * control.icon;
+        let label = env.tokens.size.control.sm;
+        if disclosure + 1.5 * control.icon + control.gap + label + control.pad_x > item.rect.width() {
+            continue;
+        }
+        let painter = ui.painter().with_clip_rect(item.visible_rect);
+        let column = |depth: usize| {
+            let offset = control.pad_x + (depth as f32 - 0.5) * control.icon;
+            if rtl { item.rect.right() - offset } else { item.rect.left() + offset }
+        };
+        let x = column(depth);
+        let y = item.rect.center().y;
+        let end = if links[at].continues { item.rect.bottom() } else { y };
+        let ink = if links[at].selected { colors.text.on_selected } else { colors.line.control_edge };
+        let stroke = egui::Stroke::new(env.tokens.stroke.thin, rgba_color(ink));
+        let mut parent = links[at].parent;
+        while let Some(ancestor) = parent {
+            let depth = rows.depth(ancestor);
+            if depth > 0 && links[ancestor].continues {
+                painter.vline(column(depth), item.rect.y_range(), stroke);
+            }
+            parent = links[ancestor].parent;
+        }
+        let arm = control.icon * if rows.has_children(at) { 0.4 } else { 1.4 };
+        painter.vline(x, item.rect.top()..=end, stroke);
+        painter.hline(if rtl { x - arm..=x } else { x..=x + arm }, y, stroke);
+    }
+}
+
+fn tree_shape(shape: &mut Shape, disclosures: &[(Rect, Color32)]) {
     match shape {
         Shape::Vec(shapes) => {
             for shape in shapes {
-                tree_shape(shape, selected, disclosures);
-            }
-        }
-        Shape::Rect(fill) if Some(fill.rect) == selected && fill.stroke.is_empty() && fill.fill != Color32::TRANSPARENT => {
-            let inset = fill.rect.shrink2(ROW_INSET);
-            if inset.is_positive() {
-                fill.rect = inset;
-                fill.corner_radius = ROW_RADIUS.into();
+                tree_shape(shape, disclosures);
             }
         }
         // Preserve the disclosure's animation and direction when drawing its chevron

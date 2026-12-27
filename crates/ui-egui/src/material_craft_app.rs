@@ -974,6 +974,7 @@ impl eframe::App for MaterialCraftApp {
         }
 
         crate::preferences::record(self, ctx, raw);
+        let navigation = crate::toolbar::navigation(ctx, raw);
         crate::graph::toolbar::variables_shortcut(self, ctx, raw);
         crate::explorer::route_row_keys(self, ctx, raw);
         crate::canvas_navigation::route(self, ctx, raw);
@@ -983,7 +984,10 @@ impl eframe::App for MaterialCraftApp {
             let mut states = std::mem::take(&mut self.command_states);
             commands::states(self, ctx, &mut states);
             self.command_states = states;
-            let mut input = craft_ui::runtime::frame::FrameInput::new(appearance::root_env(&self.ui.prefs));
+            let mut root = appearance::root_env(&self.ui.prefs);
+            root.values.set(navigation);
+            root.values.set(crate::toolbar::ButtonHeld::from_input(ctx, raw));
+            let mut input = craft_ui::runtime::frame::FrameInput::new(root);
             input.commands =
                 craft_ui::runtime::commands::CommandInput::new().states(&self.command_states).overrides(self.overrides.clone()).catalog(self.catalog.clone());
             input.host = Some(self.host.clone());
@@ -1002,6 +1006,7 @@ impl eframe::App for MaterialCraftApp {
             return;
         }
 
+        crate::toolbar::ButtonHeld::repaint_when_due(ctx);
         self.step(ctx);
         craft_ui::shell::embed::logic(ctx, || crate::unsaved::close_requested(self));
     }
@@ -1174,6 +1179,7 @@ impl MaterialCraftApp {
             web_files::dropped(self, &files);
         }
         self.thumbs.finish_node_frame(ui.ctx());
+        toolbar::finish(ui);
         control::ui_pass(self, ui.ctx());
         control_hooks::after_draw(self);
         crate::edit_commit::pending_text_drawn(self, ui.ctx());

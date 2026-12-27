@@ -241,7 +241,7 @@ fn picture_with_graph_drop(app: &mut MaterialCraftApp, ui: &mut Ui, accepting_en
                 frame::render(app, &ctx, rect, moving, wheeled);
 
                 let style_cx = StyleCx::of_env(&ctx, &env);
-                let ink = style_cx.token_group::<ViewportInk>();
+                let ink = ViewportInk::of(&style_cx);
                 let typography = &style_cx.tokens.tokens().typography;
                 let (caption, body_style) = (typography.get(TypeRole::Caption), typography.get(TypeRole::Body));
 

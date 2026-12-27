@@ -70,7 +70,7 @@ fn slider_with_settings(
                 ui.add(edit.desired_width(44.0))
             };
             if graphite {
-                let ink = if response.has_focus() { env.tokens.color.accent.indicator } else { crate::properties::NUMBER_UNDERLINE };
+                let ink = if response.has_focus() { env.tokens.color.accent.indicator } else { env.tokens.color.surface.sunken };
                 ui.painter().hline(response.rect.x_range(), response.rect.bottom(), Stroke::new(env.tokens.stroke.medium, rgba_color(ink)));
             }
             name(&response, egui::Role::TextInput, label);
@@ -156,10 +156,30 @@ pub fn bar_slider(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::Ra
     resp
 }
 
+/// Craft takes its disabled rail from the text ink. Keep the numeric editor's brighter
+/// disabled ink separate by changing only the slider's style.
+pub(crate) fn install_slider_looks(looks: &mut craft_ui::contract::Looks) {
+    use craft_ui::contract::Component as _;
+    use craft_ui::style::UiTokens;
+    use craft_ui::value_drag::Slider;
+
+    looks.style::<Slider<'_>>(|cx, key| {
+        if !crate::appearance::is_graphite_style(cx) {
+            return Slider::style(cx, key);
+        }
+        let mut tokens = cx.tokens.tokens().as_ref().clone();
+        tokens.color.text.disabled = tokens.color.state.pressed;
+        let tokens = UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
+        let mut slider = *cx;
+        slider.tokens = &tokens;
+        Slider::style(&slider, key)
+    });
+}
+
 /// Craft paints a separate ring when a press would move the round thumb, including while dragging.
 /// The knob's fill has no separate hover setting. Reuse that signal only within this slider's paint
 /// records, leaving the track, keyboard focus and colour-channel pointers alone.
-pub(crate) fn slider_hover<T>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> T) -> T {
+pub(crate) fn slider_hover<T: craft_ui::contract::Outcome>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> T) -> T {
     use egui::{Shape, layers::ShapeIdx};
     let env = Env::of(ui);
     if !crate::appearance::is_graphite(&env) || craft_ui::runtime::measure::active(ui.ctx()) {
@@ -168,7 +188,22 @@ pub(crate) fn slider_hover<T>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> T) -> T
     let layer = ui.layer_id();
     let first = ui.ctx().graphics(|layers| layers.get(layer).map_or(0, |list| list.next_idx().0));
     let output = show(ui);
+
     let colors = &env.tokens.color;
+    let mut active = colors.text.normal;
+    let (down, released) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_released()));
+    if env.enabled && !env.read_only && (down || released) {
+        // A press in the adjacent number field does not belong to the slider
+        let child = craft_ui::contract::response_of(ui, output.response().id.with("slider"));
+        let slider = child.as_ref().unwrap_or_else(|| output.response());
+        if down && slider.enabled() && craft_ui::runtime::pointer::held_press_in(ui.ctx(), slider.id).is_some() {
+            active = colors.state.pressed;
+        } else if !ui.rect_contains_pointer(slider.rect) {
+            // Craft keeps the ring through release, even after a drag outside
+            active = colors.surface.knob;
+        }
+    }
+
     let knob = rgba_color(colors.surface.knob);
     let ring = rgba_color(colors.accent.soft);
     // The shared widget blends its disabled knob towards the panel. Use the disabled track's grey instead.
@@ -180,7 +215,7 @@ pub(crate) fn slider_hover<T>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> T) -> T
         let change = list.all_entries().enumerate().skip(first).find_map(|(index, entry)| {
             let Shape::Rect(rect) = &entry.shape else { return None };
             if rect.fill == faded && faded != knob {
-                return Some((None, ShapeIdx(index), rgba_color(colors.text.disabled)));
+                return Some((None, ShapeIdx(index), rgba_color(colors.state.pressed)));
             }
             if rect.stroke.color == ring && !rect.stroke.is_empty() && rect.fill == Color32::TRANSPARENT {
                 outline = Some((ShapeIdx(index), rect.rect.center()));
@@ -190,7 +225,7 @@ pub(crate) fn slider_hover<T>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> T) -> T
                 && let Some((idx, center)) = outline
                 && center.distance(rect.rect.center()) <= pixel
             {
-                return Some((Some(idx), ShapeIdx(index), Color32::WHITE));
+                return Some((Some(idx), ShapeIdx(index), rgba_color(active)));
             }
             None
         });
@@ -218,14 +253,20 @@ fn track(ui: &Ui, resp: &Response, x: std::ops::RangeInclusive<f32>, y: f32, t: 
     if crate::appearance::is_graphite(&env) {
         let tokens = &env.tokens;
         let colors = &tokens.color;
-        let fill = rgba_color(if resp.enabled() { colors.accent.indicator } else { colors.text.disabled });
+        let fill = rgba_color(if resp.enabled() { colors.accent.indicator } else { colors.state.pressed });
         let radius = tokens.size.icon.glyph_md * 0.5;
         let center = egui::pos2(xk, y);
         p.hline(x0..=x1, y, Stroke::new(tokens.size.groove, rgba_color(colors.line.button_edge)));
         p.hline(x0..=xk, y, Stroke::new(tokens.size.groove, fill));
         p.circle_filled(center, radius, rgba_color(colors.line.knob_edge));
-        let hot = resp.hovered() || resp.is_pointer_button_down_on() || resp.dragged();
-        p.circle_filled(center, radius - tokens.stroke.thin, if hot { Color32::WHITE } else { fill });
+        let thumb = if resp.enabled() && resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down()) {
+            rgba_color(colors.state.pressed)
+        } else if resp.enabled() && resp.hovered() {
+            rgba_color(colors.text.normal)
+        } else {
+            fill
+        };
+        p.circle_filled(center, radius - tokens.stroke.thin, thumb);
         if resp.has_focus() && crate::docking::title_controls::keyboard_navigation(ui.ctx()) {
             p.circle_stroke(center, radius, Stroke::new(tokens.stroke.thin, rgba_color(colors.text.normal)));
         }

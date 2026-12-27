@@ -1,12 +1,13 @@
+use crate::toolbar::dropdown::Picker as _;
 use crate::{MaterialCraftApp, i18n::tr};
-use craft_ui::buttons::Button;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Entry, LabelKind, LabelScheme, Props as _, Show as _, ShowContainer as _, SideLabel};
 use craft_ui::dialog::HeldAnswer;
 use craft_ui::display::{Shade, Text};
 use craft_ui::form::{Field, FieldGroup, Help};
 use craft_ui::patterns::form_dialogs::FormDialog;
 use craft_ui::pickers::{ComboBox, Select};
-use craft_ui::text::{NumberField, TextField};
+use craft_ui::runtime::env::{Env, Label, with_values};
+use craft_ui::text::{NumberField, NumberLook, TextField};
 use materialcraft_engine::{
     GraphTarget,
     core::{ExposedParameter, NodeId, ParameterEditor, Value, ValueType},
@@ -86,12 +87,30 @@ impl ExposeParameterDialog {
         let Self { target, node, parameter, mut draft, mut held } = dialog;
         let issue = validation(&draft.0, app);
         let mut form = FormDialog::new(tr("Expose Parameter"), Bind::bound(&mut draft)).held(&mut held).ok_enabled(issue.is_none());
+        let env = Env::of(ui);
+        let dark = crate::appearance::is_graphite(&env);
+        if dark {
+            // Keep the footer in place when the chosen editor adds or removes its limits.
+            // Allow eleven field rows, the extra description lines, help and a validation message.
+            let tokens = &env.tokens;
+            let row = crate::toolbar::field_height(tokens) + tokens.space.gap.row;
+            let size = egui::vec2(tokens.size.dialog.wrap, 11.0 * row + 5.0 * tokens.typography.body.line_height);
+            form = form.shaped(move |dialog| dialog.resizable(true).default_body_size(size));
+        }
         if let Some((_, message)) = issue {
             // A rule whose field is hidden still explains the disabled OK.
             form = form.ok_reason(tr(message));
         }
         let output = form.show(ui, |ui, _, draft| {
-            fields(app, ui, &mut draft.0);
+            with_values(
+                ui,
+                |values| {
+                    if dark {
+                        values.set(NumberLook::Plain);
+                    }
+                },
+                |ui| fields(app, ui, &mut draft.0, dark),
+            );
             validation(&draft.0, app).is_none()
         });
         if output.closed.is_some() {
@@ -125,7 +144,7 @@ fn row(label: &'static str, issue: Option<(&'static str, &'static str)>) -> Fiel
     }
 }
 
-fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedParameter) {
+fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedParameter, dark: bool) {
     let issue = validation(input, app);
     let groups: std::collections::BTreeSet<String> =
         app.session.graph().into_iter().flat_map(|graph| &graph.exposed).map(|exposed| exposed.group.clone()).filter(|group| !group.is_empty()).collect();
@@ -134,7 +153,9 @@ fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedPara
     let editor = input.editor();
     let with_limits = matches!(editor, ParameterEditor::Slider | ParameterEditor::Input | ParameterEditor::Color);
 
-    let _ = FieldGroup::new(tr("Expose Parameter")).show(ui, |ui, _| {
+    let group = FieldGroup::new(tr("Expose Parameter"));
+    let group = if dark { group.labels(LabelScheme::Inspector) } else { group };
+    let _ = group.show(ui, |ui, _| {
         let _ = row("Identifier", issue).show(ui, |ui, _| {
             let _ = TextField::new(tr("Identifier"), Bind::bound(&mut input.id)).show(ui);
         });
@@ -142,29 +163,36 @@ fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedPara
             let _ = TextField::new(tr("Label"), Bind::bound(&mut input.label)).show(ui);
         });
         let _ = row("Group", issue).show(ui, |ui, _| {
-            let _ = ComboBox::new(tr("Group"), Bind::bound(&mut input.group), &group_entries).show(ui);
+            let _ = ComboBox::new(tr("Group"), Bind::bound(&mut input.group), &group_entries).show_picker(ui);
         });
         let _ = row("Description", issue).show(ui, |ui, _| {
             let _ = TextField::new(tr("Description"), Bind::bound(&mut input.description)).lines(4).show(ui);
         });
-        let _ = row("Type", issue).show(ui, |ui, _| {
-            let _ = Button::new(ValueType::of(&input.default).map_or("Value", ValueType::label)).enabled(false).show(ui);
+        let kind = tr(ValueType::of(&input.default).map_or("Value", ValueType::label));
+        let _ = row("Type", issue).value(kind).show(ui, |ui, _| {
+            let _ = Text::new(kind).show(ui);
         });
         let _ = row("Editor", issue).show(ui, |ui, _| {
             let choices: Vec<_> = input.editor_choices().iter().map(|choice| Entry::new(*choice, tr(choice.label()))).collect();
             let mut picked = editor;
-            let _ = Select::new(tr("Editor"), Bind::bound(&mut picked), &choices).show(ui);
+            let _ = Select::new(tr("Editor"), Bind::bound(&mut picked), &choices).show_picker(ui);
             if picked != editor {
                 input.editor = Some(picked);
             }
         });
-        let _ = row("Default", issue).show(ui, |ui, _| {
+        // The field provides the caption here. Only a check box carries its own visible label.
+        let mut default = row("Default", issue);
+        if matches!(input.default, Value::Bool(_)) && input.widget.as_ref().is_none_or(|w| w.name != "enumbuttons") {
+            default = default.side(SideLabel::new().kind(LabelKind::Hidden));
+        }
+        if !input.description.is_empty() {
+            default = default.tooltip(input.description.clone());
+        }
+        let _ = default.show(ui, |ui, _| {
             let mut preview = input.clone();
-            preview.label = tr("Default").into();
             preview.clamp = false;
-            let mut landed = None;
-            super::input::input_editor(app, ui, &preview, &input.default, false, &mut |_| {}, |_, events| landed = events.value().cloned());
-            if let Some(value) = landed.and_then(|landed| input.default.coerce_json(&json!(landed))) {
+            let events = super::input::input_control(app, ui, &preview, &input.default, &Label::from(tr("Default")), false);
+            if let Some(value) = events.value().and_then(|landed| input.default.coerce_json(&json!(landed))) {
                 input.default = value;
             }
         });
@@ -172,7 +200,8 @@ fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedPara
             for (label, limit) in [("Min", &mut input.min), ("Max", &mut input.max)] {
                 let _ = row(label, issue).show(ui, |ui, _| {
                     let mut typed = Some(f64::from(*limit));
-                    let _ = NumberField::new(tr(label), Bind::bound(&mut typed)).show(ui);
+                    let number = NumberField::new(tr(label), Bind::bound(&mut typed)).show(ui);
+                    let _ = super::number_events(number, ui);
                     if let Some(typed) = typed {
                         *limit = typed as f32;
                     }
@@ -183,14 +212,22 @@ fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedPara
             });
             let _ = row("Step", issue).show(ui, |ui, _| {
                 let mut typed = Some(f64::from(*input.step.get_or_insert(0.01)));
-                let _ = NumberField::new(tr("Step"), Bind::bound(&mut typed)).step(0.01).commit_decimals(6).max_decimals(6).show(ui);
+                let number = NumberField::new(tr("Step"), Bind::bound(&mut typed)).step(0.01).commit_decimals(6).max_decimals(6).show(ui);
+                let _ = super::number_events(number, ui);
                 if let Some(typed) = typed {
                     input.step = Some(typed as f32);
                 }
             });
         }
+        let note = tr("Changes take effect when the graph input is created.");
+        if dark {
+            Field::new(note).side(SideLabel::new().kind(LabelKind::Hidden)).show(ui, |ui, _| {
+                Text::new(note).shade(Shade::Muted).show(ui);
+            });
+        } else {
+            Text::new(note).shade(Shade::Muted).italic().show(ui);
+        }
     });
-    let _ = Text::new(tr("Changes take effect when the graph input is created.")).shade(Shade::Muted).italic().show(ui);
 }
 
 /// The first rule `input` breaks: the field it belongs to and the message.

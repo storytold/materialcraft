@@ -41,11 +41,12 @@ pub(super) fn show(
     let samples = [low, high, MAX_SIZE_LOG2 as i32].map(|value| readout(value, mode));
     let axes = AxisRows::new(ui, &labels, &samples, true);
     for (axis, label) in labels.into_iter().enumerate() {
-        let field = axes.row(ui, axis, label, &readout(size[axis], mode));
+        let enabled = !linked || axis == 0;
+        let field = axes.row(ui, axis, label, &readout(size[axis], mode), enabled);
         let slider = parameter::slider(label, f64::from(size[axis]), f64::from(low)..=f64::from(high), 0)
             .typed_range(f64::from(low)..=f64::from(MAX_SIZE_LOG2))
             .field_sizing(Sizing::Content)
-            .enabled(!linked || axis == 0);
+            .enabled(enabled);
         let events = super::slider_events(ui, |ui| slider.show_at(ui, field));
         let _ = edit_commit::send(app, &events, command, |exponent| {
             let mut edited = size;
@@ -126,14 +127,17 @@ impl AxisRows {
         Rect::from_center_size(self.rect.right_center() - vec2(self.link_side / 2.0, 0.0), egui::Vec2::splat(self.link_side))
     }
 
-    pub(crate) fn row(&self, ui: &mut Ui, index: usize, label: &str, readout: &str) -> Rect {
+    pub(crate) fn row(&self, ui: &mut Ui, index: usize, label: &str, readout: &str, enabled: bool) -> Rect {
         let top = self.rect.top() + self.pitch * index as f32 * if self.stacked { 2.0 } else { 1.0 };
         let row = Rect::from_min_size(egui::pos2(self.rect.left(), top), vec2(self.fields, self.side));
         let end = row.right() - self.suffix.min(self.fields);
         let cap = row.with_max_x((row.left() + self.caption).min(end));
         Text::new(label.to_owned()).show_at(ui, cap);
         if !readout.is_empty() {
-            Text::new(readout.to_owned()).shade(Shade::Muted).show_at(ui, row.with_min_x(end));
+            Text::new(readout.to_owned())
+                .shade(Shade::Muted)
+                .enabled(enabled || !crate::appearance::is_graphite(&Env::of(ui)))
+                .show_at(ui, row.with_min_x(end));
         }
         if self.stacked { row.translate(vec2(0.0, self.pitch)) } else { row.with_min_x(cap.right() + self.gap).with_max_x(end - self.gap) }
     }

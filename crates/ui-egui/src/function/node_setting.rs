@@ -2,6 +2,7 @@
 //! a sampler's image index and mode, and a while loop's iteration limit. The stored values stay as they were, so
 //! a graph saves and reloads the same.
 
+use crate::toolbar::dropdown::Picker as _;
 use craft_behavior::value::EditEvents;
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
@@ -104,7 +105,7 @@ fn swizzle(ui: &mut Ui, selectors: &[i32]) -> EditEvents<Value> {
     let mut events = EditEvents::new();
     for (index, (source, axis)) in selectors.iter().copied().zip(AXES).enumerate() {
         let picked = caption::field(ui, tr(axis))
-            .show(ui, |ui, _| Select::new(tr(axis), Bind::given(source), &sources).sizing(Sizing::FillWidth).show(ui).events)
+            .show(ui, |ui, _| Select::new(tr(axis), Bind::given(source), &sources).sizing(Sizing::FillWidth).show_picker(ui).events)
             .inner
             .unwrap_or_default();
         events.extend(picked.map(|source| {
@@ -134,7 +135,7 @@ fn sampler(ui: &mut Ui, value: &Value, image: i32, mode: i32, scope: FunctionSco
         .show(ui, |ui, _| {
             if let Some(images) = images {
                 let choices: Vec<_> = images.iter().map(|&index| Entry::new(index, index.to_string())).collect();
-                Select::new(tr("Image input"), Bind::given(image), &choices).placeholder(image.to_string()).sizing(Sizing::FillWidth).show(ui).events
+                Select::new(tr("Image input"), Bind::given(image), &choices).placeholder(image.to_string()).sizing(Sizing::FillWidth).show_picker(ui).events
             } else {
                 // Caller-supplied images of reusable functions are only known at invocation
                 craft_ui::text::NumberField::new(tr("Image input"), Bind::given(Some(f64::from(image))))
@@ -153,7 +154,7 @@ fn sampler(ui: &mut Ui, value: &Value, image: i32, mode: i32, scope: FunctionSco
     events.extend(picked.map(|index| with_component(value, 0, f64::from(index))));
 
     let picked = caption::field(ui, tr("Filtering"))
-        .show(ui, |ui, _| Select::new(tr("Filtering"), Bind::given(bilinear), &filtering).sizing(Sizing::FillWidth).show(ui).events)
+        .show(ui, |ui, _| Select::new(tr("Filtering"), Bind::given(bilinear), &filtering).sizing(Sizing::FillWidth).show_picker(ui).events)
         .inner
         .unwrap_or_default();
     events.extend(picked.map(|bilinear| with_sample_mode(value, sample_mode(bilinear, clamp))));
@@ -163,7 +164,7 @@ fn sampler(ui: &mut Ui, value: &Value, image: i32, mode: i32, scope: FunctionSco
     }
 
     let picked = caption::field(ui, tr("Addressing"))
-        .show(ui, |ui, _| Select::new(tr("Addressing"), Bind::given(clamp), &addressing).sizing(Sizing::FillWidth).show(ui).events)
+        .show(ui, |ui, _| Select::new(tr("Addressing"), Bind::given(clamp), &addressing).sizing(Sizing::FillWidth).show_picker(ui).events)
         .inner
         .unwrap_or_default();
     events.extend(picked.map(|clamp| with_sample_mode(value, sample_mode(bilinear, clamp))));

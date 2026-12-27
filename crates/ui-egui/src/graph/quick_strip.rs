@@ -14,7 +14,7 @@ use craft_ui::{
     bars::Bar,
     buttons::icon_button::IconButtonStyleKey,
     contract::{Bind, Gap, PopupKind, Props as _, Show as _, ShowContainer as _},
-    display::{Elide, Shade, Text},
+    display::Elide,
     layout_components::Row,
     menu::MenuItem,
     popover::Popover,
@@ -65,7 +65,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
     let grip = StyleCx::of_env(ui.ctx(), &env).control_of(ControlSize::Sm).icon;
     let function = app.function_editor.is_some();
     let prefs = &app.ui.prefs;
-    let (nodes, parent, align, thumbs) = (prefs.show_node_toolbar, !function && prefs.show_parent_toolbar, prefs.show_align_tools, prefs.show_thumbs_toolbar);
+    let (nodes, parent, align) = (prefs.show_node_toolbar, !function && prefs.show_parent_toolbar, prefs.show_align_tools);
     let tiles = if nodes { quick_tiles(function, annotations) } else { Vec::new() };
 
     let pitch = env.tokens.size.control.sm + env.tokens.space.gap.tight;
@@ -102,9 +102,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
                 if active {
                     moving = Some(group);
                 }
-            }
-            if thumbs {
-                super::toolbar::node_image_cache(ui);
             }
         })
         .output
@@ -273,8 +270,10 @@ fn show_tile(ui: &mut Ui, tile: &QuickNodeTile) {
     let tone = tile.node.filter(|node| !node.is_routing_dot()).map(|node| palette.tone(node));
     let glyph = TileGlyph { icon: IconId::new(tile.icon) };
     let icon = if let Some(tone) = tone {
-        let ink = palette.material.glyph_ink(tone, cx.contrast());
+        let ink = palette.swatch_ink(tone, &cx);
         IconSpec::glyph(&glyph).data_color(DataColor::new(rgba_color(ink)))
+    } else if tile.node.is_some() {
+        NodeBadge::dot_icon(IconId::new(tile.icon), &palette, &cx)
     } else {
         IconSpec::svg(IconId::new(tile.icon))
     };
@@ -322,7 +321,7 @@ fn more_tiles(ui: &mut Ui, tiles: &[QuickNodeTile]) {
 
 /// The parent size, folded to its caption and a button that opens it.
 fn folded_parent_size(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    Text::new(tr("Parent size:")).shade(Shade::Muted).elide(Elide::End).show(ui);
+    super::toolbar::parent_size_label(ui).elide(Elide::End).show(ui);
     let label = tr("Show the parent size");
     let button = more_button(ui, label, PopupKind::Dialog);
     if button.clicked() {

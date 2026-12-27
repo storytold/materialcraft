@@ -79,7 +79,7 @@ impl PortHover {
         let mark = material.get(row).map_or_else(InputMark::default, |node| node.input_mark(index));
         let dot = kind.shape() == NodeShape::Dot;
         let label = if dot { String::new() } else { kind.port_name(index) };
-        let text_size = title_size(&cx, (!material.is_empty()).then_some(zoom)) * zoom;
+        let text_size = title_size(&cx, zoom, !material.is_empty()) * zoom;
         let label =
             PortLabel { center: pos, side: kind.port_side(index), tone: kind.port_tone(index, &cx)?, label, mark, dot, text_size, radius, direct: true };
         Some((row, index, label))
@@ -93,7 +93,7 @@ impl PortHover {
         }
         let zoom = view.zoom as f32;
         let radius = port_radius(cx) * zoom;
-        let text_size = title_size(cx, material.then_some(zoom)) * zoom;
+        let text_size = title_size(cx, zoom, material) * zoom;
         // Once the header reaches its minimum readable size, keep adjacent names
         // clear of one another even as the card continues to shrink.
         let middle = super::to_screen(view, rect.center()).y;

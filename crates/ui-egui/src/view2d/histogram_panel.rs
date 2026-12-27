@@ -1,5 +1,6 @@
 //! The Histogram panel: the plot with its selectable range, and what the image and the selection hold
 
+use crate::toolbar::dropdown::Picker as _;
 use craft_behavior::ColumnWidth;
 use craft_imaging::ui::histogram::{ChannelColor, Histogram as Plot, HistogramData, HistogramScale, LevelRange, PlotHeight};
 use craft_ui::buttons::ToggleButton;
@@ -60,7 +61,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown) {
         let channels: &[HistogramChannel] = if shown.image.is_gray() { &[HistogramChannel::Luminance] } else { &HistogramChannel::ALL };
         let entries: Vec<Entry<usize>> = channels.iter().enumerate().map(|(at, each)| Entry::new(at, tr(each.label()).to_string())).collect();
         let at = channels.iter().position(|each| *each == channel).unwrap_or(0);
-        let pick = Select::new(tr("Histogram channel"), Bind::given(at), &entries).show(ui);
+        let pick = Select::new(tr("Histogram channel"), Bind::given(at), &entries).show_picker(ui);
         channel_pick = pick.value().and_then(|at| channels.get(*at).copied());
 
         match missing {
@@ -73,12 +74,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown) {
         Row::new().show(ui, |ui, _| {
             let sizes = [8_u32, 16, 32];
             let entries: Vec<Entry<u32>> = sizes.iter().map(|each| Entry::new(*each, bits_label(*each))).collect();
-            let pick = Select::new(tr("Histogram bit depth"), Bind::given(bits), &entries).show(ui);
+            let pick = Select::new(tr("Histogram bit depth"), Bind::given(bits), &entries).show_picker(ui);
             bits_pick = pick.value().copied();
 
-            let toggle =
-                ToggleButton::new(tr("Sqrt"), Bind::given(sqrt)).tooltip(tr("Plot the square root of the counts, so small counts stay visible")).show(ui);
-            sqrt_pick = toggle.value().copied();
+            sqrt_pick = ToggleButton::new(tr("Sqrt"), Bind::given(sqrt))
+                .tooltip(tr("Plot the square root of the counts, so small counts stay visible"))
+                .show(ui)
+                .value()
+                .copied();
         });
     };
 

@@ -115,7 +115,7 @@ pub(crate) fn component_sliders(
                 let field = if integer { field.step(1.0).typed_decimals(0) } else { field.step(0.001).pointer_model_step(0.001).round_trip_f32(true) };
                 crate::properties::slider_events(ui, |ui| {
                     if let Some(layout) = &layout {
-                        let rect = layout.row(ui, index, name, "");
+                        let rect = layout.row(ui, index, name, "", true);
                         field.field_sizing(Sizing::Content).show_at(ui, rect)
                     } else {
                         field.show(ui)

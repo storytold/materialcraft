@@ -1,13 +1,13 @@
 //! The Function graph's node kind: the card the framework node graph draws for a Function node.
 
 use craft_ui::graph::{NodeHeader, NodeKind, NodeShape, PortDirection};
-use craft_ui::primitives::{Draw, HAlign, IconSpec, PaintShape, TextRun};
-use craft_ui::style::{DataColor, StyleCx, TypeRole, rgba_color};
+use craft_ui::primitives::{Draw, IconSpec, PaintShape};
+use craft_ui::style::{DataColor, StyleCx, rgba_color};
 use egui::{CornerRadius, Rect, Vec2, pos2, vec2};
 use materialcraft_engine::core::{FunctionNode, ValueType};
 use materialcraft_engine::nodes::function as functions;
 
-use super::node_face::{self, PADDING};
+use super::node_face;
 use super::port_label::port_label;
 use crate::graph::node_colors::NodeColors;
 use crate::graph::{NODE_W, port_y};
@@ -53,6 +53,14 @@ impl<'a> FunctionKind<'a> {
 
     fn output_port(&self) -> usize {
         self.inputs.len()
+    }
+
+    fn header_tone(&self, palette: &NodePalette, cx: &StyleCx<'_>) -> craft_theme::Rgba {
+        if self.missing() {
+            return cx.token_group::<NodeColors>().function_missing();
+        }
+        let op = if self.node.instance.is_some() { "instance" } else { &self.node.op };
+        palette.tone(NodeType::Function(op))
     }
 
     /// An unknown operation, or an instance whose source graph did not load.
@@ -112,7 +120,13 @@ impl NodeKind<()> for FunctionKind<'_> {
         if self.output {
             let tone = DataColor::new(rgba_color(colors.function_output()));
             draw.data_fill(&PaintShape::Rect(body, CornerRadius::ZERO), tone);
-            ink = Some(cx.ink_on(tone));
+            ink = Some(if crate::appearance::is_graphite_style(cx) {
+                cx.color(NodePalette::from_style(cx).swatch_ink(colors.function_output(), cx))
+            } else {
+                cx.ink_on(tone)
+            });
+        } else if self.node.value.is_none() && !self.missing() {
+            ink = NodePalette::card_ink(cx);
         }
 
         let shown: Option<String> = if self.missing() {
@@ -133,12 +147,7 @@ impl NodeKind<()> for FunctionKind<'_> {
         };
 
         if let Some(shown) = shown {
-            let run = TextRun::new(shown).role(TypeRole::Heading).align(HAlign::Center).elide();
-            let run = match ink {
-                Some(ink) => run.color(ink),
-                None => run,
-            };
-            draw.text(body.shrink(PADDING), &run);
+            crate::graph::value_text::paint_card_text(draw, body, cx, &shown, ink);
         }
     }
 
@@ -147,14 +156,15 @@ impl NodeKind<()> for FunctionKind<'_> {
             return None;
         }
 
-        let op = if self.node.instance.is_some() { "instance" } else { &self.node.op };
-        let tone = if self.missing() { cx.token_group::<NodeColors>().function_missing() } else { NodePalette::from_style(cx).tone(NodeType::Function(op)) };
-        Some(crate::graph::node_header(tone))
+        Some(crate::graph::node_header(self.header_tone(&NodePalette::from_style(cx), cx)))
     }
 
     fn controls(&self, ui: &mut craft_ui::contract::PaintUi<'_>, rect: Rect) -> Option<()> {
         self.face.finish(ui, rect, self);
-        crate::graph::paint_title(ui, rect, self.title(), None, |cx| cx.token_group::<NodeColors>().header_title());
+        self.face.paint_title(ui, rect, self.title(), |cx| {
+            let palette = NodePalette::from_style(cx);
+            palette.header_ink(self.header_tone(&palette, cx), cx)
+        });
         None
     }
 

@@ -171,7 +171,8 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     let mut shown = None;
 
     // Scope graph keys to the focused canvas and its node graph
-    let _ = craft_ui::layout_components::Stack::new().fill().command_scope(crate::commands::GRAPH_SCOPE).show(ui, |ui, _| {
+    let theme = crate::appearance::graph_theme(ui, &app.ui.prefs);
+    let _ = craft_ui::layout_components::Stack::new().fill().theme(theme).command_scope(crate::commands::GRAPH_SCOPE).show(ui, |ui, _| {
         shown = Some(with_env(
             ui,
             |scope| {
@@ -195,6 +196,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                         let env = craft_ui::runtime::env::Env::of(ui);
                         let label_ctx = ui.ctx().clone();
                         let label_style = craft_ui::style::StyleCx::of_env(&label_ctx, &env);
+                        let title_size = crate::graph::title_size(&label_style, space.view.zoom as f32, false);
                         let mut nodes = NodeGraph::new(&rects, &kinds, &graph_wires)
                             .label(crate::i18n::tr("Function nodes"))
                             .command_scope(crate::graph::editor_target::EditorTarget::Function.node_scope())
@@ -211,7 +213,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                             .takes_drop(DropKind::new::<crate::graph_drag_payload::GraphDragPayload>(DropPlace::Spot, |_, _| true))
                             .takes_drop(DropKind::new::<crate::graph::LibraryDrag>(DropPlace::Spot, |_, _| true));
                         nodes = nodes.zoom(crate::state::graph_transform(&space.view));
-                        let mut paint = CardPaint::default();
+                        let mut paint = CardPaint::new(crate::appearance::is_graphite(&env));
                         let response = nodes.show_items(ui, &source, &mut |key, item| {
                             let kind = &cards[key.0 as usize];
                             paint.add(item.rect, kind);
@@ -219,7 +221,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                             if over && show_names {
                                 hover.card(&space.view, rects[key.0 as usize], kind, &label_style, false);
                             }
-                            kind.face.prepare(over, item.row.selected, false);
+                            kind.face.prepare(over, item.row.selected, false, title_size);
                             Node::new(*key, kind)
                         });
                         let radius = crate::graph::port_radius(&label_style);

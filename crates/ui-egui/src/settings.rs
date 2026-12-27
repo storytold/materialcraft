@@ -7,6 +7,7 @@ use craft_settings::{LegacyFile, SectionError};
 use serde::Deserialize;
 
 use crate::UiState;
+use crate::theme::Brightness;
 
 impl craft_settings::Settings for UiState {
     const APP_ID: &'static str = "materialcraft";
@@ -29,19 +30,6 @@ fn parse_eframe_slot(slots: &[craft_settings::migrate::LegacyInput<'_>]) -> Resu
         Some(Err(error)) => Err(error.to_string()),
         Some(Ok(None)) | None => Err("no eframe storage file".to_owned()),
     }
-}
-
-/// The old brightness levels, as eframe-era files wrote them. An unknown value (a newer file) reads as the default,
-/// which serde wants last.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum Brightness {
-    Dark,
-    MediumLight,
-    Light,
-    #[default]
-    #[serde(other)]
-    MediumDark,
 }
 
 impl Brightness {
@@ -204,8 +192,11 @@ mod tests {
         for (appearance, (theme, mode)) in read.iter().zip(choices.iter()) {
             assert_eq!((appearance.theme.as_ref(), appearance.mode.as_ref()), (Some(theme), Some(mode)));
         }
-        assert_eq!(parsed("sepia"), parsed("mediumDark"), "an unknown level reads as the default");
-        assert_eq!(parse_eframe(eframe_file("").as_bytes()).unwrap().0.prefs.appearance, parsed("mediumDark"), "a missing level too");
+        let defaults = crate::appearance::app_defaults();
+        let dark = parsed("dark");
+        assert_eq!((dark.theme.as_ref(), dark.mode), (Some(&defaults.theme), Some(defaults.mode)));
+        assert_eq!(parsed("sepia"), dark, "an unknown level reads as the default");
+        assert_eq!(parse_eframe(eframe_file("").as_bytes()).unwrap().0.prefs.appearance, dark, "a missing level too");
     }
 
     /// An eframe-era file holds the old 2D camera, `{zoom, offset, fit}` with bare values; it still imports.
