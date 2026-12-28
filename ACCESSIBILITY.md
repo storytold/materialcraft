@@ -62,9 +62,10 @@ Maintained by the `craft-app-team` maintainers in [`storytold`](https://github.c
 
 **MaterialCraft** (`storytold/materialcraft`) is an open-source node-based procedural material designer written in pure Rust.
 
+- MaterialCraft does not provide menu or region navigation with `Alt`, `F10` or `F6`.
 - **Published application builds:** macOS, Windows, Linux, FreeBSD, and Web (WebAssembly)
 - **Command-line and automation interface:** `materialcraft-cli` provides headless terminal and automation access for scripted workflows without the graphical interface
 - **Report an accessibility barrier:** [Open an issue in `storytold/materialcraft`](https://github.com/storytold/materialcraft/issues/new)
 - **Tracked accessibility issues:** [Open issues labelled `accessibility` in `storytold/materialcraft`](https://github.com/storytold/materialcraft/issues?q=is%3Aissue+state%3Aopen+label%3Aaccessibility)
-- **Pull requests awaiting assistive-technology verification:** [Pull requests labelled `needs screen reader test` in `storytold/materialcraft`](https://github.com/storytold/materialcraft/pulls?q=is%3Apr+label%3A%22needs+screen+reader+test%22)
+- **Pull requests awaiting assistive-technology verification:** [Pull requests labelled `needs screen reader test` in `storytold/materialcraft`](https://github.com/storytold/materialcraft/pulls?q=is%3Apr+state%3Aopen+label%3A%22needs+screen+reader+test%22)
 - **Contributor and agent rules for this repository:** [`AGENTS.md`](AGENTS.md)
