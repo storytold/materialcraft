@@ -5,7 +5,7 @@ use craft_ui::buttons::Button;
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::layout_components::Row;
 use egui::Ui;
-use materialcraft_engine::core::{NodeId, Value};
+use materialcraft_engine::core::{ExposedParameter, NodeId, Value};
 use serde_json::json;
 
 /// One action in output space.
@@ -49,9 +49,36 @@ pub(crate) fn apply(action: TransformAction, matrix: [f32; 4]) -> [f32; 4] {
     product(matrix, delta).map(|v| v.clamp(f32::MIN, f32::MAX))
 }
 
+/// A forward matrix maps points to the output. Apply the gesture after that mapping.
+/// Rotations and reflections are orthogonal, so transposing the sampling delta reverses it.
+fn apply_forward(action: TransformAction, [a, b, c, d]: [f32; 4]) -> [f32; 4] {
+    if let TransformAction::Stretch(width, height) = action {
+        return [a * width, b * height, c * width, d * height].map(|v| v.clamp(f32::MIN, f32::MAX));
+    }
+
+    let [p, q, r, s] = apply(action, [1.0, 0.0, 0.0, 1.0]);
+    product([p, r, q, s], [a, b, c, d]).map(|v| v.clamp(f32::MIN, f32::MAX))
+}
+
 /// The action buttons under a transform matrix row. A click writes the combined matrix through `graph.node.param`.
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parameter: &str, current: &Value) {
-    let Some(matrix) = current.as_vec4().filter(|_| matches!(current, Value::Float4(_))) else { return };
+    if let Value::Float4(matrix) = current {
+        actions(app, ui, node, parameter, *matrix, apply);
+    }
+}
+
+/// Only authored matrix widgets opt in. An ordinary four-component input can also be a color or four unrelated numbers.
+pub(super) fn show_instance(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, entry: &ExposedParameter, current: &Value) {
+    let (Some(widget), Value::Float4(matrix)) = (entry.widget.as_deref(), current) else { return };
+    let compose = match widget.name.as_str() {
+        "transformation" => apply,
+        "straighttransform" => apply_forward,
+        _ => return,
+    };
+    ui.push_id(&entry.id, |ui| actions(app, ui, node, &entry.id, *matrix, compose));
+}
+
+fn actions(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parameter: &str, matrix: [f32; 4], compose: fn(TransformAction, [f32; 4]) -> [f32; 4]) {
     let mut picked = None;
     let key = ui.make_persistent_id((materialcraft_engine::GraphTarget::active(&app.session), node, parameter, "transform actions"));
     let mut draft = app.controls_for(node).transforms.get(&key).copied().unwrap_or([0.0, 100.0, 100.0]);
@@ -98,7 +125,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parame
     buttons(ui, &[("Mirror horizontally", TransformAction::MirrorHorizontal), ("Mirror vertically", TransformAction::MirrorVertical)]);
     buttons(ui, &[("Twice the size", TransformAction::Stretch(2.0, 2.0)), ("Half the size", TransformAction::Stretch(0.5, 0.5))]);
     if let Some(action) = picked {
-        let [a, b, c, d] = apply(action, matrix);
+        let [a, b, c, d] = compose(action, matrix);
 
         // Each click is its own undo step, even on the same matrix
         let _ = crate::edit_commit::run_alone(app, "graph.node.param", json!({"id": node.0, "param": parameter, "value": {"t": "float4", "v": [a, b, c, d]}}));
@@ -107,7 +134,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parame
 
 #[cfg(test)]
 mod tests {
-    use super::{TransformAction, apply};
+    use super::{TransformAction, apply, apply_forward};
 
     const IDENTITY: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 
@@ -162,6 +189,21 @@ mod tests {
         let full_turn = (0..4).fold(matrix, |m, _| apply(TransformAction::QuarterTurnClockwise, m));
 
         assert_eq!(full_turn, matrix, "four turns retain exact axis alignment");
+    }
+
+    #[test]
+    fn forward_actions_transform_the_result_of_the_existing_mapping() {
+        // The columns are the images of the unit axes. In screen coordinates a clockwise turn maps (x, y) to (-y, x).
+        let matrix = [2.0, 1.0, 3.0, 4.0];
+        let turned = apply_forward(TransformAction::QuarterTurnClockwise, matrix);
+
+        assert_eq!(turned, [-1.0, 2.0, -4.0, 3.0]);
+        assert_eq!(apply_forward(TransformAction::QuarterTurnCounterClockwise, turned), matrix);
+        assert!(close(apply_forward(TransformAction::Rotate(90.0), matrix), turned));
+        assert_eq!(apply_forward(TransformAction::MirrorHorizontal, matrix), [-2.0, 1.0, -3.0, 4.0]);
+        assert_eq!(apply_forward(TransformAction::MirrorVertical, matrix), [2.0, -1.0, 3.0, -4.0]);
+        assert_eq!(apply_forward(TransformAction::Stretch(2.0, 0.5), matrix), [4.0, 0.5, 6.0, 2.0]);
+        assert_eq!(apply_forward(TransformAction::Stretch(0.0, 1.0), matrix), [0.0, 1.0, 0.0, 4.0]);
     }
 
     #[test]
