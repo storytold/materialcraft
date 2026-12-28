@@ -1,5 +1,5 @@
 //! MaterialCraft desktop app
-//! Usage: `materialcraft [package.sbs] [--control <port>] [--empty] [--version]`
+//! Usage: `materialcraft [package.mcraft] [--control <port>] [--empty] [--version]`
 //!
 //! A Nightly build self-isolates into `craft_nightly::canonical_profile_root("materialcraft")`
 //! on direct launch, and also accepts ArtCraft Launcher's protocol:
@@ -184,7 +184,7 @@ fn report_launch_profile_error(error: &str) {
 
 /// The usage text a plain `--help`/`-h` prints, before anything needs a profile.
 fn print_usage() {
-    println!("{}\n\nUsage: materialcraft [package.sbs] [--control <port>] [--empty]", version());
+    println!("{}\n\nUsage: materialcraft [package.mcraft] [--control <port>] [--empty]", version());
 }
 
 /// A bare help query, which the Linux launchers pass through without a profile, exactly as the

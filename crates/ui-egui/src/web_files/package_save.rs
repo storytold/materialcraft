@@ -43,8 +43,8 @@ impl PackageSave {
             return;
         }
 
-        let archive = app.session.path.as_deref().is_some_and(materialcraft_engine::file_cmds::is_mcraft);
-        app.ui.windows.package_save = Some(Self { document: app.session.document_id, name: app.session.pkg.name.clone(), archive, copy, before_action: false });
+        app.ui.windows.package_save =
+            Some(Self { document: app.session.document_id, name: app.session.pkg.name.clone(), archive: true, copy, before_action: false });
     }
 
     #[cfg(any(target_arch = "wasm32", test))]
@@ -102,8 +102,8 @@ impl PackageSave {
                 Field::new(tr("Format")).show(ui, |ui, _| {
                     RadioGroup::new(tr("Format"), Bind::bound(&mut form.archive)).show(ui, |ui, _| {
                         Stack::new().show(ui, |ui, _| {
-                            Radio::new(false).label(tr("SBS XML Package (*.sbs)")).detail(tr("Downloads the SBS and resources together in a ZIP.")).show(ui);
                             Radio::new(true).label(tr("MaterialCraft Project (*.mcraft)")).show(ui);
+                            Radio::new(false).label(tr("SBS XML Package (*.sbs)")).detail(tr("Downloads the SBS and resources together in a ZIP.")).show(ui);
                         });
                     });
                 });
@@ -173,7 +173,7 @@ impl PackageSave {
     }
 
     /// The download of `document` as `path` finished: unless it was a copy, the package now has that path, and no
-    /// unsaved changes unless it differs from `saved`. The engine compares the document and its bundled dependencies.
+    /// unsaved changes unless it differs from `saved`. The engine compares the document and its linked dependencies.
     pub(crate) fn downloaded(app: &mut MaterialCraftApp, document: u64, copy: bool, path: &str, saved: &materialcraft_engine::core::Package) {
         if let Some(warning) = materialcraft_engine::file_cmds::save_warning(saved, path) {
             app.session.warn(warning);

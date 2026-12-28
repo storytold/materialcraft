@@ -36,12 +36,20 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Open...",
             ["File"],
             Some("Ctrl+O"),
-            "{path} opens an SBS or MaterialCraft package; returns `warnings` and `path` (null when unsupported content requires Save As)",
+            "{path} opens a MaterialCraft or SBS package and returns `warnings` and `path` (null when unsupported content requires Save As)",
             always,
             open
         ),
-        cmd!("file.save", "Save", ["File"], Some("Ctrl+S"), "{path?} saves .sbs with adjacent resources or an independent .mcraft archive", has_package, save),
-        cmd!("file.saveAs", "Save as...", ["File"], None, "{path} saves the package under a new name", has_package, save),
+        cmd!(
+            "file.save",
+            "Save",
+            ["File"],
+            Some("Ctrl+S"),
+            "{path?} saves to the current file when omitted. New paths default to .mcraft with resources inside. Use .sbs for adjacent resources. Both keep package links",
+            has_package,
+            save
+        ),
+        cmd!("file.saveAs", "Save as...", ["File"], None, "{path} saves under a new name as .mcraft (default) or .sbs", has_package, save),
         cmd!(
             "file.export",
             "Export outputs...",
@@ -226,7 +234,11 @@ fn has_extension(path: &str, ext: &str) -> bool {
 }
 
 pub fn package_path(path: &str) -> String {
-    if has_extension(path, materialcraft_formats::sbs::SBS_EXT) || is_mcraft(path) { path.to_string() } else { format!("{path}.sbs") }
+    if is_mcraft(path) || has_extension(path, materialcraft_formats::sbs::SBS_EXT) {
+        path.to_string()
+    } else {
+        format!("{path}.{}", materialcraft_formats::project::EXT)
+    }
 }
 
 pub fn is_mcraft(path: &str) -> bool {

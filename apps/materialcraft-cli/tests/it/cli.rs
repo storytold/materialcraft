@@ -328,16 +328,27 @@ fn an_output_that_would_replace_an_input_is_refused_without_in_place() {
     let again = dir.join(".").join("a.sbs");
     let again = again.to_str().unwrap();
 
-    // The engine's default extension still makes this the input path
+    // A bare output name writes an archive beside the SBS and protects it against accidental replacement
     let stem = dir.join("a");
     let stem = stem.to_str().unwrap();
-    for args in
-        [vec!["run", a, "graph.cook", "-o", a], vec!["run", a, "graph.cook", "-o", again], vec!["run", a, "graph.cook", "-o", stem], vec!["render", a, again]]
-    {
+    let archive = dir.join("a.mcraft");
+    let made = invoke(["run", a, "graph.cook", "-o", stem]);
+    assert_eq!(made.code, 0, "{}", made.err);
+    let archive_before = std::fs::read(&archive).unwrap();
+    assert!(materialcraft_engine::formats::project::is_archive(&archive_before));
+    assert_eq!(std::fs::read(&source).unwrap(), before);
+
+    for args in [
+        vec!["run", a, "graph.cook", "-o", a],
+        vec!["run", a, "graph.cook", "-o", again],
+        vec!["run", archive.to_str().unwrap(), "graph.cook", "-o", stem],
+        vec!["render", a, again],
+    ] {
         let message = usage_error(&args);
         assert!(message.contains("would replace"), "{args:?}: {message}");
     }
     assert_eq!(std::fs::read(&source).unwrap(), before, "a refused command changes nothing");
+    assert_eq!(std::fs::read(&archive).unwrap(), archive_before);
 
     // In-place replacement requires the input path as the output
     let got = invoke(["run", a, "graph.cook", "-o", a, "--in-place"]);

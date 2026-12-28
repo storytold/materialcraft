@@ -80,7 +80,7 @@ fn browser_save_before_close_waits_for_download() {
 
         PackageSave::finish(app, true);
         let name = asked_name(&files);
-        assert!(name.ends_with("_sbs.zip"));
+        assert!(name.ends_with(".mcraft"));
         assert!(app.session.has_package(), "{action:?} must wait while the download is open");
         assert!(unsaved::saving(app));
 
@@ -238,6 +238,7 @@ fn browser_save_copy_preserves_the_original_path_and_unsaved_changes() {
         app.session.path = Some("original.sbs".into());
         PackageSave::request(&mut app, true);
         let request = app.ui.windows.package_save.as_mut().unwrap();
+        assert!(request.archive, "Save a copy offers a project even when the original is SBS");
         request.archive = archive;
         request.name = "Copy".into();
 

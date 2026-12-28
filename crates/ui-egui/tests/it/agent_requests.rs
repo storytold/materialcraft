@@ -182,7 +182,7 @@ fn an_agent_doesnt_save_over_another_open_package() {
     let scope = scope(folder.path());
     let ctx = egui::Context::default();
     let mut app = app();
-    assert_eq!(handle_agent(&mut app, &ctx, "package.save", &json!({"path": "a.sbs"}), &scope)["ok"], true);
+    assert_eq!(handle_agent(&mut app, &ctx, "package.save", &json!({"path": "a.mcraft"}), &scope)["ok"], true);
     let first = app.session.document_id;
     assert_eq!(handle(&mut app, &ctx, "command.run", &json!({"id": "file.newPackage"}))["ok"], true);
     assert_ne!(app.session.document_id, first);

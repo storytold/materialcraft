@@ -165,14 +165,10 @@ fn start(app: &mut MaterialCraftApp, then: Then, pick: impl FnOnce(&dyn Files) -
     app.picks.insert(id, then);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn save_dialog(app: &MaterialCraftApp) -> PickRequest {
-    let archive = app.session.path.as_deref().is_some_and(materialcraft_engine::file_cmds::is_mcraft);
-    let request = crate::windows::package_dialog(false, archive);
-    let name =
-        format!("{}.{}", materialcraft_engine::formats::safe_file_name(&app.session.pkg.name), request.suggested_extension.as_deref().unwrap_or_default());
+pub(crate) fn save_dialog(app: &MaterialCraftApp) -> PickRequest {
+    let name = materialcraft_engine::formats::safe_file_name(&app.session.pkg.name);
 
-    request.file_name(name)
+    crate::windows::package_dialog(false).file_name(format!("{name}.{}", materialcraft_engine::formats::project::EXT))
 }
 
 /// File ▸ Save as and Save a copy as: choose where to write the active package

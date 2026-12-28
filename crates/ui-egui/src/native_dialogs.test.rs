@@ -69,23 +69,26 @@ fn package_dialogs_keep_both_project_formats() {
         let asked = answer_all(&mut app, &files, Picked::Cancelled);
 
         let [request] = asked.as_slice() else { panic!("{asked:?}") };
-        assert_eq!(request.filters, as_filters(crate::windows::package_filters(open, false)), "{command}");
+        assert_eq!(request.filters, as_filters(crate::windows::package_filters(open)), "{command}");
         assert_eq!(request.kind, if open { PickKind::Open } else { PickKind::Save }, "{command}");
     }
 }
 
 #[test]
-fn archive_save_dialog_keeps_the_mcraft_default() {
-    for command in ["file.saveAs", "file.saveCopyAs"] {
-        let (mut app, files) = scripted();
-        app.session.path = Some("project.mcraft".into());
+fn save_dialogs_prefer_mcraft_for_new_and_existing_projects() {
+    for path in [None, Some("project.sbs"), Some("project.mcraft")] {
+        for command in ["file.saveAs", "file.saveCopyAs"] {
+            let (mut app, files) = scripted();
+            app.session.path = path.map(str::to_owned);
 
-        crate::windows::file_action(&mut app, command);
-        let asked = answer_all(&mut app, &files, Picked::Cancelled);
+            crate::windows::file_action(&mut app, command);
+            let asked = answer_all(&mut app, &files, Picked::Cancelled);
 
-        let [request] = asked.as_slice() else { panic!("{asked:?}") };
-        assert!(request.file_name.as_deref().is_some_and(|name| name.ends_with(".mcraft")), "{command}: {:?}", request.file_name);
-        assert_eq!(request.filters.first().map(|filter| filter.extensions.clone()), Some(vec!["mcraft".to_string()]), "{command}");
+            let [request] = asked.as_slice() else { panic!("{asked:?}") };
+            assert!(request.file_name.as_deref().is_some_and(|name| name.ends_with(".mcraft")), "{command}: {:?}", request.file_name);
+            assert_eq!(request.suggested_extension.as_deref(), Some("mcraft"), "{command}");
+            assert_eq!(request.filters.first().map(|filter| filter.extensions.clone()), Some(vec!["mcraft".to_string()]), "{command}");
+        }
     }
 }
 
@@ -174,8 +177,8 @@ fn save_as_writes_the_package_and_adds_it_to_recent() {
     let asked = answer_all(&mut app, &files, saved(&path));
     let [request] = asked.as_slice() else { panic!("{asked:?}") };
     assert_eq!(request.kind, PickKind::Save);
-    assert_eq!(request.file_name.as_deref(), Some(format!("{}.sbs", app.session.pkg.name).as_str()));
-    assert!(path.exists());
+    assert_eq!(request.file_name.as_deref(), Some(format!("{}.mcraft", app.session.pkg.name).as_str()));
+    assert!(std::fs::read(&path).unwrap().starts_with(b"<?xml"), "an explicit SBS choice wins");
     assert!(!app.ui.recent.is_empty());
     assert_eq!(app.session.path.as_deref().map(PathBuf::from), std::fs::canonicalize(&path).ok());
     std::fs::remove_file(path).ok();
@@ -418,6 +421,7 @@ fn the_prompts_save_waits_for_its_dialog_and_then_quits() {
 
     // While the dialog is up, another close asks nothing and the app is not quitting
     assert_eq!(files.open(), 1);
+    assert_eq!(files.requests()[0].suggested_extension.as_deref(), Some("mcraft"));
     crate::unsaved::guard(app, Guarded::Quit);
     assert_eq!(files.requests().len(), 1, "no second prompt or pick while the Save dialog is open");
     assert_eq!(crate::unsaved::close_requested(app), CloseDecision::Hold);

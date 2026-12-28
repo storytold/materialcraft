@@ -36,7 +36,7 @@ fn prompt(app: &mut MaterialCraftApp) {
 /// A native file dialog asked for and waiting: the host's file service holds the pick unanswered.
 fn file_dialog(app: &mut MaterialCraftApp) {
     app.host = Arc::new(app.host.with_files(Arc::new(craft_host::ScriptedFiles::held())));
-    crate::native_dialogs::ask(app, crate::windows::package_dialog(true, false), crate::native_dialogs::Then::OpenPackage);
+    crate::native_dialogs::ask(app, crate::windows::package_dialog(true), crate::native_dialogs::Then::OpenPackage);
 }
 
 fn press(harness: &mut Harness<'static, MaterialCraftApp>, modifiers: Modifiers, key: Key) {

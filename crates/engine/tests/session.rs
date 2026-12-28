@@ -175,17 +175,25 @@ impl Drop for TempDir {
 }
 
 #[test]
-fn native_sbs_is_the_default_save_format() {
-    let directory = TempDir::new("sbs-default");
-    let mut session = Session::new(materialcraft_engine::atomic_sample().unwrap());
-    let saved = run(&mut session, "file.save", json!({"path": directory.file("atomics")}))["path"].as_str().unwrap().to_string();
-    assert!(saved.ends_with("atomics.sbs"));
-    assert!(std::fs::read(&saved).unwrap().starts_with(b"<?xml"));
+fn saves_default_to_mcraft_and_keep_explicit_sbs() {
+    let directory = TempDir::new("project-default");
+    for (requested, expected) in [("atomics", "atomics.mcraft"), ("atomics.sbs", "atomics.sbs")] {
+        let mut session = Session::new(materialcraft_engine::atomic_sample().unwrap());
+        let saved = run(&mut session, "file.save", json!({"path": directory.file(requested)}))["path"].as_str().unwrap().to_string();
 
-    run(&mut session, "file.newPackage", json!({}));
-    let opened = run(&mut session, "file.open", json!({"path": saved}));
-    assert_eq!(opened["warnings"], json!([]));
-    assert_eq!(run(&mut session, "file.save", json!({}))["path"], json!(saved));
+        assert!(saved.ends_with(expected), "{saved}");
+        let bytes = std::fs::read(&saved).unwrap();
+        if expected.ends_with(".sbs") {
+            assert!(bytes.starts_with(b"<?xml"));
+        } else {
+            assert!(materialcraft_engine::formats::project::is_archive(&bytes));
+        }
+
+        let mut reopened = materialcraft_engine::new_session();
+        let opened = run(&mut reopened, "file.open", json!({"path": saved}));
+        assert_eq!(opened["warnings"], json!([]));
+        assert_eq!(run(&mut reopened, "file.save", json!({}))["path"], json!(saved));
+    }
 }
 
 #[test]

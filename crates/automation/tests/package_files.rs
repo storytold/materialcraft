@@ -29,7 +29,7 @@ fn check_save_as_collision(fs: Filesystem, first: &str, file: &std::path::Path, 
 fn workspace_save_as_checks_the_implicit_extension() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = AuthorizedWorkspace::new(None, Some(dir.path())).unwrap();
-    check_save_as_collision(Filesystem::Workspace(workspace), "first.sbs", &dir.path().join("first.sbs"), "first", None);
+    check_save_as_collision(Filesystem::Workspace(workspace), "first.mcraft", &dir.path().join("first.mcraft"), "first", None);
 }
 
 #[cfg(unix)]
