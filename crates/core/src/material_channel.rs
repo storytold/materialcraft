@@ -105,7 +105,7 @@ impl MaterialChannel {
         Self::TransmissionDispersionAbbeNumber,
     ];
 
-    pub fn id(self) -> &'static str {
+    pub const fn id(self) -> &'static str {
         match self {
             Self::BaseColor => "baseColor",
             Self::Normal => "normal",
@@ -155,7 +155,7 @@ impl MaterialChannel {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::BaseColor => "Base color",
             Self::Normal => "Normal",

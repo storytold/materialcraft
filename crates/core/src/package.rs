@@ -2,7 +2,10 @@ use crate::Resource;
 use crate::{CoreError, Graph, Result};
 use serde::{Deserialize, Serialize};
 
-pub const PACKAGE_EXT: &str = "sbs";
+/// Path of an asset referenced by package, graph or port metadata.
+pub fn metadata_resource_path(entry: &crate::MetadataEntry) -> Option<&str> {
+    (entry.kind == crate::MetadataKind::Url && !entry.value.is_empty() && !entry.value.contains("://")).then_some(entry.value.as_str())
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Package {

@@ -7,8 +7,10 @@ them). Everything below the UI is plain Rust with no UI toolkit and builds for
 `wasm32-unknown-unknown`.
 
 ```text
-L0  core      document model: Package → Graph → Node / Connection / Frame / Comment / Pin / ExposedParameter;
-              Value (float, vectors, int, bool, color, enum, text, curve, gradient, function graph)
+L0  core      materialcraft-core in crates/core extends craft-material-document from storytold/craft-libs.
+              The app owns Package, Graph, graph snapshots and indexes, Node, Resource, graph template
+              settings, output usages and preview channels. Shared types include Value, function graphs,
+              port metadata, base parameters, annotations, curves and gradients.
 L0  image     the craft-texture crate from storytold/craft-libs: grayscale or RGBA f32 planes behind an
               Arc (free to share); repeat/clamp sampling, bilinear, box/bilinear resampling, sRGB, 8-bit display
 L0  geom      meshes, primitives (rounded cube, sphere, cylinder, plane, torus, material ball), BVH, camera

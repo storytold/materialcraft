@@ -8,7 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CoreError, Result, Value};
 
-use crate::{Attributes, Comment, Connection, ExposedParameter, Frame, GraphKind, Node, NodeId, OutputFormat, Pin, Preset};
+use crate::{
+    Attributes, BaseParameter, BaseParameters, Comment, Connection, DEFAULT_PARENT_SIZE, ExposedParameter, Frame, GraphKind, MAX_SIZE_LOG2, MIN_SIZE_LOG2,
+    Node, NodeId, OutputFormat, Pin, Preset,
+};
 
 /// An editable graph. Snapshots share its contents until an editor changes this graph.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,9 +86,9 @@ pub struct GraphData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed_function: Option<crate::FunctionGraph>,
     /// Per-axis sampling scale, applied before node-level pixel size
-    #[serde(default = "default_pixel_size")]
+    #[serde(default = "default_pixel_size", deserialize_with = "read_pixel_size", serialize_with = "write_pixel_size")]
     pub pixel_size: [f32; 2],
-    #[serde(default)]
+    #[serde(default = "default_pixel_size_mode")]
     pub pixel_size_mode: crate::ParameterInheritance,
     #[serde(default)]
     pub pixel_ratio: i32,
@@ -132,13 +135,6 @@ pub struct GraphData {
     pub next_id: u64,
 }
 
-/// Parent width and height, in pixels, for a new material graph and its Reset control.
-pub const DEFAULT_PARENT_SIZE: u32 = 256;
-
-/// Bounds for each default parent dimension, as log2 (1 px .. 8192 px)
-pub const MIN_SIZE_LOG2: u32 = 0;
-pub const MAX_SIZE_LOG2: u32 = 13;
-
 impl Graph {
     /// Identify this copy-on-write snapshot without retaining its nodes, connections or images.
     /// Any mutable access detaches the graph from existing weak references.
@@ -148,7 +144,7 @@ impl Graph {
 
     /// Round a requested parent dimension up to a supported power of two.
     pub fn parent_size_log2(pixels: u64) -> u32 {
-        pixels.clamp(1 << MIN_SIZE_LOG2, 1 << MAX_SIZE_LOG2).next_power_of_two().ilog2()
+        craft_material_document::Graph::parent_size_log2(pixels)
     }
 
     /// Display text never changes the identifier used by SBS references
@@ -177,8 +173,7 @@ impl Graph {
             seed_mode: crate::ParameterInheritance::default(),
             seed_function: None,
             pixel_size: default_pixel_size(),
-            // A new graph has a parent and no image to sample. Imported modes are restored independently
-            pixel_size_mode: crate::ParameterInheritance::RelativeToParent,
+            pixel_size_mode: default_pixel_size_mode(),
             pixel_ratio: 0,
             pixel_ratio_mode: crate::ParameterInheritance::default(),
             tiling: [true, true],
@@ -251,6 +246,17 @@ impl Graph {
     }
 
     pub fn alloc_id(&mut self) -> u64 {
+        if self.next_id == u64::MAX {
+            // Restart in the widest free range so several ids can be reserved before insertion
+            let mut used = vec![0, u64::MAX];
+            used.extend(self.nodes.iter().map(|node| node.id.0));
+            used.extend(self.frames.iter().map(|frame| frame.id));
+            used.extend(self.comments.iter().map(|comment| comment.id));
+            used.extend(self.pins.iter().map(|pin| pin.id));
+            used.sort_unstable();
+            self.next_id = used.array_windows::<2>().rev().max_by_key(|[a, b]| b - a).map_or(1, |[a, _]| a.saturating_add(1));
+        }
+
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
         id
@@ -348,12 +354,12 @@ impl Graph {
         crate::GraphIndex::new(self).topo_order()
     }
 
-    /// Every node upstream of `id` (not including it)
+    /// Includes `id` only when a cycle leads back to it.
     pub fn upstream(&self, id: NodeId) -> Vec<NodeId> {
         crate::GraphIndex::new(self).upstream(id)
     }
 
-    /// Every node downstream of `id` (not including it)
+    /// Includes `id` only when a cycle leads back to it.
     pub fn downstream(&self, id: NodeId) -> Vec<NodeId> {
         crate::GraphIndex::new(self).downstream(id)
     }
@@ -405,7 +411,8 @@ impl Graph {
 
         let (extent, underflow) = parent.unwrap_or_else(|| (self.parent_size_px(), [0; 2]));
         if size == [0; 2] {
-            return (extent, underflow, [false; 2]);
+            let maximum = 1 << MAX_SIZE_LOG2;
+            return (extent.map(|side| side.clamp(1, maximum)), underflow, extent.map(|side| side > maximum));
         }
 
         crate::offset_dimensions_with_clipping(extent, underflow, size)
@@ -413,7 +420,27 @@ impl Graph {
 }
 
 fn default_pixel_size() -> [f32; 2] {
-    [1.0; 2]
+    BaseParameters::default().pixel_size
+}
+
+fn default_pixel_size_mode() -> crate::ParameterInheritance {
+    crate::ParameterInheritance::RelativeToParent
+}
+
+// Use the document's pixel size validator in both directions so a saved graph can always reopen
+fn check_pixel_size(size: [f32; 2]) -> std::result::Result<(), String> {
+    BaseParameter::PixelSize.set_value(&mut BaseParameters::default(), &Value::Float2(size))
+}
+
+fn read_pixel_size<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<[f32; 2], D::Error> {
+    let size = Deserialize::deserialize(deserializer)?;
+    check_pixel_size(size).map_err(serde::de::Error::custom)?;
+    Ok(size)
+}
+
+fn write_pixel_size<S: serde::Serializer>(size: &[f32; 2], serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    check_pixel_size(*size).map_err(serde::ser::Error::custom)?;
+    size.serialize(serializer)
 }
 
 fn default_tiling() -> [bool; 2] {

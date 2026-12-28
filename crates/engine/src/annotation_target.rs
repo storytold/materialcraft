@@ -1,5 +1,5 @@
 use crate::{FrameContents, FunctionGraphTarget, Result, SelectionTarget, Session, commands::bad};
-use materialcraft_core::{CanvasAnnotations, Frame, NodeId, Value};
+use materialcraft_core::{CanvasAnnotations, Frame, Graph, NodeId, Value};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
@@ -15,6 +15,16 @@ pub enum AnnotationTarget {
     Pattern {
         owner: NodeId,
     },
+}
+
+/// The id counter of `graph` with `items` as its annotations: past every id in use, or `u64::MAX`, from which
+/// [`Graph::alloc_id`] continues with unused ids. A material graph's nodes and annotations share the counter.
+fn id_counter(graph: &Graph, items: &CanvasAnnotations) -> u64 {
+    let nodes = graph.nodes.iter().map(|node| node.id.0);
+    let frames = items.frames.iter().map(|frame| frame.id);
+    let comments = items.comments.iter().map(|comment| comment.id);
+    let last = nodes.chain(frames).chain(comments).chain(items.pins.iter().map(|pin| pin.id)).max().unwrap_or(0);
+    graph.next_id.max(last.saturating_add(1))
 }
 
 impl AnnotationTarget {
@@ -40,7 +50,7 @@ impl AnnotationTarget {
         self.items_in(session.graph()?)
     }
 
-    fn items_in(&self, graph: &materialcraft_core::Graph) -> Result<CanvasAnnotations> {
+    fn items_in(&self, graph: &Graph) -> Result<CanvasAnnotations> {
         Ok(match self {
             Self::Graph => CanvasAnnotations { frames: graph.frames.clone(), comments: graph.comments.clone(), pins: graph.pins.clone() },
             Self::Function { target } => target.in_graph(graph)?.annotations.clone(),
@@ -52,10 +62,14 @@ impl AnnotationTarget {
         self.replace_in(session.graph_mut()?, items)
     }
 
-    fn replace_in(&self, graph: &mut materialcraft_core::Graph, items: CanvasAnnotations) -> Result<()> {
+    fn replace_in(&self, graph: &mut Graph, items: CanvasAnnotations) -> Result<()> {
         match self {
             Self::Graph => {
-                graph.next_id = graph.next_id.max(items.next_id().unwrap_or(u64::MAX));
+                // Only an added annotation uses an id
+                if items.frames.len() > graph.frames.len() || items.comments.len() > graph.comments.len() || items.pins.len() > graph.pins.len() {
+                    graph.next_id = id_counter(graph, &items);
+                }
+
                 graph.frames = items.frames;
                 graph.comments = items.comments;
                 graph.pins = items.pins;
@@ -96,8 +110,20 @@ impl AnnotationTarget {
     }
 
     pub(crate) fn next_id(&self, session: &Session, items: &CanvasAnnotations) -> Result<u64> {
-        let next = items.next_id().ok_or_else(|| bad("graph annotation", "no available annotation id"))?;
-        Ok(if *self == Self::Graph { next.max(session.graph()?.next_id) } else { next })
+        match self {
+            Self::Graph => {
+                let graph = session.graph()?;
+                match id_counter(graph, items) {
+                    u64::MAX => {
+                        let mut graph = graph.clone();
+                        graph.next_id = u64::MAX;
+                        Ok(graph.alloc_id())
+                    }
+                    id => Ok(id),
+                }
+            }
+            Self::Function { .. } | Self::Pattern { .. } => items.next_id().ok_or_else(|| bad("graph annotation", "no available annotation id")),
+        }
     }
 
     /// Node positions in this canvas, using the shared node-id representation.

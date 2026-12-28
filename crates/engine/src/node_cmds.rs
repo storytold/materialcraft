@@ -190,10 +190,11 @@ fn set_node_parameter(node: &mut materialcraft_core::Node, key: String, value: V
     }
     if key == "usage"
         && let Value::Enum(index) = &value
-        && let Some(metadata) = &mut node.port_metadata
     {
-        std::sync::Arc::make_mut(metadata).set_first_usage(*index);
+        node.set_primary_usage(*index);
+        return;
     }
+
     node.params.insert(key, value);
 }
 

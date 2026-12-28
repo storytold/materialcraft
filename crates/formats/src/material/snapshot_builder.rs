@@ -1,7 +1,7 @@
 //! Copy reachable SBS definitions with local, collision-free identities.
 use std::collections::{BTreeMap, BTreeSet};
 
-use materialcraft_core::{Graph, GraphIndex, Package, Value};
+use materialcraft_core::{Graph, GraphIndex, Package, Value, metadata_resource_path};
 
 use crate::{FormatError, Result};
 
@@ -138,7 +138,7 @@ impl<'a> SnapshotBuilder<'a> {
 
     fn localize_metadata(&mut self, owner: &str, entries: &mut [materialcraft_core::MetadataEntry]) -> Result<()> {
         for entry in entries {
-            let Some(path) = entry.resource_path() else { continue };
+            let Some(path) = metadata_resource_path(entry) else { continue };
             let source = entry.dependency().unwrap_or(owner);
             let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
             if !self.package(source)?.resource(name).is_some_and(|resource| resource.folder == folder) {
@@ -180,7 +180,7 @@ impl<'a> SnapshotBuilder<'a> {
             }
 
             if let Some(metadata) = &mut node.port_metadata
-                && metadata.entries.iter().any(|entry| entry.resource_path().is_some())
+                && metadata.entries.iter().any(|entry| metadata_resource_path(entry).is_some())
             {
                 self.localize_metadata(owner, &mut std::sync::Arc::make_mut(metadata).entries)?;
             }

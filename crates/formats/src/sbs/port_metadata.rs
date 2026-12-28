@@ -80,7 +80,7 @@ pub(super) fn write_entries(out: &mut String, entries: &[materialcraft_core::Met
                 materialcraft_core::MetadataKind::String => "treestr",
                 materialcraft_core::MetadataKind::Url => "treeurl",
             };
-            let value = if let Some(path) = entry.resource_path() {
+            let value = if let Some(path) = materialcraft_core::metadata_resource_path(entry) {
                 let uid = entry.dependency().map_or(super::constant::SELF_DEPENDENCY_UID, |path| writer.external_package_uid(path));
                 format!("pkg:///{path}?dependency={uid}")
             } else {

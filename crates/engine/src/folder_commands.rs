@@ -121,7 +121,7 @@ pub(crate) fn remap_resource_urls(package: &mut materialcraft_core::Package, pat
             return None;
         }
 
-        paths.get(entry.resource_path()?)
+        paths.get(materialcraft_core::metadata_resource_path(entry)?)
     };
     let moved = |entry: &materialcraft_core::MetadataEntry| replacement(entry).is_some();
     for entry in &mut package.metadata {
