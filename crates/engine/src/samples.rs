@@ -16,12 +16,12 @@ pub fn valid_name(name: &str) -> bool {
     crate::folder_path::name(name).is_ok()
 }
 
-/// Inspect the starter's root. Use `template_package` when cooking or saving so private helpers travel with it.
+/// Inspect the starter's root. Use `template_package` when cooking or saving to include resolved dependencies.
 pub fn template(id: &str, name: &str, size_log2: u32) -> Result<Graph> {
     template_package(id, name, size_log2)?.graphs.pop().ok_or_else(|| EngineError::Other(format!("No root graph in template `{id}`")))
 }
 
-/// Build a single editable root with any graph instances backed by private archive members.
+/// Build a single editable root with graph instances backed by shared library packages.
 pub fn template_package(id: &str, name: &str, size_log2: u32) -> Result<Package> {
     let entry = starter(id).ok_or_else(|| EngineError::Other(format!("unknown template `{id}`")))?;
     let mut package = match entry.id {
@@ -48,35 +48,38 @@ pub fn template_package(id: &str, name: &str, size_log2: u32) -> Result<Package>
     Ok(package)
 }
 
-/// A starter is self-contained. A missing graph or a dependency outside the archive is an error.
+/// Load the starter and its library links without granting filesystem access to loose references.
 fn read_project(entry: &Starter) -> Result<Package> {
     let file = format!("{}.mcraft", entry.id);
-    let archive = project::unpack(entry.archive)?;
-    // A user can open a different archive with the very same filename before or after creating this graph.
     let identity = format!("starter://{file}");
-    let read = project::read_files(&archive, &identity, None, &|_| None)?;
+    let archive = project::unpack(entry.archive)?;
+    let mut read = project::read_files(&archive, &identity, None, &|_| None)?;
+    let mut package = read.pkg;
+
+    // Drop the root snapshot before attaching the shared library graphs
+    package.dependencies.remove(&format!("{}{}", project::dependency_prefix(&identity), archive.entry));
+    read.warnings.extend(crate::linked_files::load_scoped(&mut package, None, &|_| None));
     if !read.warnings.is_empty() {
         return Err(EngineError::Other(format!("Cannot load {file}: {}", read.warnings.join(", "))));
     }
-    let mut package = read.pkg;
+
     let [source] = package.graphs.as_slice() else {
         return Err(EngineError::Other(format!("Expected a single graph in {file}")));
     };
-    // Archive reads keep an alias for the root. The editable root must never call that snapshot.
-    let prefix = project::dependency_prefix(&identity);
-    package.dependencies.remove(&format!("{prefix}{}", archive.entry));
+
     let complete = |owner: &Package| {
         owner.resources.is_empty()
-            && crate::linked_packages::references(owner).all(|path| path.starts_with(&prefix) && package.dependencies.contains_key(path))
+            && crate::linked_packages::references(owner).all(|path| path.starts_with("sbs://") && package.dependencies.contains_key(path))
             && owner.graphs.iter().flat_map(Graph::instances).all(|instance| {
                 let target = if instance.package.is_empty() { Some(owner) } else { package.dependencies.get(&instance.package).map(AsRef::as_ref) };
                 target.is_some_and(|package| package.graph_by_name(&instance.graph).is_some())
             })
     };
     if source.function.is_some() || !complete(&package) || !package.dependencies.values().all(|dependency| complete(dependency)) {
-        return Err(EngineError::Other(format!("Expected a self-contained material graph in {file}")));
+        return Err(EngineError::Other(format!("Expected a material graph with resolved library references in {file}")));
     }
-    // Resolve instance labels and typed defaults as when opening the same project in a session.
+
+    // Resolve instance labels and typed defaults as when opening the same project in a session
     let dependencies = std::mem::take(&mut package.dependencies);
     crate::linked_packages::interfaces(&mut package, &dependencies);
     package.dependencies = dependencies;

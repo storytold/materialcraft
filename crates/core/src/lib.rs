@@ -5,6 +5,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod component_usage;
+mod dependency_site;
 mod graph;
 mod graph_index;
 mod graph_port_metadata;
@@ -24,6 +25,7 @@ pub use craft_material_document::{
 };
 
 pub use component_usage::ComponentUsage;
+pub use dependency_site::{DependencyAliases, DependencySite};
 pub use graph::{Graph, GraphData, GraphTemplate};
 pub use graph_index::GraphIndex;
 pub use material_channel::MaterialChannel;

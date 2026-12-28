@@ -199,7 +199,7 @@ impl Headless {
         Ok(())
     }
 
-    /// Save SBS with adjacent resources, or an independent MaterialCraft archive.
+    /// Save a MaterialCraft archive or SBS with adjacent resources.
     pub fn save(&mut self, path: Option<&str>) -> Result<Value, AutomationError> {
         let path = match path {
             Some(p) => file_cmds::package_path(p),
@@ -215,47 +215,51 @@ impl Headless {
                 file_cmds::check_save_owner(&self.session, |open| open == path || Path::new(open) == destination)?;
                 (destination.to_string_lossy().into_owned(), Some((writer, save_path)))
             }
-            Filesystem::TrustedLocal => {
-                file_cmds::checked_local_save_path(&self.session, &path)?;
-                (path.clone(), None)
-            }
+            Filesystem::TrustedLocal => (file_cmds::checked_local_save_path(&self.session, &path)?, None),
             Filesystem::Denied => return Err(bad("file access is not granted")),
         };
 
         file_cmds::check_save_path(&destination)?;
-        let (files, dependency_paths) = file_cmds::save_files_with_dependency_paths_at(&self.session, &destination)?;
-        let bytes = if file_cmds::is_mcraft(&path) {
-            let bytes = files.zip().map_err(|error| bad(error.to_string()))?;
-            if let Some((writer, save_path)) = &workspace_write {
-                writer.write(save_path, &bytes)?;
-            } else {
-                self.write(&path, &bytes)?;
+        let (mut files, dependency_paths) = file_cmds::save_files_with_dependency_paths_at(&self.session, &destination)?;
+        let archive = file_cmds::is_mcraft(&path);
+        let bytes = match &workspace_write {
+            None if archive => files.write_archive(Path::new(&path)).map_err(|error| bad(error.to_string()))?,
+            None => {
+                materialcraft_engine::formats::project::write_files(Path::new(&path), &files).map_err(|error| bad(error.to_string()))?;
+                files.xml().map_err(|error| bad(error.to_string()))?.len()
             }
-            bytes.len()
-        } else {
-            match &workspace_write {
-                None => materialcraft_engine::formats::project::write_files(Path::new(&path), &files).map_err(|error| bad(error.to_string()))?,
-                Some((writer, save_path)) => {
-                    let parent = save_path.rsplit_once('/').map_or(String::new(), |(parent, _)| format!("{parent}/"));
-                    for name in files.files.keys().filter(|name| *name != &files.entry) {
-                        writer.check_write(&format!("{parent}{name}"))?;
-                    }
-                    writer.create_dir_all(&format!("{parent}resources"))?;
-                    for (name, bytes) in &files.files {
-                        if name == &files.entry {
-                            continue;
-                        }
-
-                        let target = format!("{parent}{name}");
-                        if let Some((directory, _)) = target.rsplit_once('/') {
-                            writer.create_dir_all(directory)?;
-                        }
-                        writer.write_resource(&target, bytes.as_slice())?;
-                    }
-                    writer.write(save_path, files.xml().map_err(|error| bad(error.to_string()))?)?;
+            Some((writer, save_path)) => {
+                // The root is published last, after any private packages migrated from an older archive
+                let parent = save_path.rsplit_once('/').map_or(String::new(), |(parent, _)| format!("{parent}/"));
+                let resources = if archive { &files.sidecars } else { &files.files };
+                for name in resources.keys().filter(|name| *name != &files.entry) {
+                    writer.check_write(&format!("{parent}{name}"))?;
                 }
+                if !archive || !resources.is_empty() {
+                    writer.create_dir_all(&format!("{parent}resources"))?;
+                }
+                for (name, bytes) in resources {
+                    if name == &files.entry {
+                        continue;
+                    }
+
+                    let target = format!("{parent}{name}");
+                    if let Some((directory, _)) = target.rsplit_once('/') {
+                        writer.create_dir_all(directory)?;
+                    }
+                    writer.write_resource(&target, bytes.as_slice())?;
+                }
+                files.sidecars.clear();
+                let zip;
+                let data = if archive {
+                    zip = files.zip().map_err(|error| bad(error.to_string()))?;
+                    zip.as_slice()
+                } else {
+                    files.xml().map_err(|error| bad(error.to_string()))?
+                };
+                writer.write(save_path, data)?;
+                data.len()
             }
-            files.xml().map_err(|error| bad(error.to_string()))?.len()
         };
         drop(files);
 
@@ -267,12 +271,12 @@ impl Headless {
         let reply = file_cmds::save_result(&mut self.session, &path, bytes);
 
         // Refresh links at the resolved identity before restoring the caller's path
-        self.session.path = Some(saved.to_owned());
-        if file_cmds::is_mcraft(&path) {
-            self.session.record_saved_header(saved);
+        if let Filesystem::Workspace(workspace) = &self.fs {
+            self.session.adopt_saved_path(saved, Some(&|file| workspace.read_dependency(file)));
         } else {
-            self.session.record_saved_sbs(saved, dependency_paths);
+            self.session.adopt_saved_path(saved, None);
         }
+        self.session.record_saved_sbs(saved, dependency_paths);
         self.session.set_file_path(path, saved.to_owned());
         self.session.mark_saved();
         Ok(reply)

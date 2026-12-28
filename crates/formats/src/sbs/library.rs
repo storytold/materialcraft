@@ -221,14 +221,28 @@ pub fn package_locator() -> impl Fn(&std::path::Path, &str) -> Result<std::path:
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn missing_starter_component(root: &std::path::Path, relative: &str) -> bool {
+    if !relative.starts_with("components/starter_") || !relative.ends_with(".sbs") {
+        return false;
+    }
+
+    // Broken links and inaccessible files must still fail through the ordinary library lookup
+    let missing = |file: &std::path::Path| matches!(file.symlink_metadata(), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
+    let xml = root.join(relative);
+    let archive = xml.with_extension(crate::project::EXT);
+    missing(&archive) && missing(&xml) && mixed_case_archive(&archive).is_none()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn read_native(uri: &str, locate: impl FnOnce(&std::path::Path, &str) -> Result<std::path::PathBuf, String>) -> Result<Vec<u8>, String> {
     let relative = relative_path(uri)?;
+    let root = root();
 
-    if is_shared_font_asset(relative) {
+    // An installation with a separate library can still use the built-in graph starters
+    if is_shared_font_asset(relative) || missing_starter_component(&root, relative) {
         return read_embedded_alias(relative);
     }
 
-    let root = root();
     if root.exists() || std::env::var_os("MATERIALCRAFT_SBS_DIR").is_some() {
         let root = root.canonicalize().map_err(|error| error.to_string())?;
         return std::fs::read(locate(&root, uri)?).map_err(|error| error.to_string());

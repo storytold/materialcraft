@@ -132,6 +132,27 @@ fn with_library_files(test: &str, verify: fn(&std::path::Path)) {
 }
 
 #[test]
+fn starter_components_fill_gaps_in_a_custom_library() {
+    with_library_files("starter_components_fill_gaps_in_a_custom_library", |root| {
+        let starter = || materialcraft_engine::samples::template_package("loop", "Loop", 5);
+        let package = starter().unwrap();
+        let link = package.graphs[0].instances().next().unwrap();
+        assert!(package.dependencies[&link.package].graph_by_name(&link.graph).is_some());
+
+        let library = root.join("assets/sbs");
+        let xml = library.join(sbs::library::relative_path(&link.package).unwrap());
+        std::fs::create_dir_all(xml.parent().unwrap()).unwrap();
+        let replacement = std::fs::read(library.join("functions.sbs")).unwrap();
+        std::fs::write(&xml, &replacement).unwrap();
+        assert_eq!(sbs::library::read(&link.package).unwrap(), replacement);
+
+        std::fs::write(xml.with_extension("mcraft"), b"malformed").unwrap();
+        assert_eq!(sbs::library::read(&link.package).unwrap(), b"malformed");
+        assert!(starter().is_err());
+    });
+}
+
+#[test]
 fn saving_a_catalog_source_updates_open_callers() {
     with_library_files("saving_a_catalog_source_updates_open_callers", |root| {
         use materialcraft_engine::NodeLibrary;
@@ -313,7 +334,7 @@ fn saving_catalog_archives_releases_replaced_private_members() {
             let node = graph.add_node("graph_instance", [0.0; 2]);
             graph.node_mut(node).unwrap().instance = Some(GraphInstance {
                 label: name.into(),
-                package: "private.sbs".into(),
+                package: "mcraft://legacy!/private.sbs".into(),
                 graph: name.into(),
                 inputs: Vec::new(),
                 outputs: Vec::new(),
@@ -321,10 +342,10 @@ fn saving_catalog_archives_releases_replaced_private_members() {
             });
             let mut package = Package::new("Archive");
             package.graphs.push(graph);
-            package.dependencies.insert("private.sbs".into(), Arc::new(child));
+            package.dependencies.insert("mcraft://legacy!/private.sbs".into(), Arc::new(child));
             package
         };
-        ProjectFiles::build(&project("First"), "source.mcraft", true).unwrap().write_archive(&archive).unwrap();
+        ProjectFiles::build(&project("First"), "package.sbs", false).unwrap().write_archive(&archive).unwrap();
         let mut session = Session::with_library(project("Second"), NodeLibrary::shared());
         let dependency = |session: &Session| session.pkg.dependencies[alias].graphs[0].instances().next().unwrap().package.clone();
         let first_member = dependency(&session);

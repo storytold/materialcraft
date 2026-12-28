@@ -7,7 +7,7 @@ mod interface;
 use materialcraft_engine::{
     Session,
     core::{Graph, Package, UsageBinding, Value},
-    execute,
+    execute, file_cmds,
     formats::{material, project},
     new_session,
 };
@@ -20,7 +20,7 @@ fn reopened(package: &Package) -> Session {
 }
 
 #[test]
-fn starter_instances_travel_with_plain_sbs_and_published_materials() {
+fn starter_instances_link_shared_graphs_in_projects_and_travel_with_published_materials() {
     let offline = || Session::with_library(Package::new("Blank"), Default::default());
     let mut source = offline();
     for template in ["loop", "layered"] {
@@ -30,7 +30,12 @@ fn starter_instances_travel_with_plain_sbs_and_published_materials() {
     assert_eq!(source.pkg.graphs.len(), 1);
     execute(&mut source, "edit.redo", &json!({})).unwrap();
     assert_eq!(source.pkg.graphs.len(), 2);
-    let mut archive = reopened(&source.pkg);
+    let files = project::ProjectFiles::build(&source.pkg, "surface.mcraft", true).unwrap();
+    assert!(files.sidecars.is_empty());
+    assert!(files.files.keys().all(|name| name == &files.entry));
+    let mut archive = offline();
+    file_cmds::open_bytes_scoped(&mut archive, &files.zip().unwrap(), "surface.mcraft", &|_| None).unwrap();
+    assert!(archive.load_warnings.is_empty(), "{:?}", archive.load_warnings);
 
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("surface.sbs");
@@ -39,8 +44,10 @@ fn starter_instances_travel_with_plain_sbs_and_published_materials() {
     assert!(!xml.contains("mcraft://") && !xml.contains("starter://"));
     assert!(source.pkg.graphs[0].instances().next().is_some());
     for instance in source.pkg.graphs.iter().flat_map(Graph::instances) {
-        assert!(std::path::Path::new(&instance.package).is_file(), "Missing saved helper {}", instance.package);
+        assert!(instance.package.starts_with("sbs://") && xml.contains(&instance.package), "Missing saved helper {}", instance.package);
+        assert!(archive.pkg.dependencies[&instance.package].graph_by_name(&instance.graph).is_some());
     }
+    assert!(!directory.path().join("resources/packages").exists());
     let mut plain = offline();
     execute(&mut plain, "file.open", &json!({"path":path})).unwrap();
     assert!(plain.load_warnings.is_empty(), "{:?}", plain.load_warnings);
@@ -82,11 +89,12 @@ fn creation_uses_the_editable_starter_projects() {
     for card in STARTERS.iter().filter(|card| card.id != "empty") {
         let file = format!("{}.mcraft", card.id);
         let bytes = fs::read(folder.join(&file)).unwrap();
-        let project = project::read(&bytes, &format!("starter://{file}")).unwrap();
-        assert!(project.warnings.is_empty(), "{file}: {:?}", project.warnings);
-        assert!(project.pkg.resources.is_empty());
-        // Opening the archive resolves the typed instance defaults and labels in its private packages.
-        let opened = Session::with_library(project.pkg, Default::default());
+        let files = project::unpack(&bytes).unwrap();
+        assert!(files.files.keys().all(|name| name == &files.entry), "{file} contains private helpers");
+        let mut opened = Session::with_library(Package::new("Blank"), Default::default());
+        file_cmds::open_bytes_scoped(&mut opened, &bytes, &format!("starter://{file}"), &|_| None).unwrap();
+        assert!(opened.load_warnings.is_empty(), "{file}: {:?}", opened.load_warnings);
+        assert!(opened.pkg.resources.is_empty());
         let [source] = opened.pkg.graphs.as_slice() else { panic!("Unexpected graph count in {file}") };
         assert_eq!(source.name, card.id);
         assert_eq!(source.attributes.label, card.label);

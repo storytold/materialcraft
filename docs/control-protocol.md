@@ -405,9 +405,20 @@ These fields describe the live view without downloading its pixels.
 ## Node library
 
 The library loads once per process from `assets/sbs`, `MATERIALCRAFT_SBS_DIR` or the embedded
-packages. Every session uses the same library graphs. Keep the `.sbs` extension in `sbs://` links.
-For example, `sbs://clouds_3.sbs` resolves to `assets/sbs/clouds_3.mcraft` first, then to the
-loose SBS file if the archive is absent. Nested links preserve the complete relative path.
+packages. Each project can supply its own version of a linked package. Keep the `.sbs`
+extension in `sbs://` links even when the file on disk is a `.mcraft` project.
+
+For a package reference such as `sbs://crystal_1.sbs`, MaterialCraft tries these files in order.
+
+1. `crystal_1.mcraft` beside the referring `.mcraft` or `.sbs` file
+2. `crystal_1.sbs` in that same directory
+3. `assets/sbs/crystal_1.mcraft` in the configured library
+4. `assets/sbs/crystal_1.sbs` in the configured library
+
+Local lookup uses the filename. Library lookup keeps any subdirectories in the alias.
+Opening a file through automation restricts local reads to the authorized workspace.
+If a file exists but cannot be parsed, MaterialCraft reports the failure. Saving preserves
+the alias so the same lookup applies when the project moves.
 
 Function graphs are listed under Functions using recognized Tags, then
 Category or package-path fallbacks (`Functions/colorValues` → Color, `Functions/easings` → Easings).
@@ -490,11 +501,16 @@ first; the target stores a file reference and connector metadata, not a copy of 
 Unsaved source edits update open instances and mark dependent packages modified, including
 transitive dependencies. Each package keeps its own undo history.
 
-Reopening checks the saved link first. If the source is missing, MaterialCraft tries its
+For ordinary file paths, reopening checks the saved link first. If the source is missing, MaterialCraft tries its
 filename beside the referring file, including a conversion between
 `.sbs` and `.mcraft`. A missing bundled file can match a unique filename inside its archive.
 A graph moved to another folder can reconnect by its unique identifier. A successful save
 records the recovered paths.
+
+Older `.mcraft` files may contain a private package that has no other file on disk.
+When saving one of these projects to disk, MaterialCraft extracts that package to
+`resources/packages/` beside the project and records a relative link. Keep the extracted
+folder with the project. Ordinary links to files and library packages need no extra copies.
 
 A missing reference leaves the project open. Check `warnings` in the `file.open` result
 or `package.warnings` in `session.inspect`. Unresolved graph instances stay disconnected
@@ -724,11 +740,11 @@ At zero depth the surface has shallow relief with roughness 0.25 or glossiness 0
 For example, `graph.context {"physicalSize":[1,1,0.8]}` deepens the relief, reducing roughness
 or increasing glossiness. The starter functions limit this response to the depth range 0–1.
 
-A built-in starter creates one editable root graph. Its reusable graph instances can
-refer to private helper packages inside the `.mcraft` archive. Saving a plain `.sbs`
-writes these helpers under `resources/packages/` beside the project. Keep that folder
-with the file when moving it. Publishing an `.mcmat` copies every reachable helper
-graph into `source.sbs` and rewrites the instance references to use those local graphs.
+A built-in starter creates one editable root graph. Reusable helpers are linked through
+`sbs://`. Saving a `.mcraft` or `.sbs` keeps those links. When moving a project that
+uses local overrides, take the adjacent packages with it. Publishing an `.mcmat` writes
+each reachable helper graph once in `source.sbs` and points every instance to its local
+definition. The material can then be used without the source projects or library.
 
 `file.new {"kind": "function", "name": "Calculation"}` creates a standalone Function Graph.
 Omit `kind`, or use `"material"`, for a Graph. `graph.function.set {"function": {...}}` replaces
@@ -961,8 +977,8 @@ Use `graph.node.param` to set the zero-based menu indices `export_format` (0–1
 | `file.export` | `{dir, graph?, format?, depth?, pattern?, outputs?, colorSpaces?, profile?, size?, preset?, values?, inputs?, normalFormat?, displacementScale?}` exports images in a selected file format or with a named profile. |
 | `file.sendToTextureCraft` | `{graph?}`: export into TextureCraft's library folder (`Documents/TextureCraft/library`), where its shelf lists it |
 | `graph.input.bind` / `graph.input.unbind` | `{identifier, resource? \| path?, linear?}` / `{identifier}`: a preview image for an input node (a mesh map exported from TextureCraft), saved in the package |
-| `file.open` | `{path}` opens `.sbs` XML or an independent `.mcraft` ZIP. Also opens a `.mcmat`'s source without a save path. Returns `warnings` for unsupported content; also in `session.inspect` as `package.warnings` |
-| `file.save` / `file.saveAs` / `file.saveCopyAs` | `{path?}` / `{path}` / `{path}`: `.sbs` writes XML and adjacent `resources/`; `.mcraft` writes a ZIP containing `package.sbs` and `resources/`. Unrecognized extensions get `.sbs` appended. Save Copy preserves the active path and modified state. Successful saves return `{path, bytes}` and include `warnings` (strings) when the SBS contains the MaterialCraft-only built-in stroke font |
+| `file.open` | `{path}` opens a `.mcraft` project or `.sbs` XML. Also opens a `.mcmat`'s source without a save path. Returns `warnings` for unsupported content, also available in `session.inspect` as `package.warnings` |
+| `file.save` / `file.saveAs` / `file.saveCopyAs` | `{path?}` / `{path}` / `{path}` save a `.mcraft` ZIP with `package.sbs` and `resources/` by default. Specify `.sbs` for XML and adjacent `resources/`. Both keep references to other packages. Save without a path keeps the current file and format. Save Copy preserves the active path and modified state. Successful saves return `{path, bytes}` and include `warnings` (strings) when the SBS contains the MaterialCraft-only built-in stroke font |
 | `file.saveAll` | Native only. `{}` saves every modified package with a writable local path and returns `{saved, withoutFile, failed, warnings}`. `saved` lists paths, `withoutFile` lists packages that need `file.saveAs`, `failed` lists `{package, error}` entries, and `warnings` lists `{path, message}` entries for successfully saved packages. The original package stays active |
 | `file.importBitmap` / `file.importVector` | `{path, name?, folder?}` imports a supported bitmap / SVG into Resources or a subfolder without adding a node. Unsaved imports and their original bytes participate in undo. `session.inspect` reports resource name, folder, file, byte count and missing status |
 | `graph.resource.add` | `{resource, document?, at?}` places a resource from the source document on the active material graph. Cross-document drops copy the asset; resource and node creation undo together |
@@ -1084,8 +1100,8 @@ print JSON because agents read them; there is no `--json` flag to ask for it.
   app is closed; it doesn't combine with `--headless` or `--bridge`. `--bridge <port> [--token <token>]` drives an app
   started with `--control`; it is deprecated and prints a notice on stderr.
 - **Replacing files.** `run -o` onto the file it opened needs `--in-place`; `publish` and `render` never replace
-  their input. `-o` names the file the engine writes: `.sbs` is added unless the name already ends in `.sbs` or
-  `.mcraft`, so `-o package` writes `package.sbs`, and that is what is compared with the input.
+  their input. The engine adds `.mcraft` unless the output name already ends in `.mcraft` or
+  `.sbs`. For example, `-o package` writes `package.mcraft` and checks that path against the input.
 - **Packages.** The Linux packages (deb, rpm, tar.gz) and the FreeBSD package install `materialcraft-cli`'s man pages
   and its bash, zsh and fish completions. The Nightly builds rename the CLI (`materialcraft-nightly-cli`) and ship
   none; macOS and Windows are outside RFC-0018's scope.

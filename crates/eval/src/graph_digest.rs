@@ -51,6 +51,7 @@ fn digest(graph: &Graph) -> u64 {
 pub fn write_graph_cook_content(graph: &Graph, bytes: &mut impl std::io::Write) -> serde_json::Result<()> {
     let materialcraft_core::GraphData {
         name,
+        dependency_aliases: _,
         folder,
         function,
         function_type,
@@ -99,8 +100,23 @@ pub fn write_graph_cook_content(graph: &Graph, bytes: &mut impl std::io::Write) 
         ),
     )?;
     for node in nodes {
-        let Node { id, def, instance, label, pos: _, params, bindings, functions, input_values, image_inputs: _, port_metadata: _, portal: _, base, disabled } =
-            node;
+        let Node {
+            id,
+            def,
+            instance,
+            dependency_aliases: _,
+            label,
+            pos: _,
+            params,
+            bindings,
+            functions,
+            input_values,
+            image_inputs: _,
+            port_metadata: _,
+            portal: _,
+            base,
+            disabled,
+        } = node;
         let defaults = instance.as_ref().map(|instance| &instance.defaults);
         serde_json::to_writer(&mut *bytes, &(id, def, instance, defaults, label, params, bindings, functions, input_values, base, disabled))?;
     }

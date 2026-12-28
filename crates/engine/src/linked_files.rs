@@ -1,5 +1,8 @@
+mod aliases;
 mod dependency_reader;
 mod recovery;
+
+pub(crate) use aliases::{alias_targets, apply_aliases, restore_aliases};
 
 use crate::document_path;
 use materialcraft_core::Package;
@@ -9,6 +12,8 @@ use std::{
     io,
     sync::Arc,
 };
+
+type DependencyRead<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
 
 pub(crate) fn normalize_references(package: &mut Package, path: &str) {
     for resource in &mut package.resources {
@@ -102,24 +107,69 @@ impl crate::Session {
         })
     }
 
+    /// After Save As, resolve portable links beside the new destination without replacing
+    /// the editable graph or its undo history. Confined callers supply their own read capability.
+    pub fn adopt_saved_path(&mut self, path: &str, read: Option<DependencyRead<'_>>) {
+        let previous = self.file_identity(self.document_id).or(self.recovery_origin.as_deref());
+        let same_folder = previous.is_some_and(|old| std::path::Path::new(old).parent() == std::path::Path::new(path).parent());
+        self.path = Some(path.to_owned());
+        self.resolved_path = None;
+        if same_folder || (!aliases::has_aliases(&self.pkg) && !crate::linked_packages::references(&self.pkg).any(|path| path.starts_with("sbs://"))) {
+            return;
+        }
+
+        let mut package = std::mem::take(&mut self.pkg);
+        let warnings = self.resolve_saved_aliases(&mut package, path, read);
+        self.pkg = package;
+        self.refresh_links();
+        self.library_installed();
+        self.dirty = true;
+        self.cook_epoch = self.cook_epoch.wrapping_add(1);
+        for warning in warnings {
+            self.warn(warning.clone());
+            self.load_warnings.push(warning);
+        }
+    }
+
+    fn resolve_saved_aliases(&mut self, package: &mut Package, path: &str, read: Option<DependencyRead<'_>>) -> Vec<String> {
+        restore_aliases(package);
+        let pending: Vec<_> = crate::linked_packages::references(package).filter(|file| file.starts_with("sbs://")).map(str::to_owned).collect();
+        if pending.is_empty() {
+            return Vec::new();
+        }
+
+        let warnings = match read {
+            Some(read) => load_scoped_sources(package, Some(path), pending, read),
+            None => self.load_sources(package, Some(path), pending),
+        };
+        self.linked_sources.extend(package.dependencies.clone());
+        warnings
+    }
+
     /// Record a successful save at its resolved destination. Confined callers must
     /// not trigger catalog reads or use the workspace-relative name as a cache key.
     pub fn record_saved_header(&mut self, path: &str) {
         self.update_saved_header(path);
-        self.record_saved_copy(path, None);
+        if self.linked_sources.contains_key(path) {
+            self.refresh_saved_snapshot(path, None, BTreeSet::new());
+        }
     }
 
-    /// Publish an SBS and the dependencies written beside it without reading from the host.
+    /// Publish a project and any migrated SBS dependencies without reading from the host.
     pub fn record_saved_sbs(&mut self, path: &str, mut dependency_paths: BTreeMap<String, String>) {
         if dependency_paths.is_empty() {
             self.record_saved_header(path);
             return;
         }
 
-        let mut changed = self.remap_saved_sbs(path, &mut dependency_paths);
+        let changed = self.remap_saved_sbs(path, &mut dependency_paths);
         self.update_saved_header(path);
+        self.refresh_saved_snapshot(path, None, changed);
+    }
+
+    fn refresh_saved_snapshot(&mut self, path: &str, snapshot: Option<Package>, mut changed: BTreeSet<String>) {
         let modified = self.modified;
-        changed.extend(self.replace_saved_link(path, None));
+        changed.extend(self.replace_saved_link(path, snapshot));
         self.refresh_links_from(changed);
         self.modified = modified;
         self.library_installed();
@@ -130,6 +180,7 @@ impl crate::Session {
 
         // Future refreshes of the open source must keep the same links as its saved root
         materialcraft_formats::project::remap_package_references(&mut self.pkg, dependency_paths);
+        self.history.migrated_packages.append(dependency_paths);
         changed
     }
 
@@ -171,6 +222,9 @@ impl crate::Session {
     /// Publish the package we just wrote. A second read can fail even after a successful write.
     fn replace_saved_link(&mut self, path: &str, snapshot: Option<Package>) -> BTreeSet<String> {
         let mut changed = BTreeSet::new();
+        if crate::file_cmds::is_mcraft(path) {
+            self.remove_archive_members(path);
+        }
         if let Some(previous) = self.linked_sources.get_mut(path) {
             let mut source = snapshot.unwrap_or_else(|| self.pkg.clone());
             source.dependencies.clear();
@@ -192,65 +246,22 @@ impl crate::Session {
         self.linked_sources.retain(|key, _| !key.starts_with(&prefix));
     }
 
-    pub(crate) fn record_saved_copy(&mut self, path: &str, archive: Option<Package>) {
-        let Some(previous) = self.linked_sources.get(path) else { return };
-
-        let modified = self.modified;
-        let changed = if let Some(mut snapshot) = archive {
-            // The archive omits instance labels and defaults restored by the live registry
-            let prefix = materialcraft_formats::project::dependency_prefix(path);
-            let members = || self.linked_sources.range(prefix.clone()..).take_while(|(key, _)| key.starts_with(&prefix));
-            if previous.name == snapshot.name && previous.resources == snapshot.resources && members().map(|(key, _)| key).eq(snapshot.dependencies.keys()) {
-                // Unreferenced private aliases still have their serialized interfaces
-                for (key, member) in &mut snapshot.dependencies {
-                    if self.linked_sources.get(key) != Some(member) {
-                        crate::linked_packages::interfaces(Arc::make_mut(member), &self.linked_sources);
-                    }
-                }
-                crate::linked_packages::interfaces(&mut snapshot, &self.linked_sources);
-
-                if previous.graphs == snapshot.graphs && members().eq(snapshot.dependencies.iter()) {
-                    return;
-                }
-            }
-
-            self.remove_archive_members(path);
-            self.linked_sources.append(&mut snapshot.dependencies);
-            self.linked_sources.insert(path.to_owned(), Arc::new(snapshot));
-
-            BTreeSet::from([path.to_owned()])
-        } else {
-            self.replace_saved_link(path, None)
-        };
-
-        self.refresh_links_from(changed);
-
-        // A source that depends on the copy needs a fresh cook but no saved-state change
-        self.modified = modified;
-        self.library_installed();
-    }
-
+    /// A native Save Copy can change the source of another open document
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn record_saved_sbs_copy(&mut self, path: &str, mut dependency_paths: BTreeMap<String, String>) {
-        if dependency_paths.is_empty() {
-            self.record_saved_copy(path, None);
-            return;
-        }
-
+    pub(crate) fn record_saved_copy(&mut self, path: &str, mut dependency_paths: BTreeMap<String, String>) {
         if !self.linked_sources.contains_key(path) {
             return;
         }
 
-        let mut changed = self.install_saved_sbs_dependencies(path, &mut dependency_paths);
+        // Resolve beside the copy without changing the original document's paths
         let mut snapshot = self.pkg.clone();
-        snapshot.dependencies.clear();
-        materialcraft_formats::project::remap_package_references(&mut snapshot, &dependency_paths);
-        changed.extend(self.replace_saved_link(path, Some(snapshot)));
+        for warning in self.resolve_saved_aliases(&mut snapshot, path, None) {
+            self.warn(warning);
+        }
 
-        let modified = self.modified;
-        self.refresh_links_from(changed);
-        self.modified = modified;
-        self.library_installed();
+        let changed = self.install_saved_sbs_dependencies(path, &mut dependency_paths);
+        materialcraft_formats::project::remap_package_references(&mut snapshot, &dependency_paths);
+        self.refresh_saved_snapshot(path, Some(snapshot), changed);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -259,7 +270,7 @@ impl crate::Session {
         use std::path::Path;
 
         let mut changed = BTreeSet::new();
-        if !crate::file_cmds::is_mcraft(path) && !dependency_paths.is_empty() {
+        if !dependency_paths.is_empty() {
             changed.extend(self.remap_saved_sbs(path, &mut dependency_paths));
             self.library_installed();
         }
@@ -370,10 +381,14 @@ pub(crate) fn load_references(package: &mut Package, pending: Vec<String>) -> Ve
 }
 
 pub(crate) fn load_scoped(package: &mut Package, owner: Option<&str>, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<String> {
+    load_scoped_sources(package, owner, references(package), read)
+}
+
+fn load_scoped_sources(package: &mut Package, owner: Option<&str>, pending: Vec<String>, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<String> {
     resolve_with_catalog(
         package,
         owner,
-        references(package),
+        pending,
         &|path| {
             if path.starts_with("sbs://") {
                 return load_file(path);
@@ -423,32 +438,37 @@ fn resolve_with_catalog(
     while let Some((key, paths)) = work.pop() {
         let caller_path = key.as_deref().or(owner);
         let mut moved = BTreeMap::new();
-        let mut rejected = BTreeSet::new();
-        for path in paths.into_iter().rev() {
-            if visited.contains(&path) || moved.contains_key(&path) || rejected.contains(&path) {
+        let mut checked = BTreeSet::new();
+        for path in paths.iter().rev() {
+            // Different callers may resolve the same alias to different local files
+            if !checked.insert(path) || (visited.contains(path) && !path.starts_with("sbs://")) {
                 continue;
             }
 
             // The archive reader has already warned about absent members. Never try them on disk
-            if path.starts_with("mcraft://") && !sources.contains_key(&path) {
+            if path.starts_with("mcraft://") && !sources.contains_key(path) {
                 continue;
             }
 
             let caller = key.as_ref().and_then(|key| sources.get(key)).map_or(&*package, AsRef::as_ref);
-            let Some((target, loaded)) = reader.resolve(&path, caller_path, caller, &sources) else {
-                if reader.exhausted {
-                    break;
-                }
+            let (target, loaded) = match reader.resolve(path, caller_path, caller, &sources) {
+                Ok(resolved) => resolved,
+                Err(failed) => {
+                    if reader.exhausted {
+                        break;
+                    }
 
-                if reported.insert(path.clone())
-                    && let Some(warning) = reader.warning(&path)
-                {
-                    warnings.push(warning);
-                }
+                    if reported.insert(failed.clone())
+                        && let Some(warning) = reader.warning(&failed)
+                    {
+                        warnings.push(warning);
+                    }
 
-                // Compatibility covers every instance in this caller, but another caller may match
-                rejected.insert(path);
-                continue;
+                    if &failed != path {
+                        moved.insert(path.clone(), failed);
+                    }
+                    continue;
+                }
             };
 
             if let Some(loaded) = loaded {
@@ -456,14 +476,14 @@ fn resolve_with_catalog(
                 install(&mut sources, &target, loaded.pkg, &mut catalog_read);
             }
 
-            if target != path {
+            if &target != path {
                 // A library's .sbs link is its stable name even when the bytes live in a .mcraft file
-                if recovery::is_library_storage(&path, &target)
+                if recovery::is_library_storage(path, &target)
                     && let Some(source) = sources.get(&target)
                 {
-                    sources.insert(path, Arc::clone(source));
+                    sources.insert(path.clone(), Arc::clone(source));
                 } else {
-                    moved.insert(path, target.clone());
+                    moved.insert(path.clone(), target.clone());
                 }
             }
 
@@ -480,7 +500,7 @@ fn resolve_with_catalog(
         }
 
         if let Some(key) = key {
-            if !key.contains("://")
+            if (!key.contains("://") || !moved.is_empty())
                 && let Some(source) = sources.get(&key)
                 && let Some(repaired) = recovery::reconnect(source, &sources, &moved, &mut warnings)
             {

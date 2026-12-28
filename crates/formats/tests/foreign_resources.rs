@@ -103,6 +103,7 @@ fn foreign_archive_resolves_a_relative_resource_like_a_direct_open() {
     let source = String::from_utf8(SOURCE.to_vec()).unwrap().replace("../resources/", "./resources/");
     let archive = ProjectFiles {
         entry: SBS_ENTRY.into(),
+        sidecars: Default::default(),
         files: [(SBS_ENTRY.into(), ResourceBytes::new(source.into_bytes())), ("resources/tile.png".into(), ResourceBytes::new(vec![4, 5, 6]))].into(),
     }
     .zip()

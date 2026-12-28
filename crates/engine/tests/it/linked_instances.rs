@@ -31,7 +31,7 @@ fn open(session: &mut Session, package: &Package, file: &str) -> u64 {
 }
 
 #[test]
-fn finishing_a_download_keeps_changes_to_a_bundled_source_unsaved() {
+fn finishing_a_download_keeps_changes_to_a_linked_source_unsaved() {
     let (source, value) = source();
     let mut session = Session::new(source);
     session.path = Some(std::env::temp_dir().join("materialcraft-download-source.sbs").to_string_lossy().into_owned());
@@ -45,7 +45,7 @@ fn finishing_a_download_keeps_changes_to_a_bundled_source_unsaved() {
     execute(&mut session, "graph.node.param", &json!({"id": value, "param": "color", "value": [0.9, 0.1, 0.8, 1.0]})).unwrap();
     session.activate_document(target_id).unwrap();
     session.record_download("target.mcraft", &written);
-    assert!(session.modified, "the archive holds the earlier color");
+    assert!(session.modified, "the linked source changed while the download was pending");
     let current = session.pkg.clone();
     session.record_download("target.mcraft", &current);
     assert!(!session.modified);
@@ -464,6 +464,205 @@ fn assert_instance_color(session: &mut Session, instance: NodeId, expected: [f32
     assert!(actual.into_iter().zip(expected).all(|(actual, expected)| (actual - expected).abs() < 1e-6), "{actual:?} != {expected:?}");
 }
 
+fn crystal_caller() -> Package {
+    use materialcraft_engine::core::{GraphInstance, GraphPort};
+
+    let mut target = Package::new("Caller");
+    let mut graph = float_graph("Target");
+    graph.size = [4; 2];
+    let instance = graph.add_node("graph_instance", [0.; 2]);
+    graph.node_mut(instance).unwrap().instance = Some(GraphInstance {
+        package: "sbs://crystal_1.sbs".into(),
+        graph: "crystal_1".into(),
+        inputs: vec![],
+        outputs: vec![GraphPort { identifier: "color".into(), type_code: 2 }],
+        defaults: Default::default(),
+        label: String::new(),
+    });
+    target.graphs.push(graph);
+    target
+}
+
+#[test]
+fn library_aliases_prefer_the_adjacent_archive_then_xml_per_document() {
+    let directory = tempfile::tempdir().unwrap();
+    let first = directory.path().join("first");
+    let second = directory.path().join("second");
+    let caller = crystal_caller();
+    let (mut package, value) = source();
+    package.graphs[0].name = "crystal_1".into();
+    for folder in [&first, &second] {
+        std::fs::create_dir(folder).unwrap();
+        std::fs::write(folder.join("crystal_1.sbs"), formats::sbs::write_sbs(&package).unwrap()).unwrap();
+    }
+
+    let archive_color = [0.8, 0.1, 0.2, 1.0];
+    package.graphs[0].node_mut(value).unwrap().params.insert("color".into(), Value::Color(archive_color));
+    let archive = |package| formats::project::ProjectFiles::build(package, "package.mcraft", true).unwrap().zip().unwrap();
+    std::fs::write(first.join("crystal_1.mcraft"), archive(&package)).unwrap();
+    std::fs::write(first.join("caller.sbs"), formats::sbs::write_sbs(&caller).unwrap()).unwrap();
+    std::fs::write(second.join("caller.mcraft"), archive(&caller)).unwrap();
+
+    let mut session = Session::new(Package::new("Initial"));
+    file_cmds::open_file(&mut session, first.join("caller.sbs").to_str().unwrap()).unwrap();
+    let first_document = session.document_id;
+    let instance = session.graph().unwrap().nodes[0].id;
+    assert_instance_color(&mut session, instance, archive_color);
+
+    file_cmds::open_file(&mut session, second.join("caller.mcraft").to_str().unwrap()).unwrap();
+    assert_instance_color(&mut session, instance, [0.25, 0.5, 0.75, 1.0]);
+
+    session.activate_document(first_document).unwrap();
+    assert_instance_color(&mut session, instance, archive_color);
+}
+
+#[test]
+fn library_aliases_follow_the_new_folder_on_save_as_without_reopening() {
+    let directory = tempfile::tempdir().unwrap();
+    let local = directory.path().join("local");
+    std::fs::create_dir(&local).unwrap();
+    let caller = crystal_caller();
+    let mut session = Session::new(Package::new("Initial"));
+    open(&mut session, &caller, directory.path().join("original.sbs").to_str().unwrap());
+    let instance = session.graph().unwrap().nodes[0].id;
+    let (mut override_package, _) = source();
+    override_package.graphs[0].name = "crystal_1".into();
+    std::fs::write(local.join("crystal_1.sbs"), formats::sbs::write_sbs(&override_package).unwrap()).unwrap();
+
+    execute(&mut session, "folder.create", &json!({"name":"Edited"})).unwrap();
+    execute(&mut session, "file.saveAs", &json!({"path":local.join("moved.mcraft")})).unwrap();
+    assert_instance_color(&mut session, instance, [0.25, 0.5, 0.75, 1.0]);
+    session.undo().unwrap();
+    assert_instance_color(&mut session, instance, [0.25, 0.5, 0.75, 1.0]);
+    session.redo().unwrap();
+    assert_instance_color(&mut session, instance, [0.25, 0.5, 0.75, 1.0]);
+    execute(&mut session, "file.saveCopyAs", &json!({"path":directory.path().join("copy.sbs")})).unwrap();
+    assert_instance_color(&mut session, instance, [0.25, 0.5, 0.75, 1.0]);
+    execute(&mut session, "folder.create", &json!({"name":"Second"})).unwrap();
+    execute(&mut session, "file.saveAs", &json!({"path":directory.path().join("back.sbs")})).unwrap();
+    session.undo().unwrap();
+    let link = session.graph().unwrap().instances().next().unwrap();
+    assert_eq!(link.package, caller.graphs[0].instances().next().unwrap().package);
+    assert!(session.pkg.dependencies[&link.package].graph_by_name(&link.graph).is_some());
+}
+
+#[test]
+fn library_aliases_stay_linked_in_editable_files_and_publish_one_offline_copy() {
+    use materialcraft_engine::{
+        core::{Resource, ResourceBytes},
+        image::{Image, Kind},
+        material_cmds::material_bytes,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let color = [0.0, 1.0, 0.0, 1.0];
+    let pixels = formats::encode(&Image::filled(2, 2, Kind::Color, color), "png", formats::Depth::U8, false).unwrap();
+    let mut local = Package::new("Local");
+    local.resources.push(Resource::new("Swatch", "swatch.png", ResourceBytes::new(pixels.clone())));
+    let mut graph = float_graph("crystal_1");
+    graph.size = [4; 2];
+    let bitmap = graph.add_node("bitmap", [0.0; 2]);
+    graph.node_mut(bitmap).unwrap().params.insert("resource".into(), Value::Text("Swatch".into()));
+    let output = graph.add_node("output", [200.0, 0.0]);
+    graph.node_mut(output).unwrap().params.insert("identifier".into(), Value::Text("color".into()));
+    graph.connect(bitmap, "output", output, "input").unwrap();
+    local.graphs.push(graph);
+    let neighbor = root.join("crystal_1.mcraft");
+    formats::project::ProjectFiles::build(&local, "crystal_1.mcraft", true).unwrap().write_archive(&neighbor).unwrap();
+
+    let mut caller = crystal_caller();
+    let graph = &mut caller.graphs[0];
+    let first = graph.nodes[0].id;
+    // Two different aliases and a direct file link share one local implementation
+    let mut add = |file: &str, y| {
+        let mut instance = graph.node(first).unwrap().instance.clone().unwrap();
+        instance.package = file.to_owned();
+        let id = graph.add_node("graph_instance", [0.0, y]);
+        graph.node_mut(id).unwrap().instance = Some(instance);
+        id
+    };
+    let second = add("sbs://nested/crystal_1.sbs", 200.0);
+    let direct = add("crystal_1.mcraft", 400.0);
+    for (source, name) in [(first, "basecolor"), (second, "emissive"), (direct, "reflection")] {
+        let output = graph.add_node("output", [200.0, 0.0]);
+        graph.node_mut(output).unwrap().params.insert("identifier".into(), Value::Text(name.into()));
+        graph.connect(source, "color", output, "input").unwrap();
+    }
+
+    let original = formats::sbs::write_sbs(&caller).unwrap();
+    let mut session = Session::new(Package::new("Initial"));
+    file_cmds::open_bytes_scoped(&mut session, &original, root.join("original.sbs").to_str().unwrap(), &|file| {
+        (std::path::Path::new(file) == neighbor).then(|| std::fs::read(file).unwrap())
+    })
+    .unwrap();
+    for file in ["editable.mcraft", "editable.sbs"] {
+        let path = root.join(file);
+        execute(&mut session, "file.saveAs", &json!({"path":path})).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let xml = if file_cmds::is_mcraft(file) {
+            let archive = formats::project::unpack(&bytes).unwrap();
+            assert_eq!(archive.files.len(), 1, "the source package and its bitmap belong to the neighbor");
+            archive.xml().unwrap().to_vec()
+        } else {
+            bytes
+        };
+        let saved = formats::sbs::read_sbs(&xml, file, &|_| None).unwrap().pkg;
+        assert!(saved.graphs[0].instances().map(|link| &link.package).eq(caller.graphs[0].instances().map(|link| &link.package)));
+        session = Session::new(Package::new("Reopened"));
+        file_cmds::open_file(&mut session, path.to_str().unwrap()).unwrap();
+        assert!(session.load_warnings.is_empty(), "{:?}", session.load_warnings);
+        assert_instance_color(&mut session, first, color);
+    }
+
+    let bytes = material_bytes(&session, 0).unwrap();
+    drop(session);
+    directory.close().unwrap();
+    let archive = formats::project::unpack(&bytes).unwrap();
+    assert_eq!(archive.entry, "source.sbs");
+    assert!(archive.files.iter().any(|(name, data)| name.starts_with("resources/") && data.as_slice() == pixels));
+    let (package, entry) = formats::material::read_material(&bytes).unwrap();
+    assert_eq!(package.graphs.len(), caller.graphs.len() + local.graphs.len());
+    let instances: Vec<_> = package.graphs[entry].instances().collect();
+    assert_eq!(instances.len(), caller.graphs[0].instances().count());
+    assert!(instances.iter().all(|link| link.package.is_empty() && link.graph == instances[0].graph));
+    let mut offline = Session::with_library(package, Default::default());
+    execute(&mut offline, "graph.open", &json!({"graph": entry})).unwrap();
+    for output in offline.graph().unwrap().nodes.iter().filter(|n| n.def == "output").map(|n| n.id).collect::<Vec<_>>() {
+        assert_instance_color(&mut offline, output, color);
+    }
+}
+
+#[test]
+fn scoped_library_aliases_use_only_permitted_neighbors_before_the_installed_library() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let caller = root.join("caller.sbs");
+    let bytes = formats::sbs::write_sbs(&crystal_caller()).unwrap();
+    let (mut package, _) = source();
+    package.graphs[0].name = "crystal_1".into();
+    let xml = root.join("crystal_1.sbs");
+    std::fs::write(&xml, formats::sbs::write_sbs(&package).unwrap()).unwrap();
+    std::fs::write(root.join("crystal_1.mcraft"), b"inaccessible").unwrap();
+    let open = |allow_xml| {
+        let mut session = Session::new(Package::new("Initial"));
+        file_cmds::open_bytes_scoped(&mut session, &bytes, caller.to_str().unwrap(), &|path| {
+            (allow_xml && std::path::Path::new(path) == xml).then(|| std::fs::read(path).unwrap())
+        })
+        .unwrap();
+        session
+    };
+
+    let mut allowed = open(true);
+    let instance = allowed.graph().unwrap().nodes[0].id;
+    assert_instance_color(&mut allowed, instance, [0.25, 0.5, 0.75, 1.0]);
+
+    let denied = open(false);
+    let link = denied.graph().unwrap().instances().next().unwrap();
+    assert_eq!(link.package, "sbs://crystal_1.sbs");
+    assert!(denied.pkg.dependencies[&link.package].graph_by_name(&link.graph).is_some());
+}
+
 #[test]
 fn reload_reconnects_a_repaired_graph_and_respects_edits_in_an_open_source() {
     let dir = tempfile::tempdir().unwrap();
@@ -656,6 +855,17 @@ fn scoped_recovery_requires_a_unique_matching_graph_and_respects_the_original_re
     }
 }
 
+// Recreate the old private-package layout with a root SBS and a sidecar in the same ZIP
+fn legacy_archive(package: &Package) -> formats::project::ProjectFiles {
+    let mut project = package.clone();
+    let source = project.graphs[0].instances().next().unwrap().package.clone();
+    let private = "mcraft://legacy!/source.sbs".to_owned();
+    project.dependencies.insert(private.clone(), package.dependencies[&source].clone());
+    formats::project::remap_package_references(&mut project, &[(source, private)].into());
+
+    formats::project::ProjectFiles::build(&project, formats::project::SBS_ENTRY, false).unwrap()
+}
+
 #[test]
 fn reloading_a_caller_replaces_the_graphs_inside_a_linked_archive() {
     let directory = tempfile::tempdir().unwrap();
@@ -670,7 +880,7 @@ fn reloading_a_caller_replaces_the_graphs_inside_a_linked_archive() {
     let middle_id = open(&mut setup, &middle, archive.to_str().unwrap());
     let id = execute(&mut setup, "graph.instance.add", &json!({"document":0, "graph":"Source"})).unwrap()["id"].clone();
     execute(&mut setup, "graph.node.add", &json!({"def":"output","params":{"identifier":"color"},"connectFrom":{"node":id,"port":"color"}})).unwrap();
-    let mut files = formats::project::ProjectFiles::build(&setup.pkg, archive.to_str().unwrap(), true).unwrap();
+    let mut files = legacy_archive(&setup.pkg);
     let good = files.zip().unwrap();
     let member = files.files.keys().find(|name| **name != files.entry).unwrap().clone();
     let (mut wrong, _) = source();
@@ -711,7 +921,7 @@ fn reloading_a_caller_replaces_the_graphs_inside_a_linked_archive() {
         let color = [red, 0.5, 0.75, 1.0];
         replacement.graphs[0].node_mut(color_node).unwrap().params.insert("color".into(), Value::Color(color));
         middle.dependencies.insert(source_path.clone(), std::sync::Arc::new(replacement));
-        let updated = formats::project::ProjectFiles::build(&middle, archive.to_str().unwrap(), true).unwrap();
+        let updated = legacy_archive(&middle);
         std::fs::write(&archive, updated.zip().unwrap()).unwrap();
 
         execute(&mut session, "file.reload", &json!({})).unwrap();
@@ -740,7 +950,7 @@ fn incomplete_archive_opens_with_a_warning_and_keeps_the_wired_instance_disconne
     let output = execute(&mut setup, "graph.node.add", &json!({"def":"output"})).unwrap()["id"].as_u64().unwrap();
     execute(&mut setup, "graph.connect", &json!({"from":instance, "fromPort":"color", "to":output})).unwrap();
 
-    let mut files = formats::project::ProjectFiles::build(&setup.pkg, "caller.mcraft", true).unwrap();
+    let mut files = legacy_archive(&setup.pkg);
     let member = files.files.keys().find(|path| **path != files.entry).unwrap().clone();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("caller.mcraft");
@@ -949,6 +1159,54 @@ fn discarding_a_changed_link_and_replacing_its_dependency_refresh_transitive_sou
 }
 
 #[test]
+fn saving_a_copy_refreshes_open_callers_using_the_destination_folder() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let destination = root.join("destination");
+    std::fs::create_dir(&destination).unwrap();
+    let (mut helper, value) = source();
+    helper.graphs[0].name = "crystal_1".into();
+    std::fs::write(root.join("crystal_1.sbs"), formats::sbs::write_sbs(&helper).unwrap()).unwrap();
+    let destination_color = [0.9, 0.1, 0.2, 1.0];
+    helper.graphs[0].node_mut(value).unwrap().params.insert("color".into(), Value::Color(destination_color));
+    std::fs::write(destination.join("crystal_1.sbs"), formats::sbs::write_sbs(&helper).unwrap()).unwrap();
+
+    // The caller already uses the destination, but that file has never needed the local helper
+    let copy = destination.join("copy.mcraft");
+    let (mut previous, _) = source();
+    previous.graphs[0].name = "Target".into();
+    formats::project::ProjectFiles::build(&previous, "copy.mcraft", true).unwrap().write_archive(&copy).unwrap();
+    let mut caller = crystal_caller();
+    let link = caller.graphs[0].instances_mut().next().unwrap();
+    link.package = "copy.mcraft".into();
+    link.graph = "Target".into();
+    let mut session = Session::new(Package::new("Initial"));
+    let consumer = open(&mut session, &caller, destination.join("caller.sbs").to_str().unwrap());
+    let consumer_instance = session.graph().unwrap().nodes[0].id;
+
+    let mut original = crystal_caller();
+    let graph = &mut original.graphs[0];
+    let instance = graph.nodes[0].id;
+    let output = graph.add_node("output", [200.0, 0.0]);
+    graph.node_mut(output).unwrap().params.insert("identifier".into(), Value::Text("color".into()));
+    graph.connect(instance, "color", output, "input").unwrap();
+    let document = open(&mut session, &original, root.join("original.sbs").to_str().unwrap());
+    execute(&mut session, "folder.create", &json!({"name":"Edited"})).unwrap();
+    let path = session.path.clone();
+    let history = session.history();
+
+    execute(&mut session, "file.saveCopyAs", &json!({"path":copy})).unwrap();
+
+    assert_eq!(session.document_id, document);
+    assert_eq!(session.path, path);
+    assert_eq!(session.history(), history);
+    assert!(session.modified);
+    assert_instance_color(&mut session, instance, [0.25, 0.5, 0.75, 1.0]);
+    session.activate_document(consumer).unwrap();
+    assert_instance_color(&mut session, consumer_instance, destination_color);
+}
+
+#[test]
 fn saving_a_copy_over_a_closed_link_preserves_the_clean_origin() {
     let dir = tempfile::tempdir().unwrap();
     let linked = dir.path().join("source.sbs");
@@ -1111,6 +1369,7 @@ fn linked_archive(directory: &std::path::Path) -> (Session, NodeId) {
     execute(&mut setup, "graph.node.add", &json!({"def":"output","params":{"identifier":"color"},"connectFrom":{"node":id,"port":"color"}})).unwrap();
     execute(&mut setup, "file.save", &json!({})).unwrap();
     execute(&mut setup, "file.save", &json!({"path":archive})).unwrap();
+    std::fs::write(&archive, legacy_archive(&setup.pkg).zip().unwrap()).unwrap();
 
     let mut outer = Package::new("Caller");
     outer.graphs.push(float_graph("Result"));
@@ -1125,6 +1384,48 @@ fn linked_archive(directory: &std::path::Path) -> (Session, NodeId) {
     assert_instance_color(&mut session, node, [0.25, 0.5, 0.75, 1.0]);
 
     (session, node)
+}
+
+#[test]
+fn undo_after_migrating_a_legacy_archive_preserves_its_helpers() {
+    for delete_before_save in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("middle.mcraft");
+        drop(linked_archive(directory.path()));
+        let mut session = Session::new(Package::new("Initial"));
+        file_cmds::open_file(&mut session, path.to_str().unwrap()).unwrap();
+        let instance = session.graph().unwrap().nodes.iter().find(|node| node.instance.is_some()).unwrap().id;
+        let reference = |session: &Session| session.graph().unwrap().instances().next().unwrap().package.clone();
+        assert!(reference(&session).starts_with("mcraft://"));
+        if delete_before_save {
+            session
+                .edit("Remove the helper", |session| {
+                    session.pkg.graphs[0] = float_graph("Paint");
+                    Ok(())
+                })
+                .unwrap();
+        } else {
+            execute(&mut session, "folder.create", &json!({"name":"Edited"})).unwrap();
+        }
+
+        execute(&mut session, "file.save", &json!({})).unwrap();
+        let committed = (!delete_before_save).then(|| reference(&session));
+        session.undo().unwrap();
+        assert!(session.modified);
+        if let Some(committed) = committed {
+            assert!(std::path::Path::new(&committed).is_file());
+            assert_eq!(reference(&session), committed);
+        }
+        assert_instance_color(&mut session, instance, [0.25, 0.5, 0.75, 1.0]);
+        session.redo().unwrap();
+        assert!(!session.modified);
+        session.undo().unwrap();
+        execute(&mut session, "file.save", &json!({})).unwrap();
+        let mut reopened = Session::new(Package::new("Initial"));
+        file_cmds::open_file(&mut reopened, path.to_str().unwrap()).unwrap();
+        assert!(std::path::Path::new(&reference(&reopened)).is_file());
+        assert_instance_color(&mut reopened, instance, [0.25, 0.5, 0.75, 1.0]);
+    }
 }
 
 #[test]
@@ -1155,7 +1456,7 @@ fn archive_discard_reloads_a_replaced_member_with_the_same_name() {
 }
 
 #[test]
-fn archive_copy_keeps_the_saved_color_after_the_original_source_changes() {
+fn archive_copy_tracks_live_source_edits_and_reopens_the_saved_color() {
     let directory = tempfile::tempdir().unwrap();
     let archive = directory.path().join("middle.mcraft");
     let (mut session, node) = linked_archive(directory.path());
@@ -1167,9 +1468,13 @@ fn archive_copy_keeps_the_saved_color_after_the_original_source_changes() {
     let value = session.graph().unwrap().nodes.iter().find(|node| node.def == "uniform").unwrap().id;
     let saved = [0.7, 0.1, 0.4, 1.0];
     execute(&mut session, "graph.node.param", &json!({"id":value, "param":"color", "value":saved})).unwrap();
+    execute(&mut session, "file.save", &json!({})).unwrap();
 
     session.activate_document(middle).unwrap();
     execute(&mut session, "file.saveCopyAs", &json!({"path":archive})).unwrap();
+    let files = formats::project::unpack(&std::fs::read(&archive).unwrap()).unwrap();
+    assert_eq!(files.files.len(), 1, "a linked source stays outside the archive");
+    assert!(std::str::from_utf8(files.xml().unwrap()).unwrap().contains(r#"<filename v="source.sbs""#));
     session.activate_document(caller).unwrap();
 
     assert!(session.modified);
@@ -1183,7 +1488,8 @@ fn archive_copy_keeps_the_saved_color_after_the_original_source_changes() {
     assert!(!session.modified);
 
     session.activate_document(source).unwrap();
-    execute(&mut session, "graph.node.param", &json!({"id":value, "param":"color", "value":[0.9,0.4,0.2,1.0]})).unwrap();
+    let edited = [0.9, 0.4, 0.2, 1.0];
+    execute(&mut session, "graph.node.param", &json!({"id":value, "param":"color", "value":edited})).unwrap();
 
     let mut reopened = Session::new(Package::new("Initial"));
     file_cmds::open_file(&mut reopened, directory.path().join("caller.sbs").to_str().unwrap()).unwrap();
@@ -1191,6 +1497,8 @@ fn archive_copy_keeps_the_saved_color_after_the_original_source_changes() {
     assert_instance_color(&mut reopened, node, saved);
 
     session.activate_document(caller).unwrap();
+    assert_instance_color(&mut session, node, edited);
+    execute(&mut session, "package.close", &json!({"document": source, "discard":true})).unwrap();
     assert_instance_color(&mut session, node, saved);
 }
 

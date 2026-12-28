@@ -30,6 +30,9 @@ pub struct Package {
     /// Resolved source packages shared by cooks; SBS stores their file references instead
     #[serde(skip)]
     pub dependencies: std::collections::BTreeMap<String, std::sync::Arc<Package>>,
+    /// Authored library link and resolved file per use, kept out of the serialized document.
+    #[serde(skip)]
+    pub dependency_aliases: crate::DependencyAliases,
     /// Format version of `package.json`
     #[serde(default = "version")]
     pub version: u32,
@@ -79,6 +82,7 @@ impl Package {
             resources: Vec::new(),
             version: 1,
             dependencies: Default::default(),
+            dependency_aliases: Default::default(),
         }
     }
 

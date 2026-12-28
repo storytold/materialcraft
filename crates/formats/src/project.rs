@@ -16,6 +16,9 @@ use std::io::Write;
 
 pub const EXT: &str = "mcraft";
 pub const SBS_ENTRY: &str = "package.sbs";
+// Only new projects opt into resolving package paths relative to the archive on disk
+// Unmarked archives can have missing private members with exactly the same names
+const EXTERNAL_PACKAGES: &[u8] = b"<?materialcraft external-packages=\"1\"?>";
 /// Most bytes all members may expand to together. Without a total, many individually allowed
 /// members could expand far past what one open should spend (audit: MaterialCraft #1).
 const MAX_TOTAL_EXPANDED_BYTES: u64 = 1 << 30;
@@ -40,7 +43,8 @@ fn graph_references(graph: &materialcraft_core::Graph) -> impl Iterator<Item = &
 }
 
 fn references(package: &Package) -> Vec<String> {
-    let metadata = package.metadata.iter().filter_map(materialcraft_core::MetadataEntry::dependency);
+    let metadata =
+        package.metadata.iter().chain(package.graphs.iter().flat_map(|graph| &graph.metadata)).filter_map(materialcraft_core::MetadataEntry::dependency);
     package.graphs.iter().flat_map(graph_references).chain(metadata).map(str::to_owned).collect()
 }
 
@@ -162,6 +166,7 @@ pub fn read_files(
     linked: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<sbs::SbsRead> {
     let root = &archive.entry;
+    let external_packages = archive.xml()?.trim_ascii_end().ends_with(EXTERNAL_PACKAGES);
     let prefix = dependency_prefix(identity);
     let members = members::Members::new(archive, linked);
     let initial = members.read(root, identity, catalog_document)?;
@@ -177,6 +182,16 @@ pub fn read_files(
         let mut names = BTreeMap::new();
         for reference in references(&read.pkg) {
             if reference.starts_with("sbs://") || names.contains_key(&reference) {
+                continue;
+            }
+
+            // The engine resolves these links under the caller's file access rules
+            // Assets and older archives still use the private member resolver below
+            if external_packages
+                && file == *root
+                && !reference.contains("://")
+                && reference.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(EXT) || ext.eq_ignore_ascii_case(sbs::SBS_EXT))
+            {
                 continue;
             }
 
@@ -250,12 +265,27 @@ pub fn read_files(
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_files(path: &std::path::Path, files: &ProjectFiles) -> Result<()> {
+    write_resources(path, &files.files, &files.entry, craft_atomic::NewFilePermissions::PlatformDefault)?;
+    crate::write_atomic(path, files.xml()?)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_resources(
+    path: &std::path::Path,
+    files: &BTreeMap<String, materialcraft_core::ResourceBytes>,
+    entry: &str,
+    permissions: craft_atomic::NewFilePermissions,
+) -> Result<()> {
     let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
     let root = std::fs::canonicalize(parent).map_err(|error| bad(error.to_string()))?;
     ensure_directory(&root, "resources")?;
-    for (name, bytes) in &files.files {
-        if name == &files.entry {
+    for (name, bytes) in files {
+        if name == entry {
             continue;
+        }
+
+        if !name.starts_with("resources/") || resolve("", name)? != *name {
+            return Err(bad(format!("Invalid resource path `{name}`")));
         }
 
         if let Some((folder, _)) = name.rsplit_once('/') {
@@ -264,7 +294,7 @@ pub fn write_files(path: &std::path::Path, files: &ProjectFiles) -> Result<()> {
         let target = root.join(name);
 
         // Existing assets are immutable: they may be used by another SBS in this directory
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&target) {
+        match craft_atomic::AtomicFs::create_new(&craft_atomic::RealFs, &target, permissions) {
             Ok(mut file) => {
                 if let Err(error) = file.write_all(bytes.as_slice()).and_then(|_| file.sync_all()) {
                     let _ = std::fs::remove_file(&target);
@@ -282,7 +312,7 @@ pub fn write_files(path: &std::path::Path, files: &ProjectFiles) -> Result<()> {
             Err(error) => return Err(bad(error.to_string())),
         }
     }
-    crate::write_atomic(path, files.xml()?)
+    Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]

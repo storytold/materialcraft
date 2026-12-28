@@ -160,10 +160,6 @@ fn prune(folder: &Path, keep: u32, mut remove: impl FnMut(&Path) -> io::Result<(
 
 pub(crate) fn save(folder: &Path, package: &Package, keep: u32) -> io::Result<()> {
     let files = ProjectFiles::build(package, "autosave.mcraft", true).map_err(io::Error::other)?;
-    save_with(folder, keep, |file| files.write_zip(file).map(|_| ()).map_err(io::Error::other))
-}
-
-fn save_with(folder: &Path, keep: u32, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     std::fs::create_dir_all(folder)?;
 
     // Keep the lock file in place so concurrent processes lock the same file
@@ -174,13 +170,57 @@ fn save_with(folder: &Path, keep: u32, write: impl FnOnce(&mut File) -> io::Resu
 
     // Publish by rename so the numbered file is never visible during copying
     let options = WriteOptions::default().with_new_file_permissions(NewFilePermissions::Private);
-    options.atomic_write_with(&path, write)?;
+    files.write_archive_with_options(&path, options).map_err(io::Error::other)?;
     prune(folder, keep, |path| std::fs::remove_file(path))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_keeps_external_links_and_extracts_legacy_private_packages() {
+        use materialcraft_engine::{
+            Session,
+            core::{Graph, GraphInstance},
+            file_cmds, formats,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("recovery");
+        let external = dir.path().join("external.sbs");
+        let mut helper = Package::new("Helper");
+        helper.graphs.push(Graph::new("Source"));
+        std::fs::write(&external, formats::sbs::write_sbs(&helper).unwrap()).unwrap();
+        let private = "mcraft://legacy!/private.sbs";
+        let mut project = Package::new("Project");
+        project.dependencies.insert(private.to_owned(), std::sync::Arc::new(helper));
+        let mut graph = Graph::new("Surface");
+        for package in [private.to_owned(), external.canonicalize().unwrap().to_string_lossy().into_owned()] {
+            let id = graph.add_node("graph_instance", [0.0; 2]);
+            graph.node_mut(id).unwrap().instance = Some(GraphInstance {
+                label: String::new(),
+                package,
+                graph: "Source".into(),
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                defaults: Default::default(),
+            });
+        }
+        project.graphs.push(graph);
+
+        save(&folder, &project, 1).unwrap();
+        let archive = folder.join("1.mcraft");
+        let mut restored = Session::new(Package::new("Initial"));
+        file_cmds::open_file(&mut restored, archive.to_str().unwrap()).unwrap();
+
+        assert!(restored.load_warnings.is_empty(), "{:?}", restored.load_warnings);
+        let links: Vec<_> = restored.graph().unwrap().instances().map(|instance| Path::new(&instance.package)).collect();
+        assert_eq!(links.len(), 2);
+        assert!(links.contains(&external.canonicalize().unwrap().as_path()));
+        assert!(links.iter().any(|link| link.is_file() && link.starts_with(folder.canonicalize().unwrap())));
+        assert_eq!(formats::project::unpack(&std::fs::read(archive).unwrap()).unwrap().files.len(), 1);
+    }
 
     #[test]
     fn retention_keeps_distinct_packages_and_ignores_directories() {

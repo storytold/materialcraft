@@ -15,6 +15,8 @@ pub struct Node {
     pub def: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<crate::GraphInstance>,
+    #[serde(skip)]
+    pub dependency_aliases: crate::DependencyAliases,
     /// User label; empty = the definition's label
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
@@ -50,6 +52,7 @@ impl Node {
             id,
             def: def.into(),
             instance: None,
+            dependency_aliases: None,
             label: String::new(),
             pos,
             params: BTreeMap::new(),

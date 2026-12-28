@@ -41,6 +41,7 @@ fn parallel_save_keeps_dependency_paths_and_all_member_bytes() {
             assert_eq!(paths, names);
             assert_eq!(prepared.entry, serial.entry);
             assert_eq!(prepared.files, serial.files);
+            assert_eq!(prepared.sidecars, serial.sidecars);
         }
     }
 }

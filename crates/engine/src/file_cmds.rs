@@ -317,11 +317,12 @@ fn open_package_bytes(
 
 pub(crate) fn read_package_bytes(bytes: &[u8], name: &str, linked: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<materialcraft_formats::sbs::SbsRead> {
     // Linked-material cooks can pass SBS XML under a .mcraft name
-    if materialcraft_formats::project::is_archive(bytes) {
-        return Ok(materialcraft_formats::project::read(bytes, name)?);
-    }
+    let mut read = if materialcraft_formats::project::is_archive(bytes) {
+        materialcraft_formats::project::read(bytes, name)?
+    } else {
+        crate::linked_resource::read_with_recovery(bytes, name, linked)?
+    };
 
-    let mut read = crate::linked_resource::read_with_recovery(bytes, name, linked)?;
     if !name.is_empty() {
         crate::linked_files::normalize_references(&mut read.pkg, name);
     }
@@ -360,6 +361,8 @@ pub(crate) fn save_bytes_at(session: &Session, path: Option<&str>) -> Result<Vec
 
 fn package_for_save(session: &Session, path: Option<&str>) -> Package {
     let mut package = session.pkg.clone();
+    // A local override changes which file is cooked, not the portable link in the source
+    crate::linked_files::restore_aliases(&mut package);
     if let Some(path) = path {
         for resource in &mut package.resources {
             if !resource.source.is_empty() {
@@ -480,17 +483,17 @@ pub fn save_files_at(session: &Session, path: &str) -> Result<materialcraft_form
 pub fn save_files_with_dependency_paths_at(session: &Session, path: &str) -> Result<(materialcraft_formats::project::ProjectFiles, BTreeMap<String, String>)> {
     use materialcraft_formats::project::ProjectFiles;
 
-    let active_package = session.package(session.document_id)?;
+    session.package(session.document_id)?;
+    let package = package_for_save(session, Some(path));
     let filename = std::path::Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or("package.sbs");
     #[cfg(not(target_arch = "wasm32"))]
     let workers = session.cook_resources.save_workers();
     #[cfg(target_arch = "wasm32")]
     let workers = 1;
     if is_mcraft(path) {
-        return Ok(ProjectFiles::build_with_workers(active_package, filename, true, false, workers)?);
+        return Ok(ProjectFiles::build_with_workers(&package, filename, true, false, workers)?);
     }
 
-    let package = package_for_save(session, Some(path));
     #[cfg(not(target_arch = "wasm32"))]
     if materialcraft_formats::sbs::library::contains_file(std::path::Path::new(path)) {
         return Ok(ProjectFiles::build_with_workers(&package, filename, false, true, workers)?);
@@ -502,7 +505,7 @@ pub fn save_files_with_dependency_paths_at(session: &Session, path: &str) -> Res
 /// Check the resolved package destination before writing the document or its sidecars.
 pub fn check_save_path(path: &str) -> Result<()> {
     if path.contains("://") {
-        return Err(bad("file.save", "Library aliases are read-only. Save to a local .sbs or .mcraft file."));
+        return Err(bad("file.save", "Library aliases are read-only. Save to a local .mcraft project or a local .sbs file."));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -598,8 +601,7 @@ pub(crate) fn save_to_path(s: &mut Session, path: &str) -> Result<J> {
     let path = checked_local_save_path(s, path)?;
     let (bytes, dependency_paths) = write_package_with_dependency_paths_at(s, &path)?;
     let reply = save_result(s, &path, bytes);
-    s.path = Some(path.clone());
-    s.resolved_path = None;
+    s.adopt_saved_path(&path, None);
     s.refresh_saved_links(&path, dependency_paths);
     s.mark_saved();
 
@@ -614,7 +616,7 @@ pub fn save_warning(package: &Package, path: &str) -> Option<&'static str> {
 
     let uses_builtin_font = |package: &Package| package.graphs.iter().flat_map(|graph| &graph.nodes).any(materialcraft_nodes::atomic::uses_builtin_font);
     let uses_font = uses_builtin_font(package)
-        || materialcraft_formats::project::ProjectFiles::bundled_dependency_paths(package, false)
+        || materialcraft_formats::project::ProjectFiles::bundled_dependency_paths(package)
             .is_ok_and(|paths| paths.iter().filter_map(|path| package.dependencies.get(path)).any(|source| uses_builtin_font(source)));
 
     uses_font.then_some("The built-in stroke font renders only in MaterialCraft. Assign a package font to share this Text node with other applications.")

@@ -45,6 +45,8 @@ pub struct GraphTemplate {
 #[serde(rename_all = "camelCase")]
 pub struct GraphData {
     pub name: String,
+    #[serde(skip)]
+    pub dependency_aliases: crate::DependencyAliases,
     /// Package folder, retained so external SBS references keep their identity.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub folder: String,
@@ -155,6 +157,7 @@ impl Graph {
     pub fn new(name: &str) -> Graph {
         Self(Arc::new(GraphData {
             name: name.into(),
+            dependency_aliases: None,
             folder: String::new(),
             function: None,
             function_type: 0,

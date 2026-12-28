@@ -189,11 +189,25 @@ impl Session {
         self.path = Some(path.to_owned());
         self.resolved_path = None;
 
-        // Only dependencies bundled with this file participate in the comparison.
-        // The session also resolves other open documents into the same map.
-        let bundled = materialcraft_formats::project::ProjectFiles::bundled_dependency_paths(written, crate::file_cmds::is_mcraft(path));
+        // An edit to a linked project during a download must not mark an outdated view clean
+        // Ignore unrelated documents that share the same registry
+        let linked: Vec<_> = crate::linked_packages::reachable(written, &written.dependencies)
+            .filter(|key| crate::file_cmds::is_mcraft(path) || key.starts_with("mcraft://"))
+            .collect();
         let matches = |pkg: &Package| {
-            let Package { name, description, metadata, format_version, graphs, folders, folder_descriptions, resources, dependencies: _, version } = pkg;
+            let Package {
+                name,
+                description,
+                metadata,
+                format_version,
+                graphs,
+                folders,
+                folder_descriptions,
+                resources,
+                dependencies: _,
+                dependency_aliases,
+                version,
+            } = pkg;
             name == &written.name
                 && description == &written.description
                 && metadata == &written.metadata
@@ -203,7 +217,8 @@ impl Session {
                 && folder_descriptions == &written.folder_descriptions
                 && graphs == &written.graphs
                 && resources == &written.resources
-                && bundled.as_ref().is_ok_and(|paths| paths.iter().all(|key| pkg.dependencies.get(key) == written.dependencies.get(key)))
+                && dependency_aliases == &written.dependency_aliases
+                && linked.iter().all(|&key| pkg.dependencies.get(key) == written.dependencies.get(key))
         };
         if matches(&self.pkg) {
             self.mark_saved();
@@ -498,7 +513,7 @@ impl Session {
         self.restore_history(snapshot);
         self.finish_edit();
         self.dirty = true;
-        self.refresh_links();
+        self.refresh_history_links(self.document_id);
 
         Some(label)
     }
@@ -540,7 +555,7 @@ impl Session {
         self.restore_history(snapshot);
         self.finish_edit();
         self.dirty = true;
-        self.refresh_links();
+        self.refresh_history_links(self.document_id);
 
         Some(label)
     }
