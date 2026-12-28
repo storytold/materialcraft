@@ -442,9 +442,14 @@ Edits belong to the target package's undo history. Size, format, and seed comman
 optional targets.
 
 `graph.attributes` accepts a `materialModel` shader ID on a material graph.
-`graph.properties` reports the available `materialModels`, their channels and
-`identityWarnings`. The default 3D material follows the model of the graph being
-previewed. Choosing a shader explicitly disables this behavior until
+`graph.properties` reports `identityWarnings` and the available `materialModels`.
+Each model lists its image `channels` and scalar `valueUsages`. The default 3D material
+follows the model of the graph being previewed. When a `metallicRoughness` graph has
+a connected anisotropy, sheen, coat
+or scattering weight, the automatic preview uses `openPbr` to show those layers.
+This leaves the graph's saved `materialModel` unchanged. The 3D shader control and
+`session.inspect.effectiveShader` report the preview choice. Other declared models
+keep their own shader. Choosing a shader explicitly with `view.3d` disables automatic selection until
 `view.3d {"followGraphModel":true}` or a full reset of the default material.
 An empty ID uses the view shader. Unknown IDs read from a file are preserved
 and reported, with the view shader used for display.
@@ -531,7 +536,7 @@ and changes nothing. One mesh unit is 50 scene units; a built-in mesh is 100 acr
 | Height | `displacement` (raise the mesh), `heightScaleFactor` (0 to 10, default 1, where 1 is 0.04 mesh radii), `heightScale` (stored depth in mesh radii, 0 to 0.5), `heightLevel` (0 to 1, default 0.5, the height that stays on the surface), `tessellation` (1, 2, 4 or 8, default 1, other numbers snap to the nearest factor by ratio), `normalYFlip` (DirectX normal maps; default false, OpenGL) |
 | Materials | `materialIndex` (1 onward: an added material; absent: the default) makes `shader`, `material` and `channels` in the same call edit that material. With it, `materialName` renames it and `parts` (list of the mesh's material group names: OBJ `usemtl`, glTF materials, the built-in meshes' parts) gives it those parts, taking them from any other added material. Only the first 64 mesh material groups can be assigned. Assigning a later group fails without changing the view. The default material paints every part no added material has. Another `scene` removes the added materials |
 | Path tracer | `pathTracer` (the GPU path tracer: while the camera rests the frame keeps adding rays, with one diffuse bounce between surfaces, until it has `pathSamples` per pixel, 1 to 4096, default 256; a moving camera shows the ray tracer, and a view without a GPU shows the CPU ray tracer), `groundReflections`, `reflectionsOpacity` (0 to 1, default 1), `reflectionsRoughness` (0 to 1, default 0): the ground plane mirrors the scene in the path tracer |
-| Renderer | `samples` (rays per pixel of a resting frame, 1 to 16), `diagnosticMode` (shown in place of the lit material: `none`, `emission`, `vertexColors`, `uvs`, `geometricNormals`, `interpolatedNormals`, `shadingNormals`, `shadingTangents`, `shadingBitangents`, `primitives`; normals and tangents as 0.5 + 0.5 × direction, a color per triangle for `primitives`), `ambientOcclusion` (rays, 0 to 32), `ambientOcclusionOpacity` (how strongly occlusion darkens, 0 to 1), `sss` (the scattering and scattering color outputs drive the subsurface scattering), `groundPlane`, `groundLocalLights` (point lights reach the floor, enabled by default), `groundHeight` (scene units above the mesh's lowest point), `groundShadowIntensity` (0 to 1), `transparency` (see through where the alpha is below one), `alphaView` (show the alpha channel), `viewChannels` (`rgb`, `r`, `g`, `b`), `colorSpace` (`aces`, `srgb`) |
+| Renderer | `samples` (rays per pixel of a resting frame, 1 to 16), `diagnosticMode` (shown in place of the lit material: `none`, `emission`, `vertexColors`, `uvs`, `geometricNormals`, `interpolatedNormals`, `shadingNormals`, `shadingTangents`, `shadingBitangents`, `primitives`; normals and tangents as 0.5 + 0.5 × direction, a color per triangle for `primitives`), `ambientOcclusion` (rays, 0 to 32), `ambientOcclusionOpacity` (how strongly occlusion darkens, 0 to 1), `sss` (allows subsurface scattering in materials with Scatter enabled), `groundPlane`, `groundLocalLights` (point lights reach the floor, enabled by default), `groundHeight` (scene units above the mesh's lowest point), `groundShadowIntensity` (0 to 1), `transparency` (see through where the alpha is below one), `alphaView` (show the alpha channel), `viewChannels` (`rgb`, `r`, `g`, `b`), `colorSpace` (`aces`, `srgb`) |
 
 Each tessellation factor sets a budget of 125,000 triangles times the factor. The highest
 setting and high quality renders allow up to 1,000,000 triangles. Older scenes set to 16
@@ -544,14 +549,17 @@ displayed and entered. Hex colors and screen samples always use sRGB.
 
 The material parameters follow the public OpenPBR Surface model: `baseWeight`, `baseColor`,
 `baseMetalness`, `baseDiffuseRoughness`, `specularWeight`, `specularColor`, `specularRoughness`,
-`specularAnisotropy`, `specularIor`, `transmissionWeight`, `transmissionColor`, `subsurfaceWeight`,
+`specularAnisotropy`, `specularAnisotropyAngle`, `tangent`, `coatTangent`, `specularIor`,
+`transmissionWeight`, `transmissionColor`, `transmissionScatter`, `transmissionScatterAnisotropy`,
+`transmissionDispersionScale`, `transmissionDispersionAbbeNumber`, `subsurfaceWeight`,
 `subsurfaceColor`, `subsurfaceRadiusScale`, `coatWeight`, `coatColor`, `coatRoughness`, `coatIor`,
 `coatDarkening`, `fuzzWeight`, `fuzzColor`, `fuzzRoughness`, `emissionLuminance`, `emissionColor`,
 `thinFilmWeight`, `thinFilmThickness`, `thinFilmIor`, `geometryOpacity`, `geometryNormal`,
 `ambientOcclusion`, `height`, `transmissionDepth`, `subsurfaceRadius`, `subsurfaceAnisotropy`,
 `coatAnisotropy` and `geometryThinWalled`. The glossy shaders add `specular` and `glossiness`.
-Each shader lists the parameters it shades with. The view saves dispersion and Phong
-tessellation settings for later use. Neither renderer implements those two effects.
+Each shader lists its material parameters. The two height options `phongTessellation`
+and `phongTessellationFactor` are saved for later use. Mesh subdivision currently
+supports height displacement without Phong smoothing.
 
 In the app the view's menus (Scene, Materials, Lights, Camera, Environment, Display, Renderer) and
 its tool strip run these commands, and Edit properties shows the material, the lights, the camera,
@@ -583,12 +591,19 @@ the 3D preview. The original graph pixels remain available in 2D.
 | --- | --- |
 | Specular Glossiness and Blinn | `specular`, `glossiness` |
 | Metallic shaders | `specularLevel`, `specularEdgeColor` |
-| OpenPBR specular | `specularColor`, `anisotropyLevel`, `anisotropyAngle` (turns), `IOR` |
+| OpenPBR specular | `specularColor`, `anisotropyLevel`, `anisotropyAngle` (turns), `tangent`, `IOR` |
 | OpenPBR and subsurface | `scatteringDistance`, `scatteringDistanceScale` |
 | OpenPBR transmission | `transmissive`, `transmissionColor`, `absorptionColor`, `absorptionDistance` |
+| OpenPBR scatter and dispersion | `transmissionScatter`, `transmissionScatterAnisotropy`, `transmissionDispersionScale`, `transmissionDispersionAbbeNumber` |
 | OpenPBR base and thin film | `baseWeight`, `diffuseRoughness`, `thinFilm`, `thinFilmThickness`, `thinFilmIOR` |
 | OpenPBR and coated | `coatOpacity`, `coatColor`, `coatRoughness`, `coatSpecularLevel`, `coatNormal`, `coatIOR` |
-| OpenPBR coat and fuzz | `coatAnisotropy`, `sheenOpacity`, `sheenColor`, `sheenRoughness` |
+| OpenPBR coat and fuzz | `coatAnisotropy`, `coatTangent`, `sheenOpacity`, `sheenColor`, `sheenRoughness` |
+
+The `tangent` and `coatTangent` RGB maps orient the specular and coat highlights independently.
+Red and green encode the planar direction as `0.5 + 0.5 × (cos θ, sin θ)`. Blue is unused.
+For example, `[1, 0.5, 0.5]` follows the mesh tangent and `[0.5, 1, 0.5]` turns it a quarter turn.
+The specular rotation in turns adds to the main tangent direction. A centered, disabled or
+absent map uses the mesh direction by default. At zero anisotropy, orientation has no effect.
 
 The preview resolves equivalent usages such as `diffuse` to `baseColor`, `specularWeight`
 to `specularLevel`, and `subsurfaceWeight` or `translucency` to `scattering` while preserving
@@ -605,19 +620,40 @@ The automatic material graph can also supply connected values to each shader tha
 the corresponding parameter. The first successfully cooked value of the right type wins.
 Each material keeps its own parameter overrides and channel switches. A texture assigned
 to the same parameter takes precedence over the scalar. Previewing a graph leaves saved
-view settings unchanged.
+view settings unchanged. `session.inspect` reports these connected numeric and boolean
+results by parameter ID in `material3d.graphValues`, before the preview limits them to
+the control range or applies manual overrides. `view3d.material` holds the saved overrides.
 
 | Output usage | 3D parameter |
 | --- | --- |
 | `IOR` or `specularIOR` | `specularIor` |
 | `absorptionDistance` or `transmissionDepth` | `transmissionDepth` |
+| `transmissionScatterAnisotropy` | `transmissionScatterAnisotropy` |
+| `transmissionDispersionScale` | `transmissionDispersionScale` |
+| `transmissionDispersionAbbeNumber` | `transmissionDispersionAbbeNumber` |
 | `scatteringDistance` or `subsurfaceRadius` | `subsurfaceRadius` |
 | `subsurfaceScatterAnisotropy` or `subsurfaceAnisotropy` | `subsurfaceAnisotropy` |
+| `scatter` (boolean) | `scatter` |
+| `scatteringRedShift` | `scatteringRedShift` |
 | `coatIOR` | `coatIor` |
 | `coatDarkening` | `coatDarkening` |
 | `emissionLuminance` | `emissionLuminance` |
 | `thinFilmIOR` | `thinFilmIor` |
 | `thinWalled` or `geometryThinWalled` (boolean) | `geometryThinWalled` |
+| `opacityThreshold` | `opacityThreshold` |
+
+The SSS starter connects `scatter` and `scatteringRedShift` with initial values of
+`true` and `0.4`. OpenPBR and Metallic Roughness - SSS accept these controls. A material
+without a red shift output starts at zero. The renderer setting `sss: false` turns
+scattering off across all slots, including those with `scatter: true`. The individual
+material switch, its graph value and the red shift are retained when SSS is off.
+Increasing red shift attenuates blue and green in the scattered backlight, leaving
+red unchanged. At zero, the backlight keeps its original tint.
+
+OpenPBR and Metallic Roughness also accept `opacityThreshold` from a connected scalar
+output. The default zero preserves continuous opacity. A positive threshold makes
+samples below it transparent and samples at or above it opaque. The opacity map
+takes precedence over base color alpha. The Alpha view shows the resulting mask.
 
 Use `view.3d.outputs` with `reset: true` to replace the automatic graph and its scalar
 values. Applying just the matching images keeps the existing automatic graph. Luminance
@@ -627,11 +663,20 @@ luminance output leaves the image at its own brightness unless the view override
 An explicit `view.3d` setting such as `{"material":{"emissionLuminance":0}}` survives a
 save and reload. Set the parameter to `null` to use the graph value again.
 
-Both renderers approximate subsurface backlighting from radius and anisotropy. Transmission
-depth uses absorption through a one-unit slab. Thin walls and zero depth use the tint directly.
-Phong tessellation and spectral dispersion settings are stored only. A desktop frame using
-more than four RGB or six scalar textures falls back to the CPU with all maps intact. The
-renderer panel and `ui.inspect.view3d.materialMapLimit` report this limit.
+Both renderers approximate subsurface backlighting from radius and anisotropy. For transmission
+they use a one-unit slab with [OpenPBR Surface](https://academysoftwarefoundation.github.io/OpenPBR/)
+absorption and scattering coefficients. A positive depth enables RGB single scattering.
+Black scatter leaves only absorption. Anisotropy ranges from backward scattering (−1) through
+isotropic scattering (0) to forward scattering (1). Zero depth uses the tint directly.
+
+With environment lighting enabled, positive dispersion scale splits the refracted sky into
+red, green and blue samples. A higher Abbe number or a rougher surface reduces the visible
+spread. Scale zero disables dispersion. Thin walls skip both volume scattering and dispersion.
+Other objects behind the surface remain visible along the original viewing direction.
+
+A desktop frame using more than four RGB or six scalar textures falls back to the CPU
+with all maps intact. The renderer panel and `ui.inspect.view3d.materialMapLimit`
+report this limit.
 
 
 The node defaults to the selection only in the open graph. The port accepts an identifier or index;

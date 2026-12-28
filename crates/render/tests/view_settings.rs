@@ -378,6 +378,176 @@ fn emissive_maps_distinguish_missing_and_zero_luminance_across_shaders() {
 }
 
 #[test]
+fn opacity_threshold_cuts_out_the_selected_alpha_without_affecting_other_shaders() {
+    let scene = Scene::builtin("sphere");
+    let light = Lighting::new("studio");
+    let picture = |view: &View3d, alpha: f32| {
+        let maps = Maps {
+            base_color: Some(Image::filled(2, 2, Kind::Color, [0.8, 0.2, 0.1, 0.0])),
+            opacity: Some(Image::filled(2, 2, Kind::Gray, [alpha; 4])),
+            ..Default::default()
+        };
+        render(&scene, &maps, &light, &Settings::for_view(view), WIDTH, HEIGHT)
+    };
+    for shader in [Shader::MetallicRoughness, Shader::OpenPbr, Shader::Lambert] {
+        let mut view = View3d { shader, transparency: true, ..plain() };
+        let clear = picture(&view, 0.0);
+        let solid = picture(&view, 1.0);
+        let blend = picture(&view, 0.5);
+        assert!(blend != solid && blend != clear);
+        view.material.insert("opacityThreshold".into(), MaterialValue::Number(0.5));
+        if shader == Shader::Lambert {
+            assert!(picture(&view, 0.5) == blend);
+            continue;
+        }
+        assert!(picture(&view, 0.25) == clear);
+        assert!(picture(&view, 0.5_f32.next_down()) == clear);
+        assert!(picture(&view, 0.5) == solid);
+        let in_base = Maps { base_color: Some(Image::filled(2, 2, Kind::Color, [0.8, 0.2, 0.1, 0.5])), ..Default::default() };
+        assert!(render(&scene, &in_base, &light, &Settings::for_view(&view), WIDTH, HEIGHT) == solid);
+        view.material.insert("opacityThreshold".into(), MaterialValue::Number(0.0));
+        assert!(picture(&view, 0.5) == blend);
+    }
+}
+
+#[test]
+fn scattering_red_shift_tints_only_the_backlight_and_respects_both_switches() {
+    use MaterialValue::{Color, Number, Toggle};
+
+    let scene = Scene::builtin("sphere");
+    let light = Lighting::new("studio");
+    let maps = Maps { scattering: Some(Image::filled(2, 2, Kind::Gray, [1.0; 4])), ..Default::default() };
+    let picture = |view: &View3d, maps: &Maps| render(&scene, maps, &light, &Settings::for_view(view), WIDTH, HEIGHT);
+    for shader in [Shader::MetallicRoughnessSss, Shader::OpenPbr] {
+        let mut view = View3d { shader, sss: true, ..plain() };
+        view.material.insert("subsurfaceRadiusScale".into(), Color([1.0; 3]));
+        let unlit = picture(&view, &Maps::default());
+        let neutral = picture(&view, &maps);
+        view.material.insert("scatteringRedShift".into(), Number(0.0));
+        assert!(picture(&view, &maps) == neutral);
+        view.material.insert("scatteringRedShift".into(), Number(1.0));
+        let shifted = picture(&view, &maps);
+        assert!(shifted != neutral);
+        assert!(shifted.as_chunks::<4>().0.iter().zip(neutral.as_chunks::<4>().0).all(|(a, b)| a[0] == b[0] && a[1] <= b[1] && a[2] <= b[2]));
+
+        view.material.insert("subsurfaceWeight".into(), Number(1.0));
+        view.material.insert("scatter".into(), Toggle(false));
+        assert!(picture(&view, &maps) == unlit);
+        view.material.insert("scatter".into(), Toggle(true));
+        assert!(picture(&view, &maps) == shifted);
+        view.sss = false;
+        assert!(picture(&view, &maps) == unlit);
+    }
+}
+
+#[test]
+fn tangent_maps_rotate_only_their_own_anisotropic_highlights() {
+    use MaterialValue::{Color, Number};
+
+    let scene = Scene::builtin("sphere");
+    let light = Lighting::new("studio");
+    let quarter_turn = Image::filled(2, 2, Kind::Color, [0.5, 1.0, 0.5, 1.0]);
+    let neutral = Image::filled(2, 2, Kind::Color, [0.5; 4]);
+    let picture = |view: &View3d, maps: &Maps| render(&scene, maps, &light, &Settings::for_view(view), WIDTH, HEIGHT);
+    for environment in [true, false] {
+        for (channel, other, strength) in [("tangent", "coatTangent", "specularAnisotropy"), ("coatTangent", "tangent", "coatAnisotropy")] {
+            let mut view = View3d { shader: Shader::OpenPbr, env_enabled: environment, ..plain() };
+            view.lights[0] = materialcraft_geom::view::PointLight { enabled: !environment, yaw: view.yaw + 25.0, pitch: view.pitch, ..view.lights[0] };
+            view.material.insert("coatWeight".into(), Number(1.0));
+            view.material.insert("coatRoughness".into(), Number(0.3));
+            let rotated = Maps::from_usages([(channel, &quarter_turn)]);
+            let empty = Maps::default();
+            assert!(picture(&view, &rotated) == picture(&view, &empty), "isotropic {channel}");
+
+            view.material.insert(strength.into(), Number(0.85));
+            let original = picture(&view, &empty);
+            assert!(picture(&view, &Maps::from_usages([(other, &quarter_turn)])) == original);
+            assert!(picture(&view, &Maps::from_usages([(channel, &neutral)])) == original);
+            let turned = picture(&view, &rotated);
+            assert!(turned != original, "{channel} had no effect with environment lighting {environment}");
+            if channel == "tangent" {
+                // A quarter turn encoded as a vector agrees with the scalar angle.
+                view.material.insert("specularAnisotropyAngle".into(), Number(0.25));
+                assert!(turned.iter().zip(picture(&view, &empty)).all(|(a, b)| a.abs_diff(b) <= 1));
+                view.material.remove("specularAnisotropyAngle");
+            }
+            view.material.insert(channel.into(), Color([0.5, 1.0, 0.5]));
+            assert!(picture(&view, &empty) == turned);
+            view.disabled.insert(channel.into());
+            assert!(picture(&view, &rotated) == original);
+        }
+    }
+}
+
+#[test]
+fn transmission_dispersion_splits_opposite_edges_of_white_light() {
+    use materialcraft_render::ibl::EnvImage;
+
+    let scene = Scene::builtin("sphere");
+    // Bright vertical bars give both rising and falling edges in the refracted sky
+    let data = (0..256 * 128).map(|x| [if x % 16 < 8 { 0.7 } else { 0.0 }; 3]).collect();
+    let sky = EnvImage { width: 256, height: 128, data };
+    let light = Lighting { name: "bars".into(), panorama: None, specular: vec![sky], sh: [[0.0; 3]; 9] };
+    let picture = |view: &View3d| render(&scene, &Maps::default(), &light, &Settings::for_view(view), WIDTH, HEIGHT);
+    let mut view = View3d { background_color: [0.0; 3], color_space: ColorSpace::Srgb, ..plain() };
+    view.material.insert("transmissionWeight".into(), MaterialValue::Number(1.0));
+    view.material.insert("specularRoughness".into(), MaterialValue::Number(0.05));
+    view.material.insert("transmissionDispersionAbbeNumber".into(), MaterialValue::Number(10.0));
+    let neutral = picture(&view);
+    assert!(neutral.as_chunks::<4>().0.iter().all(|p| p[0] == p[2]));
+
+    view.material.insert("transmissionDispersionScale".into(), MaterialValue::Number(1.0));
+    let split = picture(&view);
+    let pixels = split.as_chunks::<4>().0;
+    assert!(pixels.iter().any(|p| p[0] > p[2]) && pixels.iter().any(|p| p[2] > p[0]));
+    let spread = |frame: &[u8]| frame.as_chunks::<4>().0.iter().map(|p| u32::from(p[0].abs_diff(p[2]))).sum::<u32>();
+    view.material.insert("transmissionDispersionAbbeNumber".into(), MaterialValue::Number(90.0));
+    assert!(spread(&picture(&view)) < spread(&split));
+    view.material.insert("geometryThinWalled".into(), MaterialValue::Toggle(true));
+    assert!(picture(&view) == neutral);
+}
+
+#[test]
+fn transmission_scatter_requires_depth_and_uses_signed_anisotropy() {
+    use MaterialValue::{Color, Number};
+
+    let light = Lighting::new("studio");
+    let scene = Scene::builtin("sphere");
+    let picture = |view: &View3d, maps: &Maps| render(&scene, maps, &light, &Settings::for_view(view), WIDTH, HEIGHT);
+    let empty = Maps::default();
+    let mut view = with("transmissionWeight", Number(1.0));
+    let neutral = picture(&view, &empty);
+    view.material.insert("transmissionScatter".into(), Color([0.5, 0.25, 0.0]));
+    assert!(picture(&view, &empty) == neutral);
+    view.material.insert("transmissionDepth".into(), Number(1.0));
+    let isotropic = picture(&view, &empty);
+    assert!(isotropic != neutral);
+    view.material.insert("transmissionScatterAnisotropy".into(), Number(-0.5));
+    let scattered = picture(&view, &empty);
+    assert!(scattered != isotropic);
+    view.material.insert("transmissionDispersionScale".into(), Number(1.0));
+    view.material.insert("transmissionDispersionAbbeNumber".into(), Number(10.0));
+    let both = picture(&view, &empty);
+    assert!(both != scattered);
+    let black = Image::filled(2, 2, Kind::Gray, [0.0; 4]);
+    assert!(picture(&view, &Maps::from_usages([("transmissionScatter", &black), ("transmissionDispersionScale", &black)])) == neutral);
+
+    let scatter = Image::filled(2, 2, Kind::Color, [0.5, 0.25, 0.0, 1.0]);
+    let signed = Image::filled(2, 2, Kind::Gray, [-0.5; 4]);
+    let scale = Image::filled(2, 2, Kind::Gray, [1.0; 4]);
+    let abbe = Image::filled(2, 2, Kind::Gray, [10.0; 4]);
+    let mapped = Maps::from_usages([
+        ("transmissionScatter", &scatter),
+        ("transmissionScatterAnisotropy", &signed),
+        ("transmissionDispersionScale", &scale),
+        ("transmissionDispersionAbbeNumber", &abbe),
+    ]);
+    let mut clear = with("transmissionWeight", Number(1.0));
+    clear.material.insert("transmissionDepth".into(), Number(1.0));
+    assert!(both.iter().zip(picture(&clear, &mapped)).all(|(a, b)| a.abs_diff(b) <= 1));
+}
+
+#[test]
 fn black_scalar_maps_override_positive_layer_values() {
     let scene = Scene::builtin("rounded_cube");
     let light = Lighting::new("studio");

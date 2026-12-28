@@ -6,6 +6,7 @@ use std::sync::{Arc, PoisonError, Weak};
 use craft_texture::{Image, Kind};
 use materialcraft_core::{GraphData, MaterialChannel, NodeId, Package};
 use materialcraft_eval::NodeOutput;
+use materialcraft_geom::view::Shader;
 use serde::{Deserialize, Serialize};
 
 use crate::{MaterialSource, Session};
@@ -38,14 +39,30 @@ pub(crate) struct MaterialBindings {
 struct BoundSources {
     channels: Arc<[Binding]>,
     scalars: Arc<[scalars::ScalarBinding]>,
+    model: Option<Shader>,
 }
 
 impl MaterialPreview {
     /// The declared shader of the graph that supplies the panel's material.
-    pub fn graph_model(&self, package: &Package) -> Option<materialcraft_geom::view::Shader> {
+    pub fn graph_model(&self, package: &Package) -> Option<Shader> {
         let index = self.graph.or_else(|| self.channels.values().next().map(|source| source.graph))?;
         let graph = package.graphs.get(index).filter(|graph| graph.function.is_none())?;
-        materialcraft_geom::view::Shader::from_id(&graph.material_model)
+        Shader::from_id(&graph.material_model)
+    }
+
+    /// The generic metallic model needs the layered shader for these connected weights.
+    /// Keep the authored model, including any specialized shader, unchanged in the graph.
+    pub fn preview_model(&self, package: &Package, images: &BTreeMap<MaterialChannel, MaterialSource>) -> Option<Shader> {
+        let declared = self.graph_model(package)?;
+        if declared != Shader::MetallicRoughness {
+            return Some(declared);
+        }
+        let layers = [MaterialChannel::AnisotropyLevel, MaterialChannel::SheenOpacity, MaterialChannel::CoatOpacity, MaterialChannel::Scattering];
+        let connected = layers
+            .iter()
+            .filter_map(|role| images.get(role))
+            .any(|source| package.graphs.get(source.graph).is_some_and(|graph| graph.input_of(source.node, "input").is_some()));
+        Some(if connected { Shader::OpenPbr } else { declared })
     }
 
     pub fn for_graph(package: &Package, graph: usize) -> Self {
@@ -177,6 +194,7 @@ impl Session {
             return old.sources.clone();
         }
         let images = self.material_preview.sources(&self.pkg);
+        let model = self.material_preview.preview_model(&self.pkg, &images);
         let scalars = self.material_preview.scalar_bindings(&self.pkg, &images);
         let bindings: Arc<[_]> = images
             .into_iter()
@@ -186,13 +204,18 @@ impl Session {
                 Binding { channel, source, port, mask }
             })
             .collect();
-        let sources = BoundSources { channels: bindings, scalars };
+        let sources = BoundSources { channels: bindings, scalars, model };
         *held = Some(MaterialBindings {
             preview: self.material_preview.clone(),
             graphs: graphs.iter().map(|graph| graph.weak_snapshot()).collect(),
             sources: sources.clone(),
         });
         sources
+    }
+
+    /// The shader to use while following the current material graph.
+    pub fn preview_model(&self) -> Option<Shader> {
+        self.material_bindings().model
     }
 
     /// The 3D view as it renders. With `physical_size` on, the material is sized by the physical
@@ -204,15 +227,29 @@ impl Session {
 
     /// Apply the physical scale of the material displayed by a particular view.
     pub fn rendered_view3d_for(&self, material: &MaterialPreview, package: &Package) -> crate::View3d {
-        let scalars = if std::ptr::eq(package, &self.pkg) { material.scalar_values(self) } else { MaterialScalars::default() };
-        self.rendered_view3d_with_scalars(material, package, &scalars)
+        let current = std::ptr::eq(package, &self.pkg);
+        let (model, scalars) = if current && material == &self.material_preview {
+            let bindings = self.material_bindings();
+            (bindings.model, MaterialScalars::resolve(&bindings.scalars, self))
+        } else {
+            let images = material.sources(package);
+            let scalars = if current { MaterialScalars::resolve(&material.scalar_bindings(package, &images), self) } else { MaterialScalars::default() };
+            (material.preview_model(package, &images), scalars)
+        };
+        self.rendered_view3d_with_inputs(material, package, model, &scalars)
     }
 
     /// A pinned view retains its graph values alongside the images while another document is active.
-    pub fn rendered_view3d_with_scalars(&self, material: &MaterialPreview, package: &Package, scalars: &MaterialScalars) -> crate::View3d {
+    pub fn rendered_view3d_with_inputs(
+        &self,
+        material: &MaterialPreview,
+        package: &Package,
+        model: Option<Shader>,
+        scalars: &MaterialScalars,
+    ) -> crate::View3d {
         let mut view = self.view3d.clone();
         if view.follow_graph_model
-            && let Some(model) = material.graph_model(package)
+            && let Some(model) = model
         {
             view.shader = model;
         }

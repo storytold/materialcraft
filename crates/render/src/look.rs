@@ -20,10 +20,18 @@ pub struct Look {
     pub anisotropy: f32,
     pub edge_color: Vec3,
     pub anisotropy_angle: f32,
+    /// Tangent-space directions encoded as RGB, with red along U and green along V
+    pub tangent: Vec3,
+    pub coat_tangent: Vec3,
     pub transmission_depth: f32,
+    pub transmission_scatter: Vec3,
+    pub transmission_scatter_anisotropy: f32,
+    pub dispersion_scale: f32,
+    pub dispersion_abbe: f32,
     pub thin_walled: bool,
     pub subsurface_radius: f32,
     pub subsurface_anisotropy: f32,
+    pub scattering_red_shift: f32,
     pub coat_normal: Vec3,
     pub coat_specular_level: f32,
     pub coat_anisotropy: f32,
@@ -53,6 +61,7 @@ pub struct Look {
     pub thin_film_thickness: f32,
     pub thin_film_ior: f32,
     pub opacity: f32,
+    pub opacity_threshold: f32,
     /// The surface normal in tangent space, as a normal map stores it (0.5, 0.5, 1 is flat)
     pub normal: Vec3,
     pub ambient_occlusion: f32,
@@ -115,6 +124,7 @@ impl Look {
         let emission_luminance = number("emissionLuminance");
         let emission_map =
             map("emissionColor") && !disabled.contains("emissionLuminance") && (emission_luminance > 0.0 || !material.contains_key("emissionLuminance"));
+        let scattering = view.scattering_enabled(added);
 
         Look {
             shader,
@@ -130,10 +140,17 @@ impl Look {
             anisotropy: number("specularAnisotropy"),
             edge_color: color("specularEdgeColor"),
             anisotropy_angle: number("specularAnisotropyAngle"),
+            tangent: color("tangent"),
+            coat_tangent: color("coatTangent"),
             transmission_depth: number("transmissionDepth"),
+            transmission_scatter: color("transmissionScatter"),
+            transmission_scatter_anisotropy: number("transmissionScatterAnisotropy"),
+            dispersion_scale: number("transmissionDispersionScale"),
+            dispersion_abbe: number("transmissionDispersionAbbeNumber"),
             thin_walled: matches!(value("geometryThinWalled"), MaterialValue::Toggle(true)),
             subsurface_radius: number("subsurfaceRadius"),
             subsurface_anisotropy: number("subsurfaceAnisotropy"),
+            scattering_red_shift: if scattering { number("scatteringRedShift") } else { 0.0 },
             coat_normal: color("coatNormal"),
             coat_specular_level: number("coatSpecularLevel"),
             coat_anisotropy: number("coatAnisotropy"),
@@ -143,7 +160,7 @@ impl Look {
             transmission_weight: number("transmissionWeight"),
             transmission_color: color("transmissionColor"),
             absorption_color: color("absorptionColor"),
-            subsurface_weight: number("subsurfaceWeight"),
+            subsurface_weight: if scattering { number("subsurfaceWeight") } else { 0.0 },
             subsurface_color: color("subsurfaceColor"),
             subsurface_tint: color("subsurfaceRadiusScale"),
             coat_weight: number("coatWeight"),
@@ -160,6 +177,7 @@ impl Look {
             thin_film_thickness: number("thinFilmThickness"),
             thin_film_ior: number("thinFilmIor"),
             opacity: number("geometryOpacity"),
+            opacity_threshold: number("opacityThreshold"),
             normal: color("geometryNormal"),
             ambient_occlusion: number("ambientOcclusion"),
             base_color_map: map("baseColor"),
@@ -169,13 +187,13 @@ impl Look {
             opacity_map: map("geometryOpacity"),
             normal_map: map("geometryNormal"),
             ambient_occlusion_map: map("ambientOcclusion"),
-            scattering_map: view.sss && map("subsurfaceWeight"),
-            scattering_color_map: view.sss && map("subsurfaceColor"),
+            scattering_map: scattering && map("subsurfaceWeight"),
+            scattering_color_map: scattering && map("subsurfaceColor"),
             layer_maps: materialcraft_geom::view::PARAMETERS
                 .iter()
                 .filter(|parameter| parameter.applies_to(shader) && !disabled.contains(parameter.id))
                 .filter_map(|parameter| MaterialChannel::from_id(parameter.usage?))
-                .filter(|channel| view.sss || !matches!(channel, MaterialChannel::ScatteringDistance | MaterialChannel::ScatteringDistanceScale))
+                .filter(|channel| scattering || !matches!(channel, MaterialChannel::ScatteringDistance | MaterialChannel::ScatteringDistanceScale))
                 .fold(0, |bits, channel| bits | (1_u64 << channel as u32)),
         }
     }
@@ -192,7 +210,7 @@ fn absent(parameter: &MaterialParameter) -> MaterialValue {
     match (parameter.id, parameter.kind) {
         // Fully opaque, unoccluded, flat and at rest are the absent states of these
         ("geometryOpacity" | "ambientOcclusion", _) => MaterialValue::Number(1.0),
-        ("geometryNormal" | "coatNormal" | "absorptionColor" | "specularEdgeColor" | "height", kind) => kind.default(),
+        ("geometryNormal" | "coatNormal" | "tangent" | "coatTangent" | "absorptionColor" | "specularEdgeColor" | "height", kind) => kind.default(),
         // A surface always has an index of refraction
         (_, ParameterKind::Slider { default, min, .. }) if min >= 1.0 => MaterialValue::Number(default),
         (_, ParameterKind::Slider { .. } | ParameterKind::Level { .. }) => MaterialValue::Number(0.0),

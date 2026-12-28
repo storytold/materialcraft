@@ -9,13 +9,19 @@ use serde_json::json;
 fn group(channel: MaterialChannel) -> Option<&'static str> {
     use MaterialChannel::*;
     match channel {
-        BaseWeight | Specular | Glossiness | SpecularLevel | SpecularColor | SpecularEdgeColor | AnisotropyLevel | AnisotropyAngle | Ior | DiffuseRoughness => {
-            Some("Base and specular")
-        }
-        ScatteringDistance | ScatteringDistanceScale | Transmissive | TransmissionColor | AbsorptionColor | AbsorptionDistance => {
-            Some("Scattering and transmission")
-        }
-        CoatOpacity | CoatColor | CoatRoughness | CoatSpecularLevel | CoatNormal | CoatIor | CoatAnisotropy => Some("Coat"),
+        BaseWeight | Specular | Glossiness | SpecularLevel | SpecularColor | SpecularEdgeColor | AnisotropyLevel | AnisotropyAngle | Tangent | Ior
+        | DiffuseRoughness => Some("Base and specular"),
+        ScatteringDistance
+        | ScatteringDistanceScale
+        | Transmissive
+        | TransmissionColor
+        | AbsorptionColor
+        | AbsorptionDistance
+        | TransmissionScatter
+        | TransmissionScatterAnisotropy
+        | TransmissionDispersionScale
+        | TransmissionDispersionAbbeNumber => Some("Scattering and transmission"),
+        CoatOpacity | CoatColor | CoatRoughness | CoatSpecularLevel | CoatNormal | CoatIor | CoatAnisotropy | CoatTangent => Some("Coat"),
         SheenOpacity | SheenColor | SheenRoughness | ThinFilm | ThinFilmThickness | ThinFilmIor => Some("Sheen and thin film"),
         BaseColor | Normal | Roughness | Metallic | Height | AmbientOcclusion | Emissive | Opacity | Scattering | ScatteringColor => None,
     }

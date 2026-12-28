@@ -126,7 +126,7 @@ pub(super) fn make(scene: &Scene, light: &Lighting, settings: &Settings, [w, h]:
 }
 
 /// Rows per material in the viewport's material buffer; must match LOOK_ROWS in rays.wgsl
-pub(super) const LOOK_ROWS: usize = 21;
+pub(super) const LOOK_ROWS: usize = 24;
 
 /// The map channels `look` reads, one bit each in the viewport's binding order.
 fn used_maps(look: &Look) -> u32 {
@@ -192,6 +192,12 @@ fn layer_target(channel: materialcraft_core::MaterialChannel) -> f32 {
         ThinFilmThickness => (13, 1),
         ThinFilmIor => (13, 2),
         AbsorptionDistance => (15, 1),
+        TransmissionScatter => (21, 4),
+        TransmissionScatterAnisotropy => (21, 3),
+        TransmissionDispersionScale => (22, 3),
+        TransmissionDispersionAbbeNumber => (23, 3),
+        Tangent => (22, 4),
+        CoatTangent => (23, 4),
         CoatOpacity => (10, 3),
         CoatColor => (10, 4),
         CoatRoughness => (11, 1),
@@ -210,8 +216,11 @@ fn layer_target(channel: materialcraft_core::MaterialChannel) -> f32 {
 
 /// The first fourteen rows hold the base model. Four more describe the coat,
 /// specular edge and transmission, then three rows select per-slot map targets.
+/// The final three carry medium coefficients and the two tangent frames.
 fn look_rows(look: &Look, s: &Settings, mut maps: u32) -> [[f32; 4]; LOOK_ROWS] {
     let mut targets = [[0.0; 4]; 3];
+    // The first ten entries select maps, followed by the presence flag and alpha cutout.
+    targets[2][3] = look.opacity_threshold;
     for index in 0..10 {
         if let Some(channel) = s.layer_maps.at(index) {
             if maps & (1 << index) != 0 && look.uses_layer(channel) {
@@ -236,7 +245,7 @@ fn look_rows(look: &Look, s: &Settings, mut maps: u32) -> [[f32; 4]; LOOK_ROWS] 
         look.coat_color.extend(look.coat_weight).to_array(),
         [look.coat_ior, look.coat_roughness, look.coat_darkening, look.fuzz_roughness],
         look.transmission_color.extend(look.transmission_weight).to_array(),
-        [look.thin_film_weight, look.thin_film_thickness, look.thin_film_ior, s.ao_opacity.clamp(0.0, 1.0)],
+        [look.thin_film_weight, look.thin_film_thickness, look.thin_film_ior, look.scattering_red_shift],
         look.edge_color.extend(look.anisotropy_angle).to_array(),
         [look.subsurface_radius, look.transmission_depth, look.coat_specular_level, look.subsurface_anisotropy],
         look.coat_normal.extend(look.coat_anisotropy).to_array(),
@@ -244,6 +253,9 @@ fn look_rows(look: &Look, s: &Settings, mut maps: u32) -> [[f32; 4]; LOOK_ROWS] 
         targets[0],
         targets[1],
         targets[2],
+        look.transmission_scatter.extend(look.transmission_scatter_anisotropy).to_array(),
+        look.tangent.extend(look.dispersion_scale).to_array(),
+        look.coat_tangent.extend(look.dispersion_abbe).to_array(),
     ]
 }
 

@@ -115,7 +115,7 @@ pub struct View3d {
     pub shadow_samples: u32,
     /// How much light a shadow takes away, 0 (none) to 1 (all)
     pub shadow_opacity: f32,
-    /// The material's scattering outputs drive its subsurface scattering
+    /// The renderer allows subsurface scattering on materials with Scatter enabled.
     pub sss: bool,
     /// A floor under the mesh that catches its shadow
     pub ground_plane: bool,
@@ -263,6 +263,15 @@ impl View3d {
     /// The material parameter is switched on and belongs to the current shader
     pub fn uses(&self, id: &str) -> bool {
         !self.disabled.contains(id) && MaterialParameter::of(id).is_some_and(|parameter| parameter.applies_to(self.shader))
+    }
+
+    /// Renderer and material switches must both allow scattering for the slot.
+    pub fn scattering_enabled(&self, added: Option<&SceneMaterial>) -> bool {
+        let (material, disabled) = match added {
+            Some(slot) => (&slot.material, &slot.disabled),
+            None => (&self.material, &self.disabled),
+        };
+        self.sss && !disabled.contains("scatter") && !matches!(material.get("scatter"), Some(MaterialValue::Toggle(false)))
     }
 
     /// This view with every number finite and in range and nothing unknown in its material: what

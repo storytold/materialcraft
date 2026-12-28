@@ -2,7 +2,7 @@ struct Shaded { color: vec3<f32>, opacity: f32, through: vec3<f32> }
 struct Surface {
     n: vec3<f32>, v: vec3<f32>, bitangent: vec3<f32>, point: vec3<f32>, face: vec3<f32>,
     base: vec3<f32>, roughness: f32, metalness: f32, ao: f32,
-    scattering: f32, scattering_color: vec3<f32>, coat_n: vec3<f32>,
+    scattering: f32, scattering_color: vec3<f32>, coat_n: vec3<f32>, coat_bitangent: vec3<f32>,
 }
 
 fn env_direction(d: vec3<f32>) -> vec3<f32> {
@@ -20,16 +20,22 @@ fn environment(d: vec3<f32>, rough: f32) -> vec3<f32> {
     return textureSampleLevel(env_map, env_sampler, environment_uv(d), rough * p[31].w).rgb;
 }
 
-fn irradiance(normal: vec3<f32>) -> vec3<f32> {
+fn angular_light(normal: vec3<f32>, bands: vec2<f32>) -> vec3<f32> {
     let n = env_direction(normal);
     let x = n.x;
     let y = n.y;
     let z = n.z;
-    let basis = array(0.282095, 0.488603 * y, 0.488603 * z, 0.488603 * x, 1.092548 * x * y, 1.092548 * y * z,
-        0.315392 * (3.0 * z * z - 1.0), 1.092548 * x * z, 0.546274 * (x * x - y * y));
+    let first = 0.488603 * bands.x;
+    let second = 1.092548 * bands.y;
+    let basis = array(0.282095, first * y, first * z, first * x, second * x * y, second * y * z,
+        0.315392 * bands.y * (3.0 * z * z - 1.0), second * x * z, 0.546274 * bands.y * (x * x - y * y));
     var color = vec3(0.0);
     for (var i = 0u; i < 9u; i++) { color += p[17u + i].rgb * basis[i]; }
     return max(vec3(0.0), color);
+}
+
+fn irradiance(normal: vec3<f32>) -> vec3<f32> {
+    return angular_light(normal, vec2(1.0));
 }
 
 fn reflectance(ior: f32) -> f32 {
@@ -40,7 +46,20 @@ fn reflectance(ior: f32) -> f32 {
 
 fn fifth(x: f32) -> f32 { let x2 = x * x; return x2 * x2 * x; }
 
-fn direct(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, diffuse: vec3<f32>, f0: vec3<f32>, rough: f32, edge: vec3<f32>) -> vec3<f32> {
+// Match preview/surface.rs, including the neutral range for quantized center texels.
+fn orient_bitangent(tangent: vec3<f32>, bitangent: vec3<f32>, encoded: vec3<f32>, turns: f32) -> vec3<f32> {
+    let xy = encoded.xy * 2.0 - 1.0;
+    var axis = vec2(1.0, 0.0);
+    if (dot(xy, xy) > 1e-4) { axis = normalize(xy); }
+    if (turns != 0.0) {
+        let theta = turns * 2.0 * PI;
+        axis = axis * cos(theta) + vec2(-axis.y, axis.x) * sin(theta);
+    }
+    return bitangent * axis.x + tangent * axis.y;
+}
+
+fn direct(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, diffuse: vec3<f32>, f0: vec3<f32>, rough: f32, edge: vec3<f32>,
+          bitangent: vec3<f32>, anisotropy: f32) -> vec3<f32> {
     let ndl = dot(n, l);
     if (ndl <= 0.0) { return vec3(0.0); }
     let ndv = max(dot(n, v), 1e-4);
@@ -48,7 +67,16 @@ fn direct(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, diffuse: vec3<f32>, f0: vec3
     let ndh = max(dot(n, midway), 0.0);
     let vdh = max(dot(v, midway), 0.0);
     let a2 = max(rough * rough * rough * rough, 1e-4);
-    let denom = ndh * ndh * (a2 - 1.0) + 1.0;
+    var denom = ndh * ndh * (a2 - 1.0) + 1.0;
+    if (anisotropy > 0.0) {
+        let tangent = norm(cross(bitangent, n));
+        if (dot(tangent, tangent) > 0.0) {
+            let aspect_squared = 1.0 - 0.9 * anisotropy;
+            let x = dot(tangent, midway);
+            let y = dot(cross(n, tangent), midway);
+            denom = max(x * x * aspect_squared + y * y / aspect_squared + ndh * ndh * a2, 1e-6);
+        }
+    }
     let d = a2 / (PI * denom * denom);
     let k = (rough + 1.0) * (rough + 1.0) / 8.0;
     let g = ndl / (ndl * (1.0 - k) + k) * ndv / (ndv * (1.0 - k) + k);
@@ -94,7 +122,9 @@ fn classic(surface: Surface, bounced: vec3<f32>) -> vec3<f32> {
     return color;
 }
 
-fn physical(s: Surface, bounced: vec3<f32>) -> vec3<f32> {
+struct LitSurface { color: vec3<f32>, through: vec3<f32> }
+
+fn physical(s: Surface, bounced: vec3<f32>) -> LitSurface {
     let ndv = clamp(dot(s.n, s.v), 1e-4, 1.0);
     let metallic = s.metalness;
     let rough = s.roughness;
@@ -127,7 +157,8 @@ fn physical(s: Surface, bounced: vec3<f32>) -> vec3<f32> {
         color += (diffuse_light * diffuse + specular) * s.ao;
         if (s.scattering > 0.0) {
             let travel = 2.0 * q[15].x / (1.0 + q[15].x) * (1.0 - q[15].w * ndv);
-            color += irradiance(-s.n) * s.scattering_color * q[8].rgb * travel * s.scattering * 0.35 * (1.0 - metallic) * s.ao;
+            let tint = vec3(1.0, 1.0 - 0.5 * q[13].w, 1.0 - q[13].w);
+            color += irradiance(-s.n) * s.scattering_color * q[8].rgb * tint * travel * s.scattering * 0.35 * (1.0 - metallic) * s.ao;
         }
         if (q[9].w > 0.0) {
             let edge = pow(1.0 - ndv, 1.0 + 4.0 * (1.0 - q[11].w));
@@ -136,8 +167,13 @@ fn physical(s: Surface, bounced: vec3<f32>) -> vec3<f32> {
     }
     if (path_mode()) { color += bounced * diffuse * s.ao; }
     let lights = array(reaching(s, 0u), reaching(s, 1u));
+    var scattered = vec3(0.0);
     for (var index = 0u; index < 2u; index++) {
-        color += direct(s.n, s.v, arrived(s, index), diffuse, f0, rough, q[14].rgb) * lights[index];
+        let direction = arrived(s, index);
+        color += direct(s.n, s.v, direction, diffuse, f0, rough, q[14].rgb, s.bitangent, q[8].w) * lights[index];
+        if (scattering_medium(transmitted) && any(direction != vec3(0.0))) {
+            scattered += lights[index] * phase(dot(direction, -s.v));
+        }
     }
     let coat = q[10].w;
     if (coat > 0.0) {
@@ -146,15 +182,17 @@ fn physical(s: Surface, bounced: vec3<f32>) -> vec3<f32> {
         let coat_rough = clamp(q[11].y, 0.02, 1.0);
         color *= mix(vec3(1.0), q[10].rgb, coat) * (1.0 - fresnel) * (1.0 - 0.18 * coat * q[11].z);
         if (flag(6u)) {
-            let across = cross(cross(s.bitangent, s.v), s.bitangent);
+            let across = cross(cross(s.coat_bitangent, s.v), s.coat_bitangent);
             let bent = norm(mix(s.coat_n, across, q[16].w * min(coat_rough * 5.0, 1.0)));
             color += environment(reflect(-s.v, bent), coat_rough) * fresnel * s.ao;
         }
         for (var index = 0u; index < 2u; index++) {
-            color += direct(s.coat_n, s.v, arrived(s, index), vec3(0.0), vec3(coat_f0), coat_rough, vec3(1.0)) * lights[index] * coat;
+            color += direct(s.coat_n, s.v, arrived(s, index), vec3(0.0), vec3(coat_f0), coat_rough, vec3(1.0),
+                            s.coat_bitangent, q[16].w) * lights[index] * coat;
         }
     }
-    return color;
+    let medium = slab(transmitted, s.n, s.v, rough, scattered);
+    return LitSurface(color + medium.color, medium.through);
 }
 
 fn parallax(uv: vec2<f32>, view: vec3<f32>) -> vec2<f32> {
@@ -231,6 +269,7 @@ fn bounce(point: vec3<f32>, face: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 fn surface_alpha(base: vec4<f32>, uv: vec2<f32>) -> f32 {
     var alpha = base.a * q[1].z;
     if (has_map(6u)) { alpha = textureSampleLevel(opacity_map, map_sampler, uv, 0.0).r; }
+    if (q[20].w > 0.0) { return select(0.0, 1.0, alpha >= q[20].w); }
     return clamp(alpha, 0.0, 1.0);
 }
 
@@ -262,6 +301,10 @@ fn sample_layers(uv: vec2<f32>) {
         let component = code % 8u;
         if (component == 4u) {
             q[row] = vec4(clamp(value, vec3(0.0), vec3(1.0)), q[row].w);
+        } else if (row == 21u) {
+            q[row].w = clamp(value.r, -1.0, 1.0);
+        } else if (row == 23u) {
+            q[row].w = clamp(value.r, 9.0, 91.0);
         } else {
             let ior = (component == 0u && (row == 5u || row == 11u)) || (row == 13u && component == 2u);
             let distance_map = row == 15u && component <= 1u;
@@ -271,12 +314,61 @@ fn sample_layers(uv: vec2<f32>) {
     }
 }
 
-fn transmission_tint(ndv: f32) -> vec3<f32> {
+fn scattering_medium(weight: f32) -> bool {
+    return weight > 0.0 && q[17].w == 0.0 && q[15].y > 0.0 && max_channel(q[21].rgb) > 0.0;
+}
+
+// Give a point light a finite Henyey-Greenstein lobe at either endpoint
+fn phase(cosine: f32) -> f32 {
+    let g = clamp(q[21].w, -0.999, 0.999);
+    let d = 1.0 + g * g - 2.0 * g * clamp(cosine, -1.0, 1.0);
+    return (1.0 - g * g) / (4.0 * PI * d * sqrt(d));
+}
+
+// Single scattering and dispersive environment refraction, as in preview/transmission.rs
+fn slab(weight: f32, n: vec3<f32>, v: vec3<f32>, rough: f32, lamps: vec3<f32>) -> LitSurface {
+    if (weight <= 0.0) { return LitSurface(vec3(0.0), vec3(0.0)); }
     let tint = q[12].rgb * q[17].rgb;
-    if (q[12].w > 0.0 && q[15].y > 0.0 && q[17].w == 0.0) {
-        return pow(tint, vec3(1.0 / (q[15].y * max(ndv, 0.05))));
+    if (q[17].w != 0.0) { return LitSurface(vec3(0.0), tint * weight); }
+    var through = tint;
+    var radiance = vec3(0.0);
+    if (q[15].y > 0.0) {
+        let path_length = 1.0 / (q[15].y * max(dot(n, v), 0.05));
+        through = pow(tint, vec3(path_length));
+        if (scattering_medium(weight)) {
+            let epsilon = vec3(1.1920929e-7);
+            let optical_depth = -log(max(tint, epsilon));
+            let correction = max(0.0, max_channel(q[21].rgb - optical_depth));
+            through *= exp(-correction * path_length);
+            let albedo = q[21].rgb / max(optical_depth + correction, epsilon);
+            var incident = lamps + p[14].rgb;
+            if (flag(6u)) {
+                // Remove the cosine convolution and apply the phase function's SH moments
+                let g = q[21].w;
+                incident += angular_light(-v, vec2(1.5 * g, 4.0 * g * g));
+            }
+            radiance = incident * albedo * (1.0 - through);
+        }
     }
-    return tint;
+    if (q[22].w > 0.0 && flag(6u)) {
+        // Fraunhofer C, d and F wavelengths in nanometers
+        let inv_c = 1.0 / (656.3 * 656.3);
+        let inv_d = 1.0 / (587.6 * 587.6);
+        let inv_f = 1.0 / (486.1 * 486.1);
+        let red_share = (inv_d - inv_c) / (inv_f - inv_c);
+        let amplitude = sqrt(reflectance(q[5].x) * q[3].w);
+        let ior = (1.0 + amplitude) / (1.0 - amplitude);
+        let spread = (ior - 1.0) * q[22].w / max(9.0, q[23].w);
+        let red = refract(-v, n, 1.0 / (ior - red_share * spread));
+        let green = refract(-v, n, 1.0 / ior);
+        let blue = refract(-v, n, 1.0 / (ior + (1.0 - red_share) * spread));
+        let spectrum = vec3(environment(red, rough).r, environment(green, rough).g, environment(blue, rough).b);
+        let separation = distance(red, blue);
+        let resolved = separation / (separation + rough * rough);
+        radiance += through * spectrum * resolved;
+        through *= 1.0 - resolved;
+    }
+    return LitSurface(radiance * weight, through * weight);
 }
 
 /// One diffuse return without a recursive bounce.
@@ -317,6 +409,7 @@ fn bounce_layer(ray: Ray, hit: Hit) -> Shaded {
     let transmitted = select(0.0, q[12].w * dielectric, q[5].w == 0.0 || q[5].w == 4.0);
 
     var radiance = base.rgb * q[0].w + emission;
+    var scattered = vec3(0.0);
     if (q[5].w != 1.0) {
         let albedo = base.rgb * q[0].w * dielectric * (1.0 - transmitted);
         let at = ray.origin + direction * hit.distance;
@@ -330,12 +423,19 @@ fn bounce_layer(ray: Ray, hit: Hit) -> Shaded {
             if (lamp.w != 0.0 && ndl > 0.0 && dot(facing, toward) > 0.0) {
                 let shadowed = 1.0 - p[40].w * (1.0 - light_open(at, facing, lamp.xyz));
                 radiance += albedo / PI * ndl * p[27u + index * 2u].rgb * shadowed;
+                if (scattering_medium(transmitted)) {
+                    scattered += p[27u + index * 2u].rgb * shadowed * phase(dot(toward, direction));
+                }
             }
         }
     }
 
-    let through = vec3(1.0 - opacity) + transmission_tint(dot(normal, -direction)) * transmitted * opacity;
-    return Shaded(radiance, opacity, through);
+    var rough = q[1].x;
+    if (transmitted > 0.0 && q[22].w > 0.0 && has_map(2u)) {
+        rough = textureSampleLevel(rough_map, map_sampler, uv, 0.0).r;
+    }
+    let medium = slab(transmitted, normal, -direction, clamp(rough, 0.02, 1.0), scattered);
+    return Shaded(radiance + medium.color, opacity, vec3(1.0 - opacity) + medium.through * opacity);
 }
 
 /// A vertex color stored as red + 256 green + 65536 blue in 8 bits each, an exact float
@@ -474,8 +574,10 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
     var scattering_color = q[7].rgb;
     if (has_map(8u)) { scattering = textureSampleLevel(scattering_map, map_sampler, uv, 0.0).r; }
     if (has_map(9u)) { scattering_color = textureSampleLevel(scattering_color_map, map_sampler, uv, 0.0).rgb; }
-    let rotation = q[14].w * 2.0 * PI;
-    let grain = bit * cos(rotation) + tan * sin(rotation);
+    var grain = bit;
+    var coat_grain = bit;
+    if (q[8].w > 0.0) { grain = orient_bitangent(tan, bit, q[22].rgb, q[14].w); }
+    if (q[16].w > 0.0) { coat_grain = orient_bitangent(tan, bit, q[23].rgb, 0.0); }
     var coat_n = face;
     if (q[10].w > 0.0 && any(q[16].rgb != vec3(0.5, 0.5, 1.0))) {
         let t = q[16].rgb * 2.0 - 1.0;
@@ -483,7 +585,7 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
         if (dot(mapped, v) >= 0.0) { coat_n = mapped; }
     }
     let surface = Surface(n, v, grain, ray.origin + ray.direction * hit.distance, face, base_weighted,
-        clamp(roughness, 0.02, 1.0), clamp(metalness, 0.0, 1.0), clamp(ao, 0.0, 1.0), clamp(scattering, 0.0, 1.0), scattering_color, coat_n);
+        clamp(roughness, 0.02, 1.0), clamp(metalness, 0.0, 1.0), clamp(ao, 0.0, 1.0), clamp(scattering, 0.0, 1.0), scattering_color, coat_n, coat_grain);
 
     // Share the secondary-ray loop between the two lighting models
     var bounced = vec3(0.0);
@@ -497,6 +599,6 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
         return Shaded(classic(surface, bounced) * occluded + emission, opacity, vec3(1.0 - opacity));
     }
 
-    let transmitted = transmission_tint(dot(n,v)) * q[12].w * (1.0 - surface.metalness);
-    return Shaded(physical(surface, bounced) * occluded + emission, opacity, vec3(1.0 - opacity) + transmitted * opacity);
+    let lit = physical(surface, bounced);
+    return Shaded(lit.color * occluded + emission, opacity, vec3(1.0 - opacity) + lit.through * opacity);
 }

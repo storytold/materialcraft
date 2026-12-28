@@ -93,6 +93,10 @@ fn graph_values_follow_the_material_shader_and_respect_assignments_and_overrides
         ("coatDarkening", 0.25),
         ("thinFilmIOR", 2.25),
         ("transmissionDispersionScale", 0.5),
+        ("transmissionDispersionAbbeNumber", 32.0),
+        ("transmissionScatterAnisotropy", -0.5),
+        ("scatteringRedShift", 1.25),
+        ("customMask", 0.25),
     ] {
         scalar_output(&mut session, role, Value::Float(value));
     }
@@ -108,11 +112,20 @@ fn graph_values_follow_the_material_shader_and_respect_assignments_and_overrides
         ("coatIor", 1.25),
         ("coatDarkening", 0.25),
         ("thinFilmIor", 2.25),
+        ("transmissionDispersionScale", 0.5),
+        ("transmissionDispersionAbbeNumber", 32.0),
+        ("transmissionScatterAnisotropy", -0.5),
     ] {
         assert_eq!(graph.material[id], MaterialValue::Number(expected), "{id}");
     }
     assert_eq!(graph.material["geometryThinWalled"], MaterialValue::Toggle(true));
-    assert!(!graph.material.contains_key("transmissionDispersionScale"));
+    let inspection = execute(&mut session, "session.inspect", &json!({})).unwrap();
+    let graph_values = &inspection["material3d"]["graphValues"];
+    assert_eq!(graph_values["specularIor"], 1.75);
+    assert_eq!(graph_values["scatteringRedShift"], 1.25);
+    assert!(graph_values.get("customMask").is_none());
+    assert!(graph.number("scatteringRedShift") < 1.25);
+    assert!(!graph.material.contains_key("customMask"));
     assert_eq!(graph.materials[0].material["coatIor"], graph.material["coatIor"]);
     assert!(!graph.materials[0].material.contains_key("thinFilmIor"));
     assert!(session.view3d.material.is_empty());
@@ -455,14 +468,17 @@ fn equivalent_surface_roles_use_the_first_supported_plane_and_keep_the_authored_
         {"name":"specularLevel","components":"G"},
         {"name":"subsurfaceWeight","components":"A"},
         {"name":"coatRoughnessAnisotropy","components":"R"},
-        {"name":"tangent","components":"RGB"}
+        {"name":"tangent","components":"RGB"},
+        {"name":"custom_mask","components":"A"}
     ]);
     execute(&mut session, "graph.node.output_settings", &json!({"id":packed,"usages":roles})).unwrap();
     assert_eq!(color(&mut session, "specularLevel")[0], 0.5);
     assert_eq!(color(&mut session, "scattering")[0], 0.75);
     assert_eq!(color(&mut session, "coatAnisotropy")[0], 0.125);
-    assert_eq!(session.material_maps().len(), 3);
+    assert_eq!(color(&mut session, "tangent"), [0.125, 0.25, 0.5, 1.0]);
+    assert_eq!(session.material_maps().len(), 4);
     let rows = session.graph().unwrap().node(packed).unwrap().usage_bindings();
+    assert_eq!(rows.len(), roles.as_array().unwrap().len());
     for (row, authored) in rows.iter().zip(roles.as_array().unwrap()) {
         assert_eq!(row.name, authored["name"]);
     }

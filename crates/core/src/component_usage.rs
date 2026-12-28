@@ -66,6 +66,13 @@ impl ComponentUsage {
         Self { id: "thinFilm", label: "Thin-film weight" },
         Self { id: "thinFilmThickness", label: "Thin-film thickness" },
         Self { id: "thinFilmIOR", label: "Thin-film index of refraction" },
+        Self { id: "baseWeight", label: "Base weight" },
+        Self { id: "tangent", label: "Tangent" },
+        Self { id: "coatTangent", label: "Coat tangent" },
+        Self { id: "transmissionScatter", label: "Transmission scatter" },
+        Self { id: "transmissionScatterAnisotropy", label: "Transmission scatter anisotropy" },
+        Self { id: "transmissionDispersionScale", label: "Transmission dispersion scale" },
+        Self { id: "transmissionDispersionAbbeNumber", label: "Transmission Abbe number" },
     ];
 
     pub const LABELS: &'static [&'static str] = &{

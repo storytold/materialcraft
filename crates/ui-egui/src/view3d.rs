@@ -36,7 +36,7 @@ mod pinned_material;
 pub(crate) fn material_view(app: &crate::MaterialCraftApp) -> std::borrow::Cow<'_, materialcraft_engine::View3d> {
     let mut view = std::borrow::Cow::Borrowed(&app.session.view3d);
     if view.follow_graph_model
-        && let Some(shader) = pinned_material::graph_model(app)
+        && let Some(shader) = pinned_material::preview_model(app)
     {
         view.to_mut().shader = shader;
     }

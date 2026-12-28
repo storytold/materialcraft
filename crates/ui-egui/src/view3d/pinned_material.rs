@@ -85,11 +85,21 @@ pub(super) fn graph_model(app: &MaterialCraftApp) -> Option<materialcraft_engine
     app.session.material_preview.graph_model(&app.session.pkg)
 }
 
+pub(super) fn preview_model(app: &MaterialCraftApp) -> Option<materialcraft_engine::geom::view::Shader> {
+    if let Some(pin) = &app.view3d.pinned
+        && let Ok(package) = app.session.package(pin.document)
+    {
+        return pin.preview.preview_model(package, &pin.sources);
+    }
+    app.session.preview_model()
+}
+
 pub(super) fn rendered_view(app: &MaterialCraftApp) -> materialcraft_engine::View3d {
     if let Some(pin) = &app.view3d.pinned
         && let Ok(package) = app.session.package(pin.document)
     {
-        return app.session.rendered_view3d_with_scalars(&pin.preview, package, &pin.scalars);
+        let model = pin.preview.preview_model(package, &pin.sources);
+        return app.session.rendered_view3d_with_inputs(&pin.preview, package, model, &pin.scalars);
     }
 
     app.session.rendered_view3d()
@@ -270,6 +280,29 @@ mod tests {
         assert!(!Look::of(&rendered_view(&app)).emission_map);
         app.run("view.3d", json!({"material":{"emissionLuminance":null}})).unwrap();
         assert!(Look::of(&rendered_view(&app)).emission_map);
+    }
+
+    #[test]
+    fn pinned_layered_preview_and_shader_control_follow_the_same_graph() {
+        let package = materialcraft_engine::samples::template_package("sheen", "Fabric", 4).unwrap();
+        let mut app = MaterialCraftApp::headless(Session::with_library(package, Default::default()), crate::UiState::default());
+        app.session.cook();
+        let declared = graph_model(&app).unwrap();
+        let preview = rendered_view(&app);
+        assert!(materialcraft_render::Look::of(&preview).uses_layer(MaterialChannel::SheenOpacity));
+        assert_ne!(declared, preview.shader);
+        assert_eq!(crate::view3d::material_view(&app).shader, preview.shader);
+        assert!(toggle_pin(&mut app));
+        app.run("file.new", json!({"name":"Other","template":"standard","size":16})).unwrap();
+        assert_eq!(rendered_view(&app).shader, preview.shader);
+        assert_eq!(crate::view3d::material_view(&app).shader, preview.shader);
+        app.run("view.3d", json!({"shader":declared.id()})).unwrap();
+        assert_eq!(rendered_view(&app).shader, declared);
+        assert_eq!(crate::view3d::material_view(&app).shader, declared);
+        app.run("view.3d", json!({"followGraphModel":true})).unwrap();
+        assert_eq!(rendered_view(&app).shader, preview.shader);
+        assert!(!toggle_pin(&mut app));
+        assert_eq!(rendered_view(&app).shader, declared);
     }
 
     #[test]

@@ -14,6 +14,36 @@ pub(super) struct ScalarBinding {
     node: NodeId,
 }
 
+impl ScalarBinding {
+    /// Return the authored result for inspection and the value accepted by the view control.
+    fn cooked(&self, session: &Session) -> Option<(MaterialValue, MaterialValue)> {
+        let result = session.preview_cooked(self.graph)?.nodes.get(&self.node)?;
+        if result.error.is_some() {
+            return None;
+        }
+        let raw = match result.outputs.first()?.as_value()? {
+            Value::Float(value) => MaterialValue::Number(*value),
+            Value::Int(value) => MaterialValue::Number(*value as f32),
+            Value::Bool(value) => MaterialValue::Toggle(*value),
+            _ => return None,
+        };
+        Some((raw, self.parameter.kind.accepted(raw)?))
+    }
+}
+
+impl Session {
+    /// Report the first valid result for each role, before clamping and material overrides.
+    pub(crate) fn material_graph_values(&self) -> BTreeMap<&'static str, MaterialValue> {
+        let mut values = BTreeMap::new();
+        for binding in self.material_bindings().scalars.iter() {
+            if let Some((raw, _)) = binding.cooked(self) {
+                values.entry(binding.parameter.id).or_insert(raw);
+            }
+        }
+        values
+    }
+}
+
 /// Cooked scalar outputs travel with their images when a preview is pinned.
 #[derive(Default)]
 pub struct MaterialScalars(Vec<(&'static MaterialParameter, MaterialValue)>);
@@ -26,17 +56,7 @@ impl MaterialScalars {
             if values.0.iter().any(|(p, _)| p.id == parameter.id) {
                 continue;
             }
-            let Some(result) = session.preview_cooked(binding.graph).and_then(|cook| cook.nodes.get(&binding.node)) else { continue };
-            if result.error.is_some() {
-                continue;
-            }
-            let value = match result.outputs.first().and_then(|output| output.as_value()) {
-                Some(Value::Float(value)) => MaterialValue::Number(*value),
-                Some(Value::Int(value)) => MaterialValue::Number(*value as f32),
-                Some(Value::Bool(value)) => MaterialValue::Toggle(*value),
-                _ => continue,
-            };
-            if let Some(value) = parameter.kind.accepted(value) {
+            if let Some((_, value)) = binding.cooked(session) {
                 values.0.push((parameter, value));
             }
         }

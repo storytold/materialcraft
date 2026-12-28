@@ -574,7 +574,17 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize) {
         {
             let follow = checkbox(ui, "Use graph material model", view.follow_graph_model, true);
             set(app, "followGraphModel", &follow);
-            note(ui, crate::i18n::trf("Graph model · {model}. Choosing a shader overrides it.", &[("model", &tr(model.label()))]));
+            if view.follow_graph_model && view.shader != model {
+                note(
+                    ui,
+                    trf(
+                        "The graph uses {model}. The preview uses {shader} to show its connected layers.",
+                        &[("model", &tr(model.label())), ("shader", &tr(view.shader.label()))],
+                    ),
+                );
+            } else {
+                note(ui, trf("Graph model · {model}. Choosing a shader overrides it.", &[("model", &tr(model.label()))]));
+            }
         }
         let shaders = Shader::ALL.iter().map(|&shader| Entry::new(shader, tr(shader.label()))).collect();
         let shader = choice(ui, "Shader", &view.shader, shaders, None, true);
@@ -679,21 +689,17 @@ fn parameter_row(
             });
             Stack::new().fill_width().show(ui, |ui, _| {
                 if !parameter.rendered {
-                    let reason = match parameter.id {
-                        "phongTessellation" | "phongTessellationFactor" => {
-                            tr("Stored only. Mesh subdivision supports height displacement without Phong smoothing.")
-                        }
-                        _ => tr("Stored only. Neither renderer traces spectral dispersion."),
-                    };
-                    note(ui, reason);
+                    note(ui, tr("Stored only. Mesh subdivision supports height displacement without Phong smoothing."));
                 } else if parameter.id == "transmissionDepth" {
                     note(ui, tr("Absorption uses a one-unit slab approximation. Thin walls use only the transmission tint."));
                 } else if parameter.id == "subsurfaceRadius" {
                     note(ui, tr("Radius and anisotropy approximate light passing through the surface."));
+                } else if parameter.id == "scatter" && !view.sss {
+                    note(ui, tr("Enable SSS in Renderer settings to preview scattering."));
                 }
                 if let Some(binding) = assigned.iter().find(|binding| Some(binding.channel.id()) == parameter.usage) {
-                    if parameter.group == "Subsurface" && !view.sss {
-                        note(ui, tr("Subsurface maps are off in Renderer settings. The material uses its local value."));
+                    if parameter.group == "Subsurface" && !view.scattering_enabled(None) {
+                        note(ui, tr("Subsurface scattering is off. Enable SSS in Renderer settings and Scatter on this material."));
                     }
                     caption::field(ui, tr(parameter.label)).enabled(enabled).show(ui, |ui, _| {
                         let _ = Icon::new(IconSpec::svg(IconId::new("mc-flow"))).show(ui);
@@ -760,15 +766,17 @@ fn parameter_control(
             slider(ui, parameter.label, number, 0.0..=1.0, None, 2, enabled).map(MaterialValue::Number)
         }
         (ParameterKind::Color { .. }, MaterialValue::Color(color)) => {
-            // Normals and scattering distances carry data. A color well would
+            // Surface directions and scattering distances carry data. A color well would
             // convert their displayed components through the sRGB curve.
-            let labels = match parameter.id {
-                "coatNormal" => ["Coat normal X", "Coat normal Y", "Coat normal Z"],
-                "geometryNormal" => ["Normal X", "Normal Y", "Normal Z"],
-                "subsurfaceRadiusScale" => ["Radius scale red", "Radius scale green", "Radius scale blue"],
+            let labels: &[&str] = match parameter.id {
+                "coatNormal" => &["Coat normal X", "Coat normal Y", "Coat normal Z"],
+                "geometryNormal" => &["Normal X", "Normal Y", "Normal Z"],
+                "tangent" => &["Tangent X", "Tangent Y"],
+                "coatTangent" => &["Coat tangent X", "Coat tangent Y"],
+                "subsurfaceRadiusScale" => &["Radius scale red", "Radius scale green", "Radius scale blue"],
                 _ => return color_row(app, ui, index, parameter.label, color, enabled).map(MaterialValue::Color),
             };
-            for (axis, label) in labels.into_iter().enumerate() {
+            for (axis, &label) in labels.iter().enumerate() {
                 let component = number_row(ui, label, color[axis], 0.0..=1.0, 0.005, enabled);
                 send(app, &component, |number| {
                     let mut next = color;

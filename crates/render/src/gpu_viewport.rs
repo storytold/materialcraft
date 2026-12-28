@@ -560,6 +560,87 @@ mod tests {
     }
 
     #[test]
+    fn gpu_opacity_threshold_and_scattering_switches_apply_to_the_active_material() {
+        use materialcraft_geom::view::{MaterialValue, Shader, View3d};
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("sphere"));
+        let light = Arc::new(Lighting::new("studio"));
+        let mut draw = |view: &View3d, alpha: f32| {
+            let mut maps = [None; CHANNELS];
+            let base = Image::filled(4, 4, Kind::Color, [0.25, 0.25, 0.25, alpha]);
+            maps[0] = Some(MaterialInput::Host(&base));
+            gpu.render(&scene, maps, &light, &Settings::for_view(view), [32; 2]).unwrap().read_rgba8().unwrap()
+        };
+        let mut view = View3d { shader: Shader::OpenPbr, transparency: true, sss: true, ..Default::default() };
+        let clear = draw(&view, 0.0);
+        let solid = draw(&view, 1.0);
+        let blend = draw(&view, 0.5);
+        assert!(blend != clear && blend != solid);
+        view.material.insert("opacityThreshold".into(), MaterialValue::Number(0.5));
+        assert!(draw(&view, 0.25) == clear);
+        assert!(draw(&view, 0.5) == solid);
+        view.material.insert("opacityThreshold".into(), MaterialValue::Number(0.0));
+        assert!(draw(&view, 0.5) == blend);
+
+        view.material.insert("subsurfaceWeight".into(), MaterialValue::Number(1.0));
+        view.material.insert("subsurfaceRadiusScale".into(), MaterialValue::Color([1.0; 3]));
+        let neutral = draw(&view, 1.0);
+        view.material.insert("scatteringRedShift".into(), MaterialValue::Number(1.0));
+        let shifted = draw(&view, 1.0);
+        assert!(shifted != neutral);
+        view.material.insert("scatter".into(), MaterialValue::Toggle(false));
+        assert!(draw(&view, 1.0) == solid);
+        view.material.insert("scatter".into(), MaterialValue::Toggle(true));
+        assert!(draw(&view, 1.0) == shifted);
+        view.sss = false;
+        assert!(draw(&view, 1.0) == solid);
+    }
+
+    #[test]
+    fn tangent_maps_rotate_gpu_highlights_independently() {
+        use materialcraft_core::MaterialChannel::{CoatTangent, Tangent};
+        use materialcraft_geom::view::{MaterialValue, PointLight, Shader, View3d};
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("sphere"));
+        let light = Arc::new(Lighting::new("studio"));
+        let quarter_turn = Image::filled(8, 8, Kind::Color, [0.5, 1.0, 0.5, 1.0]);
+        let mut draw = |view: &View3d, channel| {
+            let mut settings = Settings::for_view(view);
+            let mut maps = [None; CHANNELS];
+            if let Some(channel) = channel {
+                settings.layer_maps = crate::preview::LayerMaps::pack([false; CHANNELS], [channel]).unwrap();
+                let slot = (0..CHANNELS).find(|&i| settings.layer_maps.at(i) == Some(channel)).unwrap();
+                maps[slot] = Some(MaterialInput::Host(&quarter_turn));
+            }
+            gpu.render(&scene, maps, &light, &settings, [32; 2]).unwrap().read_rgba8().unwrap()
+        };
+        for environment in [true, false] {
+            for (channel, other, strength) in [(Tangent, CoatTangent, "specularAnisotropy"), (CoatTangent, Tangent, "coatAnisotropy")] {
+                let mut view = View3d { shader: Shader::OpenPbr, env_enabled: environment, ..Default::default() };
+                view.lights[0] = PointLight { enabled: !environment, yaw: view.yaw + 25.0, pitch: view.pitch, ..view.lights[0] };
+                view.material.insert("coatWeight".into(), MaterialValue::Number(1.0));
+                view.material.insert("coatRoughness".into(), MaterialValue::Number(0.3));
+                assert!(draw(&view, Some(channel)) == draw(&view, None));
+                view.material.insert(strength.into(), MaterialValue::Number(0.85));
+                let original = draw(&view, None);
+                assert!(draw(&view, Some(other)) == original);
+                let turned = draw(&view, Some(channel));
+                assert!(turned != original, "{channel:?} had no effect with environment lighting {environment}");
+                view.material.insert(channel.id().into(), MaterialValue::Color([0.5, 1.0, 0.5]));
+                assert!(draw(&view, None) == turned);
+                view.disabled.insert(channel.id().into());
+                assert!(draw(&view, Some(channel)) == original);
+            }
+        }
+    }
+
+    #[test]
     fn mapped_base_weight_scales_the_base_texture_only_on_openpbr() {
         use materialcraft_core::MaterialChannel::BaseWeight;
         use materialcraft_geom::view::{Shader, View3d};
@@ -790,6 +871,53 @@ mod tests {
             let off = differing(&shown, &cpu);
             assert!(off * 100 < 3 * pixels, "{projection:?}: {off} pixels differ from the CPU lines");
         }
+    }
+
+    #[test]
+    fn transmission_volume_maps_match_the_gpu_material_controls() {
+        use materialcraft_core::MaterialChannel::{
+            TransmissionDispersionAbbeNumber, TransmissionDispersionScale, TransmissionScatter, TransmissionScatterAnisotropy,
+        };
+        use materialcraft_geom::view::{MaterialValue, View3d};
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("sphere"));
+        let light = Arc::new(Lighting::new("studio"));
+        let scatter = Image::filled(4, 4, Kind::Color, [0.5, 0.25, 0.0, 1.0]);
+        let signed = Image::filled(4, 4, Kind::Gray, [-0.5; 4]);
+        let scale = Image::filled(4, 4, Kind::Gray, [1.0; 4]);
+        let abbe = Image::filled(4, 4, Kind::Gray, [10.0; 4]);
+        let roles = [TransmissionScatter, TransmissionScatterAnisotropy, TransmissionDispersionScale, TransmissionDispersionAbbeNumber];
+        let layout = crate::preview::LayerMaps::pack([false; CHANNELS], roles).unwrap();
+        let maps = std::array::from_fn(|index| match layout.at(index) {
+            Some(TransmissionScatter) => Some(MaterialInput::Host(&scatter)),
+            Some(TransmissionScatterAnisotropy) => Some(MaterialInput::Host(&signed)),
+            Some(TransmissionDispersionScale) => Some(MaterialInput::Host(&scale)),
+            Some(TransmissionDispersionAbbeNumber) => Some(MaterialInput::Host(&abbe)),
+            _ => None,
+        });
+        let mut view = View3d::default();
+        view.material.insert("transmissionWeight".into(), MaterialValue::Number(1.0));
+        view.material.insert("transmissionDepth".into(), MaterialValue::Number(1.0));
+        let settings = Settings { layer_maps: layout, ..Settings::for_view(&view) };
+        let mapped = gpu.render(&scene, maps, &light, &settings, [32; 2]).unwrap().read_rgba8().unwrap();
+        let mut draw = |view: &View3d| gpu.render(&scene, [None; CHANNELS], &light, &Settings::for_view(view), [32; 2]).unwrap().read_rgba8().unwrap();
+        let clear = draw(&view);
+        view.material.insert("transmissionScatter".into(), MaterialValue::Color([0.5, 0.25, 0.0]));
+        let isotropic = draw(&view);
+        assert!(isotropic != clear);
+        view.material.insert("transmissionScatterAnisotropy".into(), MaterialValue::Number(-0.5));
+        let directional = draw(&view);
+        assert!(directional != isotropic);
+        view.material.insert("transmissionDispersionScale".into(), MaterialValue::Number(1.0));
+        let dispersed = draw(&view);
+        assert!(dispersed != directional);
+        view.material.insert("transmissionDispersionAbbeNumber".into(), MaterialValue::Number(10.0));
+        let both = draw(&view);
+        assert!(both != dispersed);
+        assert!(mapped.iter().zip(both).all(|(a, b)| a.abs_diff(b) <= 1));
     }
 
     #[test]

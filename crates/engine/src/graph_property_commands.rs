@@ -119,7 +119,8 @@ fn material_models() -> Vec<Value> {
         .iter()
         .map(|shader| {
             let channels: Vec<_> = PARAMETERS.iter().filter(|p| p.applies_to(*shader)).filter_map(|p| p.usage).collect();
-            json!({"id":shader.id(), "label":shader.label(), "channels":channels, "height":shader.shows_height()})
+            let values: Vec<_> = PARAMETERS.iter().filter(|p| p.applies_to(*shader)).flat_map(|p| p.graph_scalar_usages()).collect();
+            json!({"id":shader.id(), "label":shader.label(), "channels":channels, "valueUsages":values, "height":shader.shows_height()})
         })
         .collect()
 }

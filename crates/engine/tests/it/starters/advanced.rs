@@ -253,6 +253,126 @@ fn lighting_preserves_radiance_and_the_loop_emits_distinct_terraces() {
 }
 
 #[test]
+fn standard_preview_uses_connected_layers_without_overriding_shader_choices() {
+    use materialcraft_engine::geom::view::Shader;
+
+    for (template, layers) in [
+        ("directional", &["anisotropyLevel", "anisotropyAngle"][..]),
+        ("sheen", &["sheenOpacity", "sheenColor", "sheenRoughness"]),
+        ("full", &["coatOpacity", "sheenOpacity", "anisotropyLevel", "scattering"]),
+        ("interchange", &["coatOpacity", "coatRoughness"]),
+    ] {
+        let mut session = project(template);
+        let declared = session.graph().unwrap().material_model.clone();
+        let original = session.view3d.clone();
+        session.cook();
+        let automatic = session.rendered_view3d();
+        let info = execute(&mut session, "session.inspect", &json!({})).unwrap();
+        assert_eq!(info["effectiveShader"], automatic.shader.id());
+        for &layer in layers {
+            let binding = info["material3d"]["channels"].as_array().unwrap().iter().find(|binding| binding["channel"] == layer).unwrap();
+            assert!(binding["size"].is_array(), "{template} {layer}");
+            assert_eq!(binding["enabledSlots"], json!([0]), "{template} {layer}");
+        }
+        if matches!(template, "full" | "interchange") {
+            assert!(automatic.material.contains_key("specularIor"), "{template}");
+        }
+        assert_eq!(session.view3d, original);
+        execute(&mut session, "view.3d", &json!({"shader":declared})).unwrap();
+        assert_eq!(session.rendered_view3d().shader.id(), declared);
+        assert_ne!(session.rendered_view3d().shader, automatic.shader);
+        execute(&mut session, "view.3d", &json!({"followGraphModel":true})).unwrap();
+        assert_eq!(session.rendered_view3d().shader, automatic.shader);
+        assert_eq!(session.graph().unwrap().material_model, declared);
+        execute(&mut session, "graph.attributes", &json!({"materialModel":"lambert"})).unwrap();
+        assert_eq!(session.rendered_view3d().shader, Shader::Lambert);
+    }
+
+    for template in ["standard", "coat", "scatter", "scan_metal"] {
+        let session = project(template);
+        assert_eq!(session.rendered_view3d().shader.id(), session.graph().unwrap().material_model, "{template}");
+    }
+    let mut session = project("directional");
+    let weight = port(&session, "output", "anisotropylevel");
+    assert!(session.graph_mut().unwrap().disconnect(weight, "input"));
+    assert_eq!(session.rendered_view3d().shader.id(), session.graph().unwrap().material_model);
+}
+
+#[test]
+fn graph_scattering_is_enabled_by_default_and_respects_the_renderer_switch() {
+    for template in ["scatter", "full", "layered_scatter"] {
+        let mut session = project(template);
+        session.cook();
+        let enabled = |session: &mut Session| {
+            let inspect = execute(session, "session.inspect", &json!({})).unwrap();
+            let channels = inspect["material3d"]["channels"].as_array().unwrap();
+            channels.iter().find(|channel| channel["channel"] == "scattering").unwrap()["enabledSlots"] == json!([0])
+        };
+        assert!(enabled(&mut session), "{template}");
+        execute(&mut session, "view.3d", &json!({"sss":false})).unwrap();
+        assert!(!enabled(&mut session), "{template}");
+        execute(&mut session, "view.3d", &json!({"sss":true})).unwrap();
+        assert!(enabled(&mut session), "{template}");
+        execute(&mut session, "view.3d", &json!({"channels":{"scatter":false}})).unwrap();
+        assert!(!enabled(&mut session), "{template}");
+        execute(&mut session, "view.3d", &json!({"channels":{"scatter":true},"material":{"scatter":false}})).unwrap();
+        assert!(!enabled(&mut session), "{template}");
+        execute(&mut session, "view.3d", &json!({"material":{"scatter":null}})).unwrap();
+        assert!(enabled(&mut session), "{template}");
+    }
+}
+
+#[test]
+fn scattering_and_opacity_values_follow_the_saved_graph_until_manually_overridden() {
+    use materialcraft_engine::{core::FunctionGraph, geom::view::MaterialValue};
+
+    let change = |session: &mut Session, output: &str, value: Value| {
+        let endpoint = port(session, "output", output);
+        let owner = session.graph().unwrap().input_of(endpoint, "input").unwrap().from;
+        let function = Value::Function(Box::new(FunctionGraph::constant(value)));
+        session.graph_mut().unwrap().node_mut(owner).unwrap().params.insert("function".into(), function);
+    };
+    let mut surface = project("scatter");
+    surface.cook();
+    let initial = surface.rendered_view3d();
+    assert_eq!(initial.material["scatter"], MaterialValue::Toggle(true));
+    assert_eq!(initial.material["scatteringRedShift"], MaterialValue::Number(0.4));
+    change(&mut surface, "output", Value::Bool(false));
+    change(&mut surface, "output_1", Value::Float(0.75));
+    let mut surface = reopened(&surface.pkg);
+    surface.cook();
+    assert!(!surface.rendered_view3d().scattering_enabled(None));
+    execute(&mut surface, "view.3d", &json!({"material":{"scatter":true,"scatteringRedShift":0.0}})).unwrap();
+    let manual = surface.rendered_view3d();
+    assert!(manual.scattering_enabled(None));
+    assert_eq!(manual.material["scatteringRedShift"], MaterialValue::Number(0.0));
+    let inspect = execute(&mut surface, "session.inspect", &json!({})).unwrap();
+    assert_eq!(inspect["material3d"]["graphValues"]["scatter"], false);
+    assert_eq!(inspect["material3d"]["graphValues"]["scatteringRedShift"], 0.75);
+    assert_eq!(inspect["view3d"]["material"]["scatter"], true);
+    execute(&mut surface, "view.3d", &json!({"sss":false})).unwrap();
+    assert!(!surface.rendered_view3d().scattering_enabled(None));
+    execute(&mut surface, "view.3d", &json!({"sss":true,"material":{"scatter":null,"scatteringRedShift":null}})).unwrap();
+    assert!(!surface.rendered_view3d().scattering_enabled(None));
+    assert_eq!(surface.rendered_view3d().material["scatteringRedShift"], MaterialValue::Number(0.75));
+
+    let mut usd = project("interchange");
+    usd.cook();
+    assert_eq!(usd.rendered_view3d().material["opacityThreshold"], MaterialValue::Number(0.0));
+    change(&mut usd, "opacityThreshold", Value::Float(0.625));
+    let mut usd = reopened(&usd.pkg);
+    usd.cook();
+    for shader in ["metallicRoughness", "openPbr"] {
+        execute(&mut usd, "view.3d", &json!({"shader":shader,"material":{"opacityThreshold":0.0}})).unwrap();
+        assert_eq!(usd.rendered_view3d().material["opacityThreshold"], MaterialValue::Number(0.0));
+        let inspect = execute(&mut usd, "session.inspect", &json!({})).unwrap();
+        assert_eq!(inspect["material3d"]["graphValues"]["opacityThreshold"], 0.625);
+        execute(&mut usd, "view.3d", &json!({"material":{"opacityThreshold":null}})).unwrap();
+        assert_eq!(usd.rendered_view3d().material["opacityThreshold"], MaterialValue::Number(0.625));
+    }
+}
+
+#[test]
 fn surface_weight_edits_reach_the_live_shader_after_reopening() {
     for (template, output, channel) in [
         ("scatter", "translucency", "scattering"),
@@ -290,13 +410,17 @@ fn surface_weight_edits_reach_the_live_shader_after_reopening() {
 
 #[test]
 fn layered_value_instances_keep_their_overrides_separate_after_reopening() {
+    use materialcraft_engine::geom::view::MaterialValue;
+
     let mut session = project("layered_full");
     let specular = port(&session, "output", "specular_ior");
     let coat = port(&session, "output", "coat_ior");
     let thin = port(&session, "output", "thin_walled");
+    let dispersion = port(&session, "output", "transmission_dispersion_scale");
+    let abbe = port(&session, "output", "transmission_dispersion_abbe_number");
     let initial_coat = session.cook().value(coat, 0).cloned().unwrap();
     assert_ne!(session.cook().value(specular, 0), Some(&initial_coat));
-    for (output, value) in [(specular, json!(2.25)), (thin, json!(true))] {
+    for (output, value) in [(specular, json!(2.25)), (thin, json!(true)), (dispersion, json!(0.75)), (abbe, json!(42.0))] {
         let source = session.graph().unwrap().input_of(output, "input").unwrap().from;
         execute(&mut session, "graph.node.param", &json!({"id":source,"param":"value","value":value})).unwrap();
     }
@@ -309,6 +433,9 @@ fn layered_value_instances_keep_their_overrides_separate_after_reopening() {
     assert_eq!(cooked.value(specular, 0), Some(&Value::Float(2.25)));
     assert_eq!(cooked.value(thin, 0), Some(&Value::Bool(true)));
     assert_eq!(cooked.value(coat, 0), Some(&initial_coat));
+    let preview = restored.rendered_view3d();
+    assert_eq!(preview.material["transmissionDispersionScale"], MaterialValue::Number(0.75));
+    assert_eq!(preview.material["transmissionDispersionAbbeNumber"], MaterialValue::Number(42.0));
 }
 
 #[test]

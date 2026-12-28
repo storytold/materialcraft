@@ -48,10 +48,16 @@ pub enum MaterialChannel {
     #[serde(rename = "thinFilmIOR")]
     ThinFilmIor,
     BaseWeight,
+    Tangent,
+    CoatTangent,
+    TransmissionScatter,
+    TransmissionScatterAnisotropy,
+    TransmissionDispersionScale,
+    TransmissionDispersionAbbeNumber,
 }
 
 impl MaterialChannel {
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 45] = [
         Self::BaseColor,
         Self::Normal,
         Self::Roughness,
@@ -91,6 +97,12 @@ impl MaterialChannel {
         Self::ThinFilmThickness,
         Self::ThinFilmIor,
         Self::BaseWeight,
+        Self::Tangent,
+        Self::CoatTangent,
+        Self::TransmissionScatter,
+        Self::TransmissionScatterAnisotropy,
+        Self::TransmissionDispersionScale,
+        Self::TransmissionDispersionAbbeNumber,
     ];
 
     pub fn id(self) -> &'static str {
@@ -134,6 +146,12 @@ impl MaterialChannel {
             Self::ThinFilmThickness => "thinFilmThickness",
             Self::ThinFilmIor => "thinFilmIOR",
             Self::BaseWeight => "baseWeight",
+            Self::Tangent => "tangent",
+            Self::CoatTangent => "coatTangent",
+            Self::TransmissionScatter => "transmissionScatter",
+            Self::TransmissionScatterAnisotropy => "transmissionScatterAnisotropy",
+            Self::TransmissionDispersionScale => "transmissionDispersionScale",
+            Self::TransmissionDispersionAbbeNumber => "transmissionDispersionAbbeNumber",
         }
     }
 
@@ -178,6 +196,12 @@ impl MaterialChannel {
             Self::ThinFilmThickness => "Thin-film thickness",
             Self::ThinFilmIor => "Thin-film index of refraction",
             Self::BaseWeight => "Base weight",
+            Self::Tangent => "Tangent",
+            Self::CoatTangent => "Coat tangent",
+            Self::TransmissionScatter => "Transmission scatter",
+            Self::TransmissionScatterAnisotropy => "Transmission scatter anisotropy",
+            Self::TransmissionDispersionScale => "Transmission dispersion scale",
+            Self::TransmissionDispersionAbbeNumber => "Transmission Abbe number",
         }
     }
 
@@ -199,6 +223,9 @@ impl MaterialChannel {
                 | Self::SheenColor
                 | Self::SpecularColor
                 | Self::TransmissionColor
+                | Self::Tangent
+                | Self::CoatTangent
+                | Self::TransmissionScatter
         )
     }
 

@@ -27,8 +27,9 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
     let previous = std::mem::take(&mut *means);
     let graph_index = requested_graph.unwrap_or(session.graph);
     let rendered = session.rendered_view3d();
-    let material_models =
-        std::iter::once((rendered.shader, &rendered.disabled)).chain(rendered.materials.iter().map(|slot| (slot.shader, &slot.disabled))).collect::<Vec<_>>();
+    let material_models = std::iter::once((rendered.shader, &rendered.disabled, rendered.scattering_enabled(None)))
+        .chain(rendered.materials.iter().map(|slot| (slot.shader, &slot.disabled, rendered.scattering_enabled(Some(slot)))))
+        .collect::<Vec<_>>();
     let graph = session.pkg.graphs.get(graph_index);
     let cooked = (graph_index == session.graph).then_some(&session.cooked);
     if let Some(cooked) = cooked {
@@ -150,16 +151,17 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
         "effectiveShader": rendered.shader.id(),
         "material3d": {
             "assignments": session.material_preview,
+            "graphValues": session.material_graph_values(),
             "storedOnly": materialcraft_geom::view::PARAMETERS.iter().filter(|parameter| !parameter.rendered).map(|parameter| parameter.id).collect::<Vec<_>>(),
             "channels": session.material_preview.sources(&session.pkg).into_iter().map(|(channel, source)| {
                 let image = session.channel_output(channel, &source).and_then(materialcraft_eval::NodeOutput::as_image);
                 let usage = source.usage(&session.pkg, channel);
                 let automatic = !session.material_preview.channels.contains_key(&channel);
                 let parameter = materialcraft_geom::view::PARAMETERS.iter().find(|parameter| parameter.usage == Some(channel.id()));
-                let enabled = material_models.iter().enumerate().filter_map(|(index, &(shader, disabled))| {
+                let enabled = material_models.iter().enumerate().filter_map(|(index, &(shader, disabled, scatter))| {
                     let parameter = parameter?;
                     let scattering = parameter.group == "Subsurface";
-                    (parameter.applies_to(shader) && !disabled.contains(parameter.id) && (!scattering || rendered.sss)).then_some(index)
+                    (parameter.applies_to(shader) && !disabled.contains(parameter.id) && (!scattering || scatter)).then_some(index)
                 }).collect::<Vec<_>>();
                 json!({"channel": channel, "source": source, "automatic": automatic, "usage": usage,
                     "parameter": parameter.map(|p| p.id), "enabledSlots": enabled, "scalar": channel.is_scalar(),

@@ -45,13 +45,13 @@ const MAX_PASSES = 96u;
 const MIN_THROUGHPUT = 1e-3;
 
 // Must match LOOK_ROWS in uniform.rs and PRIMITIVE_BITS in geometry.rs
-const LOOK_ROWS = 21u;
+const LOOK_ROWS = 24u;
 const PRIMITIVE_BITS = 22u;
 const PRIMITIVE_MASK = 0x3FFFFFu;
 
 /// The look of the material that paints the surface being shaded (`load_look`), row for row as uniform.rs
 /// `look_rows` writes it
-var<private> q: array<vec4<f32>, 21>;
+var<private> q: array<vec4<f32>, LOOK_ROWS>;
 
 // Must match LIGHT_SIZE in preview.rs
 const LIGHT_SIZE = 0.1;
