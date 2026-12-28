@@ -77,11 +77,11 @@ jobs:
       # Sharding (issue #571): the lint leg runs fmt, layers, clippy and wasm; the tests run as
       # five shard legs (`cargo xtask ci --shard`, map in xtask/src/shards.rs). The lint leg has no
       # dependency cache, to free cache budget for the shard legs.
-      lint-command: "true"
+      lint-command: cargo xtask ci --lint
       lint-cache: false
       test-shards: 5
       # Every shard runs the full suite on both Linux and Windows; no test is skipped on either platform.
-      shard-command: "false"
+      shard-command: cargo xtask ci --shard
       # A Markdown-only pull request runs no test shards; the gate reports them as passed.
       markdown-only-skips-tests: true
       timeout-minutes: 100
