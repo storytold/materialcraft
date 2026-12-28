@@ -560,6 +560,45 @@ mod tests {
     }
 
     #[test]
+    fn mapped_base_weight_scales_the_base_texture_only_on_openpbr() {
+        use materialcraft_core::MaterialChannel::BaseWeight;
+        use materialcraft_geom::view::{Shader, View3d};
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("sphere"));
+        let light = Arc::new(Lighting::new("studio"));
+        let tint = Image::filled(8, 8, Kind::Color, [0.5, 0.25, 0.125, 1.0]);
+        let mask = Image::gray(8, 8, |x, _| (x % 2) as f32);
+        let painted = Image::generate(8, 8, Kind::Color, |x, _| {
+            let weight = (x % 2) as f32;
+            [0.5 * weight, 0.25 * weight, 0.125 * weight, 1.0]
+        });
+
+        let mut occupied = [false; CHANNELS];
+        occupied[0] = true;
+        let layout = crate::preview::LayerMaps::pack(occupied, [BaseWeight]).unwrap();
+        let mut draw = |shader, base: &Image, weighted| {
+            let mut settings = Settings::for_view(&View3d { shader, ..Default::default() });
+            let mut maps = [None; CHANNELS];
+            maps[0] = Some(MaterialInput::Host(base));
+            if weighted {
+                settings.layer_maps = layout;
+                let slot = (0..CHANNELS).find(|&i| layout.at(i) == Some(BaseWeight)).unwrap();
+                maps[slot] = Some(MaterialInput::Host(&mask));
+            }
+            gpu.render(&scene, maps, &light, &settings, [32; 2]).unwrap().read_rgba8().unwrap()
+        };
+
+        let mapped = draw(Shader::OpenPbr, &tint, true);
+        assert!(mapped != draw(Shader::OpenPbr, &tint, false));
+        // Filtering the weight and color separately can change the final byte by one
+        assert!(mapped.iter().zip(draw(Shader::OpenPbr, &painted, false)).all(|(a, b)| a.abs_diff(b) <= 1));
+        assert!(draw(Shader::MetallicRoughness, &tint, true) == draw(Shader::MetallicRoughness, &tint, false));
+    }
+
+    #[test]
     fn a_color_map_on_a_scalar_channel_shades_as_its_luminance_from_the_host_and_the_device() {
         use materialcraft_core::OutputFormat;
         use materialcraft_nodes::atomic::MaterialImage;
@@ -751,6 +790,35 @@ mod tests {
             let off = differing(&shown, &cpu);
             assert!(off * 100 < 3 * pixels, "{projection:?}: {off} pixels differ from the CPU lines");
         }
+    }
+
+    #[test]
+    fn emissive_map_brightness_is_local_to_each_painted_material() {
+        use materialcraft_geom::view::{MaterialValue, SceneMaterial, Shader, View3d};
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("crate"));
+        let light = Arc::new(Lighting::new("studio"));
+        let glow = Image::filled(2, 2, Kind::Color, [0.5, 0.0, 0.0, 1.0]);
+        let mut maps = [None; CHANNELS];
+        maps[5] = Some(MaterialInput::Host(&glow));
+        let mut draw = |view: &View3d| {
+            let settings = Settings { materials: crate::MeshMaterials::of(view, &scene.mesh), ..Settings::for_view(view) };
+            gpu.render(&scene, maps, &light, &settings, [32; 2]).unwrap().read_rgba8().unwrap()
+        };
+
+        let mut view = View3d { pitch: 35.0, shader: Shader::Unlit, ..Default::default() };
+        view.material.insert("baseColor".into(), MaterialValue::Color([0.0; 3]));
+        view.materials.push(SceneMaterial { parts: vec!["Lid".into()], shader: view.shader, material: view.material.clone(), ..Default::default() });
+        let full = draw(&view);
+        view.materials[0].material.insert("emissionLuminance".into(), MaterialValue::Number(0.0));
+        let dark_lid = draw(&view);
+        view.material.insert("emissionLuminance".into(), MaterialValue::Number(0.5));
+        let dim_sides = draw(&view);
+        assert!(full.iter().zip(&dark_lid).any(|(lit, dark)| lit > dark), "the lid stayed lit");
+        assert!(dark_lid.iter().zip(&dim_sides).any(|(lit, dim)| lit > dim), "turning off the lid also turned off the sides");
     }
 
     #[test]

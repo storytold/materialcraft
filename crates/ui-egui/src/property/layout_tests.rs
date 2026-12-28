@@ -23,13 +23,24 @@ fn panel(app: MaterialCraftApp, name: &str) -> Harness<'static, MaterialCraftApp
         .build_ui_state(|ui, app: &mut MaterialCraftApp| super::show(app, ui), app);
 
     harness.run();
+    snapshot(&mut harness, name);
+    harness
+}
 
+fn snapshot(harness: &mut Harness<'_, MaterialCraftApp>, name: &str) {
     if let Some(dir) = std::env::var_os("MC_SNAPSHOT_DIR") {
+        let tree = harness
+            .query_all(By::new())
+            .map(|n| {
+                let a = n.accesskit_node();
+                format!("{:?} {:?} {:?} {:?} {:?}", a.role(), a.label(), n.value(), a.data().toggled(), a.data().bounds())
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(std::path::Path::new(&dir).join(format!("properties-{name}.txt")), tree).unwrap();
         let image = harness.render().expect("render");
         image.save(std::path::Path::new(&dir).join(format!("properties-{name}.png"))).expect("save");
     }
-
-    harness
 }
 
 #[test]
@@ -239,6 +250,91 @@ fn graphite_node_with_accent(def: &str, accent: crate::theme::Accent) -> Harness
         .build_ui_state(|ui, app: &mut MaterialCraftApp| super::show(app, ui), app);
     h.run();
     h
+}
+
+#[test]
+fn inline_input_modes_stack_beside_the_channels_and_keep_the_stored_value() {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _guard = std::env::var_os("MC_SNAPSHOT_DIR").map(|_| crate::native_adapter_guard());
+    for (def, channel) in [("input_grayscale", "Grayscale"), ("input_color", "Alpha")] {
+        let mut h = graphite_node(def);
+        let id = h.state().session.selection[0];
+        let params = |app: &MaterialCraftApp| app.session.graph().unwrap().node(id).unwrap().params.clone();
+        let before = params(h.state());
+        for width in [245.0, 480.0] {
+            h.set_size(egui::vec2(width, 1900.0));
+            h.run();
+            snapshot(&mut h, &format!("{def}-{width}"));
+
+            let [srgb, float] = ["sRGB", "Float"].map(|name| h.get_by_role_and_label(Role::CheckBox, name).rect());
+            let slider = h.get_by_role_and_label(Role::Slider, channel).rect();
+            assert_eq!(srgb.left(), float.left());
+            assert!(srgb.bottom() < float.top(), "{def} at {width}: {srgb:?} and {float:?}");
+            assert!(float.right() < slider.left() && h.ctx.content_rect().contains_rect(slider));
+            let [metadata, inputs] = ["Add metadata", "Add value input"].map(|name| h.get_by_role_and_label(Role::Button, name).rect());
+            assert_eq!(metadata.x_range(), inputs.x_range());
+            assert_eq!(metadata.height(), inputs.height());
+
+            let toggle = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::CheckBox, "Float").accesskit_node().data().toggled();
+            let checked = toggle(&h);
+            h.get_by_role_and_label(Role::CheckBox, "Float").focus();
+            h.run();
+            h.key_press(egui::Key::Space);
+            h.run();
+
+            assert_ne!(toggle(&h), checked);
+            assert_eq!(params(h.state()), before);
+        }
+    }
+}
+
+#[test]
+fn input_sections_align_fields_and_remove_actions_with_the_other_properties() {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _guard = std::env::var_os("MC_SNAPSHOT_DIR").map(|_| crate::native_adapter_guard());
+    for def in ["input_grayscale", "pixel_processor"] {
+        let mut h = graphite_node(def);
+        let id = h.state().session.selection[0];
+        h.set_size(egui::vec2(245.0, 2200.0));
+        h.state_mut().run("graph.node.value_input", json!({"id":id,"name":"strength","type":"Float"})).unwrap();
+        if def == "pixel_processor" {
+            h.state_mut().run("graph.node.image_input", json!({"id":id,"index":12})).unwrap();
+        }
+        h.run();
+        snapshot(&mut h, &format!("{def}-populated"));
+
+        let name = h.get_by_role_and_label(Role::TextInput, "Input name").rect();
+        let kind = h.get_by_role_and_label(Role::ComboBox, "Value type").rect();
+        let remove = h.get_by_role_and_label(Role::Button, "Remove input").rect();
+        let inputs = h.get_by_role_and_label(Role::Group, "Value inputs").rect();
+        assert!(divider_rows(&h, inputs).iter().any(|&row| row > name.bottom() && row < kind.top()));
+        assert_eq!(name.x_range(), kind.x_range());
+        assert_eq!(remove.right(), name.right());
+        if def == "input_grayscale" {
+            let placement = |section: &str, label: &str| {
+                let top = h.get_by_role_and_label(Role::Heading, section).rect().bottom();
+                let caption = h.get_by_role_and_label(Role::Label, label).rect();
+                let field = h.get_by_role_and_label(Role::TextInput, label).rect();
+                (caption.left(), caption.top() - top, field.x_range(), field.top() - top)
+            };
+            let add = h.get_by_role_and_label(Role::Button, "Add item").rect();
+            assert_eq!(placement("VALUE INPUTS", "Input name"), placement("ATTRIBUTES", "Identifier"));
+            assert_eq!(remove.height(), add.height());
+            assert_eq!(remove.right(), add.right());
+        } else {
+            let image = h.get_by_role_and_label(Role::Button, "Remove image input 12");
+            assert_eq!(image.rect().right(), remove.right());
+            image.click();
+            h.run();
+            assert!(h.query_by_role_and_label(Role::Button, "Remove image input 12").is_none());
+        }
+
+        h.get_by_role_and_label(Role::Button, "Remove input").focus();
+        h.run();
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert!(h.state().session.graph().unwrap().node(id).unwrap().input_values.is_empty());
+    }
 }
 
 fn painted_rects(h: &Harness<'_, MaterialCraftApp>, bounds: egui::Rect) -> Vec<egui::epaint::RectShape> {
@@ -519,6 +615,34 @@ fn graph_attributes_have_space_before_physical_size_and_no_variable_dividers() {
 }
 
 #[test]
+fn graph_and_input_base_parameters_separate_whole_variables_and_keep_paired_axes_together() {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _guard = std::env::var_os("MC_SNAPSHOT_DIR").map(|_| crate::native_adapter_guard());
+    let graph = panel(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), "graph-base");
+    let input = node_of("input_grayscale");
+
+    for (name, h) in [("graph", &graph), ("image input", &input)] {
+        let base = h.get_by_role_and_label(Role::Group, "Base parameters");
+        let lines = divider_rows(h, base.rect());
+
+        // Use the last editor in a pair so a line between its axes cannot count
+        let gaps = [
+            (Role::Slider, "Height", "Output format"),
+            (Role::ComboBox, "Output format", "Pixel size"),
+            (Role::Slider, "Pixel height", "Pixel ratio"),
+            (Role::ComboBox, "Pixel ratio", "Tiling mode"),
+            (Role::ComboBox, "Tiling mode", "Random seed"),
+        ];
+        assert_eq!(lines.len(), gaps.len(), "{name} divider positions {lines:?}");
+        for (role, editor, caption) in gaps {
+            let above = base.get_by_role_and_label(role, editor).rect();
+            let below = base.get_by_role_and_label(Role::Label, caption).rect();
+            assert!(lines.iter().any(|&y| above.bottom() < y && y < below.top()), "{name} between {editor} and {caption}");
+        }
+    }
+}
+
+#[test]
 fn section_bands_touch_and_only_adjacent_variables_have_dividers() {
     let h = node_of("normal");
     let base = h.get_by_role_and_label(Role::Group, "Base parameters").rect();
@@ -637,7 +761,7 @@ fn a_node_header_can_add_a_typed_input_or_prepare_an_exposure_without_committing
     h.run();
     assert!(h.state().session.graph().unwrap().node(id).unwrap().input_values.is_empty());
 
-    h.get_by_role_and_label(Role::Button, "Expose as new graph input").click();
+    h.get_by_role_and_label(Role::Button, "Expose as graph input").click();
     h.run();
     h.get_by_role_and_label(Role::MenuItem, "Intensity").click();
     h.run();
@@ -879,11 +1003,14 @@ fn uniform_base_parameters_show_each_caption_once_and_the_parent_scale_for_both_
 fn port_add_buttons_have_centered_pixel_aligned_crossbars() {
     use egui::emath::GuiRounding as _;
 
-    let h = graphite_node("output");
-    let scale = h.ctx.pixels_per_point();
-    for label in ["Add metadata", "Add item"] {
+    let output = graphite_node("output");
+    let mut processor = graphite_node("pixel_processor");
+    processor.set_size(egui::vec2(WIDTH, 2000.0));
+    processor.run();
+    for (h, label) in [(&output, "Add metadata"), (&output, "Add item"), (&processor, "Add image input"), (&processor, "Add value input")] {
+        let scale = h.ctx.pixels_per_point();
         let button = h.get_by_role_and_label(Role::Button, label).rect();
-        let marks = painted_rects(&h, button);
+        let marks = painted_rects(h, button);
         let mut bars = marks.iter().filter(|mark| mark.fill.a() > 0).map(|mark| mark.rect).filter(|r| r.width() < button.height());
         let horizontal = bars.clone().find(|r| r.width() > r.height()).expect("horizontal plus stroke");
         let vertical = bars.find(|r| r.height() > r.width()).expect("vertical plus stroke");
@@ -1099,6 +1226,37 @@ fn check_dropdown_highlight(ui: UiState) {
         let color = text.override_text_color.unwrap_or(if color == egui::Color32::PLACEHOLDER { text.fallback_color } else { color });
         assert_eq!(color, rgba_color(ink), "{label} in {:?}", env.view().mode());
     }
+}
+
+#[test]
+fn output_dds_settings_commit_from_the_keyboard_and_reopen_on_the_saved_choices() {
+    use egui::Key;
+    use materialcraft_engine::core::Value;
+
+    let mut h = node_of("output");
+    let id = h.state().session.selection[0];
+    for (field, choice, position) in [("Export format", "BC1", 5), ("Mipmaps", "3 levels", 3)] {
+        h.get_by_role_and_label(Role::ComboBox, field).focus();
+        h.run_steps(3);
+        h.key_press(Key::Space);
+        h.run_steps(3);
+        for _ in 0..position {
+            h.key_press(Key::ArrowDown);
+            h.run_steps(2);
+        }
+        h.key_press(Key::Enter);
+        h.run_steps(3);
+
+        assert!(h.get_by_role_and_label(Role::ComboBox, field).is_focused());
+        h.key_press(Key::Space);
+        h.run_steps(3);
+        assert_eq!(h.get_by_role_and_label(Role::ListBoxOption, choice).accesskit_node().is_selected(), Some(true));
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+    }
+    let output = h.state().session.graph().unwrap().node(id).unwrap();
+    assert_eq!(output.params["export_format"], Value::Enum(5));
+    assert_eq!(output.params["mipmaps"], Value::Enum(3));
 }
 
 #[test]

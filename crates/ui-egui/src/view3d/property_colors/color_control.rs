@@ -113,12 +113,12 @@ impl ColorControl {
                 let control = &mut *fields.control;
                 let modes = &mut *fields.modes;
                 Row::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
+                    mode_checkboxes(ui, modes, Some(control.channels));
                     if control.channels == Channels::Gray {
-                        mode_checkboxes(ui, modes, false);
                         gray_channel(control, ui, modes);
                         return;
                     }
-                    mode_checkboxes(ui, modes, true);
+
                     let hsv = modes.hsv;
                     Stack::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| channels(control, ui, modes, hsv, control.channels != Channels::Rgb));
                 });

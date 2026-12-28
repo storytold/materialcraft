@@ -13,14 +13,143 @@ fn project(template: &str) -> Session {
     reopened(&session.pkg)
 }
 
-fn port(session: &Session, name: &str) -> NodeId {
+fn port(session: &Session, definition: &str, name: &str) -> NodeId {
     let target = Value::Text(name.into());
-    session.graph().unwrap().nodes.iter().find(|node| node.is_graph_port() && node.params.get("identifier") == Some(&target)).unwrap().id
+    let graph = session.graph().unwrap();
+    graph
+        .nodes
+        .iter()
+        .find(|node| node.def == definition && node.params.get("identifier") == Some(&target))
+        .unwrap_or_else(|| panic!("Missing {definition} {name} in {}", graph.name))
+        .id
 }
 
 fn pixels(session: &mut Session, name: &str) -> Vec<f32> {
-    let id = port(session, name);
+    let id = port(session, "output", name);
     session.cook().image(id, 0).unwrap().data().to_vec()
+}
+
+#[test]
+fn starter_components_keep_all_maps_values_and_visibility_when_published_offline() {
+    use materialcraft_engine::{eval::identifier, formats::material, graph_visibility::GraphVisibility, material_cmds};
+
+    let outputs = |session: &mut Session| {
+        let graph = session.graph().unwrap();
+        assert!(graph.instances().next().is_some());
+        let visibility = GraphVisibility::new(graph);
+        let ports: Vec<_> = graph
+            .nodes
+            .iter()
+            .filter(|node| node.def == "output")
+            .map(|node| (node.id, identifier(node), node.usage_bindings(), visibility.port_visible(node)))
+            .collect();
+        assert!(!ports.is_empty());
+        let cook = session.cook();
+        for result in cook.nodes.values() {
+            assert!(result.error.is_none(), "{:?}", result.error);
+        }
+        ports
+            .into_iter()
+            .map(|(id, name, roles, visible)| {
+                let output = &cook.nodes[&id].outputs[0];
+                let image = output.as_image().map(|image| image.data().to_vec());
+                let value = output.as_value().cloned();
+                assert!(image.is_some() || value.is_some(), "Missing {name}");
+                (name, roles, visible, output.image_info(), image, value)
+            })
+            .collect::<Vec<_>>()
+    };
+    for template in [
+        "layered",
+        "layered_direction",
+        "layered_coat",
+        "layered_scatter",
+        "layered_fibers",
+        "layered_full",
+        "panorama",
+        "convolution",
+        "loop",
+        "measured_metal",
+        "measured_gloss",
+        "scan_metal",
+        "scan_gloss",
+    ] {
+        let mut fresh = new_session();
+        execute(&mut fresh, "file.new", &json!({"template":template,"size":32,"newPackage":true})).unwrap();
+        let expected = outputs(&mut fresh);
+        let mut saved = reopened(&fresh.pkg);
+        assert!(outputs(&mut saved) == expected, "{template} changed on reopening");
+        let bytes = material_cmds::material_bytes(&saved, 0).unwrap();
+        let (package, entry) = material::read_material(&bytes).unwrap();
+        let mut published = Session::with_library(package, Default::default());
+        execute(&mut published, "graph.open", &json!({"graph":entry})).unwrap();
+        assert!(outputs(&mut published) == expected, "{template} changed on publication");
+        if template == "loop" {
+            let profile = published.graph().unwrap().nodes.iter().find(|node| node.instance.is_some()).unwrap().id;
+            execute(&mut published, "graph.node.param", &json!({"id":profile,"param":"falloff","value":4.0})).unwrap();
+            assert!(outputs(&mut published) != expected, "The profile must still drive the published loop");
+        }
+    }
+}
+
+#[test]
+fn layered_material_exports_keep_compatible_aliases_for_the_same_channel() {
+    use materialcraft_engine::material_bake;
+
+    let mut session = project("layered");
+    let request = json!({"profile":"materialx", "outputs":["base_metalness", "specular_roughness"]});
+    let export = |session: &Session| material_bake::export(session, &request, material_bake::read_input).unwrap();
+
+    let (files, report) = export(&session);
+    let document = files.iter().find(|file| file.file == "material.mtlx").unwrap();
+    let xml = std::str::from_utf8(&document.bytes).unwrap();
+    for (name, usage) in [("base_metalness", "metallic"), ("specular_roughness", "roughness")] {
+        let map = report["maps"].as_array().unwrap().iter().find(|map| map["identifier"] == name).unwrap();
+        assert_eq!(map["usage"], usage);
+        assert!(xml.contains(map["file"].as_str().unwrap()));
+    }
+
+    let id = port(&session, "output", "base_metalness");
+    for (primary, mask, space) in [("any", "R", "raw"), ("custom", "G", "raw"), ("custom", "R", "srgb")] {
+        let usages = json!([{"name":primary,"components":"R","colorSpace":"raw"},{"name":"metallic","components":mask,"colorSpace":space}]);
+        execute(&mut session, "graph.node.output_settings", &json!({"id":id, "usages":usages})).unwrap();
+
+        let (_, report) = export(&session);
+        assert_eq!(report["unmapped"], json!(["base_metalness"]));
+    }
+}
+
+#[test]
+fn a_specific_filter_instance_routes_basecolor_in_both_directions_after_reopening() {
+    let mut session = project("filter_surface");
+    let source = session.graph().unwrap().name.clone();
+    let document = session.document_id;
+    let input = port(&session, "input_color", "basecolor");
+    let output = port(&session, "output", "basecolor");
+    execute(&mut session, "graph.connect", &json!({"from":input, "to":output})).unwrap();
+
+    execute(&mut session, "file.new", &json!({"name":"Caller", "template":"empty", "size":32})).unwrap();
+    let color = execute(&mut session, "graph.node.add", &json!({"def":"uniform"})).unwrap();
+    let instance = execute(
+        &mut session,
+        "graph.instance.add",
+        &json!({"document":document, "graph":source, "connectFrom":{"node":color["id"], "port":"output", "instancePort":"basecolor"}}),
+    )
+    .unwrap();
+    execute(
+        &mut session,
+        "graph.node.add",
+        &json!({"def":"output", "params":{"identifier":"result"}, "connectFrom":{"node":instance["id"], "port":"basecolor"}}),
+    )
+    .unwrap();
+
+    let mut session = reopened(&session.pkg);
+    execute(&mut session, "graph.open", &json!({"graph":"Caller"})).unwrap();
+    let color = session.graph().unwrap().nodes.iter().find(|node| node.def == "uniform").unwrap().id;
+    let before = pixels(&mut session, "result");
+    execute(&mut session, "graph.node.param", &json!({"id":color, "param":"color", "value":[0.25,0.5,0.75,1.0]})).unwrap();
+
+    assert_ne!(before, pixels(&mut session, "result"));
 }
 
 #[test]
@@ -41,46 +170,82 @@ fn strip_controls_change_relief_and_paint_without_changing_the_silhouette() {
 
 #[test]
 fn measurement_switches_affect_independent_outputs() {
-    for template in ["measured_metal", "measured_gloss"] {
+    for (template, reflection) in [("measured_metal", "specularlevel"), ("measured_gloss", "fresnel")] {
         let mut session = project(template);
-        let rotation = pixels(&mut session, "anisotropyAngle");
-        let tint = pixels(&mut session, "specularEdgeColor");
+        execute(&mut session, "graph.exposed.set", &json!({"id":"models_specular_is_anisotropic","value":true})).unwrap();
+        execute(&mut session, "graph.exposed.set", &json!({"id":"models_specular_has_fresnel","value":true})).unwrap();
+        for (name, level) in [("anisorotation", 0.375), ("fresnel", 0.8)] {
+            let id = port(&session, "input_grayscale", name);
+            execute(&mut session, "graph.node.param", &json!({"id":id,"param":"default","value":[level,level,level,1.0]})).unwrap();
+        }
 
-        execute(&mut session, "graph.exposed.set", &json!({"id":"directional","value":false})).unwrap();
-        let neutral = pixels(&mut session, "anisotropyAngle");
+        let rotation = pixels(&mut session, "anisotropyangle");
+        let strength = pixels(&mut session, reflection);
+
+        execute(&mut session, "graph.exposed.set", &json!({"id":"models_specular_is_anisotropic","value":false})).unwrap();
+        let neutral = pixels(&mut session, "anisotropyangle");
         assert_ne!(rotation, neutral);
-        assert_eq!(tint, pixels(&mut session, "specularEdgeColor"));
+        assert_eq!(strength, pixels(&mut session, reflection));
 
-        execute(&mut session, "graph.exposed.set", &json!({"id":"edgeTint","value":false})).unwrap();
-        assert_ne!(tint, pixels(&mut session, "specularEdgeColor"));
-        assert_eq!(neutral, pixels(&mut session, "anisotropyAngle"));
+        execute(&mut session, "graph.exposed.set", &json!({"id":"models_specular_has_fresnel","value":false})).unwrap();
+        assert_ne!(strength, pixels(&mut session, reflection));
+        assert_eq!(neutral, pixels(&mut session, "anisotropyangle"));
     }
 }
 
 #[test]
 fn measured_material_keeps_typed_model_outputs_alongside_textures() {
+    let coating = "characteristics_has_clear_coat";
+    let transmission = "extensions_clear_coat_models_transmission_qualified_variant";
     let mut session = project("measured");
-    let diffuse = pixels(&mut session, "diffuse");
-    let extra = port(&session, "secondaryLobe");
-    let variant = port(&session, "selected_coatModel");
-    assert_eq!(session.cook().value(extra, 0), Some(&Value::Bool(false)));
+    let diffuse = pixels(&mut session, "diffusecolor");
+    let enabled = port(&session, "output", coating);
+    let variant = port(&session, "output", transmission);
+    let size = port(&session, "output", "physical_size");
+    assert_eq!(session.cook().value(enabled, 0), Some(&Value::Bool(false)));
+    assert_eq!(session.cook().value(size, 0), Some(&Value::Float3([1.0, 1.0, 0.0])));
 
-    execute(&mut session, "graph.exposed.set", &json!({"id":"coating","value":true})).unwrap();
-    execute(&mut session, "graph.exposed.set", &json!({"id":"coatModel","value":2})).unwrap();
+    execute(&mut session, "graph.exposed.set", &json!({"id":coating,"value":true})).unwrap();
+    execute(&mut session, "graph.exposed.set", &json!({"id":transmission,"value":2})).unwrap();
+    execute(&mut session, "graph.context", &json!({"physicalSize":[20,10,0.5]})).unwrap();
 
     let cooked = session.cook();
-    assert_eq!(cooked.value(extra, 0), Some(&Value::Bool(true)));
+    assert_eq!(cooked.value(enabled, 0), Some(&Value::Bool(true)));
     assert_eq!(cooked.value(variant, 0), Some(&Value::Int(2)));
-    assert_eq!(diffuse, pixels(&mut session, "diffuse"));
+    assert_eq!(cooked.value(size, 0), Some(&Value::Float3([20.0, 10.0, 0.5])));
+    assert_eq!(diffuse, pixels(&mut session, "diffusecolor"));
+}
+
+#[test]
+fn measured_maps_preserve_hdr_and_signed_values_after_reopening() {
+    let mut session = project("measured");
+    let ior = port(&session, "input_grayscale", "clearcoatior");
+    assert_eq!(session.cook().image(ior, 0).unwrap().get_gray(0, 0, false), 1.2);
+    assert_eq!(pixels(&mut session, "clearcoatior")[0], 1.2);
+    for output in ["diffusenormal", "clearcoatnormal"] {
+        assert_eq!(&pixels(&mut session, output)[..4], &[0.0, 0.0, 1.0, 1.0], "{output}");
+    }
+
+    let normal = port(&session, "input_color", "normal");
+    let rotation = port(&session, "input_grayscale", "anisorotation");
+    execute(&mut session, "graph.node.param", &json!({"id":normal,"param":"default","value":[-0.6,0.0,0.8,1.0]})).unwrap();
+    execute(&mut session, "graph.node.param", &json!({"id":rotation,"param":"default","value":-1.25})).unwrap();
+
+    let mut restored = reopened(&session.pkg);
+    // Allow rounding through the two editable Levels conversions
+    let tolerance = 8.0 * f32::EPSILON;
+    assert!((pixels(&mut restored, "diffusenormal")[0] + 0.6).abs() < tolerance);
+    assert!((pixels(&mut restored, "anisorotation")[0] + 1.25).abs() < tolerance);
+    assert_eq!(&pixels(&mut restored, "clearcoatnormal")[..4], &[0.0, 0.0, 1.0, 1.0]);
 }
 
 #[test]
 fn lighting_preserves_radiance_and_the_loop_emits_distinct_terraces() {
-    let environment = pixels(&mut project("panorama"), "environment");
+    let environment = pixels(&mut project("panorama"), "output");
     assert!(environment.iter().all(|channel| channel.is_finite()));
     assert!(environment.iter().any(|channel| *channel > 1.0));
 
-    let mut terraces = pixels(&mut project("loop"), "height");
+    let mut terraces = pixels(&mut project("loop"), "output");
     let sample_count = terraces.len();
     terraces.sort_by(f32::total_cmp);
     terraces.dedup();
@@ -88,16 +253,96 @@ fn lighting_preserves_radiance_and_the_loop_emits_distinct_terraces() {
 }
 
 #[test]
+fn surface_weight_edits_reach_the_live_shader_after_reopening() {
+    for (template, output, channel) in [
+        ("scatter", "translucency", "scattering"),
+        ("layered_scatter", "subsurface_weight", "scattering"),
+        ("layered_full", "specular_weight", "specularLevel"),
+        ("layered_full", "transmission_weight", "transmissive"),
+        ("layered_full", "thin_film_weight", "thinFilm"),
+        ("layered_full", "base_diffuse_roughness", "diffuseRoughness"),
+        ("layered_coat", "coat_roughness_anisotropy", "coatAnisotropy"),
+    ] {
+        let mut session = project(template);
+        let id = port(&session, "output", output);
+        let source = session.graph().unwrap().input_of(id, "input").unwrap().from;
+        let usage = session.graph().unwrap().node(id).unwrap().usage_bindings();
+        let level = |session: &mut Session| {
+            session.cook();
+            let maps = session.material_maps();
+            let (_, image) = maps.iter().find(|(name, _)| *name == channel).unwrap_or_else(|| panic!("{template} is missing {channel}"));
+            image.mean()[0]
+        };
+        let initial = level(&mut session);
+        let next = 1.0 - initial;
+        execute(&mut session, "graph.node.param", &json!({"id":source,"param":"color","value":[next,next,next,1.0]})).unwrap();
+        let changed = level(&mut session);
+        assert_ne!(changed, initial, "{output}");
+        assert!((changed - next).abs() < 0.001, "{output}");
+
+        let inspect = execute(&mut session, "session.inspect", &json!({})).unwrap();
+        let channels = inspect["material3d"]["channels"].as_array().unwrap();
+        let binding = channels.iter().find(|item| item["channel"] == channel).unwrap();
+        assert_eq!(binding["enabledSlots"], json!([0]), "{template} {output}");
+        assert_eq!(binding["usage"]["name"], usage[0].name);
+    }
+}
+
+#[test]
+fn layered_value_instances_keep_their_overrides_separate_after_reopening() {
+    let mut session = project("layered_full");
+    let specular = port(&session, "output", "specular_ior");
+    let coat = port(&session, "output", "coat_ior");
+    let thin = port(&session, "output", "thin_walled");
+    let initial_coat = session.cook().value(coat, 0).cloned().unwrap();
+    assert_ne!(session.cook().value(specular, 0), Some(&initial_coat));
+    for (output, value) in [(specular, json!(2.25)), (thin, json!(true))] {
+        let source = session.graph().unwrap().input_of(output, "input").unwrap().from;
+        execute(&mut session, "graph.node.param", &json!({"id":source,"param":"value","value":value})).unwrap();
+    }
+
+    let mut restored = reopened(&session.pkg);
+    let specular = port(&restored, "output", "specular_ior");
+    let coat = port(&restored, "output", "coat_ior");
+    let thin = port(&restored, "output", "thin_walled");
+    let cooked = restored.cook();
+    assert_eq!(cooked.value(specular, 0), Some(&Value::Float(2.25)));
+    assert_eq!(cooked.value(thin, 0), Some(&Value::Bool(true)));
+    assert_eq!(cooked.value(coat, 0), Some(&initial_coat));
+}
+
+#[test]
 fn raising_scan_depth_increases_gloss_and_decreases_roughness() {
     for (template, finish) in [("scan_metal", "roughness"), ("scan_gloss", "glossiness")] {
         let mut session = project(template);
-        let depth = port(&session, "in_height");
+        let height = pixels(&mut session, "height");
+        let normal = pixels(&mut session, "normal");
         let initial = pixels(&mut session, finish);
+        assert!(height.iter().any(|level| *level != height[0]));
 
-        execute(&mut session, "graph.node.param", &json!({"id":depth,"param":"default","value":[0.8,0.8,0.8,1.0]})).unwrap();
+        execute(&mut session, "graph.context", &json!({"physicalSize":[1,1,0.8]})).unwrap();
         let corrected = pixels(&mut session, finish);
 
         assert_ne!(initial, corrected);
         assert_eq!(corrected[0] > initial[0], finish == "glossiness");
+        assert_ne!(normal, pixels(&mut session, "normal"));
+        assert_ne!(height, pixels(&mut session, "height"));
     }
+}
+
+#[test]
+fn scan_combiner_controls_isolate_the_two_lighting_directions() {
+    let mut session = project("scan_metal");
+    let output = port(&session, "output", "normal");
+    let graph = session.graph().unwrap();
+    let scanner = graph.input_of(output, "input").unwrap().from;
+    let horizontal = graph.input_of(scanner, "horizontal").unwrap().from;
+    let varies = |pixels: &[f32], axis: usize| pixels.as_chunks::<4>().0.iter().any(|rgba| (rgba[axis] - 0.5).abs() > 0.01);
+    let initial = pixels(&mut session, "normal");
+    assert!(varies(&initial, 0) && varies(&initial, 1));
+
+    execute(&mut session, "graph.node.param", &json!({"id":horizontal,"param":"contrast","value":0.0})).unwrap();
+    let corrected = pixels(&mut session, "normal");
+    assert!(!varies(&corrected, 0));
+    assert!(varies(&corrected, 1));
 }

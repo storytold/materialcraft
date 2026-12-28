@@ -162,6 +162,32 @@ fn grayscale_mode_preserves_rgba_until_its_luminance_is_edited() {
 }
 
 #[test]
+fn floating_image_inputs_accept_hdr_levels_and_hold_brightness_during_hue_edits() {
+    let (mut h, _) = harness([0.0; 4]);
+    let color = h.state_mut().run("graph.node.add", json!({"def":"input_color","params":{"default":[2.0,0.0,0.0,0.75]}})).unwrap()["id"].clone();
+    h.state_mut().run("graph.node.base", json!({"id":color,"format":"f32"})).unwrap();
+    h.run_steps(6);
+    let stored = |h: &Harness<'static, MaterialCraftApp>| {
+        let session = &h.state().session;
+        session.graph().unwrap().node(session.selection[0]).unwrap().params["default"].as_vec4().unwrap()
+    };
+
+    type_channel(&mut h, "Value", "3.5");
+    assert_eq!(stored(&h), [3.5, 0.0, 0.0, 0.75]);
+    type_channel(&mut h, "Hue", "0.33333334");
+    let [r, g, b, a] = stored(&h);
+    assert!(g > r && g > b);
+    assert_eq!(g, 3.5);
+    assert_eq!(a, 0.75);
+
+    let gray = h.state_mut().run("graph.node.add", json!({"def":"input_grayscale"})).unwrap()["id"].clone();
+    h.state_mut().run("graph.node.base", json!({"id":gray,"format":"f16"})).unwrap();
+    h.run_steps(6);
+    type_channel(&mut h, "Grayscale", "1.75");
+    assert_eq!(stored(&h), [1.75, 1.75, 1.75, 1.0]);
+}
+
+#[test]
 fn graph_image_input_pickers_edit_the_selected_default() {
     let (mut h, _) = harness([0.0; 4]);
     let rgb = NodeId(h.state_mut().run("graph.node.add", json!({"def":"input_color"})).unwrap()["id"].as_u64().unwrap());

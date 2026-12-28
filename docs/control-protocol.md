@@ -245,7 +245,7 @@ the read).
 | `session.environment` | `{timeSeconds?, uvTile?: [int, int], normalFormat?: int}` updates host evaluation values without modifying the package; `{}` reads them; defaults are zero and the normal-format code is passed through |
 | `graph.context` | `{physicalSize?: [x, y, z], pixelSize?: [width, height], pixelRatio?: 0\|1, tiling?: [horizontal, vertical], pixelSizeMode?, pixelRatioMode?, tilingMode?, document?, graph?}` edits a material graph with undo. Pixel size scales sampling on each axis within ±8192 and leaves the image dimensions unchanged. Supplying a value selects `absolute`. An explicit mode takes precedence and can restore `relativeToParent` without changing the literal. `{}` reads the context. Reusable functions receive their caller's context. |
 | `graph.outputSize` | `{document?, graph?, value: [width, height], inheritance?: absolute\|relativeToParent}` edits local output dimensions. Use integer log2 exponents from 0 to 13 for absolute dimensions or signed offsets from −12 to 13 for parent-relative dimensions. Omit `inheritance` to preserve the existing mode. The command leaves the parent dimensions set by `graph.size` unchanged and rejects function graphs or function-driven sizes. |
-| `graph.templates` | Lists 30 editable projects embedded from `assets/sbs/starters/`, the empty graph and templates in open packages. Each includes `id`, `label`, `description`, `kind`, `category`, `section`, `graphType`, `materialModel`, `aspect` and `capabilities`. A local entry also gives its `source` package, document, graph path, size and icon. Use its session-local ID with `file.new` while the source is open. Standalone blank functions and packages have separate actions. |
+| `graph.templates` | Lists 29 editable projects embedded from `assets/sbs/starters/`, the empty graph and templates in open packages. Each includes `id`, `label`, `description`, `kind`, `category`, `section`, `graphType`, `materialModel`, `aspect` and `capabilities`. A local entry also gives its `source` package, document, graph path, size and icon. Use its session-local ID with `file.new` while the source is open. Standalone blank functions and packages have separate actions. |
 | `file.new` | `{template?, name?, folder?, kind?, size?, height?, document?, newPackage?}`. The starter determines the kind. An explicit `kind` must agree (`material`, `function` or `package`). For compatibility, `{"kind":"function","template":"empty"}` also creates a standalone function. For older calls, `pbr` (the command default) resolves to `standard`, and `atomics` resolves to `loop`. Only the current starter IDs appear in the catalog. New Graph opens on `layered` at 128 × 128 with a new package selected. Image dimensions are powers of two from 1 to 8192. Height defaults to the template aspect, normally square or 2:1 for `panorama`. Explicit height overrides it. `document` selects an open package by ID. `newPackage: true` cannot be combined with `document` or a nonempty `folder`. |
 | `file.newPackage` | `{name?, empty?}`. For compatibility, the default includes one graph with six connected material outputs. `empty: true`, `file.new {"template":"package"}` and the Empty package menu action create a package with no graphs. The `empty` template creates one empty material graph. |
 | `graph.node.edit` | `{}` resolves the selected FX-Map, processor or graph instance to `{kind, node, parameter?, graph?, document?, path?}`; use `ui.menu.invoke` to open its reference in the graph panel |
@@ -467,6 +467,17 @@ overrides, presets, preview bindings and base settings. On a standalone function
 materials. With `allowPublication: false`, a material graph remains usable by other graphs
 but cannot be the root of a portable publication. This setting is independent of Library visibility.
 
+`graph.properties` includes every port declaration and its current `ports[].visible` flag.
+A port's `visibleIf` expression can refer to an exposed input or a value input,
+for example `input.enabled && input.mode == 2`. Preview uses the graph's current
+overrides and defaults. An instance also uses its own arguments, including values
+from functions, bindings and connected inputs. An empty expression, a missing input,
+an unavailable value or an invalid expression leaves the port visible.
+A false condition hides the preview row, the 2D output menu entry and the unused
+instance socket. A pinned preview stays pinned. Connected sockets stay available
+for disconnection. The Inputs and Outputs sections still
+show every declaration for editing. Visibility changes leave wiring and cooking intact.
+
 Main graphs with outputs can be instanced in other main graphs. Cross-file sources must be saved
 first; the target stores a file reference and connector metadata, not a copy of the source nodes.
 Unsaved source edits update open instances and mark dependent packages modified, including
@@ -515,7 +526,7 @@ and changes nothing. One mesh unit is 50 scene units; a built-in mesh is 100 acr
 | Lights | `ambient` (`{enabled?, color?, alpha?}`), `light1`, `light2` (`{enabled?, color?, alpha?, intensity?, yaw?, pitch?, distance?}`: a point light that orbits the scene's center), `shadows` (the point lights cast them; on by default), `shadowSamples` (rays toward each light per shaded point, 1..16, default 4: more give softer edges), `shadowOpacity` (how much light a shadow takes away, 0..1, default 0.75) |
 | Display | `wireframe`, `backfaceCulling` (on by default), `axis` (the world axes with a scale), `grid`, `boundingBox`, `lightHelpers`, `vertexTangentSpace`, `sceneStats`, `resolution`, `fps`, `renderTime` and `showSamples` (both off by default) |
 | Material model | `shader` (`openPbr`, `blinn`, `lambert`, `meshInfo`, `metallicRoughness`, `metallicRoughnessCoated`, `metallicRoughnessSss`, `specularGlossiness`, `unlit`), `technique` (`tessellation`, `parallax`: how the height output shows), `meshInfo` (`normal`, `tangent`, `binormal`, `uv`, `uvTile`, `vertexColor`, `position`) |
-| Material values | `material` (`{parameter: number, [r, g, b] or bool}`; `null` puts a parameter back to its default), `channels` (`{parameter: bool}` switches a parameter, and the image a graph output gives it, on or off) |
+| Material values | `material` (`{parameter: number, [r, g, b] or bool}`) overrides a value. Use `null` to restore the graph value or the shader default. `channels` (`{parameter: bool}`) switches a parameter and its assigned image on or off. |
 | UVs | `tiling`, `uvScale` (`[u, v]`), `physicalSize` (size the material by the physical size of its graph: a graph a meter wide covers a built-in mesh once) |
 | Height | `displacement` (raise the mesh), `heightScaleFactor` (0 to 10, default 1, where 1 is 0.04 mesh radii), `heightScale` (stored depth in mesh radii, 0 to 0.5), `heightLevel` (0 to 1, default 0.5, the height that stays on the surface), `tessellation` (1, 2, 4 or 8, default 1, other numbers snap to the nearest factor by ratio), `normalYFlip` (DirectX normal maps; default false, OpenGL) |
 | Materials | `materialIndex` (1 onward: an added material; absent: the default) makes `shader`, `material` and `channels` in the same call edit that material. With it, `materialName` renames it and `parts` (list of the mesh's material group names: OBJ `usemtl`, glTF materials, the built-in meshes' parts) gives it those parts, taking them from any other added material. Only the first 64 mesh material groups can be assigned. Assigning a later group fails without changing the view. The default material paints every part no added material has. Another `scene` removes the added materials |
@@ -537,10 +548,10 @@ The material parameters follow the public OpenPBR Surface model: `baseWeight`, `
 `subsurfaceColor`, `subsurfaceRadiusScale`, `coatWeight`, `coatColor`, `coatRoughness`, `coatIor`,
 `coatDarkening`, `fuzzWeight`, `fuzzColor`, `fuzzRoughness`, `emissionLuminance`, `emissionColor`,
 `thinFilmWeight`, `thinFilmThickness`, `thinFilmIor`, `geometryOpacity`, `geometryNormal`,
-`ambientOcclusion` and `height`; the glossy shaders add `specular` and `glossiness`. Each shader
-lists the parameters it shades with. `transmissionDepth`, the dispersion values, `subsurfaceRadius`,
-`subsurfaceAnisotropy`, `coatAnisotropy`, `geometryThinWalled` and the Phong tessellation values are
-kept with the state, but the CPU renderer does not show them.
+`ambientOcclusion`, `height`, `transmissionDepth`, `subsurfaceRadius`, `subsurfaceAnisotropy`,
+`coatAnisotropy` and `geometryThinWalled`. The glossy shaders add `specular` and `glossiness`.
+Each shader lists the parameters it shades with. The view saves dispersion and Phong
+tessellation settings for later use. Neither renderer implements those two effects.
 
 In the app the view's menus (Scene, Materials, Lights, Camera, Environment, Display, Renderer) and
 its tool strip run these commands, and Edit properties shows the material, the lights, the camera,
@@ -575,15 +586,46 @@ the 3D preview. The original graph pixels remain available in 2D.
 | OpenPBR specular | `specularColor`, `anisotropyLevel`, `anisotropyAngle` (turns), `IOR` |
 | OpenPBR and subsurface | `scatteringDistance`, `scatteringDistanceScale` |
 | OpenPBR transmission | `transmissive`, `transmissionColor`, `absorptionColor`, `absorptionDistance` |
-| OpenPBR base and thin film | `diffuseRoughness`, `thinFilm`, `thinFilmThickness`, `thinFilmIOR` |
+| OpenPBR base and thin film | `baseWeight`, `diffuseRoughness`, `thinFilm`, `thinFilmThickness`, `thinFilmIOR` |
 | OpenPBR and coated | `coatOpacity`, `coatColor`, `coatRoughness`, `coatSpecularLevel`, `coatNormal`, `coatIOR` |
 | OpenPBR coat and fuzz | `coatAnisotropy`, `sheenOpacity`, `sheenColor`, `sheenRoughness` |
 
-`diffuse` resolves to `baseColor`. Transmission and absorption colors both tint transmitted light.
+The preview resolves equivalent usages such as `diffuse` to `baseColor`, `specularWeight`
+to `specularLevel`, and `subsurfaceWeight` or `translucency` to `scattering` while preserving
+the authored names. When several usages target one channel, the first supported image
+and component mask win unless an explicit assignment overrides them.
+
+Transmission and absorption colors both tint transmitted light.
 The preview receives linear RGB and raw vector data from the cook. Scalar inputs use the
 selected component or luminance of an RGB image. Export color encoding leaves the preview
 unchanged. A normal or RGB radius scale uses its raw components. Generic masks and user
 channels remain available for export without acquiring an automatic rendering role.
+
+The automatic material graph can also supply connected values to each shader that supports
+the corresponding parameter. The first successfully cooked value of the right type wins.
+Each material keeps its own parameter overrides and channel switches. A texture assigned
+to the same parameter takes precedence over the scalar. Previewing a graph leaves saved
+view settings unchanged.
+
+| Output usage | 3D parameter |
+| --- | --- |
+| `IOR` or `specularIOR` | `specularIor` |
+| `absorptionDistance` or `transmissionDepth` | `transmissionDepth` |
+| `scatteringDistance` or `subsurfaceRadius` | `subsurfaceRadius` |
+| `subsurfaceScatterAnisotropy` or `subsurfaceAnisotropy` | `subsurfaceAnisotropy` |
+| `coatIOR` | `coatIor` |
+| `coatDarkening` | `coatDarkening` |
+| `emissionLuminance` | `emissionLuminance` |
+| `thinFilmIOR` | `thinFilmIor` |
+| `thinWalled` or `geometryThinWalled` (boolean) | `geometryThinWalled` |
+
+Use `view.3d.outputs` with `reset: true` to replace the automatic graph and its scalar
+values. Applying just the matching images keeps the existing automatic graph. Luminance
+always follows the graph that supplies the emissive image. The 3D view and starter preview
+scale the emissive color by that value. Zero turns off the glow. A missing or disconnected
+luminance output leaves the image at its own brightness unless the view overrides it.
+An explicit `view.3d` setting such as `{"material":{"emissionLuminance":0}}` survives a
+save and reload. Set the parameter to `null` to use the graph value again.
 
 Both renderers approximate subsurface backlighting from radius and anisotropy. Transmission
 depth uses absorption through a one-unit slab. Thin walls and zero depth use the tint directly.
@@ -620,7 +662,24 @@ unchanged. Document undo restores the associated source references; replacing a 
 
 Home offers common choices and opens the full catalog with **Browse all templates**. New offers a card grid and compact list. Filtering out the selected choice disables Create until a visible entry is selected. The size link restores the selected template's aspect. Cancel discards changes to the form. Open packages with identical names remain distinct by document ID.
 
-An `unwiredOutputs` starter declares its interface without an implicit connection. The mesh mask starter supplies grouped controls to wire into a custom effect. Connect outputs before publishing. The scan and measurement starters process supplied maps. They do not extract measurements from photographs. The lighting starter produces an exportable floating-point image. Additional surface roles are available to graph callers and export, with only supported image channels assigned automatically in the 3D view.
+An `unwiredOutputs` starter declares its interface without an implicit connection. The mesh mask starter supplies grouped controls to wire into a custom effect. Connect outputs before publishing. The measurement starters process supplied maps. The lighting starter produces an exportable floating-point image. The 3D view assigns supported image channels and connected scalar values automatically. Additional surface roles remain available to graph callers and export.
+
+The two scan starters generate eight images of a synthetic surface under directional lights.
+Each group of four images estimates the slope along one axis. Use `graph.node.param` to adjust
+the capture's `pigment` or `frequency`, or set `contrast` on either combiner independently.
+The scanner recovers surface color and a normal map. A separate graph estimates local height
+from the normal map. The examples do not calibrate photographs.
+
+In these starters, the third component of `physicalSize` controls relief and surface finish.
+At zero depth the surface has shallow relief with roughness 0.25 or glossiness 0.75.
+For example, `graph.context {"physicalSize":[1,1,0.8]}` deepens the relief, reducing roughness
+or increasing glossiness. The starter functions limit this response to the depth range 0–1.
+
+A built-in starter creates one editable root graph. Its reusable graph instances can
+refer to private helper packages inside the `.mcraft` archive. Saving a plain `.sbs`
+writes these helpers under `resources/packages/` beside the project. Keep that folder
+with the file when moving it. Publishing an `.mcmat` copies every reachable helper
+graph into `source.sbs` and rewrites the instance references to use those local graphs.
 
 `file.new {"kind": "function", "name": "Calculation"}` creates a standalone Function Graph.
 Omit `kind`, or use `"material"`, for a Graph. `graph.function.set {"function": {...}}` replaces
@@ -836,14 +895,21 @@ The CLI checks again after cooking, before publishing any selected textures. If 
 
 The `materialx` profile writes `material.mtlx` with relative texture paths and an OpenPBR surface. Color textures default to sRGB PNG, data textures to linear 16-bit PNG, and out-of-range values to floating-point EXR. Both bake profiles write tangent-space Y+ normals. A directly connected Normal node supplies its evaluated convention, including through routing dots. Other normal sources default to Y+. Use `--normal-format directx` for a Y− source or `--normal-format opengl` for Y+. OpenPBR scalar and normal inputs require linear data. Height becomes signed EXR displacement in scene units using `(height - 0.5) × displacementScale`. The CLI accepts `--displacement-scale`. MaterialX texture filenames include a hash of the output name and bytes. Re-export writes the document last and keeps earlier texture versions, so a failed export leaves the previous material usable. Outputs without an OpenPBR connection are written alongside the document and listed in `unmapped`.
 
-The named profiles choose their own file names and formats. Use `--format` and `--pattern` with plain image export. Omitting `depth` from a plain PNG export writes resolved U8 outputs at 8 bits and higher-precision outputs at 16 bits. An explicit depth applies to all selected outputs within the chosen format's limits. `--normal-format` applies to both named profiles, and `--displacement-scale` applies to MaterialX. Profile EXR files are linear. Leave the color space automatic, or choose linear or raw explicitly.
+The named profiles choose their own file names and formats. Use `--format` and `--pattern` with plain image export. Omitting `depth` from a plain PNG export writes resolved U8 outputs at 8 bits and higher-precision outputs at 16 bits. An explicit depth applies within the chosen format's limits. `--normal-format` applies to both named profiles, and `--displacement-scale` applies to MaterialX. Profile EXR files are linear. Leave the color space automatic, or choose linear or raw explicitly.
+
+Choose **DDS** under **Format** in Export outputs, pass `--format dds` to the CLI, or send `"format":"dds"` to `file.export` or `outputs_export` to use each output node’s **Export format** and **Mipmaps**. This works for a single graph and for batch exports. Plain export still defaults to PNG. Other file formats and named profiles keep their own encoding.
+
+- **Default** preserves the cooked channel count and precision, including half floats. The shared **Bit depth** setting (`depth`) overrides precision for all selected outputs set to Default. A specific node format selects its own storage, so a single export can mix grayscale, RGBA and block-compressed BC1, BC2 or BC3 textures. BC2 and BC3 also offer premultiplied alpha. Float textures default to linear values.
+- **Full chain** generates every level through 1 × 1. **None** writes just the original size. A count from 2 to 15 includes the original level and stops at 1 × 1 if reached sooner. Filtering happens before sRGB encoding.
+
+Use `graph.node.param` to set the zero-based menu indices `export_format` (0–13) and `mipmaps` (0–15). For example, set `export_format` to 9 for BC3 and `mipmaps` to 3 for three levels. Exporting a 1024 × 512 graph then produces a DDS with 1024 × 512, 512 × 256 and 256 × 128 images. The output settings survive saving and reopening `.sbs`, `.mcraft` and published `.mcmat` materials.
 
 | Command | Params |
 |---|---|
 | `file.exportMaterial` | `{path, graph?}` publishes the chosen source graph by SBS path or index. The default is the open graph. |
-| `material.info` | `{graph?}` reads the material interface. |
+| `material.info` | `{graph?}` reads the full material interface. Each parameter, image input and output includes a `visible` flag. Export profile reports recompute these flags for the selected preset and value overrides. |
 | `material.cook` | `{graph?, size?, preset?, values?, inputs?}` returns output dimensions and mean values. |
-| `file.export` | `{dir, graph?, profile?, size?, preset?, values?, inputs?, normalFormat?, displacementScale?}` bakes images using the selected profile. |
+| `file.export` | `{dir, graph?, format?, depth?, pattern?, outputs?, colorSpaces?, profile?, size?, preset?, values?, inputs?, normalFormat?, displacementScale?}` exports images in a selected file format or with a named profile. |
 | `file.sendToTextureCraft` | `{graph?}`: export into TextureCraft's library folder (`Documents/TextureCraft/library`), where its shelf lists it |
 | `graph.input.bind` / `graph.input.unbind` | `{identifier, resource? \| path?, linear?}` / `{identifier}`: a preview image for an input node (a mesh map exported from TextureCraft), saved in the package |
 | `file.open` | `{path}` opens `.sbs` XML or an independent `.mcraft` ZIP. Also opens a `.mcmat`'s source without a save path. Returns `warnings` for unsupported content; also in `session.inspect` as `package.warnings` |

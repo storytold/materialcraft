@@ -19,6 +19,7 @@ use materialcraft_engine::GraphTarget;
 use materialcraft_engine::core::{
     BaseParameter, ExposedParameter, Graph, MAX_SIZE_LOG2, MIN_SIZE_LOG2, NodeId, OutputFormat, ParameterInheritance, SizeMode, Value,
 };
+use materialcraft_engine::graph_visibility::GraphVisibility;
 use serde_json::{Value as JsonValue, json};
 
 /// The command parameters for `target`: every graph command carries the document and graph it edits.
@@ -41,8 +42,6 @@ struct Snapshot<'a> {
     presets: Vec<String>,
     inputs: Vec<(NodeId, String)>,
     outputs: Vec<(NodeId, String)>,
-    /// Each image input's identifier and the resource bound to it.
-    images: Vec<(String, Option<String>)>,
 }
 
 impl<'a> Snapshot<'a> {
@@ -72,10 +71,6 @@ impl<'a> Snapshot<'a> {
                 (node.id, label)
             })
             .collect();
-        let images = materialcraft_engine::material_cmds::image_inputs(graph)
-            .iter()
-            .map(|input| (input.identifier.clone(), graph.input_images.get(&input.identifier).cloned()))
-            .collect();
         Snapshot {
             graph,
             output_size: graph.output_size_function.is_none().then(|| graph.output_size_setting()),
@@ -87,7 +82,6 @@ impl<'a> Snapshot<'a> {
             presets: graph.presets.iter().map(|preset| preset.name.clone()).collect(),
             inputs: graph.nodes.iter().filter(|n| n.is_graph_port() && n.def != "output").map(|n| (n.id, materialcraft_engine::eval::identifier(n))).collect(),
             outputs,
-            images,
         }
     }
 }
@@ -303,6 +297,7 @@ fn input_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget
 
     section(ui, "graph-inputs", &super::caption::marked(tr("Input parameters"), any), |ui| {
         let tab = input_tab(ui, target, snapshot, active);
+        let visibility = GraphVisibility::new(snapshot.graph);
         if tab == InputTab::Parameters {
             super::graph_declaration::add(app, ui, target, snapshot.graph);
         }
@@ -311,11 +306,9 @@ fn input_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget
                 let _ = Text::new(tr("Right-click a node parameter > Expose as graph input")).shade(Shade::Muted).show(ui);
             }
             InputTab::Preview => {
-                input_previews(app, ui, target, snapshot);
-                if !snapshot.outputs.is_empty() {
-                    output_previews(app, ui, target, snapshot);
-                }
-                for node in snapshot.graph.nodes.iter().filter(|node| node.def == "input_value") {
+                input_previews(app, ui, target, snapshot.graph, &visibility);
+                output_previews(app, ui, target, snapshot, &visibility);
+                for node in snapshot.graph.nodes.iter().filter(|node| node.def == "input_value" && visibility.port_visible(node)) {
                     let name = materialcraft_engine::eval::identifier(node);
                     super::section::port(ui, &name, (target, node.id, "preview"), |ui| crate::value_input_editor::default_value(app, ui, target, node));
                 }
@@ -325,11 +318,7 @@ fn input_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget
         }
         let mut last_group: Option<&str> = None;
         for (row, (&(exposed, current), changed)) in snapshot.exposed.iter().zip(unsaved.iter().copied()).enumerate() {
-            if tab == InputTab::Preview
-                && !materialcraft_engine::core::visibility::visible(&exposed.visible_if, |key| {
-                    snapshot.graph.input_value(key).and_then(super::condition_number)
-                })
-            {
+            if tab == InputTab::Preview && visibility.evaluate(&exposed.visible_if) == Some(false) {
                 continue;
             }
             if last_group != Some(exposed.group.as_str()) && !exposed.group.is_empty() {
@@ -346,6 +335,7 @@ fn input_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget
                 }
             };
             ui.push_id((target, row, &exposed.id), |ui| {
+                super::caption::function_parameter(ui);
                 input_editor(app, ui, exposed, current, changed, &mut actions, |app, events| {
                     let _ = edit_commit::send(app, events, "graph.exposed.set", |value| {
                         params(target, json!({"id": exposed.id, "value": serde_json::to_value(value).unwrap_or(JsonValue::Null)}))
@@ -374,7 +364,7 @@ fn ports(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, key: &str
             &[("input_color", "Add color input"), ("input_grayscale", "Add grayscale input"), ("input_value", "Add value input")]
         };
         for (def, label) in choices {
-            if Button::new(tr(label)).show(ui).clicked() {
+            if super::add_action(ui, tr(label)) {
                 app.run("graph.port.add", params(target, json!({"def":def})));
             }
         }
@@ -386,7 +376,7 @@ fn ports(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, key: &str
                 let Some(port) = target.get(&app.session).ok().and_then(|graph| graph.node(*node).ok()).cloned() else { return };
                 super::graph_port::show_at(app, ui, target, &port, None);
                 let remove = trf("Remove {port}", &[("port", label)]);
-                if Button::new(remove).show(ui).clicked() {
+                if super::remove_action(ui, remove) {
                     app.run("graph.port.remove", params(target, json!({"id":node})));
                 }
             });
@@ -409,11 +399,23 @@ fn primary_input(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
     let _ = edit_commit::send(app, &events, "graph.primaryInput", |id| params(target, json!({"id":id})));
 }
 
-fn output_previews(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, snapshot: &Snapshot<'_>) {
+fn output_previews(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, snapshot: &Snapshot<'_>, visibility: &GraphVisibility<'_>) {
+    // Keep the original keys so activating a row after a hidden output still selects the correct node
+    let order: Vec<_> = snapshot
+        .graph
+        .nodes
+        .iter()
+        .filter(|node| node.def == "output")
+        .enumerate()
+        .filter_map(|(index, node)| visibility.port_visible(node).then_some(index))
+        .collect();
+    if order.is_empty() {
+        return;
+    }
+
     let shown = app.session.view2d.node.filter(|_| target == GraphTarget::active(&app.session));
     section(ui, "graph-output-previews", tr("Output previews"), |ui| {
-        let order: Vec<usize> = (0..snapshot.outputs.len()).collect();
-        let selection = snapshot.outputs.iter().position(|(node, _)| Some(*node) == shown).map_or_else(Selection::default, Selection::single);
+        let selection = order.iter().copied().find(|&index| Some(snapshot.outputs[index].0) == shown).map_or_else(Selection::default, Selection::single);
         let mut item = |index: &usize, _cx: &mut ItemCx<'_, '_, usize>| {
             ListRow::new(snapshot.outputs[*index].1.clone()).icon(IconSpec::svg(IconId::new("mc-node-output")))
         };
@@ -468,7 +470,7 @@ pub(super) fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: Gra
             let value = f64::from(size[axis]);
 
             // Typed physical sizes may exceed the one-metre track
-            super::caption::variable(ui, label, false);
+            super::caption::caption(ui, label, false);
             let name = format!("{label} {}", tr("physical size"));
 
             // Preserve typed precision even for values below the track step
@@ -491,7 +493,7 @@ pub(super) fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: Gra
 fn output_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot<'_>) {
     let label = tr("Output size");
     let Some((mode, size)) = graph.output_size else {
-        super::caption::line(ui, |ui| super::caption::caption(ui, label, false), |ui| driver_controls(app, ui, target, BaseParameter::OutputSize, true));
+        super::caption::variable_line(ui, label, |ui| driver_controls(app, ui, target, BaseParameter::OutputSize, true));
         Text::new(tr("Controlled by a function")).shade(Shade::Muted).show(ui);
         return;
     };
@@ -502,16 +504,13 @@ fn output_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, gra
         SizeMode::RelativeToInput => ParameterInheritance::RelativeToInput,
     };
     let effective = mode;
-    let accepts_input = !graph.images.is_empty() || current == ParameterInheritance::RelativeToInput;
+    let accepts_input =
+        current == ParameterInheritance::RelativeToInput || graph.graph.nodes.iter().any(|node| matches!(node.def.as_str(), "input_color" | "input_grayscale"));
     let mut picked = None;
-    super::caption::line(
-        ui,
-        |ui| super::caption::caption(ui, label, false),
-        |ui| {
-            driver_controls(app, ui, target, BaseParameter::OutputSize, false);
-            picked = super::parameter_control::inheritance_menu(ui, label, current, accepts_input, None).picked;
-        },
-    );
+    super::caption::variable_line(ui, label, |ui| {
+        driver_controls(app, ui, target, BaseParameter::OutputSize, false);
+        picked = super::parameter_control::inheritance_menu(ui, label, current, accepts_input, None).picked;
+    });
     if let Some(mode) = picked {
         let value = super::output_size::initial(mode);
         edit_commit::run_alone(app, "graph.outputSize", params(target, json!({"inheritance": mode, "value": value})));
@@ -527,15 +526,11 @@ fn output_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, gra
 
 fn inheritance(ui: &mut Ui, label: &str, current: ParameterInheritance, accepts_input: bool) -> Option<ParameterInheritance> {
     let mut picked = None;
-    super::caption::line(
-        ui,
-        |ui| super::caption::caption(ui, label, false),
-        |ui| {
-            if let Some(mode) = super::parameter_control::inheritance_menu(ui, label, current, accepts_input, None).picked {
-                picked = Some(mode);
-            }
-        },
-    );
+    super::caption::variable_line(ui, label, |ui| {
+        if let Some(mode) = super::parameter_control::inheritance_menu(ui, label, current, accepts_input, None).picked {
+            picked = Some(mode);
+        }
+    });
     picked
 }
 
@@ -610,27 +605,23 @@ fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
         image_context(app, ui, target);
         let mut randomize = false;
         let mut picked = None;
-        super::caption::line(
-            ui,
-            |ui| super::caption::caption(ui, tr("Random seed"), false),
-            |ui| {
-                driver_controls(app, ui, target, BaseParameter::RandomSeed, graph.seed_driven);
-                if !graph.seed_driven {
-                    randomize |= super::parameter_control::randomize_button(ui);
-                }
-                if let Some(mode) = super::parameter_control::inheritance_menu(
-                    ui,
-                    tr("Random seed"),
-                    graph.seed_mode,
-                    graph.graph.primary_input.is_some() || graph.seed_mode == ParameterInheritance::RelativeToInput,
-                    None,
-                )
-                .picked
-                {
-                    picked = Some(mode);
-                }
-            },
-        );
+        super::caption::variable_line(ui, tr("Random seed"), |ui| {
+            driver_controls(app, ui, target, BaseParameter::RandomSeed, graph.seed_driven);
+            if !graph.seed_driven {
+                randomize |= super::parameter_control::randomize_button(ui);
+            }
+            if let Some(mode) = super::parameter_control::inheritance_menu(
+                ui,
+                tr("Random seed"),
+                graph.seed_mode,
+                graph.graph.primary_input.is_some() || graph.seed_mode == ParameterInheritance::RelativeToInput,
+                None,
+            )
+            .picked
+            {
+                picked = Some(mode);
+            }
+        });
         if let Some(mode) = picked {
             edit_commit::run_alone(app, "graph.seed", params(target, json!({"inheritance": mode})));
         }
@@ -649,14 +640,22 @@ fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
 }
 
 /// Preview images of the graph's input nodes: a bitmap resource, or (desktop) an image file such as a mesh map baked in TextureCraft
-fn input_previews(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot<'_>) {
-    if graph.images.is_empty() {
+fn input_previews(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Graph, visibility: &GraphVisibility<'_>) {
+    let mut seen = std::collections::HashSet::new();
+    let images: Vec<_> = graph
+        .nodes
+        .iter()
+        .filter(|node| matches!(node.def.as_str(), "input_grayscale" | "input_color") && visibility.port_visible(node))
+        .map(materialcraft_engine::eval::identifier)
+        .filter(|id| seen.insert(id.clone()))
+        .collect();
+    if images.is_empty() {
         return;
     }
 
     section(ui, "graph-input-images", tr("Input previews"), |ui| {
-        for (id, bound) in &graph.images {
-            input_preview(app, ui, target, id, bound.as_ref(), id);
+        for id in &images {
+            input_preview(app, ui, target, id, graph.input_images.get(id), id);
         }
     });
 }
@@ -811,6 +810,48 @@ mod tests {
         kittest::{By, NodeT as _, Queryable},
     };
     use serde_json::json;
+
+    #[test]
+    fn preview_hides_conditional_ports_and_keeps_the_next_output_selectable() {
+        use materialcraft_engine::{GraphTarget, core::NodeId};
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.run("graph.exposed.add", json!({"id":"Detail","label":"Detail","default":materialcraft_engine::core::Value::Bool(false)})).unwrap();
+        for (def, name) in [("input_color", "Tint"), ("input_grayscale", "Relief"), ("input_value", "Scale"), ("output", "Pattern")] {
+            let id = app.run("graph.node.add", json!({"def":def,"params":{"identifier":name}})).unwrap()["id"].clone();
+            app.run("graph.node.port_settings", json!({"id":id,"visibleIf":"input.Detail"})).unwrap();
+        }
+        let next = app.run("graph.node.add", json!({"def":"output","params":{"identifier":"Surface"}})).unwrap();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(460.0, 1000.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+            })
+            .build_ui_state(
+                |ui, app: &mut MaterialCraftApp| {
+                    let graph = app.session.graph().unwrap().clone();
+                    let target = GraphTarget::active(&app.session);
+                    super::input_parameters(app, ui, target, &super::Snapshot::of(&graph), &graph.name, true);
+                },
+                app,
+            );
+
+        h.run();
+        h.get_by_label("Preview").click();
+        h.run();
+        for name in ["Tint", "Relief", "Scale", "Pattern"] {
+            assert!(h.query_all_by_label_contains(name).next().is_none(), "{name}");
+        }
+
+        h.get(By::new().label_contains("Surface")).click();
+        h.run();
+        assert_eq!(h.state().session.view2d.node, Some(NodeId(next["id"].as_u64().unwrap())));
+        h.get_by_role_and_label(Role::CheckBox, "Detail").click();
+        h.run();
+        for name in ["Tint", "Relief", "Scale", "Pattern"] {
+            assert!(h.query_all_by_label_contains(name).next().is_some(), "{name}");
+        }
+    }
 
     #[test]
     fn preview_conditions_and_new_ports_follow_the_pinned_owner() {

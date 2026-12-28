@@ -194,10 +194,36 @@ fn a_batch_reports_written_files_if_a_later_graph_cannot_be_exported() {
 }
 
 #[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn dds_export_from_graph_applies_compression_only_to_the_configured_output() {
+    let mut app = app();
+    let id = app.session.graph().unwrap().nodes.iter().find(|node| node.def == "output").unwrap().id;
+    app.run("graph.node.param", json!({"id":id,"param":"export_format","value":5})).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let settings = ExportSettings {
+        destination: directory.path().display().to_string(),
+        format: "dds".into(),
+        pattern: "$(identifier)".into(),
+        ..ExportSettings::default()
+    };
+    app.ui.export_tab = ExportTab::FromGraph;
+
+    assert!(export(&mut app, &settings));
+
+    let compressed = std::fs::read(directory.path().join("base_color.dds")).unwrap();
+    let plain = std::fs::read(directory.path().join("height.dds")).unwrap();
+    assert!(compressed.len() < plain.len());
+    for bytes in [compressed, plain] {
+        let image = materialcraft_engine::formats::decode(&bytes, true).unwrap();
+        assert_eq!((image.width(), image.height()), (16, 16));
+    }
+}
+
+#[test]
 fn unwired_options_say_they_are_not_available_yet() {
     let mut app = app();
     let directory = temp("unwired");
-    let planned = ExportSettings { destination: directory.display().to_string(), format: "dds".into(), ..ExportSettings::default() };
+    let planned = ExportSettings { destination: directory.display().to_string(), format: "tif".into(), ..ExportSettings::default() };
 
     app.ui.export_tab = ExportTab::FromGraph;
     assert!(!export(&mut app, &planned));

@@ -64,10 +64,10 @@ const OPEN: Family = Family { category: SURFACES, section: "OpenPBR", model: "op
 const STANDARD: Family = Family { section: "Standard Material", model: "metallicRoughness", ..OPEN };
 const TOOLS: Family = Family { category: FILTERS, section: "TextureCraft", model: "", class: "filter", features: &["imageInputs", "unwiredOutputs"] };
 const MESH: Family = Family { features: &["imageInputs", "meshMaps", "unwiredOutputs"], ..TOOLS };
-const MEASURE: Family = Family { section: "AxF", category: ADVANCED, features: &["imageInputs", "outputs", "parameters", "pixelProcessor"], ..TOOLS };
-const PIXEL: Family = Family { section: "Pixel processor", class: "texture_generator", features: &["outputs", "pixelProcessor"], ..MEASURE };
-const PATTERN: Family = Family { section: "FX-Map", features: &["outputs", "pattern"], ..PIXEL };
-const SCAN: Family = Family { category: SCANS, section: "Scan processing", features: &["imageInputs", "outputs", "normal", "pixelProcessor"], ..TOOLS };
+const MEASURE: Family = Family { section: "AxF", category: ADVANCED, model: "", features: &["imageInputs", "outputs", "parameters", "pixelProcessor"], ..OPEN };
+const PIXEL: Family = Family { section: "Pixel processor", category: ADVANCED, features: &["outputs", "pixelProcessor"], ..TOOLS };
+const PATTERN: Family = Family { section: "FX-Map", class: "texture_generator", features: &["outputs", "pattern"], ..PIXEL };
+const SCAN: Family = Family { category: SCANS, section: "Scan processing", features: &["outputs", "normal", "pixelProcessor"], ..OPEN };
 const SPECULAR: Family = Family { section: "Others", model: "specularGlossiness", ..OPEN };
 const BARE: Family = Family { category: EMPTY, section: "Others", model: "", class: "", features: &[] };
 
@@ -90,12 +90,12 @@ pub const STARTERS: &[Starter] = &[
     Starter {
         material_model: "metallicRoughnessSss",
         capabilities: &["outputs", "normal", "valueProcessor"],
-        ..STANDARD.entry(source!("scatter"), "SSS", "Two editable scale values and a scattering map.")
+        ..STANDARD.entry(source!("scatter"), "SSS", "A scattering map with numeric and toggle outputs.")
     },
     STANDARD.entry(source!("sheen"), "Sheen", "A soft reflective lobe with color and roughness."),
     Starter {
         capabilities: &["outputs", "normal", "valueProcessor"],
-        ..STANDARD.entry(source!("full"), "Complete", "Surface, transparency, emission, coat, sheen and direction channels.")
+        ..STANDARD.entry(source!("full"), "Complete", "Surface maps with coat, sheen, anisotropy and scattering controls.")
     },
     Starter {
         aspect: Some([2, 1]),
@@ -110,12 +110,7 @@ pub const STARTERS: &[Starter] = &[
     Starter {
         graph_type: "mesh_based_generator",
         capabilities: &["meshMaps", "imageInputs", "parameters", "unwiredOutputs"],
-        ..MESH.entry(source!("generator_mesh"), "Generator", "Seven input maps and grouped controls for an unwired mask.")
-    },
-    Starter {
-        section: "Sampler",
-        capabilities: &["imageInputs", "outputs"],
-        ..TOOLS.entry(source!("filter_channels"), "Filter", "Twelve connected image pairs for channel-specific effects.")
+        ..MESH.entry(source!("generator_mesh"), "Generator", "Seven mesh maps and grouped controls with an unwired output.")
     },
     Starter {
         material_model: "metallicRoughness",
@@ -141,11 +136,7 @@ pub const STARTERS: &[Starter] = &[
             "Pass through ten texture maps alongside feature and model values. AxF files cannot be read or written here.",
         )
     },
-    Starter {
-        graph_type: "filter",
-        capabilities: &["imageInputs", "outputs", "pixelProcessor"],
-        ..PIXEL.entry(source!("convolution"), "Convolution", "Sample adjacent texels from a grayscale image.")
-    },
+    PIXEL.entry(source!("convolution"), "Convolution", "Smooth a round shape with a nine-sample filter and shade it with a linear gradient."),
     PIXEL.entry(source!("loop"), "Loop", "A bounded loop creates a terraced height field."),
     Starter {
         capabilities: &["outputs", "pattern", "parameters"],
@@ -154,11 +145,11 @@ pub const STARTERS: &[Starter] = &[
     PATTERN.entry(source!("noise"), "Noise", "Scatter soft grains using a position function."),
     Starter {
         material_model: "metallicRoughness",
-        ..SCAN.entry(source!("scan_metal"), "Metallic Roughness", "Provide color and elevation images to create five metallic surface maps.")
+        ..SCAN.entry(source!("scan_metal"), "Metallic Roughness", "Adjust color and elevation to create five metallic surface maps.")
     },
     Starter {
         material_model: "specularGlossiness",
-        ..SCAN.entry(source!("scan_gloss"), "Specular Glossiness", "Provide color and elevation images to create five glossy surface maps.")
+        ..SCAN.entry(source!("scan_gloss"), "Specular Glossiness", "Adjust color and elevation to create five glossy surface maps.")
     },
     SPECULAR.entry(source!("specular"), "Specular Glossiness", "A diffuse color, reflection tint, gloss, normal and elevation."),
     Starter { material_model: "blinn", ..SPECULAR.entry(source!("highlight"), "Blinn", "Diffuse color, normal and highlight tint.") },

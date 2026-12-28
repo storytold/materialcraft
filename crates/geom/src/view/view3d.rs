@@ -91,7 +91,7 @@ pub struct View3d {
     pub uv_scale: [f32; 2],
     /// Size the material on the mesh by the graph's physical size
     pub physical_size: bool,
-    /// Material parameters that differ from their defaults, by id
+    /// Material overrides by id. An explicit default can override a graph value.
     pub material: BTreeMap<String, MaterialValue>,
     /// Ids of material parameters switched off: the shader reads them as absent
     pub disabled: BTreeSet<String>,
@@ -310,14 +310,14 @@ impl View3d {
         self.reflections_roughness = held(self.reflections_roughness, fresh.reflections_roughness, 0.0..=1.0);
         self.ambient_occlusion_opacity = held(self.ambient_occlusion_opacity, fresh.ambient_occlusion_opacity, 0.0..=1.0);
 
-        // A stored value stays only if its parameter exists, takes it and it is not the default
+        // Preserve an explicit default when it overrides a connected graph value.
         let held_values = |material: BTreeMap<String, MaterialValue>| {
             material
                 .into_iter()
                 .filter_map(|(id, value)| {
                     let parameter = MaterialParameter::of(&id)?;
                     let value = parameter.kind.accepted(value)?;
-                    (value != parameter.kind.default()).then_some((id, value))
+                    (value != parameter.kind.default() || !parameter.graph_scalar_usages().is_empty()).then_some((id, value))
                 })
                 .collect()
         };

@@ -148,8 +148,18 @@ fn moved(app: &mut MaterialCraftApp, edit: &EditEvent<Vec2>) {
 /// keeps the current preview.
 fn clicked_node(app: &mut MaterialCraftApp, id: NodeId) {
     if app.session.selection.contains(&id) && app.session.view2d.node != Some(id) {
-        app.run("view.2d", json!({"node": id.0}));
+        preview_first(app, id);
     }
+}
+
+fn preview_first(app: &mut MaterialCraftApp, id: NodeId) {
+    let slot = if app.session.graph().ok().and_then(|graph| graph.node(id).ok()).is_some_and(|node| node.def == "graph_instance") {
+        let Some((slot, _)) = super::visible_node_outputs(app, id).next() else { return };
+        slot
+    } else {
+        0
+    };
+    app.run("view.2d", json!({"node": id.0, "port": slot}));
 }
 
 /// A double click on a node previews its first output; an embedded graph opens only through its own edit action.
@@ -205,7 +215,7 @@ fn item(app: &mut MaterialCraftApp, ctx: &egui::Context, nodes: &[NodeId], id: N
         NodeEvent::Clicked { port: None, mods, .. }
             if crate::gesture::Gesture::Preview.matches(&app.ui.prefs, craft_ui::runtime::windows::os_of(ctx), app.pointer_press.graph_input(*mods)) =>
         {
-            app.run("view.2d", json!({"node": id.0, "port": 0}));
+            preview_first(app, id);
         }
         NodeEvent::Clicked { port: Some(index), .. } => {
             let Some((port, true)) = port(app, id, *index) else { return };

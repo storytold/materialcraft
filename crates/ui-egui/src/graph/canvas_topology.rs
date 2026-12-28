@@ -1,12 +1,31 @@
 use super::{WireRef, wire_id};
+use crate::MaterialCraftApp;
 use craft_ui::graph::{NodeId as GraphNodeId, PortRef, Wire};
-use materialcraft_engine::Session;
 use materialcraft_engine::core::{Graph, GraphData, GraphIndex, Node, NodeId};
-use materialcraft_engine::eval::{Port, ports_with_connections};
+use materialcraft_engine::eval::{Port, identifier, ports_with_connections};
+use materialcraft_engine::graph_visibility::GraphVisibility;
 use materialcraft_engine::nodes::PortKind;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Weak;
+
+/// Keep the original cook slots even when an earlier instance output is hidden.
+pub(crate) fn visible_node_outputs(app: &MaterialCraftApp, id: NodeId) -> impl Iterator<Item = (usize, String)> {
+    let mut hidden = HashSet::new();
+    if let Ok(graph) = app.session.graph()
+        && let Ok(node) = graph.node(id)
+        && node.def == "graph_instance"
+        && let Some((_, source)) = app.session.pkg.instance_graph(node)
+    {
+        let visibility = GraphVisibility::new(source);
+        for port in source.nodes.iter().filter(|port| port.def == "output") {
+            if !crate::properties::instance_port_visible(app, node, &visibility, port) {
+                hidden.insert(identifier(port));
+            }
+        }
+    }
+    app.session.output_ports(id).into_iter().enumerate().filter(move |(_, name)| !hidden.contains(name))
+}
 
 /// Authored and localized data for a card. Cook results can change while this stays valid.
 pub(super) struct MaterialCard {
@@ -15,13 +34,15 @@ pub(super) struct MaterialCard {
     pub def: Cow<'static, str>,
     pub inputs: Box<[Port]>,
     pub outputs: Box<[Port]>,
+    /// Original cook indices available to preview if some outputs are hidden
+    pub output_slots: Option<Box<[usize]>>,
     pub primary: Option<usize>,
     pub dot: bool,
     pub disabled: bool,
 }
 
 impl MaterialCard {
-    fn new(node: &Node, inputs: Vec<Port>, outputs: Vec<Port>) -> Self {
+    fn new(node: &Node, inputs: Vec<Port>, outputs: Vec<Port>, output_slots: Option<Box<[usize]>>) -> Self {
         let definition = materialcraft_engine::nodes::find(&node.def);
         let description = definition.map(|def| crate::i18n::tr(def.description)).filter(|text| !text.is_empty());
 
@@ -37,6 +58,7 @@ impl MaterialCard {
             def: definition.map_or_else(|| Cow::Owned(node.def.clone()), |def| Cow::Borrowed(def.id)),
             inputs: inputs.into_boxed_slice(),
             outputs: outputs.into_boxed_slice(),
+            output_slots,
             primary,
             dot: node.def == "dot",
             disabled: node.disabled,
@@ -51,6 +73,7 @@ pub(super) struct CanvasTopology {
     library: u64,
     language: craft_i18n::Lang,
     graph: Weak<GraphData>,
+    condition_preview: Option<(u64, bool)>,
     pub ids: Vec<NodeId>,
     pub rows: HashMap<NodeId, usize>,
     pub cards: Vec<MaterialCard>,
@@ -59,15 +82,18 @@ pub(super) struct CanvasTopology {
 }
 
 impl CanvasTopology {
-    pub fn matches(&self, session: &Session, graph: &Graph) -> bool {
+    pub fn matches(&self, app: &MaterialCraftApp, graph: &Graph) -> bool {
+        let session = &app.session;
         self.document == session.document_id
             && self.revision == session.revision()
             && self.library == session.library_generation()
             && self.language == crate::i18n::lang()
             && self.graph.ptr_eq(&graph.weak_snapshot())
+            && self.condition_preview.is_none_or(|state| state == (session.preview_generation(), crate::cook::preview_ready(app)))
     }
 
-    pub fn new(session: &Session, graph: &Graph) -> Self {
+    pub fn new(app: &MaterialCraftApp, graph: &Graph) -> Self {
+        let session = &app.session;
         let index = GraphIndex::new(graph);
         let mut topology = Self {
             document: session.document_id,
@@ -75,6 +101,7 @@ impl CanvasTopology {
             library: session.library_generation(),
             language: crate::i18n::lang(),
             graph: graph.weak_snapshot(),
+            condition_preview: None,
             ids: Vec::with_capacity(graph.nodes.len()),
             rows: HashMap::with_capacity(graph.nodes.len()),
             cards: Vec::with_capacity(graph.nodes.len()),
@@ -82,10 +109,11 @@ impl CanvasTopology {
             refs: Vec::with_capacity(graph.connections.len()),
         };
         for node in &graph.nodes {
-            let (inputs, outputs) = ports_with_connections(&session.pkg, node, index.incoming(node.id).iter().copied());
+            let (mut inputs, mut outputs) = ports_with_connections(&session.pkg, node, index.incoming(node.id).iter().copied());
+            let slots = if node.def == "graph_instance" { topology.instance_ports(app, node, &index, &mut inputs, &mut outputs) } else { None };
             topology.rows.entry(node.id).or_insert(topology.ids.len());
             topology.ids.push(node.id);
-            topology.cards.push(MaterialCard::new(node, inputs, outputs));
+            topology.cards.push(MaterialCard::new(node, inputs, outputs, slots));
         }
 
         for connection in &graph.connections {
@@ -101,5 +129,48 @@ impl CanvasTopology {
             topology.refs.push(reference);
         }
         topology
+    }
+
+    /// Filter the card only. Keep both ends of existing wires available for inspection and disconnection.
+    fn instance_ports(
+        &mut self,
+        app: &MaterialCraftApp,
+        node: &Node,
+        index: &GraphIndex<'_>,
+        inputs: &mut Vec<Port>,
+        outputs: &mut Vec<Port>,
+    ) -> Option<Box<[usize]>> {
+        let (_, source) = app.session.pkg.instance_graph(node)?;
+        let values = GraphVisibility::new(source);
+        let mut hidden_inputs = HashSet::new();
+        let mut hidden_outputs = HashSet::new();
+        for port in source.nodes.iter().filter(|port| port.is_graph_port()) {
+            if port.port_metadata.as_ref().is_none_or(|m| m.visible_if.is_empty()) {
+                continue;
+            }
+
+            if !node.functions.is_empty() || !node.bindings.is_empty() || !index.incoming(node.id).is_empty() {
+                self.condition_preview = Some((app.session.preview_generation(), crate::cook::preview_ready(app)));
+            }
+            if crate::properties::instance_port_visible(app, node, &values, port) {
+                continue;
+            }
+
+            let id = identifier(port);
+            if port.def == "output" {
+                hidden_outputs.insert(id);
+            } else if index.input_of(node.id, &id).is_none() {
+                hidden_inputs.insert(id);
+            }
+        }
+
+        inputs.retain(|port| !hidden_inputs.contains(&port.id));
+        if hidden_outputs.is_empty() {
+            return None;
+        }
+
+        let slots = outputs.iter().enumerate().filter_map(|(slot, port)| (!hidden_outputs.contains(&port.id)).then_some(slot)).collect();
+        outputs.retain(|port| !hidden_outputs.contains(&port.id) || index.outgoing(node.id).iter().any(|wire| wire.from_port == port.id));
+        Some(slots)
     }
 }

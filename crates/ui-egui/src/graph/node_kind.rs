@@ -381,14 +381,21 @@ impl<'a> MaterialKind<'a> {
 
         // A graph instance may expose values before its first image. The caption and thumbnail
         // describe the same output, including its own precision
-        let preview_port = result.and_then(|r| r.outputs.iter().position(|output| !output.is_value())).unwrap_or(0);
+        let preview_port = match &card.output_slots {
+            Some(slots) => slots
+                .iter()
+                .copied()
+                .find(|&slot| result.and_then(|r| r.outputs.get(slot)).is_some_and(|output| !output.is_value()))
+                .or_else(|| slots.first().copied()),
+            None => Some(result.and_then(|r| r.outputs.iter().position(|output| !output.is_value())).unwrap_or(0)),
+        };
 
         // A failed cook's fallback image or value must leave the warning visible
-        let output = result.filter(|r| r.error.is_none()).and_then(|r| r.outputs.get(preview_port));
+        let output = result.filter(|r| r.error.is_none()).and_then(|r| r.outputs.get(preview_port?));
         // Values already appear in the body. Only image outputs have a size and pixel format.
         let format = output.filter(|_| app.ui.prefs.display_node_format).and_then(|output| {
             let ([w, h], kind) = output.image_info()?;
-            let bits = result?.output_base(preview_port)?.format.bits();
+            let bits = result?.output_base(preview_port?)?.format.bits();
             let channels = if kind == materialcraft_engine::image::Kind::Gray { "L" } else { "C" };
             Some(format!("{w}x{h} - {channels}{bits}"))
         });
@@ -405,7 +412,7 @@ impl<'a> MaterialKind<'a> {
             graphite,
             footer,
             error: result.and_then(|r| r.error.clone()),
-            rendered: result.map(|r| (NodeThumb { cook: r.key, port: preview_port }, r.outputs.clone())),
+            rendered: result.zip(preview_port).map(|(r, port)| (NodeThumb { cook: r.key, port }, r.outputs.clone())),
             texture: OnceCell::new(),
             face: CardFace::default(),
             dragging: Cell::new(false),
@@ -460,13 +467,61 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn instance_conditions_keep_wires_and_preview_the_first_visible_output() {
+        use crate::graph::canvas_topology::CanvasTopology;
+        use materialcraft_engine::core::Value;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.exposed.add", json!({"id":"enabled","default":Value::Bool(true)})).unwrap();
+        app.run("graph.node.add", json!({"def":"input_value","params":{"identifier":"mode","default":Value::Int(0)}})).unwrap();
+        for (def, name) in [("input_color", "tint"), ("input_grayscale", "height"), ("output", "detail"), ("output", "mask")] {
+            let id = app.run("graph.node.add", json!({"def":def,"params":{"identifier":name}})).unwrap()["id"].clone();
+            app.run("graph.node.port_settings", json!({"id":id,"visibleIf":"input.enabled && input.mode == 1"})).unwrap();
+        }
+        app.run("graph.node.add", json!({"def":"output","params":{"identifier":"base"}})).unwrap();
+        app.run("file.new", json!({"name":"Parent","template":"empty","size":16})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document":0,"graph":"Source"})).unwrap()["id"].as_u64().unwrap());
+        let topology = |app: &MaterialCraftApp| CanvasTopology::new(app, app.session.graph().unwrap());
+        let names = |ports: &[materialcraft_engine::eval::Port]| ports.iter().map(|port| port.id.clone()).collect::<Vec<_>>();
+        app.session.cook();
+
+        let hidden = topology(&app);
+        let card = &hidden.cards[hidden.rows[&instance]];
+        assert_eq!(names(&card.inputs), ["mode"]);
+        assert_eq!(names(&card.outputs), ["base"]);
+        let kind = MaterialKind::new(&app, instance, card, true);
+        let slot = kind.rendered.unwrap().0.port;
+        assert_eq!(app.session.output_ports(instance)[slot], "base");
+        assert_eq!(crate::graph::visible_node_outputs(&app, instance).collect::<Vec<_>>(), [(slot, "base".to_owned())]);
+
+        app.run("graph.node.param", json!({"id":instance,"param":"mode","value":1})).unwrap();
+        let shown = topology(&app);
+        let card = &shown.cards[shown.rows[&instance]];
+        assert_eq!(names(&card.inputs), app.session.input_ports(instance));
+        assert_eq!(names(&card.outputs), app.session.output_ports(instance));
+        let input = app.run("graph.node.add", json!({"def":"uniform"})).unwrap();
+        let output = app.run("graph.node.add", json!({"def":"output"})).unwrap();
+        app.run("graph.connect", json!({"from":input["id"],"to":instance,"toPort":"tint"})).unwrap();
+        app.run("graph.connect", json!({"from":instance,"fromPort":"mask","to":output["id"]})).unwrap();
+        app.run("graph.node.param", json!({"id":instance,"param":"enabled","value":false})).unwrap();
+
+        let connected = topology(&app);
+        let card = &connected.cards[connected.rows[&instance]];
+        assert_eq!(names(&card.inputs), ["mode", "tint"]);
+        assert_eq!(names(&card.outputs), ["mask", "base"]);
+        assert_eq!(connected.wires.len(), app.session.graph().unwrap().connections.len());
+        assert_eq!(crate::graph::visible_node_outputs(&app, instance).collect::<Vec<_>>(), [(slot, "base".to_owned())]);
+    }
+
+    #[test]
     fn node_format_omits_empty_values_and_failed_image_fallbacks() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
         let text = json!({"def": "input_value", "params": {"default": {"t": "text", "v": ""}}});
         let empty = NodeId(app.run("graph.node.add", text).unwrap()["id"].as_u64().unwrap());
         let image = NodeId(app.run("graph.node.add", json!({"def": "uniform"})).unwrap()["id"].as_u64().unwrap());
         app.session.cook();
-        let topology = crate::graph::canvas_topology::CanvasTopology::new(&app.session, app.session.graph().unwrap());
+        let topology = crate::graph::canvas_topology::CanvasTopology::new(&app, app.session.graph().unwrap());
         let card = |app: &MaterialCraftApp, id| MaterialKind::new(app, id, &topology.cards[topology.rows[&id]], true);
 
         assert!(app.session.cooked.nodes[&empty].outputs[0].is_value());

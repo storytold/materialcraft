@@ -483,10 +483,13 @@ fn export_format_accepts_a_leading_dot_and_any_case() {
     let source = package(&dir, "a.sbs");
     let folder = dir.join("out");
     std::fs::create_dir_all(&folder).unwrap();
-    let got = invoke([OsString::from("export"), source.into(), folder.clone().into(), "--format".into(), ".PNG".into(), "--size".into(), "16".into()]);
-    assert_eq!(got.code, 0, "{}", got.err);
-    let wrote_png = std::fs::read_dir(&folder).unwrap().any(|e| e.unwrap().path().extension().is_some_and(|x| x.eq_ignore_ascii_case("png")));
-    assert!(wrote_png, "a png is written for --format .PNG");
+    for extension in [".PNG", ".DdS"] {
+        let got =
+            invoke([OsString::from("export"), source.clone().into(), folder.clone().into(), "--format".into(), extension.into(), "--size".into(), "16".into()]);
+        assert_eq!(got.code, 0, "{}", got.err);
+        let wrote_file = std::fs::read_dir(&folder).unwrap().any(|e| e.unwrap().path().extension().is_some_and(|x| x.eq_ignore_ascii_case(&extension[1..])));
+        assert!(wrote_file, "a file is written for --format {extension}");
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

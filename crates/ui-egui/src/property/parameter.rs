@@ -303,10 +303,9 @@ pub(super) fn slider<'a>(label: &str, value: f64, range: std::ops::RangeInclusiv
 /// Where a row's actions go: drawn at the end of its caption line.
 pub(crate) type Actions<'s> = &'s mut dyn FnMut(&mut Ui);
 
-/// A Properties row of one number: `caption` over a slider of `range` showing `decimals` places. The rows that are not
-/// node parameters (sizes, seeds) share it, so every slider in the panel has one layout.
+/// One slider in a compound editor, such as a parent size axis or a gradient midpoint.
 pub(super) fn slider_row(ui: &mut Ui, caption: &str, value: f64, range: std::ops::RangeInclusive<f64>, decimals: usize) -> EditEvents<f64> {
-    super::caption::variable(ui, caption, false);
+    super::caption::caption(ui, caption, false);
     super::slider_events(ui, |ui| slider(caption, value, range, decimals).show(ui))
 }
 
@@ -460,7 +459,7 @@ fn literal_at(
     // The checkbox uses its visible caption as its accessible name, without an unsaved mark
     match current {
         Value::Bool(value) => {
-            let events = line(ui, |ui| super::caption::checkbox(ui, label, *value, true), &mut *actions).unwrap_or_default();
+            let events = line(ui, |ui| super::caption::checkbox_control(ui, label, *value, true), &mut *actions).unwrap_or_default();
             send(app, out, &events, |shown| json!(shown));
             return;
         }

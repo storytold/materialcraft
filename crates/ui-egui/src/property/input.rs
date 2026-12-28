@@ -102,7 +102,7 @@ pub(super) fn input_editor(
             if let Value::Bool(value) = current
                 && exposed.widget.as_ref().is_none_or(|w| w.name != "enumbuttons")
             {
-                let line = super::caption::line(ui, |ui| super::caption::checkbox(ui, label.clone(), *value, true), &mut *actions);
+                let line = super::caption::line(ui, |ui| super::caption::checkbox_control(ui, label.clone(), *value, true), &mut *actions);
                 return line.unwrap_or_default().map(Value::Bool);
             }
 
@@ -200,7 +200,7 @@ pub(super) fn input_control(
             let field = slider(ui, exposed, label.as_str(), f64::from(*value), true, false).layout(SliderFieldLayout::Inline);
             super::slider_events(ui, |ui| field.show(ui)).map(|shown| Value::Int(shown.round() as i32))
         }
-        Value::Bool(value) => super::caption::checkbox(ui, label.clone(), *value, true).map(Value::Bool),
+        Value::Bool(value) => super::caption::checkbox_control(ui, label.clone(), *value, true).map(Value::Bool),
         Value::Text(text) => {
             let field = TextField::new(label.clone(), Bind::given(text.clone())).sizing(Sizing::FillWidth);
             let multiline = exposed.widget.as_ref().is_some_and(|widget| widget.options.iter().any(|(name, value)| name == "multiline" && value == "1"));

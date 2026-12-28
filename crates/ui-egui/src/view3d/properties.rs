@@ -289,24 +289,28 @@ fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "pitch", &number_row(ui, "Pitch (degrees)", pitch, -89.0..=89.0, 0.5, true));
         set(app, "distance", &number_row(ui, "Distance", distance, View3d::DISTANCE, 0.05, true));
         let limit = app.session.camera.sanitized().pan_limit;
-        for (axis, label) in ["Target X", "Target Y", "Target Z"].into_iter().enumerate() {
-            let target = app.session.view3d.target;
-            send(app, &number_row(ui, label, target[axis], -limit..=limit, 0.01, limit > 0.0), |value| {
-                let mut updated = target;
-                updated[axis] = *value;
-                json!({"target":updated})
-            });
-        }
+        caption::compound(ui, |ui| {
+            for (axis, label) in ["Target X", "Target Y", "Target Z"].into_iter().enumerate() {
+                let target = app.session.view3d.target;
+                send(app, &number_row(ui, label, target[axis], -limit..=limit, 0.01, limit > 0.0), |value| {
+                    let mut updated = target;
+                    updated[axis] = *value;
+                    json!({"target":updated})
+                });
+            }
+        });
     });
 }
 
 fn resolution_fields(app: &mut MaterialCraftApp, ui: &mut Ui, render_resolution: [u32; 2], render_scale: u32, enabled: bool, editable: bool) {
     let sides = (View3d::MIN_RENDER_SIDE as f32)..=(View3d::MAX_RENDER_SIDE as f32);
     let [width, height] = render_resolution;
-    let widths = number_row(ui, "Render width", width as f32, sides.clone(), 4.0, editable);
-    send(app, &widths, |width| json!({"renderResolution": [width.round() as u32, height]}));
-    let heights = number_row(ui, "Render height", height as f32, sides, 4.0, editable);
-    send(app, &heights, |height| json!({"renderResolution": [width, height.round() as u32]}));
+    caption::compound(ui, |ui| {
+        let widths = number_row(ui, "Render width", width as f32, sides.clone(), 4.0, editable);
+        send(app, &widths, |width| json!({"renderResolution": [width.round() as u32, height]}));
+        let heights = number_row(ui, "Render height", height as f32, sides, 4.0, editable);
+        send(app, &heights, |height| json!({"renderResolution": [width, height.round() as u32]}));
+    });
     let scales = View3d::RENDER_SCALES.iter().map(|&scale| Entry::new(scale, trf("{scale} %", &[("scale", &scale)]))).collect();
     let scale = choice(ui, "Render resolution scale", &render_scale, scales, None, enabled);
     send(app, &scale, |value| json!({"renderScale": value, "overrideResolution": true}));
@@ -356,22 +360,24 @@ fn environment(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     set(app, "envEnabled", &checkbox(ui, "Enabled", env_enabled, true));
     set(app, "exposure", &slider(ui, "Exposure", exposure, View3d::EXPOSURE, None, 2, true));
-    caption::variable(ui, tr("Rotation Angle"), false);
-    Row::new().show(ui, |ui, _| {
-        // The panorama starts a quarter turn before the dial’s noon position
-        let degrees = f64::from(env_rotation);
-        let needle = (degrees - 90.0).rem_euclid(360.0);
-        let dial = AngleDial::new(Bind::given(needle))
-            .label(tr("Rotation Angle"))
-            .orientation(AngleOrientation::Clockwise)
-            .range(0.0..=360.0)
-            .value_text(format!("{}°", env_rotation))
-            .show(ui);
-        set(app, "envRotation", &dial.events.map(|next| degrees + (next - needle + 180.0).rem_euclid(360.0) - 180.0));
-        Stack::new().show(ui, |ui, _| {
-            let turns = slider(ui, "Turns", env_rotation / 360.0, 0.0..=1.0, None, 3, true);
-            send(app, &turns, |value| json!({"envRotation": f64::from(*value) * 360.0}));
-            set(app, "envRotation", &slider(ui, "Degrees", env_rotation, 0.0..=360.0, None, 2, true));
+    caption::compound(ui, |ui| {
+        caption::caption(ui, tr("Rotation Angle"), false);
+        Row::new().show(ui, |ui, _| {
+            // The panorama starts a quarter turn before the dial’s noon position
+            let degrees = f64::from(env_rotation);
+            let needle = (degrees - 90.0).rem_euclid(360.0);
+            let dial = AngleDial::new(Bind::given(needle))
+                .label(tr("Rotation Angle"))
+                .orientation(AngleOrientation::Clockwise)
+                .range(0.0..=360.0)
+                .value_text(format!("{}°", env_rotation))
+                .show(ui);
+            set(app, "envRotation", &dial.events.map(|next| degrees + (next - needle + 180.0).rem_euclid(360.0) - 180.0));
+            Stack::new().show(ui, |ui, _| {
+                let turns = slider(ui, "Turns", env_rotation / 360.0, 0.0..=1.0, None, 3, true);
+                send(app, &turns, |value| json!({"envRotation": f64::from(*value) * 360.0}));
+                set(app, "envRotation", &slider(ui, "Degrees", env_rotation, 0.0..=360.0, None, 2, true));
+            });
         });
     });
     let current = &app.session.view3d.environment;
@@ -431,20 +437,22 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         ..
     } = app.session.view3d;
     let gpu = app.viewport_gpu_available() && !app.view3d.material_map_limit;
-    set(app, "pathTracer", &checkbox(ui, "Path tracing", path_tracer, gpu));
-    if app.view3d.material_map_limit {
-        note(
-            ui,
-            tr(
-                "This material exceeds the GPU limit of four RGB and six scalar maps. CPU rendering keeps all inputs. Path tracing and ground reflections are unavailable for this frame.",
-            ),
-        );
-    } else if !gpu {
-        note(ui, tr("CPU rendering is active. Path tracing, target samples and ground reflections require a compatible GPU. Saved settings are retained."));
-    }
-    if app.session.view3d.override_resolution {
-        note(ui, tr("The camera currently overrides the renderer resolution."));
-    }
+    plain_page(ui, |ui| {
+        set(app, "pathTracer", &checkbox(ui, "Path tracing", path_tracer, gpu));
+        if app.view3d.material_map_limit {
+            note(
+                ui,
+                tr(
+                    "This material exceeds the GPU limit of four RGB and six scalar maps. CPU rendering keeps all inputs. Path tracing and ground reflections are unavailable for this frame.",
+                ),
+            );
+        } else if !gpu {
+            note(ui, tr("CPU rendering is active. Path tracing, target samples and ground reflections require a compatible GPU. Saved settings are retained."));
+        }
+        if app.session.view3d.override_resolution {
+            note(ui, tr("The camera currently overrides the renderer resolution."));
+        }
+    });
     let path_tracer = gpu && path_tracer;
 
     section(ui, "view3d-render-resolution", tr("Resolution"), |ui| {
@@ -552,45 +560,48 @@ fn material_input(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, id: &st
 fn material(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize) {
     let Some(view) = super::material_view(app).as_material(index) else { return };
 
-    if let Some(added) = index.checked_sub(1).and_then(|added| view.materials.get(added)) {
-        let _ = caption::field(ui, tr("Material name")).show(ui, |ui, _| {
-            let events = TextField::new(tr("Material name"), Bind::given(added.name.clone())).sizing(Sizing::FillWidth).show(ui).events;
-            let _ = crate::edit_commit::commit_only(app, &events, "view.3d", |name| for_material(index, json!({"materialName": name})));
-        });
-    }
+    plain_page(ui, |ui| {
+        if let Some(added) = index.checked_sub(1).and_then(|added| view.materials.get(added)) {
+            let _ = caption::field(ui, tr("Material name")).show(ui, |ui, _| {
+                let events = TextField::new(tr("Material name"), Bind::given(added.name.clone())).sizing(Sizing::FillWidth).show(ui).events;
+                let _ = crate::edit_commit::commit_only(app, &events, "view.3d", |name| for_material(index, json!({"materialName": name})));
+            });
+        }
 
-    note(ui, tr("Shader, values and channel switches apply to this material."));
-    if index == 0
-        && let Some(model) = super::pinned_material::graph_model(app)
-    {
-        let follow = checkbox(ui, "Use graph material model", view.follow_graph_model, true);
-        set(app, "followGraphModel", &follow);
-        note(ui, crate::i18n::trf("Graph model · {model}. Choosing a shader overrides it.", &[("model", &tr(model.label()))]));
-    }
-    let shaders = Shader::ALL.iter().map(|&shader| Entry::new(shader, tr(shader.label()))).collect();
-    let shader = choice(ui, "Shader", &view.shader, shaders, None, true);
-    send(app, &shader, |shader| for_material(index, json!({"shader": shader.id()})));
-    note(ui, tr("All materials share graph assignments, UVs, height settings, normal convention and mesh diagnostics."));
-    if view.shader == Shader::MeshInfo {
-        let shown = MeshInfo::ALL.iter().map(|&shown| Entry::new(shown, tr(shown.label()))).collect();
-        set(app, "meshInfo", &choice(ui, "Shown on the mesh", &view.mesh_info, shown, None, true).map(|shown| shown.id()));
-    }
+        note(ui, tr("Shader, values and channel switches apply to this material."));
+        if index == 0
+            && let Some(model) = super::pinned_material::graph_model(app)
+        {
+            let follow = checkbox(ui, "Use graph material model", view.follow_graph_model, true);
+            set(app, "followGraphModel", &follow);
+            note(ui, crate::i18n::trf("Graph model · {model}. Choosing a shader overrides it.", &[("model", &tr(model.label()))]));
+        }
+        let shaders = Shader::ALL.iter().map(|&shader| Entry::new(shader, tr(shader.label()))).collect();
+        let shader = choice(ui, "Shader", &view.shader, shaders, None, true);
+        send(app, &shader, |shader| for_material(index, json!({"shader": shader.id()})));
+        note(ui, tr("All materials share graph assignments, UVs, height settings, normal convention and mesh diagnostics."));
+        if view.shader == Shader::MeshInfo {
+            let shown = MeshInfo::ALL.iter().map(|&shown| Entry::new(shown, tr(shown.label()))).collect();
+            set(app, "meshInfo", &choice(ui, "Shown on the mesh", &view.mesh_info, shown, None, true).map(|shown| shown.id()));
+        }
 
-    if view.shader.shows_height() {
-        let techniques = HeightTechnique::ALL.iter().map(|&technique| Entry::new(technique, tr(technique.label()))).collect();
-        set(app, "technique", &choice(ui, "Height technique", &view.technique, techniques, None, true).map(|technique| technique.id()));
-    }
+        if view.shader.shows_height() {
+            let techniques = HeightTechnique::ALL.iter().map(|&technique| Entry::new(technique, tr(technique.label()))).collect();
+            set(app, "technique", &choice(ui, "Height technique", &view.technique, techniques, None, true).map(|technique| technique.id()));
+        }
 
-    if view.uses("geometryNormal") || view.uses("coatNormal") {
-        set(app, "normalYFlip", &checkbox(ui, "Flip normal map Y (DirectX)", view.normal_y_flip, true));
-    }
-
+        if view.uses("geometryNormal") || view.uses("coatNormal") {
+            set(app, "normalYFlip", &checkbox(ui, "Flip normal map Y (DirectX)", view.normal_y_flip, true));
+        }
+    });
     section(ui, "view3d-uvs", tr("UVs"), |ui| {
         set(app, "tiling", &repeats(ui, "Tiling", view.tiling));
         set(app, "physicalSize", &checkbox(ui, "Enable physical size from graph", view.physical_size, true));
         let [across, down] = view.uv_scale;
-        send(app, &repeats(ui, "UV scale U", across), |across_now| json!({"uvScale": [across_now, down]}));
-        send(app, &repeats(ui, "UV scale V", down), |down_now| json!({"uvScale": [across, down_now]}));
+        caption::compound(ui, |ui| {
+            send(app, &repeats(ui, "UV scale U", across), |across_now| json!({"uvScale": [across_now, down]}));
+            send(app, &repeats(ui, "UV scale V", down), |down_now| json!({"uvScale": [across, down_now]}));
+        });
     });
 
     // The assigned outputs, by usage: a parameter with one shows where its image comes from
@@ -618,25 +629,27 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize) {
         });
     }
 
-    if listed.is_empty() {
-        let _ = Text::new(tr("This shader has no parameters")).shade(Shade::Muted).show(ui);
-    }
-    if index == 0 {
-        note(ui, tr("Resetting the default material also clears shared graph assignments."));
-    }
-    Row::new().show(ui, |ui, _| {
-        if Button::new(tr("Reset Common Parameters")).show(ui).clicked() {
-            app.run("view.3d.resetMaterial", for_material(index, json!({"common": true})));
+    plain_page(ui, |ui| {
+        if listed.is_empty() {
+            let _ = Text::new(tr("This shader has no parameters")).shade(Shade::Muted).show(ui);
         }
-
-        if Button::new(tr("Reset Material")).show(ui).clicked() {
-            app.run("view.3d.resetMaterial", for_material(index, json!({})));
-
-            // Every material shares the assigned outputs: only the default's reset clears them
-            if index == 0 {
-                app.run("view.3d.clear", json!({}));
+        if index == 0 {
+            note(ui, tr("Resetting the default material also clears shared graph assignments."));
+        }
+        Row::new().show(ui, |ui, _| {
+            if Button::new(tr("Reset Common Parameters")).show(ui).clicked() {
+                app.run("view.3d.resetMaterial", for_material(index, json!({"common": true})));
             }
-        }
+
+            if Button::new(tr("Reset Material")).show(ui).clicked() {
+                app.run("view.3d.resetMaterial", for_material(index, json!({})));
+
+                // Every material shares the assigned outputs: only the default's reset clears them
+                if index == 0 {
+                    app.run("view.3d.clear", json!({}));
+                }
+            }
+        });
     });
 }
 
@@ -657,38 +670,40 @@ fn parameter_row(
     let mut switched = EditEvents::default();
     let mut changed = EditEvents::default();
 
-    // Match the row layout so the control gets the space left by the checkbox
-    Row::new().show(ui, |ui, _| {
-        Field::new(name.clone()).side(SideLabel::new().kind(LabelKind::Hidden)).sizing(Sizing::Content).show(ui, |ui, _| {
-            let check = Checkbox::new(Bind::given(enabled)).label(name.clone()).tooltip(tr("Use this parameter; off reads as if the material had none"));
-            switched = crate::toolbar::checkbox::indicator(ui, check, enabled);
-        });
-        Stack::new().fill_width().show(ui, |ui, _| {
-            if !parameter.rendered {
-                let reason = match parameter.id {
-                    "phongTessellation" | "phongTessellationFactor" => {
-                        tr("Stored only. Mesh subdivision supports height displacement without Phong smoothing.")
-                    }
-                    _ => tr("Stored only. Neither renderer traces spectral dispersion."),
-                };
-                note(ui, reason);
-            } else if parameter.id == "transmissionDepth" {
-                note(ui, tr("Absorption uses a one-unit slab approximation. Thin walls use only the transmission tint."));
-            } else if parameter.id == "subsurfaceRadius" {
-                note(ui, tr("Radius and anisotropy approximate light passing through the surface."));
-            }
-            if let Some(binding) = assigned.iter().find(|binding| Some(binding.channel.id()) == parameter.usage) {
-                if parameter.group == "Subsurface" && !view.sss {
-                    note(ui, tr("Subsurface maps are off in Renderer settings. The material uses its local value."));
+    // Keep the switch, parameter and assignment notes in a single row
+    caption::compound(ui, |ui| {
+        Row::new().show(ui, |ui, _| {
+            Field::new(name.clone()).side(SideLabel::new().kind(LabelKind::Hidden)).sizing(Sizing::Content).show(ui, |ui, _| {
+                let check = Checkbox::new(Bind::given(enabled)).label(name.clone()).tooltip(tr("Use this parameter; off reads as if the material had none"));
+                switched = crate::toolbar::checkbox::indicator(ui, check, enabled);
+            });
+            Stack::new().fill_width().show(ui, |ui, _| {
+                if !parameter.rendered {
+                    let reason = match parameter.id {
+                        "phongTessellation" | "phongTessellationFactor" => {
+                            tr("Stored only. Mesh subdivision supports height displacement without Phong smoothing.")
+                        }
+                        _ => tr("Stored only. Neither renderer traces spectral dispersion."),
+                    };
+                    note(ui, reason);
+                } else if parameter.id == "transmissionDepth" {
+                    note(ui, tr("Absorption uses a one-unit slab approximation. Thin walls use only the transmission tint."));
+                } else if parameter.id == "subsurfaceRadius" {
+                    note(ui, tr("Radius and anisotropy approximate light passing through the surface."));
                 }
-                caption::field(ui, tr(parameter.label)).enabled(enabled).show(ui, |ui, _| {
-                    let _ = Icon::new(IconSpec::svg(IconId::new("mc-flow"))).show(ui);
-                    let _ = Text::new(tr(binding.channel.label())).shade(Shade::Muted).show(ui);
-                });
-                assignment_info(app, ui, binding);
-            } else {
-                changed = parameter_control(app, ui, index, parameter, value, enabled);
-            }
+                if let Some(binding) = assigned.iter().find(|binding| Some(binding.channel.id()) == parameter.usage) {
+                    if parameter.group == "Subsurface" && !view.sss {
+                        note(ui, tr("Subsurface maps are off in Renderer settings. The material uses its local value."));
+                    }
+                    caption::field(ui, tr(parameter.label)).enabled(enabled).show(ui, |ui, _| {
+                        let _ = Icon::new(IconSpec::svg(IconId::new("mc-flow"))).show(ui);
+                        let _ = Text::new(tr(binding.channel.label())).shade(Shade::Muted).show(ui);
+                    });
+                    assignment_info(app, ui, binding);
+                } else {
+                    changed = parameter_control(app, ui, index, parameter, value, enabled);
+                }
+            });
         });
     });
     send(app, &switched, |on| for_material(index, json!({"channels": {parameter.id: on}})));
@@ -849,6 +864,8 @@ mod tests {
         harness.run_steps(2);
         harness.key_press(Key::Enter);
         harness.run_steps(3);
+        harness.get_by_role_and_label(Role::Button, "Reset Material").scroll_to_me();
+        harness.run();
         harness.get_by_role_and_label(Role::Button, "Reset Material").click();
         harness.run_steps(4);
 

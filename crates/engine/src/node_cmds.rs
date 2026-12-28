@@ -122,10 +122,7 @@ fn add(session: &mut Session, parameters: &J) -> Result<J> {
                     .ok_or_else(|| bad("graph.node.add", "default must be a scalar or vector value"))?
             } else {
                 let parameter = catalog.param(identifier).ok_or_else(|| bad("graph.node.add", format!("`{definition}` has no parameter `{identifier}`")))?;
-                parameter
-                    .default
-                    .coerce_json(value)
-                    .ok_or_else(|| bad("graph.node.add", format!("`{identifier}` takes a {}", parameter.default.type_name())))?
+                catalog_value("graph.node.add", &definition, parameter, value)?
             };
 
             crate::graph_validation::value(&value).map_err(|error| bad("graph.node.add", error))?;
@@ -170,6 +167,21 @@ fn add(session: &mut Session, parameters: &J) -> Result<J> {
         session.selection = vec![id];
         Ok(json!({"id": id.0}))
     })
+}
+
+fn catalog_value(command: &str, definition: &str, parameter: &materialcraft_nodes::ParameterDefinition, supplied: &J) -> Result<Value> {
+    let name = parameter.id;
+    let value = parameter.default.coerce_json(supplied).ok_or_else(|| bad(command, format!("`{name}` takes a {}", parameter.default.type_name())))?;
+    if definition == "output"
+        && matches!(name, "export_format" | "mipmaps")
+        && let Value::Enum(index) = &value
+        && parameter.options.get(*index as usize).is_none()
+    {
+        let last = parameter.options.len().saturating_sub(1);
+        return Err(bad(command, format!("`{name}` must be a menu index from 0 to {last}, got {index}")));
+    }
+
+    Ok(value)
 }
 
 fn set_node_parameter(node: &mut materialcraft_core::Node, key: String, value: Value) {
@@ -627,10 +639,7 @@ fn set_param(session: &mut Session, parameters: &J) -> Result<J> {
     } else {
         let definition = materialcraft_nodes::find(&node.def).ok_or_else(|| bad("graph.node.param", format!("unknown node `{}`", node.def)))?;
         let descriptor = definition.param(&parameter).ok_or_else(|| bad("graph.node.param", format!("`{}` has no parameter `{parameter}`", node.def)))?;
-        let mut value = descriptor
-            .default
-            .coerce_json(supplied)
-            .ok_or_else(|| bad("graph.node.param", format!("`{parameter}` takes a {}", descriptor.default.type_name())))?;
+        let mut value = catalog_value("graph.node.param", &node.def, descriptor, supplied)?;
         if let Value::Enum(i) = &mut value
             && !descriptor.options.is_empty()
         {

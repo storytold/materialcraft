@@ -195,12 +195,13 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             let inset = if body.width() < 580.0 { pad } else { pad + tokens.space.gap.section };
             let width = if function { body.width() - 2.0 * inset } else { 285.0_f32.min(body.width() * 0.42) };
             let right = Rect::from_min_max(pos2(body.right() - width - inset, body.top() + pad), body.max - vec2(inset, pad));
-            let mut activated = false;
-            if !function {
+            let (activated, details) = if function {
+                (false, None)
+            } else {
                 let left = Rect::from_min_max(body.min + vec2(inset, pad), pos2(right.left() - 2.0 * inset, body.bottom() - pad));
-                activated = gallery::show(app, ui, left, &mut draft, &cards);
-            }
-            let (create, cancel) = form(app, ui, right, &mut draft, &cards);
+                gallery::show(app, ui, left, &mut draft, &cards)
+            };
+            let (create, cancel) = form(app, ui, right, &mut draft, &cards, details);
             (activated || create, cancel)
         });
 
@@ -220,7 +221,14 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     app.ui.windows.new_graph = open;
 }
 
-fn form(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, draft: &mut NewGraph, cards: &[CatalogEntry]) -> (bool, bool) {
+fn form(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    rect: Rect,
+    draft: &mut NewGraph,
+    cards: &[CatalogEntry],
+    details: Option<gallery::Details<'_>>,
+) -> (bool, bool) {
     let tokens = &Env::of(ui).tokens;
     let control = tokens.size.control.sm.max(19.0);
     let rows = if draft.kind == GraphKind::Function && cards.len() == 1 { 3.0 } else { 4.0 };
@@ -229,9 +237,9 @@ fn form(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, draft: &mut NewGrap
     let field = |row: usize| slot(row).translate(vec2(0.0, control + tokens.space.gap.section));
 
     Text::new(tr("Graph name")).role(TypeRole::BodyStrong).show_at(ui, slot(0));
-    gallery::help(ui, slot(0), "name", tr("Graph name help"), |ui| {
+    gallery::show_help(ui, slot(0), app, details, |ui| {
         Text::new(tr("Leave the name empty to generate one. A name already used in the package gets a number.")).show(ui);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
             if craft_ui::buttons::Button::new(tr("Learn more")).show(ui).clicked()
                 && let Some(url) = crate::help_links::url("ui.help.docs")
             {

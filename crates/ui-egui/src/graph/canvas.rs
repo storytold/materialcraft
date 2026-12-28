@@ -216,8 +216,8 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let graphite = crate::appearance::is_graphite(&Env::of(ui));
     // Hold one snapshot for the whole pass so the kinds can borrow their authored data
     let Ok(graph) = app.session.graph() else { return };
-    if app.graph.material_topology.as_ref().is_none_or(|cached| !cached.matches(&app.session, graph)) {
-        app.graph.material_topology = Some(Arc::new(CanvasTopology::new(&app.session, graph)));
+    if app.graph.material_topology.as_ref().is_none_or(|cached| !cached.matches(app, graph)) {
+        app.graph.material_topology = Some(Arc::new(CanvasTopology::new(app, graph)));
         app.graph.material_view = None;
     }
     let Some(topology) = app.graph.material_topology.clone() else { return };

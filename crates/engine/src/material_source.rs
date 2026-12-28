@@ -18,7 +18,7 @@ impl MaterialSource {
         }
         node.usage_bindings()
             .into_iter()
-            .find(|usage| materialcraft_core::MaterialChannel::from_id(&usage.name) == Some(channel) && Self::component_mask(usage).is_some())
+            .find(|usage| materialcraft_core::MaterialChannel::from_usage(&usage.name) == Some(channel) && Self::component_mask(usage).is_some())
     }
 
     pub fn component_mask(usage: &materialcraft_core::UsageBinding) -> Option<&'static str> {

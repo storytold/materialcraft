@@ -1,5 +1,4 @@
-use craft_behavior::{ColumnWidth, IconId};
-use craft_ui::buttons::Button;
+use craft_behavior::ColumnWidth;
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing, Trigger};
 use craft_ui::display::Text;
 use craft_ui::layout_components::Grid;
@@ -10,7 +9,7 @@ use materialcraft_engine::GraphTarget;
 use materialcraft_engine::core::{Node, Value, ValueType};
 use serde_json::json;
 
-use crate::{MaterialCraftApp, edit_commit, i18n::tr};
+use crate::{MaterialCraftApp, edit_commit, i18n::tr, properties::caption};
 
 /// The entries of a value-type menu: the index into `ValueType::ALL` stands for the type.
 fn type_entries() -> Vec<Entry<usize>> {
@@ -33,9 +32,8 @@ pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarg
         tr("Value inputs"),
         |ui| {
             let label = tr("Add value input");
-            let add =
-                crate::toolbar::option_button(IconId::new("plus")).label(label).tooltip(label).enabled(node.input_values.len() < MAX_VALUE_INPUTS).show(ui);
-            if let Some(index) = Menu::new(label).opened_by(&add.response, Trigger::Press).pick(ui, &type_entries()).picked {
+            let add = crate::properties::add_control(ui, label, node.input_values.len() < MAX_VALUE_INPUTS);
+            if let Some(index) = Menu::new(label).opened_by(&add, Trigger::Press).pick(ui, &type_entries()).picked {
                 picked = ValueType::ALL.get(index).copied();
             }
         },
@@ -51,16 +49,14 @@ pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarg
                     let params =
                         |key: &str, value: serde_json::Value| json!({"document":target.document,"graph":target.graph,"id":node.id,"name":name,key:value});
                     let label = tr("Input name");
-                    crate::properties::caption::variable(ui, label, false);
+                    caption::variable_line(ui, label, |_| {});
                     let edits = craft_ui::text::TextField::new(label, Bind::given(name.clone())).sizing(Sizing::FillWidth).show(ui).events;
                     let _ = edit_commit::commit_only(app, &edits, "graph.node.value_input", |value| params("rename", json!(value)));
                     let label = tr("Value type");
+                    caption::function_parameter(ui);
                     crate::properties::enabled_fields(ui, input.is_none(), |ui| {
-                        let edits = crate::properties::picker_field(
-                            ui,
-                            |ui| crate::properties::caption::field(ui, label),
-                            || Select::new(label, Bind::given(*kind), &types),
-                        );
+                        let edits =
+                            crate::properties::picker_field(ui, |ui| caption::field_label(ui, label), || Select::new(label, Bind::given(*kind), &types));
                         let _ = edit_commit::send(app, &edits, "graph.node.value_input", |kind| params("type", json!(kind.label())));
                     });
                     if let Some(wire) = input {
@@ -81,7 +77,7 @@ pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarg
                         Text::new(resolved().unwrap_or_else(|| tr("Current value unavailable").to_owned())).show(ui);
                     } else {
                         Text::new(format!("{} · {}", tr("Disconnected"), crate::graph::value_text::value_text(&kind.default_value()))).show(ui);
-                        if Button::new(tr("Remove input")).show(ui).clicked() {
+                        if crate::properties::remove_action(ui, tr("Remove input")) {
                             app.run("graph.node.value_input", params("remove", json!(true)));
                         }
                     }
@@ -130,14 +126,10 @@ pub(crate) fn default_value(app: &mut MaterialCraftApp, ui: &mut Ui, target: Gra
         .fill_width()
         .show(ui, |ui, _| {
             let label = tr("Value type");
-            let picked =
-                crate::properties::picker_field(ui, |ui| crate::properties::caption::field(ui, label), || Select::new(label, Bind::given(kind), &types));
+            let picked = crate::properties::picker_field(ui, |ui| caption::field_label(ui, label), || Select::new(label, Bind::given(kind), &types));
             let label = tr("Editor");
-            let edits = crate::properties::picker_field(
-                ui,
-                |ui| crate::properties::caption::field(ui, label),
-                || Select::new(label, Bind::given(selected.to_owned()), &entries),
-            );
+            let edits =
+                crate::properties::picker_field(ui, |ui| caption::field_label(ui, label), || Select::new(label, Bind::given(selected.to_owned()), &entries));
             (picked, edits)
         })
         .inner
@@ -187,7 +179,7 @@ pub(crate) fn default_value(app: &mut MaterialCraftApp, ui: &mut Ui, target: Gra
                 continue;
             }
 
-            crate::properties::caption::variable(ui, tr(label), false);
+            caption::variable(ui, tr(label), false);
             let field = craft_ui::text::NumberField::new(tr(label), Bind::given(Some(f64::from(number)))).round_trip_f32(true).sizing(Sizing::FillWidth);
             let field = match key {
                 "min" => field.range(f64::from(f32::MIN)..=f64::from(input.max)),
@@ -202,7 +194,7 @@ pub(crate) fn default_value(app: &mut MaterialCraftApp, ui: &mut Ui, target: Gra
                 |v| json!({"document":target.document,"graph":target.graph,"id":node.id.0,"setting":key,"value":v}),
             );
         }
-        let events = crate::properties::caption::checkbox(ui, tr("Clamp"), input.clamp, true);
+        let events = caption::checkbox(ui, tr("Clamp"), input.clamp, true);
         let _ = edit_commit::send(
             app,
             &events,
@@ -223,7 +215,7 @@ pub(crate) fn choice_options(
     for (index, (number, name)) in options.iter().enumerate() {
         ui.push_id(index, |ui| {
             let label = tr("Stored value");
-            crate::properties::caption::variable(ui, label, false);
+            caption::variable(ui, label, false);
             let edit = craft_ui::text::NumberField::new(label, Bind::given(Some(f64::from(*number))))
                 .fixed_decimals(0)
                 .commit_decimals(0)
@@ -239,21 +231,21 @@ pub(crate) fn choice_options(
                 set(updated)
             });
             let label = tr("Option label");
-            crate::properties::caption::variable(ui, label, false);
+            caption::variable(ui, label, false);
             let edit = craft_ui::text::TextField::new(label, Bind::given(name.clone())).sizing(Sizing::FillWidth).show(ui).events;
             let _ = edit_commit::send(app, &edit, command, |v| {
                 let mut updated = options.clone();
                 updated[index].1.clone_from(v);
                 set(updated)
             });
-            if ui.add_enabled_ui(options.len() > 1, |ui| Button::new(tr("Remove option")).show(ui).response.clicked()).inner {
+            if crate::properties::enabled_fields(ui, options.len() > 1, |ui| crate::properties::remove_action(ui, tr("Remove option"))) {
                 let mut updated = options.clone();
                 updated.remove(index);
                 app.run(command, set(updated));
             }
         });
     }
-    if Button::new(tr("Add option")).show(ui).response.clicked() {
+    if crate::properties::add_action(ui, tr("Add option")) {
         let next = (0..=i32::MAX).find(|v| !input.option_values.contains(v)).unwrap_or(0);
         let mut updated = options;
         updated.push((next, next.to_string()));
@@ -265,21 +257,12 @@ pub(crate) fn visibility(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphT
     let name = tr("Visible if");
     let condition = |node: &Node| node.port_metadata.as_ref().map(|m| m.visible_if.clone()).unwrap_or_default();
     let expression = condition(node);
-    let changed =
-        target == GraphTarget::active(&app.session) && crate::properties::caption::saved_node(app, node.id).is_some_and(|saved| condition(saved) != expression);
+    let changed = target == GraphTarget::active(&app.session) && caption::saved_node(app, node.id).is_some_and(|saved| condition(saved) != expression);
     let unresolved = !expression.is_empty()
-        && target.get(&app.session).is_ok_and(|graph| {
-            materialcraft_engine::core::visibility::evaluate(&expression, |id| {
-                let stored = graph.inputs.get(id).or_else(|| graph.exposed.iter().find(|input| input.id == id).map(|input| &input.default)).or_else(|| {
-                    let port = graph.nodes.iter().find(|n| n.def == "input_value" && materialcraft_engine::eval::identifier(n) == id)?;
-                    port.params.get("default")
-                })?;
-                crate::properties::condition_number(stored)
-            })
-            .is_none()
-        });
+        && target.get(&app.session).is_ok_and(|graph| materialcraft_engine::graph_visibility::GraphVisibility::new(graph).evaluate(&expression).is_none());
     let warning = unresolved.then(|| tr("The visibility condition could not be evaluated. Check the expression and its input names."));
-    crate::properties::caption::with_warning(app, ui, warning, |ui| crate::properties::caption::variable(ui, name, changed));
+    caption::function_parameter(ui);
+    caption::with_warning(app, ui, warning, |ui| caption::caption(ui, name, changed));
     let events = craft_ui::text::TextField::new(name, Bind::given(expression)).sizing(Sizing::FillWidth).show(ui).events;
     let _ =
         edit_commit::send(app, &events, "graph.node.port_settings", |v| json!({"document":target.document,"graph":target.graph,"id":node.id.0,"visibleIf":v}));

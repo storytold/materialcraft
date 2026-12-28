@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{MaterialSource, Session};
 
+mod scalars;
+pub use scalars::MaterialScalars;
+
 /// Automatic graph outputs with explicit channel overrides
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MaterialPreview {
@@ -28,7 +31,13 @@ struct Binding {
 pub(crate) struct MaterialBindings {
     preview: MaterialPreview,
     graphs: Vec<Weak<GraphData>>,
-    bindings: Arc<[Binding]>,
+    sources: BoundSources,
+}
+
+#[derive(Clone)]
+struct BoundSources {
+    channels: Arc<[Binding]>,
+    scalars: Arc<[scalars::ScalarBinding]>,
 }
 
 impl MaterialPreview {
@@ -52,7 +61,7 @@ impl MaterialPreview {
                 let source = MaterialSource { graph: index, node: node.id, port: "output".into() };
                 if source.is_image(package) {
                     for usage in node.usage_bindings() {
-                        if let Some(channel) = MaterialChannel::from_id(&usage.name)
+                        if let Some(channel) = MaterialChannel::from_usage(&usage.name)
                             && MaterialSource::component_mask(&usage).is_some()
                         {
                             sources.entry(channel).or_insert_with(|| source.clone());
@@ -133,7 +142,7 @@ pub(crate) fn prepare_planes(package: &Package, graph: usize, cooked: &mut mater
     let mut assigned = BTreeSet::new();
     for node in graph.nodes.iter().filter(|node| node.def == "output") {
         for usage in node.usage_bindings() {
-            let Some(channel) = MaterialChannel::from_id(&usage.name) else { continue };
+            let Some(channel) = MaterialChannel::from_usage(&usage.name) else { continue };
             let Some(mask) = MaterialSource::component_mask(&usage) else { continue };
             let active = material && assigned.insert(channel);
             if mask != "RGBA" {
@@ -157,7 +166,7 @@ pub(crate) fn prepare_planes(package: &Package, graph: usize, cooked: &mut mater
 const MESH_SIZE: f32 = 100.0;
 
 impl Session {
-    fn material_bindings(&self) -> Arc<[Binding]> {
+    fn material_bindings(&self) -> BoundSources {
         let mut held = self.material_bindings.lock().unwrap_or_else(PoisonError::into_inner);
         let graphs = &self.pkg.graphs;
         if let Some(old) = held.as_ref()
@@ -165,11 +174,11 @@ impl Session {
             && old.graphs.len() == graphs.len()
             && old.graphs.iter().zip(graphs).all(|(snapshot, graph)| std::ptr::eq(snapshot.as_ptr(), &**graph))
         {
-            return Arc::clone(&old.bindings);
+            return old.sources.clone();
         }
-        let bindings: Arc<[_]> = self
-            .material_preview
-            .sources(&self.pkg)
+        let images = self.material_preview.sources(&self.pkg);
+        let scalars = self.material_preview.scalar_bindings(&self.pkg, &images);
+        let bindings: Arc<[_]> = images
             .into_iter()
             .map(|(channel, source)| {
                 let port = source.port_index(&self.pkg);
@@ -177,12 +186,13 @@ impl Session {
                 Binding { channel, source, port, mask }
             })
             .collect();
+        let sources = BoundSources { channels: bindings, scalars };
         *held = Some(MaterialBindings {
             preview: self.material_preview.clone(),
             graphs: graphs.iter().map(|graph| graph.weak_snapshot()).collect(),
-            bindings: Arc::clone(&bindings),
+            sources: sources.clone(),
         });
-        bindings
+        sources
     }
 
     /// The 3D view as it renders. With `physical_size` on, the material is sized by the physical
@@ -194,12 +204,19 @@ impl Session {
 
     /// Apply the physical scale of the material displayed by a particular view.
     pub fn rendered_view3d_for(&self, material: &MaterialPreview, package: &Package) -> crate::View3d {
+        let scalars = if std::ptr::eq(package, &self.pkg) { material.scalar_values(self) } else { MaterialScalars::default() };
+        self.rendered_view3d_with_scalars(material, package, &scalars)
+    }
+
+    /// A pinned view retains its graph values alongside the images while another document is active.
+    pub fn rendered_view3d_with_scalars(&self, material: &MaterialPreview, package: &Package, scalars: &MaterialScalars) -> crate::View3d {
         let mut view = self.view3d.clone();
         if view.follow_graph_model
             && let Some(model) = material.graph_model(package)
         {
             view.shader = model;
         }
+        scalars.apply_to(&mut view);
         if !view.physical_size {
             return view;
         }
@@ -289,6 +306,7 @@ impl Session {
     /// Assigned image channels, including sources outside the open graph
     pub fn material_maps(&self) -> Vec<(&'static str, &Image)> {
         self.material_bindings()
+            .channels
             .iter()
             .filter_map(|binding| {
                 let cooked = self.preview_cooked(binding.source.graph)?;
@@ -299,12 +317,13 @@ impl Session {
 
     /// Nodes in this graph assigned to the material, including while their images are cooking.
     pub fn material_source_nodes(&self, graph: usize) -> BTreeSet<NodeId> {
-        self.material_bindings().iter().filter(|binding| binding.source.graph == graph).map(|binding| binding.source.node).collect()
+        self.material_bindings().channels.iter().filter(|binding| binding.source.graph == graph).map(|binding| binding.source.node).collect()
     }
 
     /// Unmasked channels retain the original device-backed pixels.
     pub fn material_outputs(&self) -> Vec<(&'static str, &NodeOutput)> {
         self.material_bindings()
+            .channels
             .iter()
             .filter_map(|binding| {
                 let cooked = self.preview_cooked(binding.source.graph)?;
@@ -334,14 +353,16 @@ impl Session {
     /// The current source and cook key for one assignment, as used for displacement.
     pub fn material_channel_key(&self, channel: MaterialChannel) -> Option<u64> {
         let bindings = self.material_bindings();
-        let binding = bindings.iter().find(|binding| binding.channel == channel)?;
+        let binding = bindings.channels.iter().find(|binding| binding.channel == channel)?;
         Some(self.source_key_at(&binding.source, binding.port, binding.mask))
     }
 
     /// Assignment and cooked content both invalidate the rendered preview
     pub fn material_key(&self) -> u64 {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
-        for binding in self.material_bindings().iter() {
+        let bindings = self.material_bindings();
+        MaterialScalars::resolve(&bindings.scalars, self).hash(&mut hash);
+        for binding in bindings.channels.iter() {
             (binding.channel, self.source_key_at(&binding.source, binding.port, binding.mask)).hash(&mut hash);
         }
         hash.finish()

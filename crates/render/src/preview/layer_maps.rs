@@ -51,6 +51,7 @@ impl Maps {
             };
             let scalar = || image.sample_gray(uv.x, uv.y, true);
             match channel {
+                BaseWeight => look.base_weight = scalar().clamp(0.0, 1.0),
                 Specular => look.glossy_specular = rgb(),
                 Glossiness => look.glossiness = scalar().clamp(0.0, 1.0),
                 SpecularLevel => look.specular_weight = scalar().clamp(0.0, 1.0),

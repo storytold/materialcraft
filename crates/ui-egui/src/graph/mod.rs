@@ -42,6 +42,7 @@ pub(crate) mod subgraph_navigation;
 pub(crate) mod tabs;
 
 pub use canvas::show;
+pub(crate) use canvas_topology::visible_node_outputs;
 pub use graph_view::{GraphView, wire_id};
 pub use library_drag::LibraryDrag;
 pub use navigation::{add_entry_in_view, add_node_near_selection};

@@ -32,6 +32,105 @@ fn color(session: &mut Session, channel: &str) -> [f32; 4] {
 }
 
 #[test]
+fn connected_emission_luminance_changes_only_the_rendered_material() {
+    use materialcraft_engine::{core::ComponentUsage, geom::view::MaterialValue};
+
+    let mut session = new_session();
+    session.graph_mut().unwrap().size = [4; 2];
+    let white = source(&mut session, [1.0; 4]);
+    output(&mut session, white, ComponentUsage::index("emissive"));
+    let strength = add(&mut session, "input_value", json!({"identifier":"power","default":0.0}));
+    let scalar = add(&mut session, "output", json!({"identifier":"strength"}));
+    execute(&mut session, "graph.node.port_settings", &json!({"id":scalar, "usages":[{"name":"emissionLuminance"}]})).unwrap();
+    let saved = session.view3d.clone();
+    let map = color(&mut session, "emissive");
+    assert!(!session.rendered_view3d().disabled.contains("emissionColor"));
+    assert!(!session.rendered_view3d().material.contains_key("emissionLuminance"));
+
+    execute(&mut session, "graph.connect", &json!({"from":strength,"to":scalar})).unwrap();
+    assert_eq!(color(&mut session, "emissive"), map);
+    assert_eq!(session.rendered_view3d().material["emissionLuminance"], MaterialValue::Number(0.0));
+    let dark = session.material_key();
+
+    execute(&mut session, "graph.node.param", &json!({"id":strength,"param":"default","value":0.75})).unwrap();
+    assert_eq!(color(&mut session, "emissive"), map);
+    assert_ne!(session.material_key(), dark);
+    let lit = session.rendered_view3d();
+    assert!(!lit.disabled.contains("emissionColor"));
+    assert_eq!(lit.material["emissionLuminance"], MaterialValue::Number(0.75));
+    assert_eq!(session.view3d, saved);
+
+    execute(&mut session, "view.3d", &json!({"material":{"emissionLuminance":0.0}})).unwrap();
+    session.view3d = session.view3d.clone().sanitized();
+    assert_eq!(session.rendered_view3d().material["emissionLuminance"], MaterialValue::Number(0.0));
+    execute(&mut session, "view.3d", &json!({"material":{"emissionLuminance":null}})).unwrap();
+    assert_eq!(session.rendered_view3d().material["emissionLuminance"], MaterialValue::Number(0.75));
+}
+
+fn scalar_output(session: &mut Session, role: &str, value: Value) {
+    let input = add(session, "input_value", json!({"identifier":format!("in_{role}"),"default":value}));
+    let scalar = output(session, input, 0);
+    execute(session, "graph.node.port_settings", &json!({"id":scalar,"usages":[{"name":role}]})).unwrap();
+}
+
+#[test]
+fn graph_values_follow_the_material_shader_and_respect_assignments_and_overrides() {
+    use materialcraft_engine::geom::view::{MaterialValue, SceneMaterial, Shader};
+
+    let mut session = new_session();
+    session.graph_mut().unwrap().size = [4; 2];
+    session.view3d.follow_graph_model = false;
+    session.view3d.shader = Shader::OpenPbr;
+    let map = source(&mut session, [0.5; 4]);
+    output(&mut session, map, 0);
+    for (role, value) in [
+        ("specularIOR", 1.75),
+        ("IOR", 2.5),
+        ("transmissionDepth", 2.0),
+        ("subsurfaceRadius", 3.0),
+        ("subsurfaceScatterAnisotropy", -0.25),
+        ("coatIOR", 1.25),
+        ("coatDarkening", 0.25),
+        ("thinFilmIOR", 2.25),
+        ("transmissionDispersionScale", 0.5),
+    ] {
+        scalar_output(&mut session, role, Value::Float(value));
+    }
+    scalar_output(&mut session, "thinWalled", Value::Bool(true));
+    session.view3d.materials.push(SceneMaterial { shader: Shader::MetallicRoughnessCoated, ..Default::default() });
+    session.cook();
+    let graph = session.rendered_view3d();
+    for (id, expected) in [
+        ("specularIor", 1.75),
+        ("transmissionDepth", 2.0),
+        ("subsurfaceRadius", 3.0),
+        ("subsurfaceAnisotropy", -0.25),
+        ("coatIor", 1.25),
+        ("coatDarkening", 0.25),
+        ("thinFilmIor", 2.25),
+    ] {
+        assert_eq!(graph.material[id], MaterialValue::Number(expected), "{id}");
+    }
+    assert_eq!(graph.material["geometryThinWalled"], MaterialValue::Toggle(true));
+    assert!(!graph.material.contains_key("transmissionDispersionScale"));
+    assert_eq!(graph.materials[0].material["coatIor"], graph.material["coatIor"]);
+    assert!(!graph.materials[0].material.contains_key("thinFilmIor"));
+    assert!(session.view3d.material.is_empty());
+    assert!(session.view3d.materials[0].material.is_empty());
+
+    execute(&mut session, "view.3d.assign", &json!({"node":map,"channel":"IOR"})).unwrap();
+    assert!(!session.rendered_view3d().material.contains_key("specularIor"));
+    execute(&mut session, "view.3d.unassign", &json!({"channel":"IOR"})).unwrap();
+    assert_eq!(session.rendered_view3d().material["specularIor"], graph.material["specularIor"]);
+    execute(&mut session, "view.3d", &json!({"material":{"geometryThinWalled":false,"coatIor":1.3},"channels":{"thinFilmIor":false}})).unwrap();
+    let manual = session.rendered_view3d();
+    assert_eq!(manual.material["geometryThinWalled"], MaterialValue::Toggle(false));
+    assert_eq!(manual.material["coatIor"], MaterialValue::Number(1.3));
+    assert!(!manual.material.contains_key("thinFilmIor"));
+    assert_eq!(manual.materials[0].material["coatIor"], graph.material["coatIor"]);
+}
+
+#[test]
 fn ordered_usage_masks_split_packed_channels_without_mutating_preview_pixels() {
     let mut session = new_session();
     session.graph_mut().unwrap().size = [4; 2];
@@ -342,6 +441,30 @@ fn diffuse_usage_previews_as_base_color_and_unknown_usages_stay_unassigned() {
     for usage in [ComponentUsage::ANY_INDEX, u32::MAX, ComponentUsage::index("mask"), ComponentUsage::index("user1")] {
         session.graph_mut().unwrap().node_mut(output).unwrap().params.insert("usage".into(), Value::Enum(usage));
         assert!(session.material_maps().is_empty(), "usage {usage} must not become a different channel");
+    }
+}
+
+#[test]
+fn equivalent_surface_roles_use_the_first_supported_plane_and_keep_the_authored_names() {
+    let mut session = new_session();
+    session.graph_mut().unwrap().size = [4; 2];
+    let input = source(&mut session, [0.125, 0.25, 0.5, 0.75]);
+    let packed = output(&mut session, input, 0);
+    let roles = json!([
+        {"name":"specularWeight","components":"B"},
+        {"name":"specularLevel","components":"G"},
+        {"name":"subsurfaceWeight","components":"A"},
+        {"name":"coatRoughnessAnisotropy","components":"R"},
+        {"name":"tangent","components":"RGB"}
+    ]);
+    execute(&mut session, "graph.node.output_settings", &json!({"id":packed,"usages":roles})).unwrap();
+    assert_eq!(color(&mut session, "specularLevel")[0], 0.5);
+    assert_eq!(color(&mut session, "scattering")[0], 0.75);
+    assert_eq!(color(&mut session, "coatAnisotropy")[0], 0.125);
+    assert_eq!(session.material_maps().len(), 3);
+    let rows = session.graph().unwrap().node(packed).unwrap().usage_bindings();
+    for (row, authored) in rows.iter().zip(roles.as_array().unwrap()) {
+        assert_eq!(row.name, authored["name"]);
     }
 }
 

@@ -12,9 +12,9 @@ fn material_recipe_thumbnails_have_material_contrast() {
     let source = TemplatePreview::default();
     let cancel = Cancel::new();
     for id in ["layered", "layered_direction", "layered_coat", "layered_scatter", "layered_fibers", "layered_full"] {
-        let graph = materialcraft_engine::samples::template(id, "preview", if dir.is_some() { TEMPLATE_COOK_LOG2_SIDE } else { 4 }).unwrap();
+        let package = materialcraft_engine::samples::template_package(id, "preview", if dir.is_some() { TEMPLATE_COOK_LOG2_SIDE } else { 4 }).unwrap();
         let side = if dir.is_some() { PREVIEW_SIDE } else { 24 };
-        let bytes = source.render_template(graph, side, &cancel).unwrap();
+        let bytes = source.render_template(package, side, &cancel).unwrap();
         let brightest = bytes.as_chunks::<4>().0.iter().filter(|p| p[3] == 255).map(|p| p[0].max(p[1]).max(p[2])).max().unwrap();
         let darkest = bytes.as_chunks::<4>().0.iter().filter(|p| p[3] == 255).map(|p| p[0].max(p[1]).max(p[2])).min().unwrap();
         assert!(brightest > darkest, "{id} has no contrast");
@@ -48,7 +48,7 @@ fn bundled_cards_are_ready_during_foreground_cooks() {
             );
         }
         for card in materialcraft_engine::samples::STARTERS {
-            if card.capabilities.contains(&"imageInputs") || !card.capabilities.contains(&"outputs") {
+            if matches!(card.id, "scan_metal" | "scan_gloss") || card.capabilities.contains(&"imageInputs") || !card.capabilities.contains(&"outputs") {
                 assert!(bundled(card.id).is_none(), "{} requires an icon", card.id);
                 continue;
             }
@@ -72,14 +72,31 @@ fn starter_pictures_match_their_map_or_surface() {
     let source = TemplatePreview::default();
     let cancel = Cancel::new();
     let side = if dir.is_some() { PREVIEW_SIDE } else { 24 };
-    for id in ["standard", "directional", "coat", "scatter", "sheen", "full", "panorama", "loop", "lattice", "noise", "specular", "highlight", "interchange"] {
+    for id in [
+        "standard",
+        "directional",
+        "coat",
+        "scatter",
+        "sheen",
+        "full",
+        "panorama",
+        "convolution",
+        "loop",
+        "lattice",
+        "noise",
+        "specular",
+        "highlight",
+        "interchange",
+    ] {
         let starter = materialcraft_engine::samples::starter(id).unwrap();
-        let graph = materialcraft_engine::samples::template(id, "preview", if dir.is_some() { TEMPLATE_COOK_LOG2_SIDE } else { 4 }).unwrap();
-        let LoadedPicture::Image(image) = source.graph_picture(graph, side, &cancel).unwrap() else { panic!("missing {id} picture") };
+        let package = materialcraft_engine::samples::template_package(id, "preview", if dir.is_some() { TEMPLATE_COOK_LOG2_SIDE } else { 4 }).unwrap();
+        let LoadedPicture::Image(image) = source.package_picture(package, side, &cancel).unwrap() else { panic!("missing {id} picture") };
         assert_eq!(image.size, [side as usize, starter.linked_height(side) as usize], "{id}");
         assert!(image.pixels.iter().any(|p| p.r().max(p.g()).max(p.b()) > 0), "{id} is black");
         if starter.graph_type == "material" {
             assert!(image[(0, 0)].a() < image[(side as usize / 2, side as usize / 2)].a(), "{id}");
+        } else if starter.graph_type == "filter" {
+            assert!(image.pixels.iter().all(|pixel| pixel.a() == 255), "{id} should show its map edge to edge");
         }
         if let Some(dir) = &dir {
             let pixels: Vec<_> = image.pixels.iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
@@ -168,11 +185,11 @@ fn suspended_graph_edits_do_not_hold_template_previews() {
 fn unchanged_template_skips_the_cook_after_reopening_and_changed_graph_renders_again() {
     let dir = tempfile::tempdir().unwrap();
     let open = || Some(PreviewDiskCache::open(dir.path().to_owned(), PreviewCacheSettings::new(Default::default())));
-    let template = || materialcraft_engine::samples::template("atomics", "t", TEMPLATE_COOK_LOG2_SIDE).unwrap();
+    let template = || materialcraft_engine::samples::template_package("atomics", "t", TEMPLATE_COOK_LOG2_SIDE).unwrap();
     let source = TemplatePreview::default();
     let cancel = Cancel::new();
 
-    let first = template_pixels(open(), template(), 8, &cancel, |graph| source.render_template(graph, 8, &cancel)).unwrap();
+    let first = template_pixels(open(), template(), 8, &cancel, |package| source.render_template(package, 8, &cancel)).unwrap();
 
     let warm = template_pixels(open(), template(), 8, &cancel, |_| panic!("unexpected warm render")).unwrap();
     assert_eq!(warm, first);
@@ -186,12 +203,16 @@ fn unchanged_template_skips_the_cook_after_reopening_and_changed_graph_renders_a
     assert_eq!(standalone, ColorImage::from_rgba_unmultiplied([8, 8], &warm));
 
     let mut changed = template();
-    changed.seed += 1;
+    changed.graphs[0].seed += 1;
     let replacement: Vec<u8> = first.iter().map(|byte| !byte).collect();
 
     let updated = template_pixels(open(), changed, 8, &cancel, |_| Some(replacement.clone())).unwrap();
 
     assert_eq!(updated, replacement);
+    let mut changed_helper = template();
+    Arc::make_mut(changed_helper.dependencies.values_mut().next().unwrap()).graphs[0].seed += 1;
+    let updated = template_pixels(open(), changed_helper, 8, &cancel, |_| Some(replacement.clone())).unwrap();
+    assert_eq!(updated, replacement, "a helper edit invalidates the preview even if the root did not change");
     assert_eq!(template_pixels(open(), template(), 8, &cancel, |_| panic!("unchanged entry lost")), Some(first));
 }
 
@@ -201,17 +222,17 @@ fn studio_thumbnail_ignores_entries_cached_before_the_lighting_update() {
 
     let dir = tempfile::tempdir().unwrap();
     let open = || PreviewDiskCache::open(dir.path().to_owned(), PreviewCacheSettings::new(Default::default()));
-    let graph = materialcraft_engine::samples::template("atomics", "t", TEMPLATE_COOK_LOG2_SIDE).unwrap();
+    let package = materialcraft_engine::samples::template_package("atomics", "t", TEMPLATE_COOK_LOG2_SIDE).unwrap();
     let cancel = Cancel::new();
     let side = 8;
     let old_pixels = vec![127; (side * side * 4) as usize];
     let current_pixels = vec![64; old_pixels.len()];
     let mut old_key = Sha256::new();
     old_key.update(b"materialcraft-template-studio-sphere-v1");
-    materialcraft_engine::eval::write_graph_cook_content(&graph, &mut old_key).unwrap();
+    materialcraft_engine::eval::write_graph_cook_content(&package.graphs[0], &mut old_key).unwrap();
     open().get_or_render(old_key.finalize().into(), side, &cancel, || Some(old_pixels.clone())).unwrap();
 
-    let result = template_pixels(Some(open()), graph, side, &cancel, |_| Some(current_pixels.clone()));
+    let result = template_pixels(Some(open()), package, side, &cancel, |_| Some(current_pixels.clone()));
 
     assert_eq!(result, Some(current_pixels));
 }
@@ -221,8 +242,8 @@ fn material_cards_show_a_cutout_sphere_with_distinct_surface_responses() {
     let source = TemplatePreview::default();
     let cancel = Cancel::new();
     let picture = |id| {
-        let graph = materialcraft_engine::samples::template(id, "test", 5).unwrap();
-        let bytes = source.render_template(graph, 32, &cancel).unwrap();
+        let package = materialcraft_engine::samples::template_package(id, "test", 5).unwrap();
+        let bytes = source.render_template(package, 32, &cancel).unwrap();
         ColorImage::from_rgba_unmultiplied([32, 32], &bytes)
     };
     let base = picture("layered");

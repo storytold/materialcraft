@@ -111,6 +111,11 @@ impl Look {
         };
         let map = |id: &str| !disabled.contains(id) && MaterialParameter::of(id).is_some_and(|parameter| parameter.applies_to(shader));
 
+        // Only an omitted multiplier lets an emissive texture supply its own brightness
+        let emission_luminance = number("emissionLuminance");
+        let emission_map =
+            map("emissionColor") && !disabled.contains("emissionLuminance") && (emission_luminance > 0.0 || !material.contains_key("emissionLuminance"));
+
         Look {
             shader,
             mesh_info: view.mesh_info,
@@ -149,7 +154,7 @@ impl Look {
             fuzz_weight: number("fuzzWeight"),
             fuzz_color: color("fuzzColor"),
             fuzz_roughness: number("fuzzRoughness"),
-            emission_luminance: number("emissionLuminance"),
+            emission_luminance,
             emission_color: color("emissionColor"),
             thin_film_weight: number("thinFilmWeight"),
             thin_film_thickness: number("thinFilmThickness"),
@@ -160,7 +165,7 @@ impl Look {
             base_color_map: map("baseColor"),
             metalness_map: map("baseMetalness"),
             roughness_map: map("specularRoughness"),
-            emission_map: map("emissionColor"),
+            emission_map,
             opacity_map: map("geometryOpacity"),
             normal_map: map("geometryNormal"),
             ambient_occlusion_map: map("ambientOcclusion"),

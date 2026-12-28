@@ -9,6 +9,13 @@ use crate::{
 };
 use serde_json::{Value, json};
 
+#[derive(serde::Serialize)]
+struct PortInfo<'a> {
+    #[serde(flatten)]
+    node: &'a materialcraft_core::Node,
+    visible: bool,
+}
+
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(
@@ -45,6 +52,9 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             let target = GraphTarget::resolve(session, parameters)?;
             let graph = target.get(session)?;
             let (inputs, outputs) = materialcraft_nodes::graph_interface::graph_ports(graph);
+            let visibility = crate::graph_visibility::GraphVisibility::new(graph);
+            let ports: Vec<_> =
+                graph.nodes.iter().filter(|node| node.is_graph_port()).map(|node| PortInfo { node, visible: visibility.port_visible(node) }).collect();
             let result = graph.function.as_ref().map(|function| {
                 let types = materialcraft_nodes::function::node_types(function);
                 let code = function.output.and_then(|id| types.as_ref().ok()?.get(&id).copied());
@@ -58,7 +68,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
                 "materialModels": if graph.function.is_some() { Vec::new() } else { material_models() },
                 "identityWarnings": identity_warnings(target.package(session)?, graph),
                 "inputs":inputs, "outputs":outputs, "result":result, "exposed": graph.exposed, "overrides":graph.inputs, "presets":graph.presets,
-                "ports": graph.nodes.iter().filter(|node| node.is_graph_port()).collect::<Vec<_>>(),
+                "ports": ports,
                 "images":graph.input_images, "linear":graph.input_images_linear, "fromFile":graph.input_images_from_file,
                 "parentSize":graph.size, "outputSize":graph.output_size_setting(), "outputFormat":graph.format, "physicalSize":graph.physical_size,
                 "pixelSize":graph.pixel_size, "pixelRatio":graph.pixel_ratio, "tiling":graph.tiling, "seed":graph.seed,

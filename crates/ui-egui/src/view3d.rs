@@ -32,7 +32,7 @@ mod navigation;
 mod output;
 mod pinned_material;
 
-/// Keep editing in unscaled UV units while showing the model used by the renderer.
+/// Keep editing in unscaled UV units while showing the model and values used by the renderer.
 pub(crate) fn material_view(app: &crate::MaterialCraftApp) -> std::borrow::Cow<'_, materialcraft_engine::View3d> {
     let mut view = std::borrow::Cow::Borrowed(&app.session.view3d);
     if view.follow_graph_model
@@ -40,6 +40,7 @@ pub(crate) fn material_view(app: &crate::MaterialCraftApp) -> std::borrow::Cow<'
     {
         view.to_mut().shader = shader;
     }
+    pinned_material::apply_scalars(app, &mut view);
     view
 }
 pub(crate) use output::displayed_mesh;

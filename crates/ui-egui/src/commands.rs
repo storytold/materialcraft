@@ -221,7 +221,7 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
         ("ui.explorer.openRow", "Open a graph", "Enter"),
         ("ui.explorer.renameRow", "Rename a graph or folder", "F2"),
         ("ui.explorer.removeRow", "Remove a graph or folder", "Delete"),
-        ("ui.explorer.close", "Close package", if platform == Platform::Mac { "Ctrl+W" } else { "Ctrl+F4" }),
+        ("ui.explorer.close", "Close graph tab or package", if platform == Platform::Mac { "Ctrl+W" } else { "Ctrl+F4" }),
         ("ui.explorer.reload", "Reload package", "Ctrl+R"),
     ] {
         defs.push(def(CommandRef::new(id), label, &explorer, Some(chord)));

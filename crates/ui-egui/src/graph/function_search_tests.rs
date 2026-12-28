@@ -303,11 +303,15 @@ fn material_canvas_with_generator() -> (Frames, NodeId) {
     let mut session = new_session();
     let mut generator = materialcraft_engine::core::Graph::new("LocalGenerator");
 
-    // A reverse drag from an image input must skip the first, scalar output
+    // A reverse drag from an image input must skip a scalar and a hidden image output
     let scalar = generator.add_node("value_processor", [0.0; 2]);
     let number = generator.add_node("output", [210.0, 0.0]);
     generator.node_mut(number).unwrap().params.insert("identifier".into(), Value::Text("number".into()));
     generator.connect(scalar, "output", number, "input").unwrap();
+    let hidden = generator.add_node("output", [210.0, 105.0]);
+    let output = generator.node_mut(hidden).unwrap();
+    output.params.insert("identifier".into(), Value::Text("hidden".into()));
+    output.port_metadata = Some(materialcraft_engine::core::GraphPortMetadata { visible_if: "false".into(), ..Default::default() }.into());
     let image = generator.add_node("output", [210.0, 210.0]);
     generator.node_mut(image).unwrap().params.insert("identifier".into(), Value::Text("image".into()));
 

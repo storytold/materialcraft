@@ -39,6 +39,116 @@ fn id(session: &Session, definition: &str) -> NodeId {
 }
 
 #[test]
+fn floating_image_inputs_preserve_unbound_defaults_and_storage_precision() {
+    for (definition, precision, format, default) in
+        [("input_grayscale", "f32", OutputFormat::F32, [1.2, 1.2, 1.2, 1.0]), ("input_color", "f16", OutputFormat::F16, [1.75, -0.125, 0.25, 0.75])]
+    {
+        let (package, input, _) = connected(definition);
+        let mut session = Session::new(package);
+        execute(&mut session, "graph.node.base", &json!({"id":input,"format":precision})).unwrap();
+        execute(&mut session, "graph.node.param", &json!({"id":input,"param":"default","value":default})).unwrap();
+
+        round_trip(&session.pkg, |session| {
+            let input = id(session, definition);
+            let output = id(session, "output");
+            let node = session.graph().unwrap().node(input).unwrap();
+            assert_eq!(node.params["default"], Value::Color(default));
+            assert_eq!(node.base.format_mode, ParameterInheritance::Absolute);
+            let cooked = session.cook();
+            assert_eq!(cooked.nodes[&input].base.format, format);
+            let image = cooked.image(output, 0).unwrap();
+            let channels = image.channels();
+            assert_eq!(&image.data()[..channels], &default[..channels]);
+        });
+    }
+}
+
+#[test]
+fn dds_exports_keep_per_output_settings_across_project_and_material_reopens() {
+    use materialcraft_engine::{ExportRequest, file_cmds::export_outputs, formats};
+
+    let (mut package, source, compressed) = connected("uniform");
+    let graph = &mut package.graphs[0];
+    let plain = graph.add_node("output", [0.0; 2]);
+    graph.connect(source, "output", plain, "input").unwrap();
+    for (id, name) in [(compressed, "packed"), (plain, "plain")] {
+        graph.node_mut(id).unwrap().params.insert("identifier".into(), Value::Text(name.into()));
+    }
+    graph.node_mut(source).unwrap().params.insert("color".into(), Value::Color([0.125, 0.25, 0.75, 0.5]));
+    let mut author = Session::new(package);
+    for (param, value) in [("export_format", 9), ("mipmaps", 3)] {
+        execute(&mut author, "graph.node.param", &json!({"id":compressed,"param":param,"value":value})).unwrap();
+    }
+
+    let original = author.graph().unwrap().node(compressed).unwrap().clone();
+    let image = author.cook().image(compressed, 0).unwrap().clone();
+    let packed = formats::DdsExport::new(&image, OutputFormat::F32).with_output(&original).unwrap().encode(false).unwrap();
+    let plain = formats::encode(&image, "dds", formats::Depth::U8, false).unwrap();
+    assert!(packed.len() < plain.len());
+
+    round_trip(&author.pkg, |session| {
+        let export = |format: &str| {
+            let params = json!({"format":format, "depth":8, "pattern":"$(identifier)", "colorSpaces":{"packed":"raw","plain":"raw"}});
+            export_outputs(session, &ExportRequest::from_params(session, &params).unwrap()).unwrap()
+        };
+        let textures = export("dds");
+        assert_eq!(textures.iter().find(|f| f.file == "packed.dds").unwrap().bytes, packed);
+        assert_eq!(textures.iter().find(|f| f.file == "plain.dds").unwrap().bytes, plain);
+
+        let png = export("png");
+        assert!(png.iter().all(|f| f.file.ends_with(".png")));
+        assert_eq!(png[0].bytes, png[1].bytes);
+        assert_eq!(png[0].bytes, formats::encode(&image, "png", formats::Depth::U8, false).unwrap());
+    });
+}
+
+#[test]
+fn published_material_keeps_a_bound_control_editable_with_its_authored_range() {
+    use materialcraft_engine::{file_cmds, material_bake, material_cmds, new_session};
+
+    let (mut package, blend, _) = connected("blend");
+    let graph = &mut package.graphs[0];
+    for (port, level) in [("foreground", 1.0), ("background", 0.0)] {
+        let source = graph.add_node("uniform", [0.0; 2]);
+        graph.node_mut(source).unwrap().params.insert("color".into(), Value::Color([level, level, level, 1.0]));
+        graph.connect(source, "output", blend, port).unwrap();
+    }
+    let mut author = Session::new(package);
+    execute(
+        &mut author,
+        "graph.exposed.add",
+        &json!({
+            "id":"coverage", "label":"Paint coverage", "editor":"input", "default":0.25,
+            "min":0.125, "max":0.875, "clamp":true, "step":0.125, "bind":{"node":blend,"param":"opacity"}
+        }),
+    )
+    .unwrap();
+    let expected = material_bake::info(&author, &json!({})).unwrap();
+
+    let bytes = material_cmds::material_bytes(&author, 0).unwrap();
+    let mut opened = new_session();
+    file_cmds::open_bytes(&mut opened, &bytes, Some("paint.mcmat".into())).unwrap();
+
+    let info = material_bake::info(&opened, &json!({})).unwrap();
+    assert_eq!(info["parameters"], expected["parameters"]);
+    let control = &info["parameters"][0];
+    assert_eq!(control["id"], "coverage");
+    assert_eq!(control["label"], "Paint coverage");
+    assert_eq!(control["default"], json!(Value::Float(0.25)));
+    assert_eq!(control["editor"], "input");
+    assert_eq!(control["min"], 0.125);
+    assert_eq!(control["max"], 0.875);
+
+    let output = id(&opened, "output");
+    let brightness = |session: &mut Session| session.cook().image(output, 0).unwrap().mean()[0];
+    let original = brightness(&mut opened);
+    execute(&mut opened, "graph.exposed.set", &json!({"id":"coverage","value":0.75})).unwrap();
+    assert!(brightness(&mut opened) > original);
+    execute(&mut opened, "graph.exposed.reset", &json!({"id":"coverage"})).unwrap();
+    assert_eq!(brightness(&mut opened), original);
+}
+
+#[test]
 fn editing_graph_base_functions_keeps_their_results_and_stored_fallbacks_after_reopen() {
     let (mut package, _, _) = connected("uniform");
     let graph = &mut package.graphs[0];

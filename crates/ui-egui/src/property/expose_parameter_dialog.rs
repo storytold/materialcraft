@@ -50,6 +50,10 @@ pub(crate) struct ExposeParameterDialog {
 }
 
 impl ExposeParameterDialog {
+    pub(super) fn help() -> &'static str {
+        tr("Create a graph input you can adjust in a published MCMAT material.")
+    }
+
     pub(super) fn open(app: &mut MaterialCraftApp, node: NodeId, parameter: &str, label: &str, value: Option<&Value>) {
         let Some(draft) = app.run("graph.exposed.prepare", json!({"label": label, "default": value, "bind": {"node": node, "param": parameter}})) else {
             return;
@@ -108,6 +112,7 @@ impl ExposeParameterDialog {
             form = form.ok_reason(tr(message));
         }
         let output = form.show(ui, |ui, _, draft| {
+            Text::new(Self::help()).shade(Shade::Muted).show(ui);
             with_values(
                 ui,
                 |values| {
@@ -230,14 +235,6 @@ fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedPara
                     input.step = Some(typed as f32);
                 }
             });
-        }
-        let note = tr("Changes take effect when the graph input is created.");
-        if graphite {
-            Field::new(note).side(SideLabel::new().kind(LabelKind::Hidden)).show(ui, |ui, _| {
-                Text::new(note).shade(Shade::Muted).show(ui);
-            });
-        } else {
-            Text::new(note).shade(Shade::Muted).italic().show(ui);
         }
     });
 }

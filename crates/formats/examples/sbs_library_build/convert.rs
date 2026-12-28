@@ -2,17 +2,8 @@ use super::{Result, converted_package::ConvertedPackage, layout, resources, xml,
 use roxmltree::Node;
 use std::collections::{BTreeMap, BTreeSet};
 
-// Export dialogs can serialize a machine-specific destination in an opaque value.
-// This is an editor preference, unrelated to the graph's output definitions.
-fn export_dialog(node: Node<'_, '_>) -> bool {
-    node.has_tag_name("option")
-        && node.parent().is_some_and(|parent| parent.has_tag_name("options") && parent.parent().is_some_and(|owner| owner.has_tag_name("graph")))
-        && matches!(xml::value(node, "name"), Some("exportOutputsDialogState" | "export/fromGraph/destination"))
-}
-
-// The weathering graphs reference these legacy input IDs in executable functions.
-// Only translate their presentation in the curated library.
-fn weathering_input(id: &str) -> Option<(&'static str, &'static str)> {
+// Use these terms only in descriptions. Input identifiers and labels stay verbatim
+fn weathering_description(id: &str) -> Option<(&'static str, &'static str)> {
     match id {
         "Substance_Normal_Intensity" => Some(("Normal map intensity", "Sets the strength of the generated normal map.")),
         "Substance_AO_Intensity" => Some(("Ambient occlusion intensity", "Adjusts how much ambient occlusion is blended into the material.")),
@@ -20,17 +11,8 @@ fn weathering_input(id: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn weathering_label(node: Node<'_, '_>) -> Option<&'static str> {
-    let owner = node.parent()?.parent()?;
-    if node.has_tag_name("label") && owner.has_tag_name("paraminput") {
-        return weathering_input(xml::value(owner, "identifier")?).map(|(name, _)| name);
-    }
-    None
-}
-
 fn presentation(node: Node<'_, '_>) -> bool {
     matches!(node.tag_name().name(), "GUILayout" | "GUIObjects" | "GUIName" | "desc")
-        || export_dialog(node)
         || (node.parent().is_some_and(|p| p.has_tag_name("attributes"))
             && matches!(node.tag_name().name(), "description" | "author" | "authorURL" | "icon" | "usertags"))
 }
@@ -64,8 +46,7 @@ pub fn semantics(document: &roxmltree::Document<'_>) -> String {
                     result.push(' ');
                     result.push_str(attribute.name());
                     result.push_str("=\"");
-                    let value = if attribute.name() == "v" { weathering_label(node).unwrap_or(attribute.value()) } else { attribute.value() };
-                    result.push_str(&xml::escape(value));
+                    result.push_str(&xml::escape(attribute.value()));
                     result.push('"');
                 }
                 result.push('>');
@@ -81,10 +62,11 @@ pub fn semantics(document: &roxmltree::Document<'_>) -> String {
 fn description(owner: Node<'_, '_>) -> String {
     let identifier = xml::value(owner, "identifier").or_else(|| xml::value(owner, "name")).unwrap_or("value");
     if owner.has_tag_name("paraminput")
-        && let Some((_, help)) = weathering_input(identifier)
+        && let Some((_, help)) = weathering_description(identifier)
     {
         return help.to_string();
     }
+
     let name = xml::title(identifier);
     if matches!(owner.tag_name().name(), "graph" | "function") {
         let inputs: Vec<_> = xml::child(owner, "paraminputs")
@@ -92,7 +74,7 @@ fn description(owner: Node<'_, '_>) -> String {
             .flat_map(|n| n.children())
             .filter(Node::is_element)
             .filter_map(|n| xml::value(n, "identifier"))
-            .map(|id| weathering_input(id).map_or(id, |(name, _)| name))
+            .map(|id| weathering_description(id).map_or(id, |(name, _)| name))
             .collect();
         let outputs: Vec<_> = xml::child(owner, "graphOutputs")
             .into_iter()
@@ -115,10 +97,6 @@ fn attributes(owner: Node<'_, '_>, text: &str, description: &str) -> Result<Stri
     let mut output = String::from("<attributes>");
     if let Some(attributes) = xml::child(owner, "attributes") {
         for child in attributes.children().filter(Node::is_element).filter(|n| !presentation(*n)) {
-            if let Some(name) = weathering_label(child) {
-                output.push_str(&xml::leaf("label", name));
-                continue;
-            }
             output.push_str(text.get(child.range()).ok_or("invalid attribute range")?);
         }
     }
@@ -167,7 +145,6 @@ pub fn package(text: &str, name: &str, identities: &BTreeMap<String, String>) ->
                 edits.push(XmlEdit { range: node.range(), replacement: attributes(owner, text, &description(owner))? });
             }
             "GUIObjects" => edits.push(XmlEdit { range: node.range(), replacement: String::new() }),
-            "option" if export_dialog(node) => edits.push(XmlEdit { range: node.range(), replacement: String::new() }),
             "GUIName" => xml::set(&mut edits, node, ""),
             "desc" => {
                 let owner = node.parent().ok_or("description owner is missing")?;

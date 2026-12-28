@@ -4479,6 +4479,7 @@ name = "materialcraft-formats"
 version = "0.5.1"
 dependencies = [
  "base64 0.22.1",
+ "bytemuck",
  "craft-atomic",
  "craft-fonts-build",
  "craft-image-codecs",

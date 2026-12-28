@@ -20,7 +20,9 @@ use egui::{Pos2, Ui};
 use materialcraft_engine::{
     FunctionEdit, LibraryItem,
     core::{Graph, NodeId, Package, ValueType},
-    eval, nodes,
+    eval,
+    graph_visibility::GraphVisibility,
+    nodes,
 };
 use serde_json::{Value, json};
 use std::{
@@ -150,11 +152,18 @@ fn graph_candidates(app: &MaterialCraftApp, wire: &SearchWire) -> Vec<(String, S
             return;
         }
 
-        let ports = match wire {
-            SearchWire::From(_) => inputs,
-            SearchWire::To(_) => outputs,
+        // A newly added instance inherits the source's current input values.
+        let output = matches!(wire, SearchWire::To(_));
+        let ports = if output { outputs } else { inputs };
+        let declarations = graph.nodes.iter().filter(|node| node.is_graph_port() && (node.def == "output") == output);
+        let visibility = GraphVisibility::new(graph);
+        let Some((port, _)) = ports
+            .into_iter()
+            .zip(declarations)
+            .find(|(port, node)| (accepts_any || ValueType::from_code(port.type_code) == value_type) && visibility.port_visible(node))
+        else {
+            return;
         };
-        let Some(port) = ports.into_iter().find(|port| accepts_any || ValueType::from_code(port.type_code) == value_type) else { return };
 
         let path = package.or(app.session.path.as_deref());
         if !app.session.graph_instance_would_cycle(source, path, graph).is_ok_and(|cycle| !cycle) {

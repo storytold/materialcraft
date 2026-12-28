@@ -4,15 +4,16 @@ MaterialCraft contributors generated these images from the original procedural
 graphs saved as [editable starter projects](../sbs/starters). Each PNG has
 the same stem as its source `.mcraft` file. The MaterialCraft CPU evaluator cooks the graphs at
 128 pixels across. The [thumbnail studio](../../crates/ui-egui/src/template_preview/studio.rs)
-shades the material maps on transparent spheres. Texture generators show
-their output directly and the light card shows a wide panorama.
+shades the material maps on transparent spheres. Texture generators and
+filters with procedural sources show their output directly. The light
+card shows a wide panorama.
 
-The catalog has 19 bundled previews. The 15 materials use the studio. The
-remaining images show the lighting panorama, iteration, lattice and noise.
+The catalog has 20 bundled previews. The 15 materials use the studio. The
+remaining images show the lighting panorama, Convolution, Loop, Grid and Noise.
 The longest edge of a bundled PNG is 96 pixels. Home and New Graph load these
 small previews from memory without opening a project or writing to the
-preview cache. The other 12 entries use icons for the empty graph or for
-operations that require source images.
+preview cache. The other 10 entries use icons for the empty graph, scan
+processing and operations that require source images.
 
 ## Regenerating the images
 

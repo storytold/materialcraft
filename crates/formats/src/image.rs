@@ -120,6 +120,7 @@ pub fn encode(image: &Image, ext: &str, depth: Depth, srgb: bool) -> Result<Vec<
         "webp" => Format::WebP,
         "exr" => Format::OpenExr,
         "hdr" => Format::Hdr,
+        "dds" => return crate::DdsExport::new(image, depth.output_format()).encode(srgb),
         other => return Err(FormatError::Image(format!("unsupported export format `{other}`"))),
     };
 

@@ -20,7 +20,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "View output in 3D view",
             [],
             None,
-            "{graph?: index or name, node?: selected node, port?: index or identifier, channel: baseColor|normal|roughness|metallic|height|ambientOcclusion|emissive|opacity|scattering|scatteringColor|specular|glossiness|specularLevel|specularEdgeColor|anisotropyLevel|anisotropyAngle|IOR|scatteringDistance|scatteringDistanceScale|transmissive|absorptionColor|absorptionDistance|coatOpacity|coatColor|coatRoughness|coatSpecularLevel|coatNormal|coatIOR|sheenOpacity|sheenColor|sheenRoughness|coatAnisotropy|specularColor|transmissionColor|diffuseRoughness|thinFilm|thinFilmThickness|thinFilmIOR, reset?: bool}",
+            "{graph?: index or name, node?: selected node, port?: index or identifier, channel: baseColor|normal|roughness|metallic|height|ambientOcclusion|emissive|opacity|scattering|scatteringColor|specular|glossiness|specularLevel|specularEdgeColor|anisotropyLevel|anisotropyAngle|IOR|scatteringDistance|scatteringDistanceScale|transmissive|absorptionColor|absorptionDistance|coatOpacity|coatColor|coatRoughness|coatSpecularLevel|coatNormal|coatIOR|sheenOpacity|sheenColor|sheenRoughness|coatAnisotropy|specularColor|transmissionColor|diffuseRoughness|thinFilm|thinFilmThickness|thinFilmIOR|baseWeight, reset?: bool}",
             has_graph,
             assign
         ),

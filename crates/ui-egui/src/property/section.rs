@@ -2,12 +2,12 @@ use super::caption;
 use crate::appearance::InspectorThemes;
 use crate::toolbar::dropdown::{Picker as _, block_disabled_press};
 use craft_behavior::value::EditEvents;
-use craft_ui::contract::{Gap, Pad, PadEdges, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Gap, Pad, PadEdges, Props as _, RowAlign, Show as _, ShowContainer as _, Sizing};
 use craft_ui::form::{Field, SliderField, SliderFieldOutput};
-use craft_ui::layout_components::Stack;
+use craft_ui::layout_components::{Row, Stack};
 use craft_ui::pickers::Select;
 use craft_ui::primitives::IconSpec;
-use craft_ui::runtime::env::Env;
+use craft_ui::runtime::env::{Env, Label};
 use craft_ui::runtime::memory::SaveKey;
 use craft_ui::sections::{HeaderStrength, Section};
 use craft_ui::style::SurfaceKind;
@@ -41,10 +41,35 @@ pub(super) fn themes(ui: &Ui) -> Option<InspectorThemes> {
 }
 
 /// A primary action in a Properties section.
-pub(super) fn action_button(ui: &mut Ui, label: &'static str, icon: impl Into<IconSpec<'static>>) -> bool {
+pub(super) fn action_button(ui: &mut Ui, label: impl Into<Label>, icon: impl Into<IconSpec<'static>>) -> bool {
     let button = craft_ui::buttons::Button::new(label).icon(icon);
     let button = if crate::appearance::is_graphite(&Env::of(ui)) { button.variant(craft_theme::Variant::PRIMARY) } else { button };
     button.show(ui).clicked()
+}
+
+/// Right-align an action below its editor, mirroring the bottom inset above it.
+fn end_action(ui: &mut Ui, label: impl Into<Label>, icon: impl Into<IconSpec<'static>>) -> bool {
+    let env = Env::of(ui);
+    if crate::appearance::is_graphite(&env) {
+        ui.add_space(env.tokens.space.pad.control + env.tokens.space.gap.tight);
+    }
+    let label = label.into();
+    let icon = icon.into();
+    Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| action_button(ui, label.clone(), icon.clone())).inner.unwrap_or_default()
+}
+
+pub(crate) fn add_action(ui: &mut Ui, label: impl Into<Label>) -> bool {
+    let icon = crate::app_icons::add_icon(ui, "mc-plus");
+    end_action(ui, label, icon)
+}
+
+pub(crate) fn remove_action(ui: &mut Ui, label: impl Into<Label>) -> bool {
+    end_action(ui, label, craft_behavior::IconId::new("mc-close"))
+}
+
+/// The plus at the end of a section header can add immediately or open a choice menu.
+pub(crate) fn add_control(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
+    crate::toolbar::option_button(crate::app_icons::add_icon(ui, "plus")).label(label.to_owned()).tooltip(label.to_owned()).enabled(enabled).show(ui).response
 }
 
 pub(crate) fn picker<'a, T: craft_behavior::Value>(ui: &mut Ui, build: impl Fn() -> Select<'a, T>) -> EditEvents<T> {
@@ -216,7 +241,7 @@ pub(crate) fn section_closed(ui: &mut Ui, id: &str, title: &str, body: impl FnMu
 
 fn shown(ui: &mut Ui, id: &str, title: &str, open: bool, mut body: impl FnMut(&mut Ui)) {
     frame(ui, title, |ui| {
-        let _ = band(id, title, open).show(ui, |ui, _| contents(ui, &mut body));
+        let _ = band(id, title, open).show(ui, |ui, _| contents(ui, id, &mut body));
     });
 }
 
@@ -244,23 +269,24 @@ fn frame(ui: &mut Ui, title: &str, mut show: impl FnMut(&mut Ui)) {
 }
 
 /// Let the header span the dock, while the fields share one inset on both sides.
-fn contents(ui: &mut Ui, body: &mut impl FnMut(&mut Ui)) {
+fn contents(ui: &mut Ui, id: &str, body: &mut impl FnMut(&mut Ui)) {
     let env = Env::of(ui);
     // The disclosure keeps the dock title height. Extend the section colour to the full bar height
     ui.add_space((env.tokens.size.bar.options - env.tokens.size.panel_header).max(0.0));
-    fields(ui, body);
+    let attributes = matches!(id, "graph-attributes" | "output-attributes" | "folder-attributes" | "asset-attributes" | "package-attributes");
+    fields(ui, !attributes, body);
 }
 
 /// Pages without a disclosure keep their controls aligned with the expanded sections.
 pub(crate) fn plain_page(ui: &mut Ui, mut body: impl FnMut(&mut Ui)) {
-    Stack::new().fill_width().pad(Pad::Regular).pad_edges(PadEdges::Inline).show(ui, |ui, _| fields(ui, &mut body));
+    Stack::new().fill_width().pad(Pad::Regular).pad_edges(PadEdges::Inline).show(ui, |ui, _| fields(ui, true, &mut body));
 }
 
-fn fields(ui: &mut Ui, body: &mut impl FnMut(&mut Ui)) {
+fn fields(ui: &mut Ui, dividers: bool, body: &mut impl FnMut(&mut Ui)) {
     let env = Env::of(ui);
     let theme = themes(ui).map(|themes| themes.body).unwrap_or_default();
     Stack::new().fill_width().theme(theme).surface(SurfaceKind::Chrome).pad(Pad::Control).show(ui, |ui, _| {
-        caption::variables(ui, |ui| {
+        caption::variables(ui, dividers, |ui| {
             ui.add_space(env.tokens.space.gap.tight);
             body(ui);
             ui.add_space(env.tokens.space.gap.tight);
@@ -280,14 +306,19 @@ fn band<'a>(id: &str, title: &str, open: bool) -> Section<'a> {
 /// Graph ports keep their own disclosure state and the authored case of each identifier.
 pub(super) fn port(ui: &mut Ui, title: &str, id: impl egui::AsIdSalt + Copy, mut body: impl FnMut(&mut Ui)) {
     frame(ui, title, |ui| {
-        let _ = Section::new(title.to_owned()).id_salt(id).quiet_header().header_gap(Gap::None).initially_open(false).show(ui, |ui, _| contents(ui, &mut body));
+        let _ = Section::new(title.to_owned())
+            .id_salt(id)
+            .quiet_header()
+            .header_gap(Gap::None)
+            .initially_open(false)
+            .show(ui, |ui, _| contents(ui, "port", &mut body));
     });
 }
 
 /// Use the same section header and saved state for sections with trailing actions.
 pub(crate) fn with_controls(ui: &mut Ui, id: &str, title: &str, mut controls: impl FnMut(&mut Ui), mut body: impl FnMut(&mut Ui)) {
     frame(ui, title, |ui| {
-        let _ = band(id, title, true).controls(|ui, _| controls(ui)).show(ui, |ui, _| contents(ui, &mut body));
+        let _ = band(id, title, true).controls(|ui, _| controls(ui)).show(ui, |ui, _| contents(ui, id, &mut body));
     });
 }
 
@@ -305,9 +336,9 @@ pub(super) fn with_add(ui: &mut Ui, id: &str, title: &str, action: &str, mut bod
         let _ = band(id, title, true)
             .open(Bind::bound(&mut open))
             .controls(|ui, _| {
-                add |= crate::toolbar::option_button(crate::app_icons::add_icon(ui, "plus")).label(action.to_owned()).show(ui).clicked();
+                add |= add_control(ui, action, true).clicked();
             })
-            .show(ui, |ui, _| contents(ui, &mut body));
+            .show(ui, |ui, _| contents(ui, id, &mut body));
     });
     open |= add;
     if open != before && craft_ui::runtime::measure::effect(ui.ctx(), "Metadata disclosure") {

@@ -358,6 +358,9 @@ fn image_options(app: &MaterialCraftApp, ui: &mut Ui, settings: &mut ExportSetti
             if graphite { name.elide(Elide::Middle) } else { name.italic() }.show(ui);
         });
     });
+    if settings.format == "dds" {
+        Text::new(tr("DDS uses each output’s format and mipmaps. Bit depth applies to outputs set to Default.")).role(TypeRole::Caption).show(ui);
+    }
     browse.get()
 }
 

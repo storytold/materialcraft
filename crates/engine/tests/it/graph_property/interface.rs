@@ -13,6 +13,37 @@ fn add(session: &mut Session, def: &str) -> NodeId {
 }
 
 #[test]
+fn port_visibility_tracks_overrides_and_value_defaults_without_hiding_declarations() {
+    let mut session = materialcraft_engine::new_session();
+    execute(&mut session, "graph.exposed.add", &json!({"id":"enabled","default":Value::Bool(false)})).unwrap();
+    let gate = add(&mut session, "input_value");
+    execute(&mut session, "graph.node.param", &json!({"id":gate,"param":"default","value":2.0})).unwrap();
+    let name = identifier(session.graph().unwrap().node(gate).unwrap());
+    let condition = format!("input.enabled && input.{name} > 0");
+    let ports = ["input_color", "input_grayscale", "input_value", "output"].map(|def| {
+        let id = add(&mut session, def);
+        execute(&mut session, "graph.node.port_settings", &json!({"id":id,"visibleIf":condition})).unwrap();
+        id
+    });
+    let inspect = |session: &mut Session, visible: bool| {
+        let info = execute(session, "graph.properties", &json!({})).unwrap();
+        for id in ports {
+            let row = info["ports"].as_array().unwrap().iter().find(|row| row["id"] == id.0).unwrap();
+            assert_eq!(row["visible"], visible);
+            assert_eq!(row["portMetadata"]["visibleIf"], condition);
+        }
+    };
+    inspect(&mut session, false);
+    execute(&mut session, "graph.exposed.set", &json!({"id":"enabled","value":true})).unwrap();
+    inspect(&mut session, true);
+    execute(&mut session, "graph.node.param", &json!({"id":gate,"param":"default","value":0.0})).unwrap();
+    inspect(&mut session, false);
+
+    execute(&mut session, "graph.port.remove", &json!({"id":gate})).unwrap();
+    inspect(&mut session, true);
+}
+
+#[test]
 fn removing_middle_ports_preserves_the_other_ports_and_their_wires() {
     let mut session = materialcraft_engine::new_session();
     let first = add(&mut session, "input_color");

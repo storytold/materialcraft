@@ -22,7 +22,7 @@ const COMMAND: &str = "graph.exposed.edit";
 
 pub(super) fn add(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Graph) {
     let label = if graph.function.is_some() { tr("Add argument") } else { tr("Add parameter") };
-    if Button::new(label).show(ui).clicked() {
+    if super::add_action(ui, label) {
         let used = graph.exposed.iter().map(|value| value.id.as_str()).collect::<std::collections::HashSet<_>>();
         if let Some(name) = (1..=used.len() + 1).map(|n| format!("parameter{n}")).find(|name| !used.contains(name.as_str())) {
             app.run("graph.exposed.add", params(target, json!({"id":name,"connectable":graph.function.is_some()})));
@@ -54,9 +54,7 @@ pub(super) fn edit(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
         let events = field.show(ui).events;
         let _ = edit_commit::commit_only(app, &events, COMMAND, |text| patch(key, json!(text)));
     }
-    if !input.visible_if.is_empty()
-        && materialcraft_engine::core::visibility::evaluate(&input.visible_if, |id| graph.input_value(id).and_then(super::condition_number)).is_none()
-    {
+    if !input.visible_if.is_empty() && materialcraft_engine::graph_visibility::GraphVisibility::new(graph).evaluate(&input.visible_if).is_none() {
         Text::new(tr("The visibility condition could not be evaluated. Check the expression and its input names.")).show(ui);
     }
     if graph.function.is_some() {
@@ -124,7 +122,7 @@ pub(super) fn edit(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
     if let Value::Int(default) = input.default {
         if input.has_integer_list() {
             crate::value_input_editor::choice_options(app, ui, input, COMMAND, |choices| patch("choices", json!(choices)));
-        } else if Button::new(tr("Create choice list")).show(ui).clicked() {
+        } else if super::add_action(ui, tr("Create choice list")) {
             app.run(COMMAND, patch("choices", json!([[default, default.to_string()]])));
         }
     }
@@ -149,7 +147,7 @@ pub(super) fn edit(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
             }
         }
     }
-    if !active && Button::new(tr("Delete input")).show(ui).clicked() {
+    if !active && super::remove_action(ui, tr("Delete input")) {
         app.run("graph.exposed.delete", params(target, json!({"id":input.id})));
     }
 }

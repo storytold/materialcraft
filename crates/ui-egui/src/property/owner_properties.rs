@@ -94,7 +94,7 @@ fn background_material(app: &mut MaterialCraftApp, ui: &mut Ui, graph: GraphTarg
 }
 
 pub(crate) fn display_value(ui: &mut Ui, label: &str, value: &Value) {
-    super::caption::variable(ui, tr(label), false);
+    super::caption::caption(ui, tr(label), false);
     let value = match value {
         Value::Function(_) | Value::PatternGraph(_) | Value::Gradient(_) | Value::Curve(_) => tr(value.type_name()).to_owned(),
         _ => crate::graph::value_text::value_text(value),

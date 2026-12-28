@@ -9,6 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+bytemuck = { workspace = true }
+dds = { workspace = true }
 craft-mime = { workspace = true }
 craft-xml = { workspace = true }
 craft-sbs = { workspace = true }
@@ -39,6 +41,5 @@ sha2 = { workspace = true }
 
 [dev-dependencies]
 base64 = { workspace = true }
-dds = { workspace = true }
 image = { workspace = true }
 zip = { workspace = true }

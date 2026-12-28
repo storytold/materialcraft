@@ -310,11 +310,25 @@ pub(crate) fn package_shortcut(id: &str) -> Option<&'static str> {
     }
 }
 
-/// Target the highlighted row's package, including an inactive one. Close and reload keep the unsaved guard.
+/// Close a selected graph's tab without activating its package. The last view of the active graph
+/// retains the normal guarded package close when it is the only tab.
 pub(crate) fn run_package_shortcut(app: &mut MaterialCraftApp, action: &str) {
-    let document = app.ui.explorer.selected.as_ref().map_or(app.session.document_id, ExplorerTarget::document);
+    let selected = app.ui.explorer.selected.as_ref();
+    let document = selected.map_or(app.session.document_id, ExplorerTarget::document);
     if app.session.package(document).is_err() {
         return;
+    }
+
+    if action == "package.close"
+        && let Some(ExplorerTarget::Graph { index, .. }) = selected
+    {
+        let active = document == app.session.document_id && *index == app.session.graph;
+        if !active || crate::graph::view_tabs::multiple(app) {
+            if app.run("graph.tab.close", json!({"document":document, "graph":index})).is_some() {
+                app.toast_only(tr("Graph tab closed").to_owned(), false);
+            }
+            return;
+        }
     }
 
     if action == "file.reload" && !app.session.open_packages().iter().any(|(id, _, path, _)| *id == document && path.is_some()) {
@@ -517,6 +531,59 @@ mod tests {
         let names: Vec<String> = harness.state().session.pkg.graphs.iter().map(|graph| graph.name.clone()).collect();
         assert!(!names.contains(&first), "the right-clicked graph is removed");
         assert!(names.contains(&open), "the open graph stays");
+    }
+
+    #[test]
+    fn explorer_ctrl_f4_closes_only_the_selected_graph_tab() {
+        use crate::graph::view_tabs;
+        use craft_host::target::Os;
+        use egui::{Key, Modifiers};
+
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+            craft_ui::testing::windows::set_os(&cc.egui_ctx, Os::Windows);
+            let mut app = MaterialCraftApp::for_platform(materialcraft_engine::new_session(), UiState::default(), Os::Windows);
+            app.run("graph.rename", json!({"name":"First"})).unwrap();
+            // First and Third share a graph index in different packages
+            for name in ["Second", "Third"] {
+                assert!(view_tabs::duplicate_current(&mut app));
+                app.run("file.new", json!({"name":name, "template":"empty", "newPackage":name == "Third"})).unwrap();
+            }
+            app
+        });
+        h.run_steps(6);
+        let document = h.state().session.document_id;
+        let first = By::new().role(Role::Tab).label("First - Graph");
+        let second = By::new().role(Role::Tab).label("Second - Graph");
+        let third = By::new().role(Role::Tab).label("Third - Graph");
+
+        h.get(row("First")).click();
+        h.run_steps(4);
+        assert!(h.ctx.memory(|memory| memory.has_focus(super::explorer_tree::list_id())));
+        assert_eq!(h.get(row("First")).accesskit_node().is_selected(), Some(true));
+        assert_eq!(h.get(first.clone()).accesskit_node().is_selected(), Some(false));
+        assert_eq!(h.get(third.clone()).accesskit_node().is_selected(), Some(true));
+
+        h.key_press_modifiers(Modifiers::CTRL | Modifiers::COMMAND, Key::F4);
+        h.run_steps(4);
+
+        assert!(h.query(first).is_none());
+        assert_eq!(h.get(second.clone()).accesskit_node().is_selected(), Some(false));
+        assert_eq!(h.get(third.clone()).accesskit_node().is_selected(), Some(true));
+        assert_eq!(h.state().session.document_id, document);
+        assert!(h.state().unsaved.is_none());
+
+        h.get(row("Third")).click();
+        h.run_steps(4);
+        h.key_press_modifiers(Modifiers::CTRL | Modifiers::COMMAND, Key::F4);
+        h.run_steps(4);
+
+        assert!(h.query(third).is_none());
+        assert_eq!(h.get(second).accesskit_node().is_selected(), Some(true));
+        assert!(h.state().unsaved.is_none());
+        let session = &h.state().session;
+        assert_eq!(session.package(document).unwrap().graph(0).unwrap().name, "Third");
+        assert_eq!(session.pkg.graphs.iter().map(|graph| graph.name.as_str()).collect::<Vec<_>>(), ["First", "Second"]);
     }
 
     #[test]

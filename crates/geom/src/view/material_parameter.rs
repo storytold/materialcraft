@@ -23,6 +23,22 @@ impl MaterialParameter {
     pub fn applies_to(&self, shader: Shader) -> bool {
         self.shaders & shader.bit() != 0
     }
+
+    /// Usages that can supply a connected numeric or boolean value in place of the default.
+    pub fn graph_scalar_usages(&self) -> &'static [&'static str] {
+        match self.id {
+            "specularIor" => &["IOR", "specularIOR"],
+            "transmissionDepth" => &["absorptionDistance", "transmissionDepth"],
+            "subsurfaceRadius" => &["scatteringDistance", "subsurfaceRadius"],
+            "subsurfaceAnisotropy" => &["subsurfaceScatterAnisotropy", "subsurfaceAnisotropy"],
+            "coatIor" => &["coatIOR"],
+            "coatDarkening" => &["coatDarkening"],
+            "emissionLuminance" => &["emissionLuminance"],
+            "thinFilmIor" => &["thinFilmIOR"],
+            "geometryThinWalled" => &["thinWalled", "geometryThinWalled"],
+            _ => &[],
+        }
+    }
 }
 
 const OPEN_PBR: u16 = Shader::OpenPbr.bit();
@@ -69,7 +85,7 @@ const fn stored(parameter: MaterialParameter) -> MaterialParameter {
 /// Every material parameter, in panel order. The names and defaults follow the public OpenPBR
 /// Surface specification
 pub const PARAMETERS: &[MaterialParameter] = &[
-    level("baseWeight", "Weight", "Base", 1.0, None, OPEN_PBR),
+    level("baseWeight", "Weight", "Base", 1.0, Some("baseWeight"), OPEN_PBR),
     color("baseColor", "Color", "Base", LIGHT_GRAY, Some("baseColor"), SURFACE),
     level("baseMetalness", "Metalness", "Base", 0.0, Some("metallic"), METALLIC),
     level("baseDiffuseRoughness", "Diffuse roughness", "Base", 0.0, Some("diffuseRoughness"), OPEN_PBR),

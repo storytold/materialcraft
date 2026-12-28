@@ -15,7 +15,7 @@ mod layout_tests;
 mod navigation_pin_tests;
 mod node;
 mod node_controls;
-pub(crate) use node::condition_number;
+pub(crate) use instance::instance_port_visible;
 pub(crate) use node_controls::NodeControls;
 mod graph_port;
 pub(crate) mod output_size;
@@ -40,7 +40,8 @@ pub(crate) use owner_properties::{OwnerProperties, display_value};
 pub(crate) use parameter_control::expose;
 pub(crate) use pinned_properties::{PinnedProperties, is_pinned, toggle_pin};
 pub(crate) use section::{
-    enabled_fields, number_events, picker, picker_field, plain_page, section, section_closed, show_slider, slider_events, slider_underline, with_controls,
+    add_action, add_control, enabled_fields, number_events, picker, picker_field, plain_page, remove_action, section, section_closed, show_slider,
+    slider_events, slider_underline, with_controls,
 };
 
 use crate::{MaterialCraftApp, graph::editor_target::EditorTarget, i18n::tr};

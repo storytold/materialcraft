@@ -10,7 +10,7 @@ use crate::{
 };
 use craft_behavior::{ColumnKey, ColumnWidth, IconId};
 use craft_ui::buttons::IconButton;
-use craft_ui::contract::{Bind, CollectionEvent, ColumnSpec, Entry, Props as _, ReorderRule, RowAlign, SelectMode, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Bind, CollectionEvent, ColumnSpec, Entry, Props as _, ReorderRule, SelectMode, Show as _, Sizing};
 use craft_ui::display::Icon;
 use craft_ui::list::ListRow;
 use craft_ui::pickers::{ComboBox, Select};
@@ -87,6 +87,7 @@ pub(super) fn specific_row(
         super::node::specific_row(app, ui, node, parameter, changed);
         return;
     }
+    super::caption::function_parameter(ui);
     let current = node.params.get(parameter.id).unwrap_or(&parameter.default);
     if let Ok(package) = target.package(&app.session)
         && let Some(descriptor) = materialcraft_engine::nodes::ParameterDescriptor::for_node(package, node, parameter.id)
@@ -95,7 +96,6 @@ pub(super) fn specific_row(
     {
         return;
     }
-    super::caption::break_group(ui);
     super::parameter::param_row_at(app, ui, target, node.id, &node.def, parameter, current, changed, &mut |_| {});
 }
 
@@ -125,11 +125,12 @@ fn integration(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, nod
         }
     }
     let rows = node.usage_bindings();
+    caption::function_parameter(ui);
     usages(app, ui, target, node, &rows);
     if node.def == "output" {
         let mut supported = std::collections::BTreeSet::new();
         for usage in &rows {
-            let reason = match materialcraft_engine::core::MaterialChannel::from_id(&usage.name) {
+            let reason = match materialcraft_engine::core::MaterialChannel::from_usage(&usage.name) {
                 None => tr("No automatic 3D channel"),
                 Some(_) if materialcraft_engine::MaterialSource::component_mask(usage).is_none() => tr("Unsupported preview mask"),
                 Some(channel) if !supported.insert(channel) => tr("The first matching 3D usage takes precedence"),
@@ -296,17 +297,9 @@ fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, node: &N
     }
     app.node_controls.entry((target, id)).or_default().usage_keys = keys;
 
-    // Mirror the section's bottom inset above the action, in addition to the usual row gap.
-    let env = Env::of(ui);
-    if crate::appearance::is_graphite(&env) {
-        ui.add_space(env.tokens.space.pad.control + env.tokens.space.gap.tight);
+    if super::add_action(ui, tr("Add item")) {
+        let mut live = current(app, target, id);
+        live.push(UsageBinding { name: ComponentUsage::ANY.id.into(), components: (!value_port).then(|| "RGBA".into()), color_space: None });
+        replace(app, target, id, &live);
     }
-    craft_ui::layout_components::Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
-        let icon = crate::app_icons::add_icon(ui, "mc-plus");
-        if super::section::action_button(ui, tr("Add item"), icon) {
-            let mut live = current(app, target, id);
-            live.push(UsageBinding { name: ComponentUsage::ANY.id.into(), components: (!value_port).then(|| "RGBA".into()), color_space: None });
-            replace(app, target, id, &live);
-        }
-    });
 }

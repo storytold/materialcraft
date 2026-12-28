@@ -113,7 +113,7 @@ fn actions(
     }
     if base.is_none() {
         rows.push(Entry::separator().into());
-        rows.push(Entry::new(Action::Expose, tr("Expose as new graph input")).icon(IconId::new("mc-expose-color")).enabled(can_capture).into());
+        rows.push(Entry::new(Action::Expose, tr("Expose as graph input")).icon(IconId::new("mc-expose-color")).enabled(can_capture).into());
         let inputs: Vec<MenuRow<Action>> = graph
             .map(|graph| {
                 graph

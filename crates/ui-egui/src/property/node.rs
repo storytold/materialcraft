@@ -178,8 +178,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
                     .map(|(p, _)| Entry::new(p.id, tr(p.label)))
                     .collect();
                 if !choices.is_empty() {
-                    let label = tr("Expose as new graph input");
-                    let button = crate::toolbar::option_button(IconId::new("mc-overflow")).label(label).tooltip(label).show(ui);
+                    let label = tr("Expose as graph input");
+                    let help = super::ExposeParameterDialog::help();
+                    let button =
+                        crate::toolbar::option_button(IconId::new("mc-overflow")).label(label).tooltip(format!("{label}\n{help}")).description(help).show(ui);
                     if let Some(id) = Menu::new(label).opened_by(&button.response, Trigger::Press).pick(ui, &choices).picked {
                         expose = Some(id);
                     }
@@ -303,7 +305,7 @@ pub(super) fn specific_row(
             param_row(app, ui, node.id, &node.def, parameter, current, changed, actions)
         });
     } else {
-        super::caption::break_group(ui);
+        super::caption::function_parameter(ui);
         param_row(app, ui, node.id, &node.def, parameter, current, changed, &mut |_| {});
     }
 }
@@ -350,13 +352,9 @@ fn base_params_at(
         } else {
             let label = tr(parameter.label());
             let mut picked = None;
-            super::caption::line(
-                ui,
-                |ui| super::caption::caption(ui, label, false),
-                |ui| {
-                    picked = super::parameter_control::inheritance_menu(ui, label, parameter.inheritance(&node.base), image_input.is_some(), None).picked;
-                },
-            );
+            super::caption::variable_line(ui, label, |ui| {
+                picked = super::parameter_control::inheritance_menu(ui, label, parameter.inheritance(&node.base), image_input.is_some(), None).picked;
+            });
             let driven = ui.push_id(parameter, |ui| super::parameter_control::background(app, ui, target, node, &descriptor, Some(parameter))).inner;
             if let Some(mode) = picked {
                 let mut params = json!({"document":target.document,"graph":target.graph,"id":node.id,"param":parameter.identifier(),"inheritance":mode});
@@ -454,16 +452,6 @@ fn image_input_at(app: &MaterialCraftApp, target: materialcraft_engine::GraphTar
         inputs.iter().filter(|port| port.kind != materialcraft_engine::nodes::PortKind::Value && primary.is_none_or(|id| id == port.id)).peekable();
     eligible.peek()?;
     Some(eligible.any(|port| graph.input_of(node.id, &port.id).is_some()))
-}
-
-/// An input's value as a visibility condition reads it: integers exactly, and a float as its shortest decimal, which is
-/// how the condition's own literals are read, so `input.amount == 0.1` holds for a stored 0.1.
-pub(crate) fn condition_number(value: &Value) -> Option<f64> {
-    match value {
-        Value::Int(value) => Some(f64::from(*value)),
-        Value::Enum(value) => Some(f64::from(*value)),
-        other => other.as_f32()?.to_string().parse().ok(),
-    }
 }
 
 fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, saved: Option<&Node>) {
@@ -807,6 +795,8 @@ mod tests {
     /// Guards the review of #453: a condition reads an integer exactly and a float as the decimal it was typed as.
     #[test]
     fn visibility_conditions_compare_stored_numbers_exactly() {
+        use materialcraft_engine::graph_visibility::condition_number;
+
         let shown = |condition: &str, value: Value| materialcraft_engine::core::visibility::visible(condition, |_| condition_number(&value));
 
         assert!(shown("input.x == 16777217", Value::Int(16777217)));

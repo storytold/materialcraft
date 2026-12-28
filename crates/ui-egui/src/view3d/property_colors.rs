@@ -136,7 +136,7 @@ pub(crate) fn linear_input(
     })
 }
 
-fn mode_checkboxes(ui: &mut Ui, modes: &mut ColorModes, stacked: bool) {
+fn mode_checkboxes(ui: &mut Ui, modes: &mut ColorModes, inline_channels: Option<Channels>) {
     let env = Env::of(ui);
     let dark = crate::appearance::is_graphite(&env);
     let indicator = if dark { env.tokens.size.control.sm } else { Checkbox::new(Bind::given(false)).measure_in(ui, Proposal::Ideal).x };
@@ -146,11 +146,14 @@ fn mode_checkboxes(ui: &mut Ui, modes: &mut ColorModes, stacked: bool) {
         .map(|name| if dark { crate::toolbar::checkbox::caption_size(ui, tr(name)).x } else { Text::new(tr(name)).measure_in(ui, Proposal::Ideal).x })
         .fold(0.0, f32::max);
     let width = indicator.ceil() + gap + caption.ceil() + gap;
+
+    // Reserve one column beside inline sliders. The floating editor has its own row
+    let stacked = inline_channels.is_some();
     let columns = vec![ColumnWidth::Fixed(width.ceil()); if stacked { 1 } else { 2 }];
     Grid::of_columns(columns).gap(if stacked { Gap::Tight } else { Gap::Row }).show(ui, |ui, _| {
         crate::toolbar::checkbox::bound(ui, tr("sRGB"), &mut modes.srgb);
         crate::toolbar::checkbox::bound(ui, tr("Float"), &mut modes.float);
-        if stacked {
+        if inline_channels.is_some_and(|channels| channels != Channels::Gray) {
             crate::toolbar::checkbox::bound(ui, tr("HSV"), &mut modes.hsv);
         }
     });
@@ -177,7 +180,7 @@ fn eyedropper(app: &mut MaterialCraftApp, ui: &mut Ui, target: egui::Id) {
 }
 
 /// Change one normalized channel, leaving the others (including alpha) at their original precision.
-fn replace(color: Srgba, modes: ColorModes, hsv: bool, index: usize, value: f32, hue_span: f32) -> Srgba {
+fn replace(color: Srgba, modes: ColorModes, hsv: bool, index: usize, value: f32, hue_span: f32, graph_float: bool) -> Srgba {
     if index == 3 {
         return color.with_alpha(value);
     }
@@ -189,6 +192,13 @@ fn replace(color: Srgba, modes: ColorModes, hsv: bool, index: usize, value: f32,
             1 => model.s = value,
             _ => model.b = value,
         }
+        if graph_float && model.b > 1.0 {
+            // The swatch conversion clamps brightness. Convert hue at unit brightness and restore the graph's range
+            let brightness = model.b;
+            model.b = 1.0;
+            return Srgba::from_rgb_array(Srgba::from_hsb(model).to_rgb_array().map(|v| v * brightness)).with_alpha(color.a);
+        }
+
         Srgba::from_hsb(model).with_alpha(color.a)
     } else {
         let mut rgb = color.to_rgb_array();
@@ -228,7 +238,8 @@ fn channels(control: &mut ColorControl, ui: &mut Ui, modes: &mut ColorModes, hsv
     let color = if hsv { control.preview(control.color, modes) } else { control.color };
     let alpha_name = if control.channels == Channels::Swatch { "Alpha (swatch only)" } else { "Alpha" };
     let model = modes.hsb(color);
-    let hue_span = if control.graph_channels && modes.float { 360.0 } else { MAX_HUE_DEGREES };
+    let graph_float = control.graph_channels && modes.float;
+    let hue_span = if graph_float { 360.0 } else { MAX_HUE_DEGREES };
     let (names, values) = if hsv {
         ([("Hue", "H"), ("Saturation", "S"), ("Value", "V"), (alpha_name, "A")], [model.h.min(hue_span) / hue_span, model.s, model.b, color.a])
     } else {
@@ -252,8 +263,11 @@ fn channels(control: &mut ColorControl, ui: &mut Ui, modes: &mut ColorModes, hsv
         rule.range = 0.0..=max;
         rule.step = if modes.float { 0.001 } else { 1.0 };
         rule.decimals = if modes.float { 3 } else { 0 };
-        rule.round_trip_f32 = control.graph_channels && modes.float;
-        if modes.float && !hsv && index < 3 && control.channels != Channels::Swatch {
+        rule.round_trip_f32 = graph_float;
+        if graph_float && hsv && index == 2 {
+            rule.track_range = Some(0.0..=1.0);
+            rule.range = 0.0..=f64::from(f32::MAX);
+        } else if modes.float && !hsv && index < 3 && control.channels != Channels::Swatch {
             rule.round_trip_f32 = true;
             rule.track_range = Some(0.0..=1.0);
             rule.range = f64::from(f32::MIN)..=f64::from(f32::MAX);
@@ -266,7 +280,7 @@ fn channels(control: &mut ColorControl, ui: &mut Ui, modes: &mut ColorModes, hsv
         let base = ColorModes { srgb: control.graph_channels || modes.srgb, ..*modes };
         let stops = (0..=count)
             .map(|i| {
-                let stop = replace(color, base, hsv, index, i as f32 / count as f32, hue_span);
+                let stop = replace(color, base, hsv, index, i as f32 / count as f32, hue_span, graph_float);
                 if hsv { stop } else { control.preview(stop, modes) }
             })
             .collect();
@@ -284,7 +298,7 @@ fn channels(control: &mut ColorControl, ui: &mut Ui, modes: &mut ColorModes, hsv
                 }
             }
             let edits = edit.events.map(|v| {
-                let updated = replace(color, base, hsv, index, (v / max) as f32, hue_span);
+                let updated = replace(color, base, hsv, index, (v / max) as f32, hue_span, graph_float);
                 if hsv && index != 3 {
                     control.stored(updated, modes)
                 } else if hsv {
@@ -473,7 +487,7 @@ fn color_fields(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorCont
             }
         }
     });
-    mode_checkboxes(ui, modes, false);
+    mode_checkboxes(ui, modes, None);
 }
 
 fn icon(ui: &mut Ui, glyph: &'static str, name: &'static str) -> bool {

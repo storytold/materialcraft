@@ -6,9 +6,11 @@ use crate::{
     toolbar::{dropdown, option_button},
 };
 use craft_behavior::IconId;
+use craft_keymap::{Chord, Key};
 use craft_ui::{
     menu::MenuItem,
     primitives::{ContentPainterCx, IconSpec, paint_icon},
+    runtime::keys,
     style::Ink,
 };
 use egui::{Align2, Response, Sense, Stroke, StrokeKind, TextStyle, UiBuilder};
@@ -24,36 +26,97 @@ fn mark(ui: &Ui, rect: Rect, name: &'static str) {
     paint_icon(ui.painter(), &env.tokens, env.direction, rect, &IconSpec::svg(IconId::new(name)));
 }
 
-pub(super) fn help(ui: &mut Ui, rect: Rect, id: &str, name: &str, contents: impl Fn(&mut Ui)) {
+fn help_rect(ui: &Ui, rect: Rect) -> Rect {
+    let side = Env::of(ui).tokens.size.control.sm.min(rect.height());
+    Rect::from_center_size(pos2(rect.right() - side * 0.5, rect.center().y), egui::Vec2::splat(side))
+}
+
+fn help(ui: &mut Ui, square: Rect, id: &str, name: &str) -> Option<Response> {
     let tk = Tokens::get(ui.ctx());
-    let size = Env::of(ui).tokens.size.icon.md;
-    let square = Rect::from_center_size(pos2(rect.right() - size * 0.5, rect.center().y), egui::Vec2::splat(size));
-    let button = ui.interact(square, ui.scope_id().with(("details", id)), Sense::click());
-    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
-    if button.hovered() || button.has_focus() {
-        ui.painter().circle_stroke(square.center(), size * 0.55, Stroke::new(1.0, tk.accent));
+    let tokens = &Env::of(ui).tokens;
+    let size = tokens.size.icon.md.min(square.width());
+    let marker = ui.interact(square, ui.scope_id().with(("details", id)), Sense::focusable_noninteractive());
+    marker.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), name));
+    ui.ctx().accesskit_node_builder(marker.id, |node| node.set_label(name));
+    if marker.gained_focus() {
+        marker.scroll_to_me(None);
     }
+    if marker.has_focus() {
+        ui.painter().rect_stroke(square, tk.radius, Stroke::new(tokens.stroke.focus, tk.accent), StrokeKind::Outside);
+    }
+
     let symbol = if id == "name" { "?" } else { "i" };
     ui.painter().circle_filled(square.center(), size / 2.0, tk.text_dim);
     ui.painter().text(square.center(), Align2::CENTER_CENTER, symbol, TextStyle::Body.resolve(ui.style()), tk.field);
-    let popup = button.id.with("description");
-    if button.clicked() {
-        egui::Popup::toggle_id(ui.ctx(), popup);
+
+    // The panel touches the marker's padded hit area so the pointer can travel to Learn more
+    let popup = marker.id.with("description");
+    let panel = ui.ctx().widget_rect_last_pass(popup);
+    let in_panel =
+        panel.is_some_and(|panel| ui.memory(|m| m.focused()).and_then(|id| ui.ctx().widget_rect_last_pass(id)).is_some_and(|w| w.layer_id == panel.layer_id));
+    let over_panel = panel.is_some_and(|panel| ui.ctx().rect_contains_pointer(panel.layer_id, panel.interact_rect));
+    let active = marker.container_contains_pointer() || marker.has_focus() || over_panel || in_panel;
+    let dismissed = popup.with("dismissed");
+    if !active || !ui.is_rect_visible(square) {
+        if ui.data(|d| d.get_temp::<bool>(dismissed).is_some()) {
+            ui.data_mut(|d| d.remove::<bool>(dismissed));
+        }
+
+        return None;
     }
-    let panel = |ui: &mut Ui| {
-        ui.set_max_width(285.0);
-        let title = Text::new(name.to_owned()).role(TypeRole::BodyStrong).show(ui);
-        ui.ctx().accesskit_node_builder(title.id, |node| node.set_live(egui::accesskit::Live::Polite));
-        contents(ui);
-    };
-    let shown = egui::Popup::from_response(&button)
-        .frame(crate::appearance::popup_frame(ui))
+
+    if keys::take_claimed_press(ui.ctx(), popup, Chord::plain(Key::Escape)) {
+        if in_panel {
+            marker.request_focus();
+        }
+        ui.data_mut(|d| d.insert_temp(dismissed, true));
+    }
+
+    (!ui.data(|d| d.get_temp::<bool>(dismissed).unwrap_or_default())).then_some(marker)
+}
+
+fn help_panel(ui: &Ui, marker: &Response, name: &str, align: egui::RectAlign, contents: impl FnOnce(&mut Ui)) {
+    const MAX_WIDTH: f32 = 285.0;
+    let popup = marker.id.with("description");
+    keys::capture(ui.ctx(), popup, Chord::plain(Key::Escape));
+    let tokens = &Env::of(ui).tokens;
+    let pad = tokens.space.pad.regular;
+    let frame = crate::appearance::popup_frame(ui).inner_margin(pad);
+    let width = MAX_WIDTH.min((ui.ctx().content_rect().width() - 2.0 * pad).max(0.0));
+    egui::Popup::from_response(marker)
         .id(popup)
-        .open_memory(None)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(panel);
-    if shown.is_none() {
-        button.on_hover_ui(panel);
+        .kind(egui::PopupKind::Tooltip)
+        .sense(Sense::hover())
+        .align(align)
+        .frame(frame)
+        .width(width)
+        .max_height_from_constrain(true)
+        .show(|ui| {
+            ui.set_width((width - frame.total_margin().sum().x).max(0.0));
+            ui.spacing_mut().item_spacing.y = tokens.space.gap.item;
+            egui::ScrollArea::vertical().min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
+                let title = Text::new(name.to_owned()).role(TypeRole::BodyStrong).show(ui);
+                ui.ctx().accesskit_node_builder(title.id, |node| {
+                    node.set_role(egui::Role::Heading);
+                    node.set_live(egui::accesskit::Live::Polite);
+                });
+                contents(ui);
+            });
+        });
+}
+
+pub(super) type Details<'a> = (Response, String, &'a CatalogEntry);
+
+pub(super) fn show_help(ui: &mut Ui, rect: Rect, app: &MaterialCraftApp, details: Option<Details<'_>>, contents: impl FnOnce(&mut Ui)) {
+    let name = tr("Graph name help");
+    let marker = help(ui, help_rect(ui, rect), "name", name);
+    if let Some((info, title, card)) = details
+        && (info.has_focus() || marker.is_none())
+    {
+        let detail = if card.source.is_some() { &card.description } else { tr(&card.description) };
+        help_panel(ui, &info, &title, egui::RectAlign::RIGHT_START, |ui| project_details(ui, app, card, detail));
+    } else if let Some(marker) = marker {
+        help_panel(ui, &marker, name, egui::RectAlign::BOTTOM_END, contents);
     }
 }
 
@@ -84,8 +147,8 @@ fn project_details(ui: &mut Ui, app: &MaterialCraftApp, card: &CatalogEntry, det
             let key = ui.scope_id().with(("project-outputs", &card.id));
             let cached = ui.data(|data| data.get_temp::<String>(key));
             cached.or_else(|| {
-                let graph = materialcraft_engine::samples::template(&card.id, "Preview", 7).ok()?;
-                let names = output_names(&graph);
+                let package = materialcraft_engine::samples::template_package(&card.id, "Preview", 7).ok()?;
+                let names = output_names(package.graphs.first()?);
                 ui.data_mut(|data| data.insert_temp(key, names.clone()));
                 Some(names)
             })
@@ -136,7 +199,7 @@ fn toolbar(ui: &mut Ui, rect: Rect, draft: &mut NewGraph, cards: &[CatalogEntry]
     });
 }
 
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, draft: &mut NewGraph, cards: &[CatalogEntry]) -> bool {
+pub(super) fn show<'a>(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, draft: &mut NewGraph, cards: &'a [CatalogEntry]) -> (bool, Option<Details<'a>>) {
     app.ui.new_graph_previews_pending = 0;
     let tokens = &Env::of(ui).tokens;
     let height = tokens.size.control.sm.max(21.0);
@@ -178,6 +241,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, draft: &
     let mut focus = None;
     let mut keys = Vec::new();
     let mut picked = None;
+    let mut details = None;
 
     egui::ScrollArea::vertical()
         .id_salt((draft.grouping, draft.list, draft.source, &draft.category))
@@ -196,8 +260,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, draft: &
                     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
                     for (column, card) in row.iter().enumerate() {
                         let rect = if draft.list { line } else { Rect::from_min_size(line.min + vec2(column as f32 * (CARD.x + GAP), 0.0), CARD) };
-                        let selected = draft.template == card.id;
-                        let response = cell(app, ui, rect, card, draft, selected);
+                        let info = if draft.list {
+                            rect.shrink2(vec2(8.0, 0.0))
+                        } else {
+                            Rect::from_min_size(rect.min + vec2(0.0, 5.0), vec2(rect.width() - 6.0, 18.0))
+                        };
+                        let square = help_rect(ui, info);
+                        let response = cell(app, ui, rect, card, draft, square, &mut details);
                         let at = keys.len();
                         keys.push((response.id, *card));
                         if response.has_focus() {
@@ -221,7 +290,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, draft: &
                         if response.gained_focus() {
                             response.scroll_to_me(None);
                         }
-                        if response.clicked() || response.double_clicked() {
+
+                        // A non-interactive marker lets egui report the click on its underlying card
+                        if (response.clicked() || response.double_clicked()) && !response.interact_pointer_pos().is_some_and(|pos| square.contains(pos)) {
                             response.request_focus();
                             picked = Some(*card);
                             activated |= response.double_clicked();
@@ -239,7 +310,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, draft: &
     if let Some(card) = picked {
         draft.choose(card);
     }
-    activated
+    (activated, details)
 }
 
 fn heading(ui: &mut Ui, title: &str, draft: &NewGraph) -> bool {
@@ -277,7 +348,16 @@ fn heading(ui: &mut Ui, title: &str, draft: &NewGraph) -> bool {
     expanded
 }
 
-fn cell(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, card: &CatalogEntry, draft: &NewGraph, selected: bool) -> Response {
+fn cell<'a>(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    rect: Rect,
+    card: &'a CatalogEntry,
+    draft: &NewGraph,
+    square: Rect,
+    details: &mut Option<Details<'a>>,
+) -> Response {
+    let selected = draft.template == card.id;
     let tk = Tokens::get(ui.ctx());
     let name = if card.source.is_some() { &card.label } else { tr(&card.label) };
     let detail = if card.source.is_some() { &card.description } else { tr(&card.description) };
@@ -294,14 +374,15 @@ fn cell(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, card: &CatalogEntry
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let bg = if response.hovered() {
+    let hovered = response.hovered() && !ui.rect_contains_pointer(square);
+    let bg = if hovered {
         tk.row_hover
     } else if selected && draft.list {
         tk.row_selected
     } else {
         tk.field
     };
-    if !draft.list || selected || response.hovered() {
+    if !draft.list || selected || hovered {
         ui.painter().rect_filled(rect, tk.radius.saturating_add(1), bg);
     }
     if response.has_focus() || selected {
@@ -333,14 +414,17 @@ fn cell(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, card: &CatalogEntry
         && let Some(image) = crate::thumbs::GraphIcon::from_package(package, &source.icon)
     {
         image.paint(&cx, picture);
-    } else if draft.list || card.source.is_some() || card.id == "empty" || card.capabilities.contains(&"imageInputs") {
-        // Interfaces awaiting external images have no representative material to shade.
+    } else if draft.list
+        || card.source.is_some()
+        || matches!(card.id.as_str(), "empty" | "scan_metal" | "scan_gloss")
+        || card.capabilities.contains(&"imageInputs")
+    {
+        // The scan cards use the camera icon even with editable sources in their graphs
         let glyph = match card.id.as_str() {
             "empty" => "mc-new",
             "panorama" => "mc-light",
             "filter_mesh" | "generator_mesh" => "mc-wireframe",
             "filter_gray" | "filter_surface" => "mc-filter",
-            "filter_channels" => "mc-shuffle",
             "measured_metal" | "measured_gloss" | "measured" => "mc-layers",
             "scan_metal" | "scan_gloss" => "mc-camera",
             "convolution" => "mc-grid",
@@ -350,8 +434,11 @@ fn cell(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, card: &CatalogEntry
     } else if !app.thumbs.paint_template(ui, picture, &card.id) {
         app.ui.new_graph_previews_pending += 1;
     }
-    let info = if draft.list { rect.shrink2(vec2(8.0, 0.0)) } else { Rect::from_min_size(rect.min + vec2(0.0, 5.0), vec2(rect.width() - 6.0, 18.0)) };
     let title = trf("About {name}", &[("name", &label)]);
-    help(ui, info, &card.id, &title, |ui| project_details(ui, app, card, detail));
+    if let Some(marker) = help(ui, square, &card.id, &title)
+        && (details.is_none() || marker.has_focus())
+    {
+        *details = Some((marker, title, card));
+    }
     response
 }

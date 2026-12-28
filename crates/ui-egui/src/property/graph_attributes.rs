@@ -1,8 +1,9 @@
 use super::{graph_port::metadata_table, section};
 use crate::edit_commit::commit_only;
 use crate::{MaterialCraftApp, i18n::tr};
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Bind, Entry, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
 use craft_ui::display::Text;
+use craft_ui::form::Field;
 use craft_ui::pickers::Select;
 use craft_ui::text::TextField;
 use materialcraft_engine::GraphTarget;
@@ -47,7 +48,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
         if let Some(current) = graph_type {
             super::graph::physical_size(app, ui, target);
             show_type(app, ui, target, current.clone());
-            let events = super::caption::checkbox(ui, tr("Allow publication as a material"), !graph.exclude_from_publication, true);
+            let label = tr("Expose graph in MCMAT");
+            let events = Field::new(label)
+                .side(SideLabel::new().kind(LabelKind::Hidden))
+                .tooltip(tr("Allows this graph to be the root of an MCMAT file. Use Export material to publish it."))
+                .show(ui, |ui, _| super::caption::checkbox_control(ui, label, !graph.exclude_from_publication, true))
+                .inner
+                .unwrap_or_default();
             let _ = crate::edit_commit::send(
                 app,
                 &events,
@@ -70,7 +77,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
         }
         icon(app, ui, target, &graph.icon);
     });
-    section(ui, "graph-template", tr("New project template"), |ui| {
+    section(ui, "graph-template", tr("Template Data"), |ui| {
         let template = &graph.template;
         let events = super::caption::checkbox(ui, tr("Offer in New while this package is open"), template.enabled, true);
         let _ = crate::edit_commit::send(
@@ -200,6 +207,12 @@ mod tests {
             NodeLibrary::default().entries(&packages).iter().any(|entry| entry.id == "sbs://tools.sbs#Surface")
         };
 
+        assert!(listed(&harness.state().session));
+        harness.get_by_role_and_label(egui::Role::CheckBox, "Expose graph in MCMAT").focus();
+        harness.run();
+        harness.key_press(egui::Key::Space);
+        harness.run();
+        assert!(harness.state().session.graph().unwrap().exclude_from_publication);
         assert!(listed(&harness.state().session));
         for expected in [false, true] {
             harness.get(By::new().role(egui::Role::CheckBox).label("Include in Library scans")).click();

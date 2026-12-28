@@ -370,10 +370,11 @@ pub(crate) struct ExportArgs {
     /// A named preset of the material
     #[arg(long, value_name = "NAME")]
     pub(crate) preset: Option<String>,
-    /// Image format: png, jpg, tga, bmp, webp, exr or hdr (a leading dot and any case are accepted)
+    /// Image format: png, jpg, tga, bmp, webp, exr, hdr or dds (a leading dot and any case are accepted).
+    /// DDS uses each output's format and mipmaps.
     #[arg(long, value_name = "EXT", value_parser = export_format, conflicts_with = "profile")]
     pub(crate) format: Option<String>,
-    /// Bits per channel
+    /// Bits per channel. For DDS this applies to outputs whose export format is Default.
     #[arg(long, value_name = "BITS", value_parser = depth)]
     pub(crate) depth: Option<u32>,
     /// Export only this output identifier (repeat for more). Defaults to all connected outputs
@@ -408,11 +409,11 @@ fn output_space(s: &str) -> Result<Assignment, BadOutputSpace> {
 /// `--format`: the engine's image extensions, spelt as its request accepts them (`.PNG` is `png`).
 fn export_format(s: &str) -> Result<String, BadFormat> {
     let ext = s.trim_start_matches('.').to_ascii_lowercase();
-    if ["png", "jpg", "tga", "bmp", "webp", "exr", "hdr"].contains(&ext.as_str()) { Ok(ext) } else { Err(BadFormat(s.to_string())) }
+    if materialcraft_engine::formats::EXPORT_FORMATS.iter().any(|(extension, _)| *extension == ext) { Ok(ext) } else { Err(BadFormat(s.to_string())) }
 }
 
 #[derive(Debug, PartialEq, thiserror::Error)]
-#[error("`{0}` is not png, jpg, tga, bmp, webp, exr or hdr")]
+#[error("`{0}` is not png, jpg, tga, bmp, webp, exr, hdr or dds")]
 pub(crate) struct BadFormat(String);
 
 #[derive(Debug, PartialEq, thiserror::Error)]

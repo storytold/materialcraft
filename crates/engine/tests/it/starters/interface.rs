@@ -7,6 +7,27 @@ use materialcraft_engine::{
 };
 use serde_json::json;
 
+#[test]
+fn generic_filter_keeps_its_primary_input_name_and_label() {
+    use materialcraft_engine::{execute, formats::sbs, new_session};
+
+    let mut session = new_session();
+    execute(&mut session, "file.new", &json!({"template":"filter_gray","newPackage":true})).unwrap();
+
+    let check = |graph: &Graph| {
+        let input = graph.node(graph.primary_input.unwrap()).unwrap();
+        assert_eq!(input.params.get("identifier"), Some(&Value::Text("input".into())));
+        assert_eq!(input.label, "Input");
+    };
+    check(session.graph().unwrap());
+    check(super::reopened(&session.pkg).graph().unwrap());
+
+    let bytes = sbs::write_sbs(&session.pkg).unwrap();
+    let native = without_extensions(std::str::from_utf8(&bytes).unwrap());
+    let restored = sbs::read_sbs(native.as_bytes(), "filter.sbs", &|_| None).unwrap();
+    check(restored.pkg.graph(0).unwrap());
+}
+
 pub(super) fn describe(graph: &Graph) -> serde_json::Value {
     let (inputs, outputs) = graph_ports(graph);
     let rows = |ports: Vec<GraphPort>, output: bool| {
@@ -20,9 +41,12 @@ pub(super) fn describe(graph: &Graph) -> serde_json::Value {
                     code => ValueType::from_code(code).unwrap().label(),
                 };
                 let mut row = json!({"id":port.identifier, "label":node.label, "type":kind, "roles":node.usage_bindings()});
+                row["group"] = json!(node.params.get("group"));
+                row["visibleIf"] = json!(node.port_metadata.as_ref().map_or("", |metadata| metadata.visible_if.as_str()));
                 if output {
                     row["source"] = json!(graph.input_of(node.id, "input").map(|wire| (&graph.node(wire.from).unwrap().def, &wire.from_port)));
                 } else {
+                    row["primary"] = json!(graph.primary_input == Some(node.id));
                     row["default"] = json!(node.params.get("default"));
                 }
                 row

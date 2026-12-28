@@ -47,10 +47,11 @@ pub enum MaterialChannel {
     ThinFilmThickness,
     #[serde(rename = "thinFilmIOR")]
     ThinFilmIor,
+    BaseWeight,
 }
 
 impl MaterialChannel {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 39] = [
         Self::BaseColor,
         Self::Normal,
         Self::Roughness,
@@ -89,6 +90,7 @@ impl MaterialChannel {
         Self::ThinFilm,
         Self::ThinFilmThickness,
         Self::ThinFilmIor,
+        Self::BaseWeight,
     ];
 
     pub fn id(self) -> &'static str {
@@ -131,6 +133,7 @@ impl MaterialChannel {
             Self::ThinFilm => "thinFilm",
             Self::ThinFilmThickness => "thinFilmThickness",
             Self::ThinFilmIor => "thinFilmIOR",
+            Self::BaseWeight => "baseWeight",
         }
     }
 
@@ -174,6 +177,7 @@ impl MaterialChannel {
             Self::ThinFilm => "Thin-film weight",
             Self::ThinFilmThickness => "Thin-film thickness",
             Self::ThinFilmIor => "Thin-film index of refraction",
+            Self::BaseWeight => "Base weight",
         }
     }
 
@@ -204,5 +208,40 @@ impl MaterialChannel {
             return Some(Self::BaseColor);
         }
         Self::ALL.into_iter().find(|channel| channel.id().eq_ignore_ascii_case(id))
+    }
+
+    /// Resolve an authored output role without changing its spelling or the channel ID.
+    /// Only aliases that can use the same samples directly belong here.
+    pub fn from_usage(usage: &str) -> Option<Self> {
+        const ALIASES: &[(&str, MaterialChannel)] = &[
+            ("diffuseColor", MaterialChannel::BaseColor),
+            ("baseMetalness", MaterialChannel::Metallic),
+            ("metalness", MaterialChannel::Metallic),
+            ("baseDiffuseRoughness", MaterialChannel::DiffuseRoughness),
+            ("specularWeight", MaterialChannel::SpecularLevel),
+            ("specularRoughness", MaterialChannel::Roughness),
+            ("specularRoughnessAnisotropy", MaterialChannel::AnisotropyLevel),
+            ("specularAnisotropy", MaterialChannel::AnisotropyLevel),
+            ("specularAnisotropyAngle", MaterialChannel::AnisotropyAngle),
+            ("specularIor", MaterialChannel::Ior),
+            ("transmissionWeight", MaterialChannel::Transmissive),
+            ("transmissionDepth", MaterialChannel::AbsorptionDistance),
+            ("subsurfaceWeight", MaterialChannel::Scattering),
+            ("translucency", MaterialChannel::Scattering),
+            ("subsurfaceColor", MaterialChannel::ScatteringColor),
+            ("subsurfaceRadius", MaterialChannel::ScatteringDistance),
+            ("subsurfaceRadiusScale", MaterialChannel::ScatteringDistanceScale),
+            ("coatWeight", MaterialChannel::CoatOpacity),
+            ("coatRoughnessAnisotropy", MaterialChannel::CoatAnisotropy),
+            ("fuzzWeight", MaterialChannel::SheenOpacity),
+            ("fuzzColor", MaterialChannel::SheenColor),
+            ("fuzzRoughness", MaterialChannel::SheenRoughness),
+            ("emissionColor", MaterialChannel::Emissive),
+            ("thinFilmWeight", MaterialChannel::ThinFilm),
+            ("geometryOpacity", MaterialChannel::Opacity),
+            ("geometryNormal", MaterialChannel::Normal),
+        ];
+        let usage = usage.trim();
+        Self::from_id(usage).or_else(|| ALIASES.iter().find_map(|&(name, channel)| usage.eq_ignore_ascii_case(name).then_some(channel)))
     }
 }

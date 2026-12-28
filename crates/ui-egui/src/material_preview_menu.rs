@@ -9,7 +9,7 @@ use serde_json::json;
 fn group(channel: MaterialChannel) -> Option<&'static str> {
     use MaterialChannel::*;
     match channel {
-        Specular | Glossiness | SpecularLevel | SpecularColor | SpecularEdgeColor | AnisotropyLevel | AnisotropyAngle | Ior | DiffuseRoughness => {
+        BaseWeight | Specular | Glossiness | SpecularLevel | SpecularColor | SpecularEdgeColor | AnisotropyLevel | AnisotropyAngle | Ior | DiffuseRoughness => {
             Some("Base and specular")
         }
         ScatteringDistance | ScatteringDistanceScale | Transmissive | TransmissionColor | AbsorptionColor | AbsorptionDistance => {

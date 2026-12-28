@@ -341,6 +341,69 @@ fn every_rendered_parameter_of_the_default_model_changes_the_picture() {
 }
 
 #[test]
+fn emissive_maps_distinguish_missing_and_zero_luminance_across_shaders() {
+    use MaterialValue::{Color, Number};
+
+    let scene = Scene::builtin("sphere");
+    let light = Lighting::new("studio");
+    let sample = |view: &View3d, maps: &Maps| center(&render(&scene, maps, &light, &Settings::for_view(view), WIDTH, HEIGHT));
+    let texture = Image::filled(2, 2, Kind::Color, [0.5, 0.0, 0.0, 1.0]);
+    let red = Maps::from_usages([("emissive", &texture)]);
+    let color = Maps::from_usages([("emissionColor", &texture)]);
+    for &shader in Shader::ALL {
+        let mut view = View3d { shader, env_enabled: false, ..plain() };
+        view.ambient.enabled = false;
+        for light in &mut view.lights {
+            light.enabled = false;
+        }
+        view.material.insert("baseColor".into(), Color([0.0; 3]));
+        view.material.insert("emissionColor".into(), Color([0.0, 0.0, 0.5]));
+        let unlit = sample(&view, &Maps::default());
+        let mapped = sample(&view, &red);
+        assert_eq!(sample(&view, &color), mapped, "{shader:?} lost emissionColor without a second usage");
+        view.material.insert("emissionLuminance".into(), Number(0.0));
+        assert_eq!(sample(&view, &red), unlit, "{shader:?} emitted at zero luminance");
+        view.material.insert("emissionLuminance".into(), Number(0.5));
+        let dimmed = sample(&view, &red);
+        let uniform = sample(&view, &Maps::default());
+        view.disabled.insert("emissionLuminance".into());
+        assert_eq!(sample(&view, &red), unlit, "{shader:?} ignored a disabled luminance");
+        if shader == Shader::MeshInfo {
+            assert_eq!([mapped, dimmed, uniform], [unlit; 3]);
+        } else {
+            assert!(mapped[0] > dimmed[0] && dimmed[0] > unlit[0], "{shader:?} lost the texture brightness");
+            assert!(dimmed[0] > dimmed[2] && uniform[2] > uniform[0], "{shader:?} lost the emission color");
+        }
+    }
+}
+
+#[test]
+fn black_scalar_maps_override_positive_layer_values() {
+    let scene = Scene::builtin("rounded_cube");
+    let light = Lighting::new("studio");
+    let picture = |view: &View3d, maps: &Maps| render(&scene, maps, &light, &Settings::for_view(view), WIDTH, HEIGHT);
+    let black = Image::filled(2, 2, Kind::Gray, [0.0; 4]);
+    for (shader, usage, parameter) in [
+        (Shader::OpenPbr, "baseWeight", "baseWeight"),
+        (Shader::OpenPbr, "sheenOpacity", "fuzzWeight"),
+        (Shader::Blinn, "glossiness", "glossiness"),
+        (Shader::Lambert, "ambientOcclusion", "ambientOcclusion"),
+        (Shader::MetallicRoughness, "metallic", "baseMetalness"),
+        (Shader::MetallicRoughnessCoated, "coatOpacity", "coatWeight"),
+        (Shader::MetallicRoughnessSss, "scattering", "subsurfaceWeight"),
+        (Shader::SpecularGlossiness, "glossiness", "glossiness"),
+        (Shader::Unlit, "opacity", "geometryOpacity"),
+    ] {
+        let mut view = View3d { shader, transparency: true, sss: true, ..plain() };
+        view.material.insert(parameter.into(), MaterialValue::Number(1.0));
+        let mapped = picture(&view, &Maps::from_usages([(usage, &black)]));
+        assert!(mapped != picture(&view, &Maps::default()), "{shader:?} ignored {usage}");
+        view.material.insert(parameter.into(), MaterialValue::Number(0.0));
+        assert!(mapped == picture(&view, &Maps::default()), "{shader:?} used a fallback for black {usage}");
+    }
+}
+
+#[test]
 fn material_layer_images_drive_the_same_shading_as_local_values() {
     use materialcraft_geom::view::MaterialValue::{Color, Number};
     let scene = Scene::builtin("rounded_cube");
@@ -349,6 +412,7 @@ fn material_layer_images_drive_the_same_shading_as_local_values() {
     for (shader, usage, parameter, value, layer) in [
         (Shader::SpecularGlossiness, "specular", "specular", Color([0.75, 0.25, 0.125]), None),
         (Shader::Blinn, "glossiness", "glossiness", Number(0.25), None),
+        (Shader::OpenPbr, "baseWeight", "baseWeight", Number(0.25), None),
         (Shader::OpenPbr, "specularLevel", "specularWeight", Number(0.25), None),
         (Shader::OpenPbr, "specularEdgeColor", "specularEdgeColor", Color([0.0, 0.25, 0.5]), None),
         (Shader::OpenPbr, "IOR", "specularIor", Number(2.5), None),

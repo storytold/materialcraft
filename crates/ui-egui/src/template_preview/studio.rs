@@ -53,7 +53,7 @@ fn softbox(n: Vec3, rough: f32, direction: f32) -> f32 {
 }
 
 impl Studio {
-    pub(super) fn render(&self, maps: &Maps, side: u32, cancel: &Cancel) -> Option<Vec<u8>> {
+    pub(super) fn render(&self, maps: &Maps, luminance: f32, side: u32, cancel: &Cancel) -> Option<Vec<u8>> {
         let mut rgba = Vec::new();
         let side = usize::try_from(side).ok()?;
         rgba.try_reserve_exact(side.checked_mul(side)?.checked_mul(4)?).ok()?;
@@ -71,7 +71,7 @@ impl Studio {
                     let depth = 1.0 - x * x - y * y;
                     if depth > 0.0 {
                         let p = Vec3::new(x, y, depth.sqrt());
-                        let (color, opacity) = self.shade(maps, p);
+                        let (color, opacity) = self.shade(maps, luminance, p);
                         sum += color * opacity;
                         coverage += opacity;
                     } else if y < -0.86 {
@@ -87,13 +87,13 @@ impl Studio {
         Some(rgba)
     }
 
-    fn shade(&self, maps: &Maps, p: Vec3) -> (Vec3, f32) {
+    fn shade(&self, maps: &Maps, luminance: f32, p: Vec3) -> (Vec3, f32) {
         use MaterialChannel::*;
         let u = 0.5 + p.x.atan2(p.z) * (1.2 / PI);
         let v = 0.5 - p.y.asin() * (1.2 / PI);
         let extra = |role| maps.layers.iter().find_map(|(id, image)| (*id == role).then_some(image));
         let weight = |role, default| level(extra(role), u, v, default);
-        let base = sample(maps.base_color.as_ref(), u, v, Vec3::splat(0.48));
+        let base = sample(maps.base_color.as_ref(), u, v, Vec3::splat(0.48)) * weight(BaseWeight, 1.0);
         let rough = level(maps.roughness.as_ref(), u, v, 1.0 - weight(Glossiness, 0.5));
         let metal = level(maps.metallic.as_ref(), u, v, 0.0);
         let ao = level(maps.ao.as_ref(), u, v, 1.0);
@@ -134,7 +134,7 @@ impl Studio {
         color += sheen * fuzz * (edge * 0.86 + 0.095 * key.max(0.0));
         color += Vec3::new(0.74, 0.82, 1.0) * edge * (0.045 + 0.16 * fill);
         color *= ao;
-        color += sample(maps.emissive.as_ref(), u, v, Vec3::ZERO);
+        color += sample(maps.emissive.as_ref(), u, v, Vec3::ZERO) * luminance;
         (color, opacity)
     }
 }

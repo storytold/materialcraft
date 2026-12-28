@@ -318,9 +318,9 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
             continue;
         }
 
-        // Only what differs from the default is kept
+        // An explicit default (including zero luminance) can override a graph value.
         let value = material_value(parameter, given)?;
-        if value == parameter.kind.default() {
+        if value == parameter.kind.default() && parameter.graph_scalar_usages().is_empty() {
             view.material.remove(id);
         } else {
             view.material.insert(id.clone(), value);

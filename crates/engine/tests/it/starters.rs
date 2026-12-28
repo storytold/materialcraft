@@ -20,6 +20,54 @@ fn reopened(package: &Package) -> Session {
 }
 
 #[test]
+fn starter_instances_travel_with_plain_sbs_and_published_materials() {
+    let offline = || Session::with_library(Package::new("Blank"), Default::default());
+    let mut source = offline();
+    for template in ["loop", "layered"] {
+        execute(&mut source, "file.new", &json!({"template":template,"name":template,"size":32})).unwrap();
+    }
+    execute(&mut source, "edit.undo", &json!({})).unwrap();
+    assert_eq!(source.pkg.graphs.len(), 1);
+    execute(&mut source, "edit.redo", &json!({})).unwrap();
+    assert_eq!(source.pkg.graphs.len(), 2);
+    let mut archive = reopened(&source.pkg);
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("surface.sbs");
+    execute(&mut source, "file.save", &json!({"path":path})).unwrap();
+    let xml = std::fs::read_to_string(&path).unwrap();
+    assert!(!xml.contains("mcraft://") && !xml.contains("starter://"));
+    assert!(source.pkg.graphs[0].instances().next().is_some());
+    for instance in source.pkg.graphs.iter().flat_map(Graph::instances) {
+        assert!(std::path::Path::new(&instance.package).is_file(), "Missing saved helper {}", instance.package);
+    }
+    let mut plain = offline();
+    execute(&mut plain, "file.open", &json!({"path":path})).unwrap();
+    assert!(plain.load_warnings.is_empty(), "{:?}", plain.load_warnings);
+    assert_eq!(plain.pkg.graphs.len(), source.pkg.graphs.len());
+
+    let pixels = |session: &mut Session, graph: usize| {
+        execute(session, "graph.open", &json!({"graph":graph})).unwrap();
+        let output = session.graph().unwrap().nodes.iter().find(|node| node.def == "output").unwrap().id;
+        let cook = session.cook();
+        for result in cook.nodes.values() {
+            assert!(result.error.is_none(), "{:?}", result.error);
+        }
+        cook.image(output, 0).unwrap().data().to_vec()
+    };
+    for index in 0..source.pkg.graphs.len() {
+        let expected = pixels(&mut source, index);
+        assert_eq!(pixels(&mut archive, index), expected);
+        assert_eq!(pixels(&mut plain, index), expected);
+        let bytes = materialcraft_engine::material_cmds::material_bytes(&plain, index).unwrap();
+        let (material, entry) = material::read_material(&bytes).unwrap();
+        assert!(material.graphs.iter().flat_map(Graph::instances).all(|instance| instance.package.is_empty()));
+        let mut published = Session::with_library(material, Default::default());
+        assert_eq!(pixels(&mut published, entry), expected);
+    }
+}
+
+#[test]
 fn creation_uses_the_editable_starter_projects() {
     use materialcraft_engine::samples::STARTERS;
     use std::{fs, path::Path};
@@ -34,10 +82,12 @@ fn creation_uses_the_editable_starter_projects() {
     for card in STARTERS.iter().filter(|card| card.id != "empty") {
         let file = format!("{}.mcraft", card.id);
         let bytes = fs::read(folder.join(&file)).unwrap();
-        let project = project::read(&bytes, &file).unwrap();
+        let project = project::read(&bytes, &format!("starter://{file}")).unwrap();
         assert!(project.warnings.is_empty(), "{file}: {:?}", project.warnings);
         assert!(project.pkg.resources.is_empty());
-        let [source] = project.pkg.graphs.as_slice() else { panic!("Unexpected graph count in {file}") };
+        // Opening the archive resolves the typed instance defaults and labels in its private packages.
+        let opened = Session::with_library(project.pkg, Default::default());
+        let [source] = opened.pkg.graphs.as_slice() else { panic!("Unexpected graph count in {file}") };
         assert_eq!(source.name, card.id);
         assert_eq!(source.attributes.label, card.label);
         assert_eq!(source.attributes.description, card.description);
@@ -62,17 +112,20 @@ fn creation_uses_the_editable_starter_projects() {
     assert_eq!(files, used);
 }
 
-fn ports(graph: &Graph) -> BTreeMap<(String, String), Vec<UsageBinding>> {
+type PortSettings<'a> = (&'a str, Option<&'a Value>, bool, Vec<UsageBinding>);
+
+fn ports(graph: &Graph) -> BTreeMap<(&str, &str), PortSettings<'_>> {
     graph
         .nodes
         .iter()
         .filter(|node| node.is_graph_port())
         .map(|node| {
             let identifier = match node.params.get("identifier") {
-                Some(Value::Text(name)) => name.clone(),
+                Some(Value::Text(name)) => name.as_str(),
                 _ => panic!("missing port identifier in {}", graph.name),
             };
-            ((node.def.clone(), identifier), node.usage_bindings())
+            let settings = (node.label.as_str(), node.params.get("group"), graph.primary_input == Some(node.id), node.usage_bindings());
+            ((node.def.as_str(), identifier), settings)
         })
         .collect()
 }
@@ -196,7 +249,7 @@ fn changing_the_lattice_controls_repositions_the_stamps_after_reopening() {
     let mut session = reopened(&source.pkg);
     let id = session.graph().unwrap().nodes.iter().find(|node| node.def == "output").unwrap().id;
     let mut samples = session.cook().image(id, 0).unwrap().data().to_vec();
-    for (input, value) in [("columns", 5), ("rows", 3)] {
+    for (input, value) in [("x_amount", 5), ("y_amount", 3)] {
         execute(&mut session, "graph.exposed.set", &json!({"id":input,"value":value})).unwrap();
         let next = session.cook().image(id, 0).unwrap().data().to_vec();
         assert_ne!(samples, next, "{input}");
@@ -275,13 +328,19 @@ fn graph_icons_follow_renames_and_survive_portable_publication() {
         assert!(execute(&mut s, "graph.attributes", &json!({"icon":name, "label":"Bad"})).is_err());
         assert!(s.graph().unwrap().attributes.label.is_empty());
     }
-    execute(&mut s, "graph.attributes", &json!({"icon":"badge"})).unwrap();
-    execute(&mut s, "resource.attributes", &json!({"resource":"badge","identifier":"newBadge"})).unwrap();
+    execute(&mut s, "graph.attributes", &json!({"icon":"badge", "materialModel":"lambert", "hideInLibrary":true})).unwrap();
+    execute(&mut s, "resource.attributes", &json!({"resource":"badge","identifier":"newBadge","hideInLibrary":false})).unwrap();
     assert_eq!(s.graph().unwrap().icon, "newBadge");
+
     let bytes = material::write_material(&s.pkg, 0).unwrap();
     let (published, at) = material::read_material(&bytes).unwrap();
-    let icon = &published.graphs[at].icon;
-    assert_eq!(published.resource(icon).unwrap().bytes, badge().bytes);
+    let graph = &published.graphs[at];
+    let icon = published.resource(&graph.icon).unwrap();
+
+    assert_eq!(graph.material_model, "lambert");
+    assert!(graph.attributes.hide_in_library);
+    assert!(!icon.attributes.hide_in_library);
+    assert_eq!(icon.bytes, badge().bytes);
     s.pkg.resources.clear();
     assert!(material::write_material(&s.pkg, 0).is_err());
 }
@@ -425,7 +484,7 @@ fn compare_sbs(session: &Session, id: &str, failures: &mut Vec<String>) {
         (graph.size == restored.size && graph.format == restored.format && graph.tiling == restored.tiling, "graph defaults"),
         (counts(graph) == counts(restored), "node types"),
         (wires(graph) == wires(restored), "wire endpoints"),
-        (ports(graph) == ports(restored), "usage bindings"),
+        (ports(graph) == ports(restored), "port identifiers, labels, groups, primary input or usage bindings"),
         (images(graph) == images(restored), "image input defaults"),
         (inputs(graph) == inputs(restored), "typed input defaults"),
     ] {

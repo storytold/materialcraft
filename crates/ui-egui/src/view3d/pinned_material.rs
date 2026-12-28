@@ -1,6 +1,6 @@
 use crate::MaterialCraftApp;
 use materialcraft_engine::{
-    GraphTab, GraphTarget, MaterialPreview, MaterialSource, Session,
+    GraphTab, GraphTarget, MaterialPreview, MaterialScalars, MaterialSource, Session,
     core::{MaterialChannel, NodeId},
     eval::NodeOutput,
 };
@@ -16,6 +16,7 @@ pub(super) struct PinnedMaterial {
     preview: MaterialPreview,
     sources: BTreeMap<MaterialChannel, MaterialSource>,
     images: BTreeMap<MaterialChannel, (u64, NodeOutput)>,
+    scalars: MaterialScalars,
 }
 
 impl PinnedMaterial {
@@ -24,6 +25,10 @@ impl PinnedMaterial {
             return;
         }
 
+        // Keep the graph values with the retained pixels during a graph switch or a pending cook.
+        if self.graphs.iter().all(|tab| session.preview_cooked(tab.target.graph).is_some()) {
+            self.scalars = self.preview.scalar_values(session);
+        }
         for (channel, source) in &self.sources {
             if let Some(output) = session.channel_output(*channel, source).filter(|output| output.image_info().is_some()) {
                 let key = session.channel_source_key(*channel, source);
@@ -84,15 +89,29 @@ pub(super) fn rendered_view(app: &MaterialCraftApp) -> materialcraft_engine::Vie
     if let Some(pin) = &app.view3d.pinned
         && let Ok(package) = app.session.package(pin.document)
     {
-        return app.session.rendered_view3d_for(&pin.preview, package);
+        return app.session.rendered_view3d_with_scalars(&pin.preview, package, &pin.scalars);
     }
 
     app.session.rendered_view3d()
 }
 
+pub(super) fn apply_scalars(app: &MaterialCraftApp, view: &mut std::borrow::Cow<'_, materialcraft_engine::View3d>) {
+    let live;
+    let scalars = if let Some(pin) = &app.view3d.pinned {
+        &pin.scalars
+    } else {
+        live = app.session.material_preview.scalar_values(&app.session);
+        &live
+    };
+    if !scalars.is_empty() {
+        scalars.apply_to(view.to_mut());
+    }
+}
+
 pub(super) fn key(app: &MaterialCraftApp) -> (u64, u64) {
     let Some(pin) = &app.view3d.pinned else { return (app.session.document_id, app.session.material_key()) };
     let mut hash = DefaultHasher::new();
+    pin.scalars.hash(&mut hash);
     for (channel, (key, _)) in &pin.images {
         (channel, key).hash(&mut hash);
     }
@@ -133,7 +152,7 @@ pub(crate) fn toggle_pin(app: &mut MaterialCraftApp) -> bool {
     let preview = session.material_preview.clone();
     let graphs = preview.graphs().into_iter().filter_map(|graph| GraphTab::new(GraphTarget { document, graph }, &session.pkg)).collect();
     let sources = preview.sources(&session.pkg);
-    let mut pin = PinnedMaterial { document, graphs, preview, sources, images: BTreeMap::new() };
+    let mut pin = PinnedMaterial { document, graphs, preview, sources, images: BTreeMap::new(), scalars: MaterialScalars::default() };
     pin.update(session);
     app.view3d.pinned = Some(pin);
     true
@@ -212,6 +231,61 @@ mod tests {
         assert_eq!(app.session.graph().unwrap().size, [5; 2]);
         assert!(outputs(&app.view3d.pinned, &app.session).is_empty());
         assert!(!is_pinned(&app));
+    }
+
+    #[test]
+    fn each_shader_handles_missing_zero_and_positive_graph_luminance() {
+        use materialcraft_engine::{
+            core::{UsageBinding, Value},
+            geom::view::Shader,
+        };
+        use materialcraft_render::Look;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let graph = app.session.graph_mut().unwrap();
+        graph.size = [4; 2];
+        let power = graph.add_node("input_value", [0.0; 2]);
+        let scalar = graph.add_node("output", [0.0; 2]);
+        graph.node_mut(scalar).unwrap().set_usage_bindings(vec![UsageBinding { name: "emissionLuminance".into(), components: None, color_space: None }]);
+        app.session.view3d.follow_graph_model = false;
+        app.session.cook();
+        for &shader in Shader::ALL {
+            app.session.view3d.shader = shader;
+            assert_eq!(Look::of(&rendered_view(&app)).emission_map, shader != Shader::MeshInfo, "{shader:?}");
+        }
+
+        app.session.graph_mut().unwrap().connect(power, "output", scalar, "input").unwrap();
+        for luminance in [0.0, 0.75] {
+            app.session.graph_mut().unwrap().node_mut(power).unwrap().params.insert("default".into(), Value::Float(luminance));
+            app.session.cook();
+            for &shader in Shader::ALL {
+                app.session.view3d.shader = shader;
+                let look = Look::of(&rendered_view(&app));
+                assert_eq!(look.emission_map, shader != Shader::MeshInfo && luminance > 0.0, "{shader:?}");
+                assert_eq!(look.emission_luminance, if shader == Shader::MeshInfo { 0.0 } else { luminance }, "{shader:?}");
+                assert_eq!(look.emission_luminance, Look::of(&crate::view3d::material_view(&app)).emission_luminance);
+            }
+        }
+        app.run("view.3d", json!({"material":{"emissionLuminance":0.0}})).unwrap();
+        assert!(!Look::of(&rendered_view(&app)).emission_map);
+        app.run("view.3d", json!({"material":{"emissionLuminance":null}})).unwrap();
+        assert!(Look::of(&rendered_view(&app)).emission_map);
+    }
+
+    #[test]
+    fn a_pinned_emissive_map_keeps_its_graph_luminance_across_graph_switches() {
+        let package = materialcraft_engine::samples::template_package("layered_full", "Surface", 4).unwrap();
+        let mut app = MaterialCraftApp::headless(Session::with_library(package, Default::default()), crate::UiState::default());
+        app.session.cook();
+        assert!(toggle_pin(&mut app));
+        assert!(outputs(&app.view3d.pinned, &app.session).iter().any(|(channel, _)| *channel == "emissive"));
+        assert!(!materialcraft_render::Look::of(&rendered_view(&app)).emission_map);
+        app.run("file.new", json!({"name":"Other","template":"empty"})).unwrap();
+        app.session.cook();
+        app.view3d.pinned.as_mut().unwrap().update(&app.session);
+        assert!(!materialcraft_render::Look::of(&rendered_view(&app)).emission_map);
+        assert!(!toggle_pin(&mut app));
+        assert!(materialcraft_render::Look::of(&rendered_view(&app)).emission_map);
     }
 
     #[test]

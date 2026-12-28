@@ -122,6 +122,11 @@ fn show(app: &mut MaterialCraftApp, ui: &mut Ui, owner: Owner, state: &mut Table
         .show(ui, |ui, _| {
             items.each(ui, |ui, key, slot| {
                 let i = keys.iter().position(|k| k == key).unwrap_or_default();
+                // SectionStack measures on its own UI stack. Use the entry order in both
+                // passes so the divider is included even when the cells wrap onto three lines.
+                if i > 0 {
+                    crate::properties::caption::parameter_gap(ui);
+                }
                 let row = &rows[i];
                 Section::fixed(format!("{} {}", tr("Entry"), i + 1))
                     .strength(HeaderStrength::Subheading)

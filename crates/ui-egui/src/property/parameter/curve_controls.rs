@@ -1,14 +1,14 @@
 //! Numeric edits act on the selected point. A broken tangent retains its authored
 //! coordinates so reconnecting it restores the segment.
 use super::{Sender, send};
-use crate::{MaterialCraftApp, i18n::tr, properties::caption::checkbox};
+use crate::{MaterialCraftApp, i18n::tr, properties::caption::checkbox_control};
 use egui::Ui;
 use materialcraft_engine::core::{Curve, Value};
 use serde_json::json;
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, curve: &Curve, index: usize, out: Sender<'_>) {
     let Some(point) = curve.points.get(index) else { return };
-    let edits = checkbox(ui, tr("Lock point position"), point.locked, true);
+    let edits = checkbox_control(ui, tr("Lock point position"), point.locked, true);
     send(app, out, &edits, |locked| {
         let mut updated = curve.clone();
         updated.points[index].locked = *locked;
@@ -42,7 +42,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, curve: &Curve, index
             if left { index.checked_sub(1).and_then(|i| curve.segment(i)).map(|segment| segment[2]) } else { curve.segment(index).map(|segment| segment[1]) };
         let Some(position) = authored.or(handle) else { continue };
         ui.push_id(left, |ui| {
-            let edits = checkbox(ui, tr(break_label), broken, true);
+            let edits = checkbox_control(ui, tr(break_label), broken, true);
             send(app, out, &edits, |broken| {
                 let mut updated = curve.clone();
                 if left {
@@ -61,7 +61,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, curve: &Curve, index
                 }
                 json!(Value::Curve(updated))
             };
-            let edits = checkbox(ui, tr(automatic), authored.is_none(), !broken);
+            let edits = checkbox_control(ui, tr(automatic), authored.is_none(), !broken);
             send(app, out, &edits, |automatic| edit_handle((!*automatic).then_some(position)));
             crate::properties::enabled_fields(ui, !broken, |ui| {
                 let edits =

@@ -146,9 +146,7 @@ pub(crate) fn copy_image(app: &mut MaterialCraftApp, context: &egui::Context) ->
 /// Choose what the view shows: another output of the graph when an output node is shown, else another output of the
 /// shown node. Returns the `view.2d` parameters of the row picked this pass.
 fn output_menu(ui: &mut Ui, app: &MaterialCraftApp, shown: Option<&Shown>) -> Option<serde_json::Value> {
-    // Even a single graph output has a menu, but ordinary nodes need a choice of ports
-    let enabled =
-        shown.is_some_and(|image| !super::is_pinned(app) && (OutputChoice::shows_output(app, image) || app.session.output_ports(image.node).len() > 1));
+    let enabled = shown.is_some_and(|image| OutputChoice::available(app, image));
     let name = tr("Select output");
 
     // The icon draws its own arrow

@@ -410,7 +410,6 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
     if (has_map(5u)) {
         emission = textureSampleLevel(emissive_map, map_sampler, uv, 0.0).rgb * select(1.0, q[4].w, q[4].w > 0.0);
     }
-    let base_weighted = base.rgb * q[0].w;
     let inspected = u32(p[17].w) % 100u;
     if (inspected != 0u) {
         var shown = emission;
@@ -456,8 +455,9 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
         return Shaded(shown, 1.0, vec3(0.0));
     }
 
-    if (q[5].w == 1.0) { return Shaded(base_weighted + emission, opacity, vec3(1.0 - opacity)); }
+    if (q[5].w == 1.0) { return Shaded(base.rgb * q[0].w + emission, opacity, vec3(1.0 - opacity)); }
     sample_layers(uv);
+    let base_weighted = base.rgb * q[0].w;
     var roughness = select(q[1].x, 1.0 - q[5].z, q[5].w == 3.0 || q[5].w == 4.0);
     var metalness = q[1].y;
     var ao = q[1].w;

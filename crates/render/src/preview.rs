@@ -54,7 +54,7 @@ impl Maps {
         let mut m = Maps::default();
         for (usage, img) in items {
             use materialcraft_core::MaterialChannel;
-            let Some(channel) = MaterialChannel::from_id(usage) else { continue };
+            let Some(channel) = MaterialChannel::from_usage(usage) else { continue };
 
             let slot = match channel {
                 MaterialChannel::BaseColor => &mut m.base_color,
@@ -1009,19 +1009,20 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
 
     // Only a surface that lets what lies behind show needs its alpha
     let opacity = if s.transparency { alpha(maps, look, uv, base_map) } else { 1.0 };
+
+    let sampled;
+    let look = if maps.layers.is_empty() || look.shader == Shader::Unlit {
+        look
+    } else {
+        sampled = maps.sample_layers(*look, uv);
+        &sampled
+    };
     let base = base_map.map_or(look.base_color, |c| Vec3::new(c[0], c[1], c[2])) * look.base_weight;
     let emission = emission();
     if look.shader == Shader::Unlit {
         return Some(Shaded { color: base + emission, opacity, pass: Vec3::splat(1.0 - opacity), t: hit.t });
     }
 
-    let sampled;
-    let look = if maps.layers.is_empty() {
-        look
-    } else {
-        sampled = maps.sample_layers(*look, uv);
-        &sampled
-    };
     let glossy = matches!(look.shader, Shader::SpecularGlossiness | Shader::Blinn);
     let uniform_rough = if glossy { 1.0 - look.glossiness } else { look.roughness };
     let rough = if look.roughness_map { tex_gray(&maps.roughness, uv, uniform_rough) } else { uniform_rough }.clamp(0.02, 1.0);

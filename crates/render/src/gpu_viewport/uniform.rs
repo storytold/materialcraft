@@ -174,6 +174,7 @@ fn model(look: &Look, s: &Settings) -> f32 {
 fn layer_target(channel: materialcraft_core::MaterialChannel) -> f32 {
     use materialcraft_core::MaterialChannel::*;
     let (row, component) = match channel {
+        BaseWeight => (0, 3),
         Specular => (6, 4),
         Glossiness => (5, 2),
         SpecularLevel => (3, 3),

@@ -83,7 +83,8 @@ fn review_app_windows(h: &mut Harness<'static, MaterialCraftApp>) {
         h.run_steps(6);
         review(h, name, Role::Dialog, label);
     }
-    click(h, Role::Button, "Graph name help");
+    h.get_by_role_and_label(Role::Label, "Graph name help").hover();
+    h.run_steps(5);
     review(h, "name-help", Role::Button, "Learn more");
     escape(h);
     h.state_mut().ui.windows = Default::default();
@@ -98,8 +99,8 @@ fn review_app_windows(h: &mut Harness<'static, MaterialCraftApp>) {
     // An unused filter gives the cleanup report a node to remove.
     h.state_mut().run("graph.node.add", json!({"def":"blur", "at":[0, 270]})).unwrap();
     h.run_steps(6);
-    click(h, Role::Button, "Expose as new graph input");
-    review(h, "parameter-menu", Role::Menu, "Expose as new graph input");
+    click(h, Role::Button, "Expose as graph input");
+    review(h, "parameter-menu", Role::Menu, "Expose as graph input");
     click(h, Role::MenuItem, "Intensity");
     review(h, "expose", Role::Dialog, "Expose Parameter");
     escape(h);
@@ -142,16 +143,18 @@ fn canceling_a_material_name_does_not_hide_a_parameter_draft_or_prevent_reopenin
     assert!(h.get_by_role_and_label(Role::TextInput, "Name").is_focused());
     escape(&mut h);
 
-    for (button, item) in [("Expose as new graph input", "Intensity"), ("Parameter actions: Intensity", "Expose as new graph input")] {
+    for (button, item) in [("Expose as graph input", "Intensity"), ("Parameter actions: Intensity", "Expose as graph input")] {
         click(&mut h, Role::Button, button);
         click(&mut h, Role::MenuItem, item);
         let dialog = h.get_by_role_and_label(Role::Dialog, "Expose Parameter");
         assert!(dialog.get_by_role_and_label(Role::TextInput, "Identifier").is_focused());
+        let help = dialog.get(By::new().role(Role::Label).label_contains("MCMAT"));
+        assert!(dialog.rect().contains_rect(help.rect()));
         escape(&mut h);
         assert!(h.query_by_role_and_label(Role::Dialog, "Expose Parameter").is_none());
         assert!(h.state().session.graph().unwrap().exposed.is_empty());
     }
-    h.get_by_role_and_label(Role::Button, "Expose as new graph input").focus();
+    h.get_by_role_and_label(Role::Button, "Expose as graph input").focus();
     h.run_steps(3);
     h.key_press(Key::Enter);
     h.run_steps(4);

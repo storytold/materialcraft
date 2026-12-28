@@ -1,9 +1,6 @@
-use crate::{MaterialCraftApp, i18n::tr};
-use craft_behavior::IconId;
-use craft_ui::buttons::Button;
-use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use crate::{MaterialCraftApp, i18n::tr, properties::caption};
+use craft_ui::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui::display::Text;
-use craft_ui::layout_components::Row;
 use craft_ui::text::NumberField;
 use materialcraft_engine::{
     GraphTarget,
@@ -41,26 +38,27 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
         "image-inputs",
         tr("Image inputs"),
         |ui| {
-            let label = tr("Add image input");
-            let button = crate::toolbar::option_button(IconId::new("plus")).label(label).tooltip(label).enabled(present.contains(&false)).show(ui);
-            next_slot = button.clicked();
+            next_slot = crate::properties::add_control(ui, tr("Add image input"), present.contains(&false)).clicked();
         },
         |ui| {
             if let Some(next) = present.iter().position(|visible| !visible) {
                 let key = ui.scope_id().with(("image-index", target, node.id));
                 let mut number = ui.data(|data| data.get_temp::<f64>(key)).or(Some(next as f64));
-                Row::new().show(ui, |ui, _| {
-                    NumberField::new(tr("Image index"), Bind::bound(&mut number))
-                        .fixed_decimals(0)
-                        .commit_decimals(0)
-                        .range(0.0..=(MAX_IMAGE_INPUTS - 1) as f64)
-                        .show(ui);
-                    let index = number.map(|value| value as usize);
-                    let vacant = index.is_some_and(|index| present.get(index) == Some(&false));
-                    if Button::new(tr("Add by index")).enabled(vacant).show(ui).clicked() {
-                        add = index;
-                    }
-                });
+                let label = tr("Image index");
+                caption::variable_line(ui, label, |_| {});
+                let field = NumberField::new(label, Bind::bound(&mut number))
+                    .fixed_decimals(0)
+                    .commit_decimals(0)
+                    .range(0.0..=(MAX_IMAGE_INPUTS - 1) as f64)
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+                let _ = crate::properties::number_events(field, ui);
+                let index = number.map(|value| value as usize);
+                let vacant = index.is_some_and(|index| present.get(index) == Some(&false));
+                if crate::properties::enabled_fields(ui, vacant, |ui| crate::properties::add_action(ui, tr("Add by index"))) {
+                    add = index;
+                }
+
                 ui.data_mut(|data| {
                     if let Some(number) = number.filter(|_| add.is_none()) {
                         data.insert_temp(key, number);
@@ -71,13 +69,12 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
             }
             for (index, source) in &slots {
                 ui.push_id(index, |ui| {
-                    Row::new().show(ui, |ui, _| {
-                        let state = source.as_deref().unwrap_or_else(|| tr("Vacant"));
-                        Text::new(format!("{} {index} · {state}", tr("Image input"))).show(ui);
-                        if source.is_none() && Button::new(format!("{} {index}", tr("Remove image input"))).show(ui).clicked() {
-                            remove = Some(usize::from(*index));
-                        }
-                    });
+                    caption::function_parameter(ui);
+                    let state = source.as_deref().unwrap_or_else(|| tr("Vacant"));
+                    Text::new(format!("{} {index} · {state}", tr("Image input"))).show(ui);
+                    if source.is_none() && crate::properties::remove_action(ui, format!("{} {index}", tr("Remove image input"))) {
+                        remove = Some(usize::from(*index));
+                    }
                 });
             }
         },

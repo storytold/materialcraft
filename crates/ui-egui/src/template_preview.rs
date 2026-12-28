@@ -5,7 +5,7 @@ use craft_host::queue::Cancel;
 use craft_ui::primitives::{LoadFailure, LoadedPicture, Revision, ThumbRender, ThumbRequest, ThumbSource};
 use craft_ui::shell::ThumbKey;
 use egui::ColorImage;
-use materialcraft_engine::core::Graph;
+use materialcraft_engine::core::{Graph, Package};
 use materialcraft_render::Maps;
 
 #[path = "template_preview/studio.rs"]
@@ -43,6 +43,7 @@ pub(super) fn bundled(id: &str) -> Option<&'static [u8]> {
         "sheen",
         "full",
         "panorama",
+        "convolution",
         "loop",
         "lattice",
         "noise",
@@ -96,36 +97,35 @@ impl TemplatePreview {
             return Err(LoadFailure::Missing);
         }
 
-        let graph = materialcraft_engine::samples::template(id, "t", TEMPLATE_COOK_LOG2_SIDE).map_err(|_| LoadFailure::Missing)?;
-        self.graph_picture(graph, side, cancel)
+        let package = materialcraft_engine::samples::template_package(id, "t", TEMPLATE_COOK_LOG2_SIDE).map_err(|_| LoadFailure::Missing)?;
+        self.package_picture(package, side, cancel)
     }
 
-    fn graph_picture(&self, graph: Graph, side: u32, cancel: &Cancel) -> Result<LoadedPicture, LoadFailure> {
-        let height = picture_height(&graph, side);
+    fn package_picture(&self, package: Package, side: u32, cancel: &Cancel) -> Result<LoadedPicture, LoadFailure> {
+        let height = picture_height(package.graphs.first().ok_or(LoadFailure::Missing)?, side);
         #[cfg(not(target_arch = "wasm32"))]
         let rgba = {
             // The disk cache accepts square images only.
             let disk = self.persistence.clone().filter(|_| height == side).and_then(PreviewDiskCache::configured);
-            template_pixels(disk, graph, side, cancel, |graph| self.render_template(graph, side, cancel))
+            template_pixels(disk, package, side, cancel, |package| self.render_template(package, side, cancel))
         };
         #[cfg(target_arch = "wasm32")]
-        let rgba = self.render_template(graph, side, cancel);
+        let rgba = self.render_template(package, side, cancel);
 
         let rgba = rgba.ok_or(LoadFailure::Missing)?;
         Ok(LoadedPicture::Image(ColorImage::from_rgba_unmultiplied([side as usize, height as usize], &rgba)))
     }
 
-    fn render_template(&self, graph: Graph, side: u32, cancel: &Cancel) -> Option<Vec<u8>> {
+    fn render_template(&self, package: Package, side: u32, cancel: &Cancel) -> Option<Vec<u8>> {
         if cancel.is_cancelled() {
             return None;
         }
 
         // Cached, standalone and bundled cards all use the same map pixels.
-        if matches!(graph.attributes.graph_type.as_str(), "light" | "texture_generator") {
+        let graph = package.graphs.first()?;
+        if matches!(graph.attributes.graph_type.as_str(), "light" | "texture_generator" | "filter") {
             let output = graph.nodes.iter().find(|node| node.def == "output")?.id;
-            let height = picture_height(&graph, side);
-            let mut package = materialcraft_engine::core::Package::new("Preview");
-            package.graphs.push(graph);
+            let height = picture_height(graph, side);
             let mut session = materialcraft_engine::Session::new(package);
             let image = session.cook().image(output, 0)?;
             return (!cancel.is_cancelled()).then(|| crate::graph_pixels::rgba8(&image.resize(side, height, true), image.is_gray()));
@@ -136,13 +136,11 @@ impl TemplatePreview {
         let studio = self.studio.get_or_init(Studio::default);
         #[cfg(target_arch = "wasm32")]
         let studio = &Studio::default();
-        let mut session = materialcraft_engine::Session::new(materialcraft_engine::core::Package::new("t"));
-        session.pkg.graphs.push(graph);
-        session.material_preview = materialcraft_engine::MaterialPreview::for_graph(&session.pkg, 0);
-
+        let mut session = materialcraft_engine::Session::new(package);
         session.cook();
         let maps = Maps::from_usages(session.material_maps());
-        studio.render(&maps, side, cancel)
+        let luminance = session.material_preview.scalar_values(&session).luminance().unwrap_or(1.0);
+        studio.render(&maps, luminance, side, cancel)
     }
 }
 
@@ -151,20 +149,27 @@ fn picture_height(graph: &Graph, side: u32) -> u32 {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn template_pixels(disk: Option<PreviewDiskCache>, graph: Graph, side: u32, cancel: &Cancel, render: impl FnOnce(Graph) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+fn template_pixels(
+    disk: Option<PreviewDiskCache>,
+    package: Package,
+    side: u32,
+    cancel: &Cancel,
+    render: impl FnOnce(Package) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
     use sha2::{Digest, Sha256};
 
     if let Some(disk) = disk.filter(PreviewDiskCache::enabled) {
         let mut hash = Sha256::new();
 
-        // Built-in graphs are self-contained and use a separate key space from flat library tiles
-        hash.update(b"materialcraft-template-studio-sphere-v4");
-        if materialcraft_engine::eval::write_graph_cook_content(&graph, &mut hash).is_ok() {
-            return disk.get_or_render(hash.finalize().into(), side, cancel, || render(graph));
+        // A helper edit can change the image without changing the root's nodes.
+        hash.update(b"materialcraft-template-studio-sphere-v5");
+        let mut graphs = package.graphs.iter().chain(package.dependencies.values().flat_map(|source| &source.graphs));
+        if graphs.all(|graph| materialcraft_engine::eval::write_graph_cook_content(graph, &mut hash).is_ok()) {
+            return disk.get_or_render(hash.finalize().into(), side, cancel, || render(package));
         }
     }
 
-    render(graph)
+    render(package)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

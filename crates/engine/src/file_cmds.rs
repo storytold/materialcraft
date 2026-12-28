@@ -8,7 +8,7 @@ use materialcraft_core::{Graph, Package, Resource, ResourceBytes};
 use materialcraft_formats::{Depth, encode, output_name};
 
 use crate::commands::{CommandSpec, always, bad, boolp, has_graph, has_package, strp, u64p};
-use crate::samples::{catalog, instantiate, resolve, template};
+use crate::samples::{catalog, instantiate, resolve, template_package};
 use crate::{ExportRequest, Result, Session, cmd};
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
@@ -47,7 +47,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Export outputs...",
             ["File"],
             None,
-            "{dir, format? (png|jpg|tga|bmp|webp|exr|hdr), pattern? ($(graph)_$(identifier)), depth? (8|16|32), size? (px of the larger side, or [width, height]; rounded down to powers of two, 16..8192; default the graph's size, keeping its proportions), outputs? ([identifier]: default every connected output), colorSpaces? ({identifier: srgb|linear|raw}: default sRGB for color usages, raw for data; linear and raw write values unchanged), graph?, profile? (maps|materialx), preset?, values? {parameter: value}, inputs? {identifier: image path}, normalFormat? (opengl|directx), displacementScale?} cooks the selected outputs and writes the requested export",
+            "{dir, format? (png|jpg|tga|bmp|webp|exr|hdr|dds), pattern? ($(graph)_$(identifier)), depth? (8|16|32), size? (px of the larger side, or [width, height]; rounded down to powers of two, 16..8192; default the graph's size, keeping its proportions), outputs? ([identifier]: default every connected output), colorSpaces? ({identifier: srgb|linear|raw}: default sRGB for color usages, raw for data; linear and raw write values unchanged), graph?, profile? (maps|materialx), preset?, values? {parameter: value}, inputs? {identifier: image path}, normalFormat? (opengl|directx), displacementScale?} cooks the selected outputs and writes the requested export. DDS uses each node's format and mipmaps. Depth applies to DDS nodes set to Default",
             has_graph,
             export
         ),
@@ -137,11 +137,11 @@ fn new_graph(session: &mut Session, parameters: &J) -> Result<J> {
     let destination = target.unwrap_or_else(|| new_package.insert(Package::new("Untitled package")));
     let name = crate::folder_path::unique(destination, folder, base);
 
-    let mut copied = source.map(|target| instantiate(session, target, destination, folder, &name)).transpose()?;
-    let mut graph = match &mut copied {
-        Some(package) => package.graphs.pop().ok_or_else(|| bad("file.new", "The source template has no graph"))?,
-        None => template(template_id, &name, width_log2)?,
+    let mut copied = match source {
+        Some(target) => instantiate(session, target, destination, folder, &name)?,
+        None => template_package(&card.id, &name, width_log2)?,
     };
+    let mut graph = copied.graphs.pop().ok_or_else(|| bad("file.new", "The source template has no graph"))?;
     if kind == "material" {
         graph.size = [width_log2, height_log2];
     }
@@ -156,10 +156,12 @@ fn new_graph(session: &mut Session, parameters: &J) -> Result<J> {
     }
 
     session.edit("New graph", |session| {
-        if let Some(package) = copied {
-            session.pkg.resources.extend(package.resources);
-            session.pkg.graphs.extend(package.graphs);
+        for (path, source) in copied.dependencies {
+            let source = session.linked_sources.entry(path.clone()).or_insert(source);
+            session.pkg.dependencies.insert(path, source.clone());
         }
+        session.pkg.resources.extend(copied.resources);
+        session.pkg.graphs.extend(copied.graphs);
         session.pkg.graphs.push(graph);
         session.graph = session.pkg.graphs.len() - 1;
         session.open_material_preview();
@@ -171,12 +173,14 @@ fn new_graph(session: &mut Session, parameters: &J) -> Result<J> {
 }
 
 fn new_package(s: &mut Session, p: &J) -> Result<J> {
-    let mut pkg = Package::new(strp(p, "name").unwrap_or("Untitled package"));
-    if boolp(p, "empty").unwrap_or(false) {
-        pkg.name = crate::folder_path::name(&pkg.name)?.to_owned();
+    let name = strp(p, "name").unwrap_or("Untitled package");
+    let pkg = if boolp(p, "empty").unwrap_or(false) {
+        Package::new(crate::folder_path::name(name)?)
     } else {
-        pkg.graphs.push(template("pbr", "New_graph", materialcraft_core::DEFAULT_PARENT_SIZE.ilog2())?);
-    }
+        let mut starter = template_package("pbr", "New_graph", materialcraft_core::DEFAULT_PARENT_SIZE.ilog2())?;
+        starter.name = name.into();
+        starter
+    };
 
     s.open_package(pkg, None)?;
     Ok(json!({"name": s.pkg.name, "kind":"package","document":s.document_id, "graphs":s.pkg.graphs.len()}))
@@ -640,8 +644,14 @@ pub(crate) fn encode_outputs(
 ) -> Result<()> {
     let mut names = std::collections::HashMap::new();
     let mut planned = Vec::new();
+    let dds = (request.format == "dds").then(|| materialcraft_core::GraphIndex::new(graph));
     for (id, usage, identifier, image) in materialcraft_eval::outputs(graph, cooked) {
         let Some(image) = image else { continue };
+
+        // An unwired bridge can still supply a blank canvas preview
+        if dds.as_ref().is_some_and(|index| index.incoming(id).is_empty()) {
+            continue;
+        }
 
         let file = format!("{}.{}", output_name(&request.pattern, &graph.name, &identifier, usage), request.format);
         let selected = request.includes(&identifier);
@@ -664,14 +674,20 @@ pub(crate) fn encode_outputs(
     }
 
     for (id, usage, identifier, image, file) in planned {
-        let depth = request.depth.unwrap_or_else(|| Depth::from_format(cooked.nodes.get(&id).map_or(graph.format, |result| result.base.format)));
-
-        // Keep grayscale float exports scene-linear unless the caller picks a color space
-        let srgb = request.color_space(&identifier, usage).encodes_srgb()
-            && !(image.kind() == craft_texture::Kind::Gray
-                && matches!(request.format.as_str(), "exr" | "hdr")
-                && !request.color_spaces.contains_key(&identifier));
-        let bytes = encode(image, &request.format, depth, srgb)?;
+        let precision = cooked.nodes.get(&id).map_or(graph.format, |result| result.base.format);
+        let srgb = request.color_space(&identifier, usage).encodes_srgb();
+        let explicit_space = request.color_spaces.contains_key(&identifier);
+        let bytes = if let Some(index) = &dds {
+            let output = index.node(id).ok_or_else(|| bad("file.export", format!("missing output `{identifier}`")))?;
+            let fallback = request.depth.map_or(precision, Depth::output_format);
+            let texture = materialcraft_formats::DdsExport::new(image, fallback).with_output(output)?;
+            texture.encode(srgb && (explicit_space || !texture.is_float()))?
+        } else {
+            // Keep grayscale float exports scene-linear unless the caller picks a color space
+            let gray_float = image.kind() == craft_texture::Kind::Gray && matches!(request.format.as_str(), "exr" | "hdr");
+            let depth = request.depth.unwrap_or_else(|| Depth::from_format(precision));
+            encode(image, &request.format, depth, srgb && (explicit_space || !gray_float))?
+        };
         emit(Exported { file, bytes })?;
     }
 

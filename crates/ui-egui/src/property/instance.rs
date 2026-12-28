@@ -1,5 +1,5 @@
 //! Exposed arguments and typed value bridges use the same ownership and priority as the evaluator.
-use super::{input::input_editor, node::condition_number, section};
+use super::{input::input_editor, section};
 use crate::{MaterialCraftApp, edit_commit, i18n::tr};
 use craft_behavior::IconId;
 use craft_theme::variant::Tone;
@@ -11,6 +11,7 @@ use egui::Ui;
 use materialcraft_engine::{
     GraphTarget,
     core::{ExposedParameter, Graph, Node, Value},
+    graph_visibility::{GraphVisibility, condition_number},
     nodes::ParameterDescriptor,
 };
 use serde_json::json;
@@ -64,6 +65,37 @@ fn bridge_inputs(graph: &Graph) -> Vec<ExposedParameter> {
         .collect()
 }
 
+/// Resolve the same argument for Properties and the instance's canvas sockets.
+fn instance_condition(app: &MaterialCraftApp, target: GraphTarget, node: &Node, source: &GraphVisibility<'_>, id: &str) -> Option<f64> {
+    let inherited = source.input(id)?;
+    // A driven input needs a current cook because its literal can be stale
+    if node.functions.contains_key(id) || node.bindings.contains_key(id) {
+        if target == GraphTarget::active(&app.session) {
+            return super::parameter_control::evaluated(app, node.id, id, None).as_ref().and_then(condition_number);
+        }
+
+        let binding = node.bindings.get(id)?;
+        return target.get(&app.session).ok()?.input_value(binding).and_then(condition_number);
+    }
+
+    if let Some(current) = node.params.get(id) {
+        return condition_number(current);
+    }
+
+    // Instance arguments from wires live on the source output, not in the instance's parameter map
+    if target.get(&app.session).ok()?.input_of(node.id, id).is_some() {
+        return wired_value(app, target, node, id).as_ref().and_then(condition_number);
+    }
+
+    condition_number(inherited)
+}
+
+pub(crate) fn instance_port_visible(app: &MaterialCraftApp, node: &Node, source: &GraphVisibility<'_>, port: &Node) -> bool {
+    let Some(metadata) = &port.port_metadata else { return true };
+    let target = GraphTarget::active(&app.session);
+    materialcraft_engine::core::visibility::visible(&metadata.visible_if, |id| instance_condition(app, target, node, source, id))
+}
+
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, node: &Node, saved: Option<&Node>) {
     let active = target == GraphTarget::active(&app.session);
     let Ok(package) = target.package(&app.session) else { return };
@@ -78,46 +110,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
     let entries = || subgraph.exposed.iter().chain(&bridges);
     let exposes_inputs = entries().next().is_some();
 
-    // Sparse conditions cost less to scan than to index on every redraw
-    const INDEX_AFTER_CONDITIONS: usize = 128;
-    let indexed = entries().filter(|entry| !entry.visible_if.is_empty()).nth(INDEX_AFTER_CONDITIONS).map(|_| {
-        let mut inputs = std::collections::HashMap::with_capacity(subgraph.exposed.len());
-        for entry in entries() {
-            inputs.entry(entry.id.as_str()).or_insert(entry);
-        }
-
-        inputs
-    });
-
-    // An input whose visibility condition is false for the current values is not drawn
-    let value = |id: &str| {
-        let entry = match &indexed {
-            Some(inputs) => *inputs.get(id)?,
-            None => entries().find(|entry| entry.id == id)?,
-        };
-
-        // A driven input needs a current cook because its literal can be stale
-        if node.functions.contains_key(id) || node.bindings.contains_key(id) {
-            if active {
-                return super::parameter_control::evaluated(app, node.id, id, None).as_ref().and_then(condition_number);
-            }
-            let binding = node.bindings.get(id)?;
-            return target.get(&app.session).ok()?.input_value(binding).and_then(condition_number);
-        }
-
-        if let Some(current) = node.params.get(id) {
-            return condition_number(current);
-        }
-
-        // Instance arguments from wires live on the source output, not in the instance's parameter map
-        if target.get(&app.session).ok()?.input_of(node.id, id).is_some() {
-            return wired_value(app, target, node, id).as_ref().and_then(condition_number);
-        }
-
-        condition_number(subgraph.inputs.get(id).unwrap_or(&entry.default))
-    };
+    let visibility = GraphVisibility::new(&subgraph);
+    let value = |id: &str| instance_condition(app, target, node, &visibility, id);
     let exposed: Vec<&ExposedParameter> = entries().filter(|entry| materialcraft_engine::core::visibility::visible(&entry.visible_if, value)).collect();
-    drop(indexed);
 
     if active && super::section::action_button(ui, tr("Open graph"), IconId::new("mc-edit-graph")) {
         app.run("graph.select", json!({"ids":[node.id.0]}));
@@ -206,11 +201,14 @@ fn instance_param(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, 
     {
         if active {
             super::parameter_control::row(app, ui, node, &descriptor, None, literal);
-        } else if !super::parameter_control::background(app, ui, target, node, &descriptor, None) {
-            literal(app, ui, &mut |_| {});
+        } else {
+            super::caption::function_parameter(ui);
+            if !super::parameter_control::background(app, ui, target, node, &descriptor, None) {
+                literal(app, ui, &mut |_| {});
+            }
         }
     } else {
-        super::caption::break_group(ui);
+        super::caption::function_parameter(ui);
         literal(app, ui, &mut |_| {});
     }
     if stored.is_some() && !driven {
