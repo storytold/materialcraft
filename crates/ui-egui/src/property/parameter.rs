@@ -98,6 +98,18 @@ fn preview_samples(saved: &Curve, shown: &[[f32; 2]], levels: u32) -> Vec<f32> {
     (0..=levels).map(|input| sample(input as f32 / level) * level).collect()
 }
 
+/// The editor places a diamond where the two colors contribute equally. Gradient Map stores a bias instead:
+/// before easing, u = t - (2m - 1)t(1 - t). Smoothstep crosses half at u = 0.5. Solve for t within this gap.
+fn gradient_handle(m: f32) -> f32 {
+    let bias = 2.0 * m - 1.0;
+    0.5 + 0.5 * bias / (1.0 + bias.hypot(1.0))
+}
+
+/// Recover the stored value for a moved diamond. The reachable interval stays strictly inside (0, 1).
+fn gradient_bias(t: f32) -> f32 {
+    (0.5 + (t - 0.5) / (2.0 * t * (1.0 - t))).clamp(0.0, 1.0)
+}
+
 /// The original value supplies point and stop metadata throughout a gesture, even after a removal or reorder.
 fn gesture_start<T: Clone + Send + Sync + 'static, E>(state: &mut egui::util::IdTypeMap, key: egui::Id, current: &T, events: &EditEvents<E>) -> T {
     let gesture = events.iter().find_map(EditEvent::id);
@@ -522,8 +534,10 @@ pub(crate) fn param_row_with(
         Value::Gradient(gradient) => {
             let key = ui.make_persistent_id(("gradient gesture", app.session.document_id, app.session.graph, node, parameter.id));
             let revision = app.session.revision();
-            let gray =
-                app.session.graph().ok().and_then(|g| g.node(node).ok()).and_then(|n| n.params.get("color_mode")).and_then(Value::as_bool) == Some(false);
+            let owner = app.session.graph().ok().and_then(|graph| graph.node(node).ok());
+            let gray = owner.and_then(|n| n.params.get("color_mode")).and_then(Value::as_bool) == Some(false);
+            let smooth = owner.is_some_and(|n| n.def == "gradient_map" && n.params.get("interpolation").and_then(Value::as_i32) == Some(1));
+            let handle = |midpoint| if smooth { gradient_handle(midpoint) } else { 0.5 };
             let preview = |[r, g, b, a]: [f32; 4]| {
                 let rgb = if gray { [(r + g + b) / 3.0; 3] } else { [r, g, b] };
                 Srgba::from_rgb_array(rgb.map(linear_to_srgb)).with_alpha(a)
@@ -536,13 +550,13 @@ pub(crate) fn param_row_with(
                         .keys
                         .iter()
                         .enumerate()
-                        .map(|(index, stop)| ColorStop::new(stop.pos, preview(stop.color)).with_midpoint(stop.midpoint).with_tag(index as u64 + 1))
+                        .map(|(index, stop)| ColorStop::new(stop.pos, preview(stop.color)).with_midpoint(handle(stop.midpoint)).with_tag(index as u64 + 1))
                         .collect(),
                 ),
             };
 
-            let output =
-                GradientEditor::new(label, Bind::given(stops)).rules(StopRules::new(StopRows::Combined)).midpoints(false).opacity_midpoints(false).show(ui);
+            let rules = StopRules::new(StopRows::Combined).midpoint_range(gradient_handle(0.0)..=gradient_handle(1.0));
+            let output = GradientEditor::new(label, Bind::given(stops)).rules(rules).midpoints(smooth).opacity_midpoints(false).show(ui);
             let events = &output.edit.events;
             if !events.is_empty() {
                 let saved = gesture_start(&mut app.parameter_gesture, key, &gradient, events);
@@ -559,7 +573,13 @@ pub(crate) fn param_row_with(
                             } else {
                                 stop.color.to_rgb_array().map(srgb_to_linear)
                             };
-                            GradientKey { pos: stop.location, color: [rgb[0], rgb[1], rgb[2], stop.color.a], midpoint: stop.midpoint }
+                            // A different edit must not round-trip an imported bias through the displayed percentage.
+                            let midpoint = match source {
+                                Some(key) if handle(key.midpoint) == stop.midpoint => key.midpoint,
+                                _ if smooth => gradient_bias(stop.midpoint),
+                                _ => 0.5,
+                            };
+                            GradientKey { pos: stop.location, color: [rgb[0], rgb[1], rgb[2], stop.color.a], midpoint }
                         })
                         .collect();
                     serde_json::to_value(Value::Gradient(Gradient { keys })).unwrap_or_default()
@@ -680,6 +700,61 @@ mod tests {
     fn stored_gradient(app: &MaterialCraftApp, node: NodeId) -> Gradient {
         let Value::Gradient(gradient) = &app.session.graph().unwrap().node(node).unwrap().params["gradient"] else { panic!("gradient parameter") };
         gradient.clone()
+    }
+
+    #[test]
+    fn smooth_gradient_handles_mark_the_half_mix_within_their_interval() {
+        for midpoint in [0.0, 0.125, 0.5, 0.75, 1.0] {
+            let t = gradient_handle(midpoint);
+            // A smooth black-to-white segment as sampled by Gradient Map, before integer output rounding.
+            let u = t * (1.0 - (2.0 * midpoint - 1.0) * (1.0 - t));
+
+            assert!((u * u * (3.0 - 2.0 * u) - 0.5).abs() < 1e-6);
+            assert!((gradient_bias(t) - midpoint).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_smooth_midpoint_edits_one_gap_and_undo_restores_the_authored_gradient() {
+        use egui::{Event, Key, Modifiers, accesskit::Role};
+        use egui_kittest::kittest::Queryable;
+
+        let (mut harness, node, mut original) = gray_gradient_harness();
+        assert!(harness.query_by_label("Midpoint 1").is_none(), "linear interpolation ignores the bias");
+
+        // Two distinct non-centred intervals and an unused last bias. Editing the second leaves both neighbours intact.
+        original.keys[0].midpoint = 0.138;
+        original.keys[1].midpoint = 0.75;
+        original.keys[2].midpoint = 1.0;
+        let app = harness.state_mut();
+        app.run("graph.node.param", json!({"id": node.0, "param": "interpolation", "value": 1})).unwrap();
+        app.session.graph_mut().unwrap().node_mut(node).unwrap().params.insert("gradient".into(), Value::Gradient(original.clone()));
+        app.session.reset_history();
+        harness.run();
+
+        let first = harness.get_by_label("Color stop 2 of 3").rect().center();
+        let last = harness.get_by_label("Color stop 3 of 3").rect().center();
+        let handle = harness.get_by_label("Midpoint 2");
+
+        assert!((handle.rect().center().x - first.lerp(last, 0.618034).x).abs() < 1.5);
+        assert!(harness.query_by_label("Midpoint 3").is_none());
+        handle.click();
+        harness.run();
+        harness.get_by_role_and_label(Role::SpinButton, "Midpoint").click();
+        harness.run();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness.event(Event::Text("60".into()));
+        harness.key_press(Key::Enter);
+        harness.run();
+
+        let mut edited = stored_gradient(harness.state(), node);
+        // 0.6 - (2m - 1) * 0.6 * 0.4 = 0.5.
+        assert!((edited.keys[1].midpoint - 17.0 / 24.0).abs() < 1e-5);
+        edited.keys[1].midpoint = original.keys[1].midpoint;
+        assert_eq!(edited, original, "positions, gray preview source colors, opacity and untouched biases");
+
+        harness.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(stored_gradient(harness.state(), node), original);
     }
 
     #[test]
