@@ -32,6 +32,55 @@ fn color(session: &mut Session, channel: &str) -> [f32; 4] {
 }
 
 #[test]
+fn ordered_usage_masks_split_packed_channels_without_mutating_preview_pixels() {
+    let mut session = new_session();
+    session.graph_mut().unwrap().size = [4; 2];
+    let packed = [0.125, 0.25, 0.5, 0.75];
+    let input = source(&mut session, packed);
+    let id = output(&mut session, input, 0);
+    let row = |name: &str, mask: &str| materialcraft_engine::core::UsageBinding { name: name.into(), components: Some(mask.into()), color_space: None };
+    session.graph_mut().unwrap().node_mut(id).unwrap().set_usage_bindings(vec![
+        row("baseColor", "RGB"),
+        row("metallic", "invalid"),
+        row("metallic", "G"),
+        row("metallic", "R"),
+        row("roughness", "B"),
+        row("height", "A"),
+    ]);
+    assert_eq!(color(&mut session, "baseColor"), [packed[0], packed[1], packed[2], 1.0]);
+    for (channel, component) in [("metallic", 1), ("roughness", 2), ("height", 3)] {
+        let (_, map) = session.material_outputs().into_iter().find(|(id, _)| *id == channel).unwrap();
+        assert_eq!(map.as_image().unwrap().get(0, 0, false)[0], packed[component]);
+    }
+    assert_eq!(session.cooked.image(id, 0).unwrap().get(0, 0, false), packed);
+    let key = session.material_channel_key(MaterialChannel::Height);
+    session.graph_mut().unwrap().node_mut(id).unwrap().set_usage_bindings(vec![row("height", "R")]);
+    assert_eq!(color(&mut session, "height")[0], packed[0]);
+    assert_ne!(key, session.material_channel_key(MaterialChannel::Height));
+    let inspection = execute(&mut session, "session.inspect", &json!({})).unwrap();
+    assert_eq!(inspection["material3d"]["channels"][0]["usage"]["components"], "R");
+}
+
+#[test]
+fn removing_one_explicit_override_reveals_the_automatic_output_only_for_that_channel() {
+    let mut session = new_session();
+    session.graph_mut().unwrap().size = [4; 2];
+    let automatic = [0.25, 0.5, 0.75, 1.0];
+    let a = source(&mut session, automatic);
+    output(&mut session, a, 0);
+    let explicit = [0.75, 0.25, 0.5, 1.0];
+    let b = source(&mut session, explicit);
+    for channel in ["baseColor", "roughness"] {
+        execute(&mut session, "view.3d.assign", &json!({"node":b,"channel":channel})).unwrap();
+    }
+    assert_eq!(color(&mut session, "baseColor"), explicit);
+    execute(&mut session, "view.3d.unassign", &json!({"channel":"baseColor"})).unwrap();
+    assert_eq!(color(&mut session, "baseColor"), automatic);
+    assert_eq!(color(&mut session, "roughness"), explicit);
+    assert!(execute(&mut session, "view.3d.unassign", &json!({"channel":"baseColor"})).is_err());
+}
+
+#[test]
 fn explicit_assignment_shows_unclassified_output_and_tracks_edits() {
     let mut session = new_session();
     session.graph_mut().unwrap().size = [4; 2];
@@ -287,10 +336,55 @@ fn diffuse_usage_previews_as_base_color_and_unknown_usages_stay_unassigned() {
     let red = source(&mut session, [0.8, 0.1, 0.1, 1.0]);
     let output = output(&mut session, red, ComponentUsage::index("diffuse"));
     assert_eq!(color(&mut session, "baseColor"), [0.8, 0.1, 0.1, 1.0]);
-    for usage in [ComponentUsage::ANY_INDEX, u32::MAX, ComponentUsage::index("coatRoughness")] {
+    session.graph_mut().unwrap().node_mut(output).unwrap().params.insert("usage".into(), Value::Enum(ComponentUsage::index("coatRoughness")));
+    assert_eq!(color(&mut session, "coatRoughness"), [0.8, 0.1, 0.1, 1.0]);
+    assert_eq!(session.material_maps().len(), 1, "coat roughness must not alias the base roughness");
+    for usage in [ComponentUsage::ANY_INDEX, u32::MAX, ComponentUsage::index("mask"), ComponentUsage::index("user1")] {
         session.graph_mut().unwrap().node_mut(output).unwrap().params.insert("usage".into(), Value::Enum(usage));
         assert!(session.material_maps().is_empty(), "usage {usage} must not become a different channel");
     }
+}
+
+#[test]
+fn layered_material_maps_follow_masks_overrides_and_slot_switches() {
+    use materialcraft_engine::core::UsageBinding;
+    let mut session = new_session();
+    session.graph_mut().unwrap().size = [4; 2];
+    let input = source(&mut session, [0.125, 0.25, 0.5, 0.75]);
+    let packed = output(&mut session, input, 0);
+    let row = |name: &str, mask: &str| UsageBinding { name: name.into(), components: Some(mask.into()), color_space: Some("raw".into()) };
+    session.graph_mut().unwrap().node_mut(packed).unwrap().set_usage_bindings(vec![
+        row("specular", "RGB"),
+        row("glossiness", "A"),
+        row("coatOpacity", "B"),
+        row("anisotropyLevel", "R"),
+        row("sheenRoughness", "G"),
+        row("sheenRoughness", "R"),
+        row("mask", "G"),
+    ]);
+    assert_eq!(color(&mut session, "specular"), [0.125, 0.25, 0.5, 1.0]);
+    for (channel, component) in [("coatOpacity", 0.5), ("anisotropyLevel", 0.125), ("sheenRoughness", 0.25), ("glossiness", 0.75)] {
+        assert_eq!(color(&mut session, channel)[0], component);
+    }
+    assert_eq!(session.material_maps().len(), 5);
+    execute(&mut session, "view.3d.material.add", &json!({"name":"Gloss"})).unwrap();
+    execute(&mut session, "view.3d", &json!({"materialIndex":1,"shader":"specularGlossiness"})).unwrap();
+    execute(&mut session, "view.3d", &json!({"shader":"openPbr","channels":{"coatWeight":false},"groundLocalLights":false})).unwrap();
+    let inspect = execute(&mut session, "session.inspect", &json!({})).unwrap();
+    let channels = inspect["material3d"]["channels"].as_array().unwrap();
+    let channel = |name: &str| channels.iter().find(|item| item["channel"] == name).unwrap();
+    assert_eq!(channel("coatOpacity")["enabledSlots"], json!([]));
+    assert_eq!(channel("specular")["enabledSlots"], json!([1]));
+    assert_eq!(channel("sheenRoughness")["parameter"], "fuzzRoughness");
+    assert_eq!(channel("sheenRoughness")["enabledSlots"], json!([0]));
+    assert_eq!(inspect["view3d"]["groundLocalLights"], false);
+    let override_node = source(&mut session, [0.875; 4]);
+    execute(&mut session, "view.3d.assign", &json!({"node":override_node,"channel":"sheenRoughness"})).unwrap();
+    assert_eq!(color(&mut session, "sheenRoughness")[0], 0.875);
+    assert!(execute(&mut session, "view.3d.assign", &json!({"node":override_node,"channel":"mask","reset":true})).is_err());
+    assert_eq!(color(&mut session, "sheenRoughness")[0], 0.875);
+    execute(&mut session, "view.3d.unassign", &json!({"channel":"sheenRoughness"})).unwrap();
+    assert_eq!(color(&mut session, "sheenRoughness")[0], 0.25);
 }
 
 #[test]

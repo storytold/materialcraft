@@ -67,6 +67,7 @@ pub(crate) fn unavailable_reason(app: &MaterialCraftApp, ctx: &egui::Context, ta
 
 /// Inspects the graph in the Properties panel.
 fn inspect_graph(app: &mut MaterialCraftApp, target: materialcraft_engine::GraphTarget) {
+    crate::view3d::uninspect(app);
     app.begin_inspection();
     app.inspected_graph = Some(target);
     app.ui.dock.reveal(crate::docking::Panel::Properties);
@@ -74,6 +75,7 @@ fn inspect_graph(app: &mut MaterialCraftApp, target: materialcraft_engine::Graph
 
 /// Inspects the folder in the Properties panel.
 fn inspect_folder(app: &mut MaterialCraftApp, target: (u64, String)) {
+    crate::view3d::uninspect(app);
     app.begin_inspection();
     app.inspected_folder = Some(target);
     app.ui.dock.reveal(crate::docking::Panel::Properties);
@@ -444,6 +446,23 @@ mod tests {
             .query_all_by_label_contains(label)
             .find(|node| node.accesskit_node().role() == Role::MenuItem && node.accesskit_node().label().is_some_and(|name| name.starts_with(label)))
             .unwrap_or_else(|| panic!("no menu row named {label}"))
+    }
+
+    #[test]
+    fn picking_the_same_graph_or_folder_replaces_a_camera_inspection() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let target = materialcraft_engine::GraphTarget::active(&app.session);
+        super::inspect_graph(&mut app, target);
+        crate::view3d::inspect(&mut app, crate::view3d::Subject::Camera);
+        super::inspect_graph(&mut app, target);
+        assert!(crate::view3d::inspected(&app).is_none());
+        assert_eq!(app.inspected_graph, Some(target));
+        let folder = (target.document, "Materials".to_owned());
+        super::inspect_folder(&mut app, folder.clone());
+        crate::view3d::inspect(&mut app, crate::view3d::Subject::Camera);
+        super::inspect_folder(&mut app, folder.clone());
+        assert!(crate::view3d::inspected(&app).is_none());
+        assert_eq!(app.inspected_folder, Some(folder));
     }
 
     #[test]

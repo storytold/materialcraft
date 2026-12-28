@@ -1,39 +1,55 @@
-use crate::{EngineError, Result};
-use materialcraft_core::{Graph, Value};
+//! Embedded MaterialCraft projects for the New dialog, CLI and headless sessions.
+mod catalog;
+mod starter;
 
-pub const TEMPLATES: &[(&str, &str)] = &[("empty", "Empty"), ("pbr", "Material outputs"), ("atomics", "Atomic sample")];
+use crate::{EngineError, Result};
+pub use catalog::{CatalogEntry, TemplateSource, catalog};
+pub(crate) use catalog::{instantiate, resolve};
+use materialcraft_core::Graph;
+use materialcraft_formats::project;
+pub use starter::{CATEGORIES, STARTERS, Starter, starter};
+
+/// Opaque sample cases for clients exercising the older material template API.
+pub const TEMPLATES: &[(&str, &str)] = &[("empty", "Empty"), ("layered", "Base"), ("standard", "Metallic Roughness"), ("layered_direction", "Anisotropy")];
+
+pub fn valid_name(name: &str) -> bool {
+    crate::folder_path::name(name).is_ok()
+}
 
 pub fn template(id: &str, name: &str, size_log2: u32) -> Result<Graph> {
-    let mut graph = match id {
-        "empty" | "pbr" => Graph::new(name),
-        "atomics" => crate::atomic_sample()?.graphs.into_iter().next().ok_or_else(|| EngineError::Other("atomic sample has no graph".into()))?,
-        _ => return Err(EngineError::Other(format!("unknown template `{id}`"))),
-    };
-
-    graph.name = name.to_string();
-    graph.size = [size_log2, size_log2];
-    if id == "pbr" {
-        for (index, (identifier, color)) in [
-            ("basecolor", [0.5, 0.5, 0.5, 1.0]),
-            ("normal", [0.5, 0.5, 1.0, 1.0]),
-            ("roughness", [0.5, 0.5, 0.5, 1.0]),
-            ("metallic", [0.0, 0.0, 0.0, 1.0]),
-            ("height", [0.0, 0.0, 0.0, 1.0]),
-            ("ambientocclusion", [1.0; 4]),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let source = graph.add_node("uniform", [0.0, index as f32 * 180.0]);
-            let node = graph.node_mut(source)?;
-            node.params.insert("color_mode".into(), Value::Bool(index <= 1));
-            node.params.insert("color".into(), Value::Color(color));
-            let output = graph.add_node("output", [220.0, index as f32 * 180.0]);
-            let node = graph.node_mut(output)?;
-            node.params.insert("identifier".into(), Value::Text(identifier.into()));
-            node.params.insert("usage".into(), Value::Enum(index as u32));
-            graph.connect(source, "output", output, "input")?;
+    let entry = starter(id).ok_or_else(|| EngineError::Other(format!("unknown template `{id}`")))?;
+    let mut graph = match entry.id {
+        "package" => return Err(EngineError::Other("an empty package has no graph".into())),
+        "function" => {
+            let mut graph = Graph::new(name);
+            graph.function = Some(Default::default());
+            return Ok(graph);
         }
+        "empty" => Graph::new(name),
+        _ => read_project(entry, name)?,
+    };
+    let side = size_log2.min(materialcraft_core::MAX_SIZE_LOG2);
+    graph.size = [side, entry.linked_height(1 << side).ilog2()];
+    Ok(graph)
+}
+
+/// Starters are single, self-contained graphs. Never drop helpers or assets
+/// silently if an edited starter no longer satisfies that contract.
+fn read_project(entry: &Starter, name: &str) -> Result<Graph> {
+    let file = format!("{}.mcraft", entry.id);
+    let read = project::read(entry.archive, &file)?;
+    if !read.warnings.is_empty() {
+        return Err(EngineError::Other(format!("Cannot load {file}: {}", read.warnings.join(", "))));
     }
+    let [source] = read.pkg.graphs.as_slice() else {
+        return Err(EngineError::Other(format!("Expected a single graph in {file}")));
+    };
+    if !read.pkg.resources.is_empty() || source.function.is_some() || source.instances().next().is_some() {
+        return Err(EngineError::Other(format!("Expected a self-contained material graph in {file}")));
+    }
+    let mut graph = source.clone();
+    graph.name = name.into();
+    // Use the new graph's own name in Explorer and graph tabs.
+    graph.attributes.label.clear();
     Ok(graph)
 }

@@ -50,6 +50,8 @@ fn append(
 
     if let Some((editor, owner)) = function.and_then(|editor| Some((editor, editor.node?))) {
         path.push(GraphHeaderSegment { graph, editor: GraphDestination::Function { owner, target: editor.target.clone() }, instance: None });
+    } else if let Some(crate::function::FunctionTarget::GraphBase(parameter)) = function.map(|editor| &editor.target) {
+        path.push(GraphHeaderSegment { graph, editor: GraphDestination::GraphBase(*parameter), instance: None });
     }
 }
 
@@ -151,7 +153,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                         navigation = Some(GraphHeaderNavigation::OpenTab(index));
                     }
 
-                    let properties = if index == 0 { tr("Show graph properties") } else { tr("Show node properties") };
+                    let properties = if index == 0 {
+                        tr("Show graph properties")
+                    } else if matches!(segment.editor, GraphDestination::GraphBase(_)) {
+                        tr("Show function properties")
+                    } else {
+                        tr("Show node properties")
+                    };
                     if MenuItem::new(properties).show(ui).ran {
                         navigation = Some(GraphHeaderNavigation::Properties(index));
                     }
@@ -758,6 +766,28 @@ mod tests {
         h.run_steps(3);
 
         assert_eq!(crate::properties::title(h.state()), "Surface - Properties");
+    }
+
+    #[test]
+    fn graph_owned_function_breadcrumb_reopens_the_same_driver_without_a_node_owner() {
+        use materialcraft_engine::core::{BaseParameter, FunctionGraph, Value};
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.run("graph.rename", json!({"name":"Host"})).unwrap();
+        let host = GraphTarget::active(&app.session);
+        let driver = FunctionGraph::constant(Value::Int2([-2, 1]));
+        app.run("graph.baseFunction", json!({"param":"outputsize","function":driver})).unwrap();
+        let mut h = harness(app);
+        subgraph_navigation::open_graph_base(h.state_mut(), host, BaseParameter::OutputSize);
+        h.run_steps(3);
+        h.get(By::new().role(Role::Button).label("Host")).click();
+        h.run_steps(3);
+        assert!(h.state().function_editor.is_none());
+        h.get(By::new().role(Role::Button).label("Output size")).click();
+        h.run_steps(3);
+        let editor = h.state().function_editor.as_ref().unwrap();
+        assert_eq!(editor.current(h.state()), Some(&driver));
+        assert_eq!(editor.node, None);
+        assert_eq!(editor.target, FunctionTarget::GraphBase(BaseParameter::OutputSize));
     }
 
     #[test]

@@ -84,6 +84,8 @@ pub struct View3d {
     pub show_samples: bool,
 
     pub shader: Shader,
+    /// Use an assigned graph model on the default material until a shader is chosen by hand.
+    pub follow_graph_model: bool,
     pub technique: HeightTechnique,
     pub mesh_info: MeshInfo,
     pub uv_scale: [f32; 2],
@@ -117,6 +119,8 @@ pub struct View3d {
     pub sss: bool,
     /// A floor under the mesh that catches its shadow
     pub ground_plane: bool,
+    /// Whether the two point lights also illuminate the floor
+    pub ground_local_lights: bool,
     /// How far above the mesh's lowest point the floor lies, in scene units
     pub ground_height: f32,
     /// How dark the mesh's shadow on the floor is, 0 to 1
@@ -456,6 +460,7 @@ impl Default for View3d {
             render_time: false,
             show_samples: false,
             shader: Shader::OpenPbr,
+            follow_graph_model: true,
             technique: HeightTechnique::Tessellation,
             mesh_info: MeshInfo::Normal,
             uv_scale: [1.0; 2],
@@ -473,6 +478,7 @@ impl Default for View3d {
             shadow_opacity: 0.75,
             sss: true,
             ground_plane: false,
+            ground_local_lights: true,
             ground_height: 0.0,
             ground_shadow_intensity: 1.0,
             path_tracer: false,

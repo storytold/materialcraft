@@ -40,7 +40,8 @@ fn graph_references(graph: &materialcraft_core::Graph) -> impl Iterator<Item = &
 }
 
 fn references(package: &Package) -> Vec<String> {
-    package.graphs.iter().flat_map(graph_references).map(str::to_owned).collect()
+    let metadata = package.metadata.iter().filter_map(materialcraft_core::MetadataEntry::dependency);
+    package.graphs.iter().flat_map(graph_references).chain(metadata).map(str::to_owned).collect()
 }
 
 /// Rewrite package references to their new runtime identities using the writer's dependency mapping.
@@ -60,6 +61,7 @@ fn remap(package: &mut Package, names: &BTreeMap<String, String>, folder: &str) 
         Some(if folder.is_empty() { path.clone() } else { relative.unwrap_or(path).to_owned() })
     };
 
+    package.remap_header_dependencies(replacement);
     for graph in &mut package.graphs {
         // Mutable access would copy every node of a shared graph
         if !graph_references(graph).any(|path| names.contains_key(path)) {

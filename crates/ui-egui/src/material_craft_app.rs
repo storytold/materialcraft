@@ -143,6 +143,8 @@ pub struct MaterialCraftApp {
     pub(crate) inspected_graph: Option<materialcraft_engine::GraphTarget>,
     pub(crate) breadcrumb_properties: Option<crate::properties::BreadcrumbProperties>,
     pub(crate) pinned_properties: Option<crate::properties::PinnedProperties>,
+    /// Canvas at the last successful edit through a pin. A canvas edit or switch takes history back
+    pub(crate) pinned_history_canvas: Option<(materialcraft_engine::GraphTarget, u64)>,
     pub(crate) inspected_folder: Option<(u64, String)>,
     pub(crate) inspected_resource: Option<(u64, String)>,
     /// The document of the package row picked in the Explorer
@@ -170,6 +172,8 @@ pub struct MaterialCraftApp {
     pub(crate) material_export: crate::export::PublishJobs,
     /// At most one point or stop gesture can be active in Properties.
     pub(crate) parameter_gesture: egui::util::IdTypeMap,
+    /// An expanded editor to reveal in the current inspector's scroll area.
+    pub(crate) property_reveal: Option<egui::Response>,
     /// Per-node choices follow the lifetime of the graph and its nodes.
     pub(crate) node_controls:
         std::collections::HashMap<(materialcraft_engine::GraphTarget, materialcraft_engine::core::NodeId), Box<crate::properties::NodeControls>>,
@@ -405,6 +409,7 @@ impl MaterialCraftApp {
             inspected_graph: None,
             breadcrumb_properties: None,
             pinned_properties: None,
+            pinned_history_canvas: None,
             inspected_folder: None,
             inspected_resource: None,
             inspected_package: None,
@@ -426,6 +431,7 @@ impl MaterialCraftApp {
             material_export: crate::export::PublishJobs::new(Arc::new(craft_host::InlineJobs), craft_host::Wake::new(|| {})),
             node_controls: Default::default(),
             parameter_gesture: Default::default(),
+            property_reveal: None,
             preset_name: String::new(),
             function_json: Default::default(),
             pending_text: None,
@@ -620,6 +626,30 @@ impl MaterialCraftApp {
                     }
                 }
 
+                if id == "resource.attributes"
+                    && let Some(old) = params["resource"].as_str()
+                    && let Some(name) = v["name"].as_str().filter(|name| *name != old)
+                {
+                    let document = params["document"].as_u64().unwrap_or(self.session.document_id);
+                    if let Some((owner, identifier)) = &mut self.inspected_resource
+                        && *owner == document
+                        && identifier == old
+                    {
+                        *identifier = name.into();
+                    }
+                    if let Some(crate::properties::PinnedProperties::Resource(owner, identifier)) = &mut self.pinned_properties
+                        && *owner == document
+                        && identifier == old
+                    {
+                        *identifier = name.into();
+                    }
+                    if let Some(crate::explorer::ExplorerTarget::Resource { document: owner, name: identifier }) = &mut self.ui.explorer.selected
+                        && *owner == document
+                        && identifier == old
+                    {
+                        *identifier = name.into();
+                    }
+                }
                 self.after_command(id, &params, previous_document, view_before_edit);
                 crate::history::after_pinned_edit(self, pinned_before);
                 self.show_pattern_selection(id, &params, &v);
@@ -658,7 +688,18 @@ impl MaterialCraftApp {
         }
 
         let current_document = self.session.has_package().then_some(self.session.document_id);
-        self.view3d.reconcile_scene(id, params, &self.session.view3d, previous_document != current_document, &mut self.pinned_properties);
+        let effective = crate::view3d::material_view(self);
+        let override_view = match effective {
+            std::borrow::Cow::Owned(view) => Some(view),
+            std::borrow::Cow::Borrowed(_) => None,
+        };
+        self.view3d.reconcile_scene(
+            id,
+            params,
+            override_view.as_ref().unwrap_or(&self.session.view3d),
+            previous_document != current_document,
+            &mut self.pinned_properties,
+        );
 
         let prefs = &mut self.ui.prefs;
         match id {
@@ -780,7 +821,7 @@ impl MaterialCraftApp {
         let tab_changed = command.starts_with("graph.tab.") && self.graph.shown_graph != Some(shown);
         self.graph.shown_graph = Some(shown);
         if command.starts_with("file.new")
-            || command.starts_with("package.")
+            || matches!(command, "package.activate" | "package.close" | "package.closeAll")
             || tab_changed
             || matches!(command, "file.open" | "file.reload" | "graph.open" | "graph.delete" | "graph.duplicate" | "folder.remove" | "explorer.paste")
         {
@@ -984,10 +1025,6 @@ impl eframe::App for MaterialCraftApp {
             commands::states(self, ctx, &mut states);
             self.command_states = states;
             let mut root = appearance::root_env(&self.ui.prefs);
-            // Like undocked panels, dialogs stay in the captured window during control sessions.
-            if !cfg!(target_arch = "wasm32") && self.control.is_none() {
-                root.values.set(craft_ui::dialog::DialogPlacement::Viewport);
-            }
             root.values.set(navigation);
             root.values.set(crate::toolbar::ButtonHeld::from_input(ctx, raw));
             let mut input = craft_ui::runtime::frame::FrameInput::new(root);

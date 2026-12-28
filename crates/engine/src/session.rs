@@ -193,8 +193,10 @@ impl Session {
         // The session also resolves other open documents into the same map.
         let bundled = materialcraft_formats::project::ProjectFiles::bundled_dependency_paths(written, crate::file_cmds::is_mcraft(path));
         let matches = |pkg: &Package| {
-            let Package { name, format_version, graphs, folders, folder_descriptions, resources, dependencies: _, version } = pkg;
+            let Package { name, description, metadata, format_version, graphs, folders, folder_descriptions, resources, dependencies: _, version } = pkg;
             name == &written.name
+                && description == &written.description
+                && metadata == &written.metadata
                 && format_version == &written.format_version
                 && version == &written.version
                 && folders == &written.folders

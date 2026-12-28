@@ -93,7 +93,17 @@ fn graph_context(session: &mut Session, parameters: &Json) -> Result<Json> {
             *mode = match value.as_str() {
                 Some("absolute") => materialcraft_core::ParameterInheritance::Absolute,
                 Some("relativeToParent") => materialcraft_core::ParameterInheritance::RelativeToParent,
-                _ => return Err(bad(command, format!("{key} expects absolute or relativeToParent"))),
+                Some("relativeToInput")
+                    if graph.primary_input.is_some()
+                        || match key {
+                            "pixelSizeMode" => graph.pixel_size_mode,
+                            "pixelRatioMode" => graph.pixel_ratio_mode,
+                            _ => graph.tiling_mode,
+                        } == materialcraft_core::ParameterInheritance::RelativeToInput =>
+                {
+                    materialcraft_core::ParameterInheritance::RelativeToInput
+                }
+                _ => return Err(bad(command, format!("{key} expects absolute or relativeToParent, or relativeToInput with a primary image"))),
             };
         }
     }

@@ -29,6 +29,15 @@ impl DerefMut for Graph {
     }
 }
 
+/// How an open package offers this graph in the New dialog. Independent of library indexing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GraphTemplate {
+    pub enabled: bool,
+    pub category: String,
+    pub description: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphData {
@@ -105,6 +114,20 @@ pub struct GraphData {
     pub input_images_from_file: BTreeSet<String>,
     #[serde(default)]
     pub attributes: Attributes,
+    /// Default preview shader identifier. The graph's type and topology are independent.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub material_model: String,
+    /// Name of an image resource in the owning package.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    #[serde(default)]
+    pub template: GraphTemplate,
+    /// Ordered graph-level strings and resource references, independent of interface ports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metadata: Vec<crate::MetadataEntry>,
+    /// A helper graph can be referenced by a material but cannot be its publication root.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exclude_from_publication: bool,
     /// The id the next node, frame, comment or pin gets
     pub next_id: u64,
 }
@@ -154,7 +177,8 @@ impl Graph {
             seed_mode: crate::ParameterInheritance::default(),
             seed_function: None,
             pixel_size: default_pixel_size(),
-            pixel_size_mode: crate::ParameterInheritance::default(),
+            // A new graph has a parent and no image to sample. Imported modes are restored independently
+            pixel_size_mode: crate::ParameterInheritance::RelativeToParent,
             pixel_ratio: 0,
             pixel_ratio_mode: crate::ParameterInheritance::default(),
             tiling: [true, true],
@@ -167,6 +191,11 @@ impl Graph {
             input_images_linear: BTreeSet::new(),
             input_images_from_file: BTreeSet::new(),
             attributes: Attributes::default(),
+            material_model: String::new(),
+            icon: String::new(),
+            template: GraphTemplate::default(),
+            metadata: Vec::new(),
+            exclude_from_publication: false,
             next_id: 1,
         }))
     }
@@ -177,20 +206,17 @@ impl Graph {
 
     /// All editable Function canvases, including processor and parameter functions
     pub fn functions(&self) -> impl Iterator<Item = &crate::FunctionGraph> {
-        self.function.iter().chain(self.output_size_function.iter()).chain(self.seed_function.iter()).chain(
-            self.nodes
-                .iter()
-                .flat_map(|node| node.base.functions.values().chain(node.functions.values()).chain(node.params.values().flat_map(value_functions))),
-        )
+        self.function.iter().chain(self.output_size_function.iter()).chain(self.seed_function.iter()).chain(self.nodes.iter().flat_map(Node::functions))
     }
 
     pub fn functions_mut(&mut self) -> impl Iterator<Item = &mut crate::FunctionGraph> {
         let graph = &mut **self;
-        graph.function.iter_mut().chain(graph.output_size_function.iter_mut()).chain(graph.seed_function.iter_mut()).chain(
-            graph.nodes.iter_mut().flat_map(|node| {
-                node.base.functions.values_mut().chain(node.functions.values_mut()).chain(node.params.values_mut().flat_map(value_functions_mut))
-            }),
-        )
+        graph
+            .function
+            .iter_mut()
+            .chain(graph.output_size_function.iter_mut())
+            .chain(graph.seed_function.iter_mut())
+            .chain(graph.nodes.iter_mut().flat_map(Node::functions_mut))
     }
 
     pub fn instances(&self) -> impl Iterator<Item = &crate::GraphInstance> {
@@ -392,6 +418,17 @@ fn default_pixel_size() -> [f32; 2] {
 
 fn default_tiling() -> [bool; 2] {
     [true, true]
+}
+
+impl Node {
+    /// Function canvases in the scope of this node's extra value inputs.
+    pub fn functions(&self) -> impl Iterator<Item = &crate::FunctionGraph> {
+        self.base.functions.values().chain(self.functions.values()).chain(self.params.values().flat_map(value_functions))
+    }
+
+    pub fn functions_mut(&mut self) -> impl Iterator<Item = &mut crate::FunctionGraph> {
+        self.base.functions.values_mut().chain(self.functions.values_mut()).chain(self.params.values_mut().flat_map(value_functions_mut))
+    }
 }
 
 fn value_functions(value: &Value) -> impl Iterator<Item = &crate::FunctionGraph> {

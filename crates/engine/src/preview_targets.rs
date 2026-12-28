@@ -45,6 +45,7 @@ impl PreviewTargets<'_> {
 
             options.previous_sampling = Some(previous.get(&index).map_or(&empty, Arc::as_ref));
             let mut cooked = materialcraft_eval::cook_with_slices(package, index, &options, cache, slice_ms).await;
+            crate::material_preview::prepare_planes(package, index, &mut cooked, self.materials.contains(&index), options.cancel);
             if cooked.nodes.values().any(|node| node.error.is_some()) {
                 cooked.preview_sampling = previous.get(&index).cloned();
             }

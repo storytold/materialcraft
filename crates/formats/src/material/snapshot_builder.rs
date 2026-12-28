@@ -20,10 +20,24 @@ pub fn snapshot_with_registry(package: &Package, entry: usize, registry: &BTreeM
     if graph.function.is_some() {
         return Err(bad(format!("select a material graph with connected outputs: `{}`", graph.sbs_path())));
     }
+    if graph.exclude_from_publication {
+        return Err(bad(format!("material publication is disabled for graph `{}`", graph.sbs_path())));
+    }
 
+    copy_source(package, entry, registry, false)
+}
+
+/// A template is editable source. Copy every node (including unconnected work)
+/// and allow a function or an unpublished helper as the root.
+pub fn template_source(package: &Package, entry: usize) -> Result<Package> {
+    copy_source(package, entry, &package.dependencies, true)
+}
+
+fn copy_source(package: &Package, entry: usize, registry: &BTreeMap<String, std::sync::Arc<Package>>, editing: bool) -> Result<Package> {
+    let graph = package.graph(entry).map_err(|e| bad(e.to_string()))?;
     let mut result = Package::new(&graph.name);
     result.format_version.clone_from(&package.format_version);
-    let mut builder = SnapshotBuilder { root: package, registry, result, paths: BTreeMap::new(), resources: BTreeMap::new() };
+    let mut builder = SnapshotBuilder { root: package, registry, result, paths: BTreeMap::new(), resources: BTreeMap::new(), editing };
     builder.copy_graphs(entry)?;
     Ok(builder.result)
 }
@@ -31,6 +45,7 @@ pub fn snapshot_with_registry(package: &Package, entry: usize, registry: &BTreeM
 type GraphKey = (String, usize);
 
 struct SnapshotBuilder<'a> {
+    editing: bool,
     root: &'a Package,
     registry: &'a BTreeMap<String, std::sync::Arc<Package>>,
     result: Package,
@@ -71,7 +86,7 @@ impl<'a> SnapshotBuilder<'a> {
                 continue;
             }
             let source = self.package(owner)?.graph(*index).map_err(|e| bad(e.to_string()))?;
-            let graph = Self::reachable(source, self.paths.len())?;
+            let graph = self.reachable(source, self.paths.len())?;
             let mut children = Vec::new();
             for instance in graph.instances() {
                 let owner = if instance.package.is_empty() { owner } else { &instance.package };
@@ -93,9 +108,11 @@ impl<'a> SnapshotBuilder<'a> {
         Ok(())
     }
 
-    fn reachable(source: &Graph, graph_count: usize) -> Result<Graph> {
+    fn reachable(&self, source: &Graph, graph_count: usize) -> Result<Graph> {
         let mut graph = source.clone();
-        if graph.function.is_none() {
+        if self.editing {
+            graph.template = Default::default();
+        } else if graph.function.is_none() {
             let outputs: Vec<_> = graph.nodes.iter().filter(|node| node.def == "output").map(|node| node.id).collect();
             let index = GraphIndex::new(&graph);
             if graph_count == 0 && !outputs.iter().any(|id| !index.incoming(*id).is_empty()) {
@@ -119,8 +136,29 @@ impl<'a> SnapshotBuilder<'a> {
         self.paths.get(&key).cloned().ok_or_else(|| bad(format!("missing snapshot graph `{name}`")))
     }
 
+    fn localize_metadata(&mut self, owner: &str, entries: &mut [materialcraft_core::MetadataEntry]) -> Result<()> {
+        for entry in entries {
+            let Some(path) = entry.resource_path() else { continue };
+            let source = entry.dependency().unwrap_or(owner);
+            let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+            if !self.package(source)?.resource(name).is_some_and(|resource| resource.folder == folder) {
+                return Err(bad(format!("missing metadata resource `{path}` in `{source}`")));
+            }
+            let asset = self.resource(source, name)?;
+            entry.value = format!("Resources/{asset}");
+            entry.package.clear();
+        }
+        Ok(())
+    }
+
     fn localize(&mut self, owner: &str, mut graph: Graph) -> Result<()> {
         let path = graph.sbs_path();
+        if !graph.icon.is_empty() {
+            let package = self.package(owner)?;
+            crate::validate_graph_icon(package, &graph.icon)?;
+            graph.icon = self.resource(owner, &graph.icon)?;
+        }
+        self.localize_metadata(owner, &mut graph.metadata)?;
         for instance in graph.instances_mut() {
             let package = if instance.package.is_empty() { owner } else { &instance.package };
             instance.graph = self.local_path(package, &instance.graph)?;
@@ -141,6 +179,12 @@ impl<'a> SnapshotBuilder<'a> {
                 }
             }
 
+            if let Some(metadata) = &mut node.port_metadata
+                && metadata.entries.iter().any(|entry| entry.resource_path().is_some())
+            {
+                self.localize_metadata(owner, &mut std::sync::Arc::make_mut(metadata).entries)?;
+            }
+
             match node.def.as_str() {
                 "bitmap" | "svg" => {
                     let Some(Value::Text(name)) = node.params.get_mut("resource").filter(|v| !matches!(v, Value::Text(s) if s.is_empty())) else {
@@ -149,7 +193,7 @@ impl<'a> SnapshotBuilder<'a> {
 
                     *name = self.resource(owner, name)?;
                 }
-                "text" => {
+                "text" if !materialcraft_nodes::atomic::uses_builtin_font(node) => {
                     if let Some(Value::Text(name)) = node.params.get_mut("fontdata")
                         && !name.is_empty()
                     {

@@ -400,25 +400,32 @@ pub fn chip(ui: &mut Ui, text: &str, on: bool) -> Response {
 /// A color swatch button for a linear RGB value; opens a picker on click. Returns true when
 /// the color changed.
 pub fn color_swatch(ui: &mut Ui, id: &str, linear: &mut [f32; 3], width: f32) -> bool {
-    let tk = Tokens::get(ui.ctx());
+    let env = Env::of(ui);
+    let tokens = &env.tokens;
     let srgb = linear.map(|v| (materialcraft_engine::image::linear_to_srgb(v) * 255.0 + 0.5) as u8);
     let mut c = Color32::from_rgb(srgb[0], srgb[1], srgb[2]);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 18.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, tokens.size.control.sm), Sense::click());
     name(&resp, egui::Role::ColorWell, id);
-    ui.painter().rect(rect, 4.0, c, Stroke::new(1.0, tk.field_border), egui::StrokeKind::Inside);
+    let edge = if resp.has_focus() { tokens.color.line.focus } else { tokens.color.line.border };
+    ui.painter().rect(rect, tokens.shape.radius.control, c, Stroke::new(tokens.stroke.thin, rgba_color(edge)), egui::StrokeKind::Inside);
     let popup = ui.make_persistent_id(id);
     if resp.clicked() {
         egui::Popup::toggle_id(ui.ctx(), popup);
     }
     let mut changed = false;
     // Open state lives in memory (`toggle_id` above); `from_response` alone shows it always.
-    egui::Popup::from_response(&resp).id(popup).open_memory(None).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
-            let lin = [c.r(), c.g(), c.b()].map(|v| materialcraft_engine::image::srgb_to_linear(v as f32 / 255.0));
-            *linear = lin;
-            changed = true;
-        }
-    });
+    egui::Popup::from_response(&resp)
+        .id(popup)
+        .frame(crate::appearance::popup_frame(ui))
+        .open_memory(None)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
+                let lin = [c.r(), c.g(), c.b()].map(|v| materialcraft_engine::image::srgb_to_linear(v as f32 / 255.0));
+                *linear = lin;
+                changed = true;
+            }
+        });
     changed
 }
 

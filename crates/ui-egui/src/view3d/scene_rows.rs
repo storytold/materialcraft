@@ -27,23 +27,25 @@ impl SceneRows {
 
         rows.leaf(SceneItem::Camera, 1, "mc-camera-c", tr("Camera").to_string());
         rows.leaf(SceneItem::Environment, 1, "mc-world", tr("Environment").to_string());
+        let light_name = |name, enabled| if enabled { tr(name).to_string() } else { format!("{} ({})", tr(name), tr("disabled")) };
+        rows.leaf(SceneItem::Ambient, 1, "mc-light", light_name("Ambient Light", app.session.view3d.ambient.enabled));
         for (index, name) in ["Point Light 1", "Point Light 2"].into_iter().enumerate() {
-            if app.session.view3d.lights[index].enabled {
-                rows.leaf(SceneItem::Light(index), 1, "mc-light", tr(name).to_string());
-            }
+            rows.leaf(SceneItem::Light(index), 1, "mc-light", light_name(name, app.session.view3d.lights[index].enabled));
         }
         if rows.branch(browser, SceneItem::Object, 1, "mc-cube", super::scene_label(app)) {
             rows.leaf(SceneItem::Mesh, 2, "mc-cube", tr("Mesh").to_string());
         }
 
         if rows.branch(browser, SceneItem::Materials, 1, "mc-folder", tr("Materials").to_string()) {
-            let view = &app.session.view3d;
+            let view = &super::material_view(app);
             let materials =
                 std::iter::once((tr("Default").to_string(), view.shader)).chain(view.materials.iter().map(|material| (material.name.clone(), material.shader)));
             for (index, (name, shader)) in materials.enumerate() {
                 if rows.branch(browser, SceneItem::Material(index), 2, "palette", name) {
                     for parameter in PARAMETERS.iter().filter(|parameter| parameter.applies_to(shader) && parameter.usage.is_some()) {
-                        rows.leaf(SceneItem::Input(index, parameter.id), 3, "mc-node-bitmap", tr(parameter.label).to_string());
+                        let label =
+                            parameter.usage.and_then(materialcraft_engine::core::MaterialChannel::from_id).map_or(parameter.label, |channel| channel.label());
+                        rows.leaf(SceneItem::Input(index, parameter.id), 3, "mc-node-bitmap", tr(label).to_string());
                     }
                 }
             }

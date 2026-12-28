@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 /// Results of a cook, by node
 #[derive(Clone, Debug, Default)]
 pub struct Cooked {
+    /// Derived planes for packed graph outputs. Shared while these cooked pixels are retained.
+    pub material_planes: BTreeMap<(NodeId, &'static str), std::sync::OnceLock<Option<crate::NodeOutput>>>,
     pub nodes: BTreeMap<NodeId, NodeResult>,
     /// Authored Parent Size when these pixels were generated
     pub parent_size: Option<[u32; 2]>,

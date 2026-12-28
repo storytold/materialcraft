@@ -539,6 +539,25 @@ fn large_render_counts_clamp_before_narrowing() {
 }
 
 #[test]
+fn state_restore_reports_substitutions_and_preserves_session_only_bindings() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("pose.mcview");
+    let mut session = new_session();
+    let saved = json!({"format": "materialcraft-3d-view", "version": 2,
+        "view": {"scene":"missing", "yaw":73.0, "target":[1234.0,0.0,0.0], "environment":"missing"}});
+    std::fs::write(&path, saved.to_string()).unwrap();
+    let before = session.view3d.clone();
+    let assignments = session.material_preview.clone();
+    let result = execute(&mut session, "view.3d.loadState", &json!({"path":path,"mesh":true})).unwrap();
+    assert_eq!(session.view3d.scene, before.scene);
+    assert_eq!(session.view3d.environment, before.environment);
+    assert_eq!(session.view3d.target[0], session.camera.pan_limit);
+    assert_eq!(session.view3d.yaw, 73.0);
+    assert_eq!(session.material_preview, assignments);
+    assert!(result["warnings"].as_array().is_some_and(|items| items.len() >= 3));
+}
+
+#[test]
 fn a_state_file_brings_the_view_back_and_a_wrong_file_changes_nothing() {
     let directory = std::env::temp_dir().join(format!("materialcraft-view3d-state-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();

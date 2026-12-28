@@ -376,7 +376,7 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
         "ui.resetLayout" => reset_layout(app),
         "ui.closeAll" => crate::unsaved::guard(app, crate::unsaved::Guarded::Menu { id: id.to_string() }),
         "file.newPackage" => {
-            app.run("file.newPackage", serde_json::json!({}));
+            app.run("file.newPackage", serde_json::json!({"empty":true}));
         }
         "ui.reloadResources" | "ui.clearCache" => {
             if let Ok(mut c) = app.session.cache.lock() {

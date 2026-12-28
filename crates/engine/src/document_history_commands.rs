@@ -71,6 +71,11 @@ impl Session {
         if self.has_package() && document == self.document_id { Some(&self.history) } else { self.documents.get(&document).map(|document| &document.history) }
     }
 
+    /// Successful edits on this document only. Reading, undo and redo leave the count unchanged.
+    pub fn document_edit_count(&self, document: u64) -> Option<u64> {
+        self.document_history(document).map(|history| history.edits)
+    }
+
     pub fn can_undo_document(&self, document: u64) -> bool {
         self.document_history(document).is_some_and(DocumentHistory::can_undo)
     }

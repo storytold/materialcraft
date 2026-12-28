@@ -57,6 +57,8 @@ pub struct View3dState {
     pub(super) job: Option<FrameJob>,
     pub render_ms: f32,
     pub(super) map_error: bool,
+    /// The current frame needs more material inputs than the viewport can bind.
+    pub(crate) material_map_limit: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) gpu: Option<super::gpu_view::GpuView>,
     pub gpu_renders: u64,
@@ -132,17 +134,28 @@ impl View3dState {
             )
             || command.starts_with("file.new");
 
-        if let Some(crate::properties::PinnedProperties::View3d { subject: Subject::Material, material_index }) = pin {
+        if let Some(crate::properties::PinnedProperties::View3d { subject, material_index }) = pin
+            && matches!(subject, Subject::Material | Subject::MaterialInput(_))
+        {
             // Removing an earlier material shifts the pinned slot down by one
             if removed.is_some_and(|index| index < *material_index) {
                 *material_index -= 1;
-            } else if replaced || removed == Some(*material_index) || *material_index > remaining {
+            } else if replaced || removed == Some(*material_index) || *material_index > remaining || !subject.valid_input(view, *material_index) {
                 *pin = None;
             }
         }
 
         if removed.is_some_and(|index| index <= self.material_index) || replaced || self.material_index > remaining {
             self.material_index = 0;
+            if let Some((Subject::MaterialInput(_), _)) = self.inspected {
+                self.inspected = None;
+            }
+        }
+        if let Some((subject, context)) = self.inspected
+            && !subject.valid_input(view, self.material_index)
+        {
+            self.inspected = Some((Subject::Material, context));
+            self.browser.selected = Some(super::scene_item::SceneItem::Material(self.material_index));
         }
         if command == "view.3d.material.remove" || replaced {
             self.browser = super::scene_browser::SceneBrowser::default();

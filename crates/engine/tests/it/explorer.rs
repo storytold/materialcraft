@@ -33,6 +33,7 @@ fn numbered_explorer_names_increment_across_conflicts() {
         for expected in if kind == "material" { [1, 3] } else { [1, 2] } {
             let result = run(&mut session, "file.new", json!({"folder": "Tools", "name": format!("{prefix}_1"), "kind": kind, "template": "empty"}));
             assert_eq!(result["name"], format!("{prefix}_{expected}"));
+            assert_eq!(session.graph().unwrap().function.is_some(), kind == "function");
         }
     }
     for expected in [1, 2] {
@@ -273,4 +274,119 @@ fn copied_folders_keep_unreferenced_resources_in_the_copied_subtree() {
     assert_eq!(session.pkg.resources[1].folder, "Copy/Images");
     run(&mut session, "folder.remove", json!({"folder": "Copy"}));
     assert_eq!(session.pkg.resources.len(), 1);
+}
+
+#[test]
+fn package_metadata_preserves_order_and_references_after_moves_and_project_saves() {
+    use materialcraft_engine::{
+        core::{Resource, ResourceBytes},
+        formats::{project, sbs},
+    };
+    let mut package = Package::new("Untitled");
+    package.resources.push(Resource::new("Ink", "ink.svg", ResourceBytes::new(br#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="17"/>"#.to_vec())));
+    let mut session = Session::new(package);
+    let description = "Opaque & transparent\n'<ink>'";
+    let rows = json!([
+        {"key":"Palette","type":"url","value":"Resources/Ink"},
+        {"key":"Caption","type":"string","value":"Resources/Ink"}
+    ]);
+    run(&mut session, "package.attributes", json!({"name":"Drawings", "description":description, "metadata":rows}));
+    run(&mut session, "resource.attributes", json!({"resource":"Ink","description":description}));
+    run(&mut session, "folder.create", json!({"parent":"Resources","name":"Colors"}));
+    run(&mut session, "explorer.move", json!({"resource":"Ink","parent":"Resources/Colors"}));
+    run(&mut session, "folder.attributes", json!({"folder":"Resources/Colors","identifier":"Swatches"}));
+
+    run(&mut session, "resource.attributes", json!({"resource":"Ink","identifier":"Pigment"}));
+    let original = run(&mut session, "package.properties", json!({}));
+    let xml = sbs::write_sbs(&session.pkg).unwrap();
+    let archive = project::ProjectFiles::build(&session.pkg, "art.mcraft", true).unwrap().zip().unwrap();
+    for reopened in [sbs::read_sbs(&xml, "art.sbs", &|_| None).unwrap(), project::read(&archive, "art.mcraft").unwrap()] {
+        assert!(reopened.warnings.is_empty(), "{:?}", reopened.warnings);
+        let package = reopened.pkg;
+        assert_eq!(package.name, original["name"].as_str().unwrap());
+        assert_eq!(package.description, description);
+        let ink = package.resource("Pigment").unwrap();
+        assert_eq!(ink.attributes.description, description);
+        assert_eq!(package.metadata[0].value, ink.sbs_path());
+        assert_eq!(package.metadata[1].value, rows[1]["value"].as_str().unwrap());
+        assert_eq!(json!(package.metadata), original["metadata"]);
+    }
+}
+
+#[test]
+fn package_metadata_alone_can_bring_a_resource_dependency_into_the_archive() {
+    use materialcraft_engine::{
+        core::{Resource, ResourceBytes},
+        formats::project,
+    };
+    let mut source = Package::new("External");
+    let content = ResourceBytes::new(br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="6"/>"#.to_vec());
+    source.resources.push(Resource::new("Ink", "ink.svg", content.clone()));
+    let mut package = Package::new("Drawing");
+    package.dependencies.insert("brushes.sbs".into(), std::sync::Arc::new(source));
+    let mut session = Session::new(package);
+    run(&mut session, "package.attributes", json!({"metadata":[{"key":"Pigment","type":"url","package":"brushes.sbs","value":"Resources/Ink"}]}));
+
+    let archive = project::ProjectFiles::build(&session.pkg, "drawing.mcraft", true).unwrap().zip().unwrap();
+    let reopened = project::read(&archive, "reopened.mcraft").unwrap().pkg;
+    let entry = &reopened.metadata[0];
+    let source = &reopened.dependencies[&entry.package];
+    assert_eq!(source.resource("Ink").unwrap().bytes, content);
+    assert_eq!(entry.value, source.resource("Ink").unwrap().sbs_path());
+}
+
+#[test]
+fn replacing_a_background_resource_validates_before_mutation_and_undo_restores_the_original() {
+    use materialcraft_engine::core::{Resource, ResourceBytes};
+    let mut package = Package::new("Owner");
+    for (name, width) in [("Ink", 8), ("Paint", 32)] {
+        let xml = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="6"/>"#);
+        package.resources.push(Resource::new(name, format!("{name}.svg"), ResourceBytes::new(xml.into_bytes())));
+    }
+    package.resources.push(Resource::new("Damaged", "bad.svg", ResourceBytes::new(b"broken".to_vec())));
+    let mut session = Session::new(package);
+    let owner = session.document_id;
+    run(&mut session, "file.newPackage", json!({"name":"Active"}));
+    let active = session.document_id;
+    let get = |session: &mut Session| run(session, "resource.properties", json!({"document":owner,"resource":"Ink"}));
+    let original = get(&mut session);
+    let replace = |source: &str| json!({"document":owner,"resource":"Ink","sourceResource":source});
+    assert!(execute(&mut session, "resource.replace", &replace("Damaged")).is_err());
+    assert_eq!(get(&mut session), original);
+    assert!(!session.can_undo_document(owner));
+
+    run(&mut session, "resource.replace", replace("Paint"));
+    let replaced = get(&mut session);
+    assert!(replaced["details"]["width"].as_u64().unwrap() > original["details"]["width"].as_u64().unwrap());
+    assert_eq!(replaced["name"], original["name"]);
+    run(&mut session, "edit.undo", json!({"document":owner}));
+    assert_eq!(get(&mut session), original);
+    assert_eq!(session.document_id, active);
+}
+
+#[test]
+fn published_images_can_be_added_from_a_library_package_and_undone() {
+    use materialcraft_engine::core::{Graph, Resource, ResourceBytes};
+    let mut source = Package::new("Drawings");
+    let bytes = ResourceBytes::new(br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="9"/>"#.to_vec());
+    for name in ["Ink", "Private"] {
+        source.resources.push(Resource::new(name, format!("{name}.svg"), bytes.clone()));
+    }
+    let mut owner = Session::with_library(source, Default::default());
+    run(&mut owner, "resource.attributes", json!({"resource":"Ink","label":"Purple ink","category":"Drawing","hideInLibrary":false}));
+    let xml = materialcraft_engine::formats::sbs::write_sbs(&owner.pkg).unwrap();
+    let reopened = materialcraft_engine::formats::sbs::read_sbs(&xml, "Drawing.sbs", &|_| Some(bytes.as_slice().to_vec())).unwrap().pkg;
+    let mut package = Package::new("Canvas");
+    package.graphs.push(Graph::new("Paper"));
+    package.dependencies.insert("sbs://drawing.sbs".into(), std::sync::Arc::new(reopened));
+    let mut session = Session::with_library(package, Default::default());
+    let entries = session.library_entries();
+    assert!(!entries.iter().any(|entry| entry.label == "Private"));
+    let ink = entries.iter().find(|entry| entry.label == "Purple ink").unwrap();
+    run(&mut session, "library.add", json!({"entry":ink.id}));
+    assert_eq!(session.pkg.resource("Ink").unwrap().bytes, bytes);
+    assert_eq!(session.graph().unwrap().nodes[0].def, "svg");
+    run(&mut session, "edit.undo", json!({}));
+    assert!(session.graph().unwrap().nodes.is_empty());
+    assert!(session.pkg.resources.is_empty());
 }

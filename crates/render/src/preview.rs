@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 mod ground;
+mod layer_maps;
+
+pub use layer_maps::LayerMaps;
 mod path_pass;
 
 pub use ground::Ground;
@@ -42,6 +45,7 @@ pub struct Maps {
     pub opacity: Option<Image>,
     pub scattering: Option<Image>,
     pub scattering_color: Option<Image>,
+    pub layers: Vec<(materialcraft_core::MaterialChannel, Image)>,
 }
 
 impl Maps {
@@ -63,6 +67,12 @@ impl Maps {
                 MaterialChannel::Opacity => &mut m.opacity,
                 MaterialChannel::Scattering => &mut m.scattering,
                 MaterialChannel::ScatteringColor => &mut m.scattering_color,
+                extra => {
+                    if !m.layers.iter().any(|(channel, _)| *channel == extra) {
+                        m.layers.push((extra, img.clone()));
+                    }
+                    continue;
+                }
             };
             if slot.is_none() {
                 *slot = Some(img.clone());
@@ -430,6 +440,9 @@ pub struct Settings {
     pub channels: ViewChannels,
     pub color_space: ColorSpace,
     pub look: Look,
+    /// GPU binding assignments for extra inputs, resolved after selecting the frame's maps
+    pub layer_maps: LayerMaps,
+    pub ground_local_lights: bool,
     /// Depth of the parallax relief in scene radii and the height that stays on the surface
     pub relief: Relief,
     /// A ground plane under the mesh, if the view shows one
@@ -648,7 +661,7 @@ fn ambient_occlusion(scene: &Scene, p: Vec3, n: Vec3, rays: u32, jitter: Vec2) -
 }
 
 /// GGX specular plus Lambert diffuse from a white directional light along `l`.
-fn direct(n: Vec3, v: Vec3, l: Vec3, diffuse: Vec3, f0: Vec3, rough: f32) -> Vec3 {
+fn direct(n: Vec3, v: Vec3, l: Vec3, diffuse: Vec3, f0: Vec3, rough: f32, edge: Vec3) -> Vec3 {
     let ndl = n.dot(l);
     if ndl <= 0.0 {
         return Vec3::ZERO;
@@ -661,7 +674,7 @@ fn direct(n: Vec3, v: Vec3, l: Vec3, diffuse: Vec3, f0: Vec3, rough: f32) -> Vec
     let d = a2 / (std::f32::consts::PI * (ndh * ndh * (a2 - 1.0) + 1.0).powi(2));
     let k = (rough + 1.0).powi(2) / 8.0;
     let g = ndl / (ndl * (1.0 - k) + k) * ndv / (ndv * (1.0 - k) + k);
-    let f = f0 + (Vec3::ONE - f0) * (1.0 - vdh).powi(5);
+    let f = f0 + (edge - f0) * (1.0 - vdh).powi(5);
     let spec = f * (d * g / (4.0 * ndv * ndl));
     let diff = (Vec3::ONE - f) * diffuse / std::f32::consts::PI;
     (diff + spec) * ndl
@@ -759,7 +772,8 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px,
     };
     let reflected = (bent * (2.0 * bent.dot(v)) - v).normalize_or_zero();
     let (scale, bias) = env_brdf(rough, ndv);
-    let specular = light.specular(rotated(reflected), rough) * (f0 * scale + Vec3::splat(bias * if glossy { 1.0 } else { look.specular_weight.max(metal) }));
+    let specular =
+        light.specular(rotated(reflected), rough) * (f0 * scale + look.edge_color * (bias * if glossy { 1.0 } else { look.specular_weight.max(metal) }));
     let irradiance = light.diffuse(rotated(n));
 
     let mut color = (irradiance * diffuse + specular) * environment * ao + Vec3::from(s.ambient) * diffuse * ao;
@@ -767,6 +781,8 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px,
         color += light.diffuse(rotated(-n))
             * surface.scattering_color
             * look.subsurface_tint
+            * (2.0 * look.subsurface_radius / (1.0 + look.subsurface_radius))
+            * (1.0 - look.subsurface_anisotropy * ndv)
             * (surface.scattering * BACK_SCATTER * (1.0 - metal) * environment * ao);
     }
     if look.fuzz_weight > 0.0 {
@@ -778,24 +794,33 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px,
     // The coat and base share the same shadow rays
     let lights = arriving(scene, s, px, surface);
     for (direction, arriving) in lights.clone() {
-        color += direct(n, v, direction, diffuse, f0, rough) * arriving;
+        color += direct(n, v, direction, diffuse, f0, rough, look.edge_color) * arriving;
     }
 
     if look.coat_weight > 0.0 {
-        let coat_f0 = reflectance(look.coat_ior);
+        let coat_f0 = reflectance(look.coat_ior) * look.coat_specular_level;
         let fresnel = (coat_f0 + (1.0 - coat_f0) * (1.0 - ndv).powi(5)) * look.coat_weight;
         let coat_rough = look.coat_roughness.clamp(0.02, 1.0);
-        let mirror = (surface.face * (2.0 * surface.face.dot(v)) - v).normalize_or_zero();
+        let coat_n = surface.coat_n;
+        let across = surface.bitangent.cross(v).cross(surface.bitangent);
+        let bent = coat_n.lerp(across, look.coat_anisotropy * (coat_rough * 5.0).min(1.0)).try_normalize().unwrap_or(coat_n);
+        let mirror = (bent * (2.0 * bent.dot(v)) - v).normalize_or_zero();
 
         // Under the coat: tinted by it, darkened by light caught inside it and dimmed by what it reflects
         color *= Vec3::ONE.lerp(look.coat_color, look.coat_weight) * (1.0 - fresnel) * (1.0 - (1.0 - DARKEST_COAT) * look.coat_weight * look.coat_darkening);
         color += light.specular(rotated(mirror), coat_rough) * (fresnel * environment * ao);
         for (direction, arriving) in lights {
-            color += direct(surface.face, v, direction, Vec3::ZERO, Vec3::splat(coat_f0), coat_rough) * arriving * look.coat_weight;
+            color += direct(coat_n, v, direction, Vec3::ZERO, Vec3::splat(coat_f0), coat_rough, Vec3::ONE) * arriving * look.coat_weight;
         }
     }
 
-    (color, look.transmission_color * transmitted)
+    // Beer-Lambert attenuation for a slab one scene unit thick. Thin sheets and
+    // materials without a reference depth use the surface transmission tint.
+    let mut tint = look.transmission_color * look.absorption_color;
+    if transmitted > 0.0 && look.transmission_depth > 0.0 && !look.thin_walled {
+        tint = tint.powf(1.0 / (look.transmission_depth * ndv.max(0.05)));
+    }
+    (color, tint * transmitted)
 }
 
 /// Blinn: diffuse light plus a highlight whose tightness is the glossiness. Lambert is its diffuse part
@@ -990,6 +1015,13 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
         return Some(Shaded { color: base + emission, opacity, pass: Vec3::splat(1.0 - opacity), t: hit.t });
     }
 
+    let sampled;
+    let look = if maps.layers.is_empty() {
+        look
+    } else {
+        sampled = maps.sample_layers(*look, uv);
+        &sampled
+    };
     let glossy = matches!(look.shader, Shader::SpecularGlossiness | Shader::Blinn);
     let uniform_rough = if glossy { 1.0 - look.glossiness } else { look.roughness };
     let rough = if look.roughness_map { tex_gray(&maps.roughness, uv, uniform_rough) } else { uniform_rough }.clamp(0.02, 1.0);
@@ -1005,7 +1037,21 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
     let scattering = if look.scattering_map { tex_gray(&maps.scattering, uv, look.subsurface_weight) } else { look.subsurface_weight }.clamp(0.0, 1.0);
     let scattering_color =
         if look.scattering_color_map { tex(&maps.scattering_color, uv).map(|c| Vec3::new(c[0], c[1], c[2])) } else { None }.unwrap_or(look.subsurface_color);
-    let surface = Surface { n, v, bitangent: bit, p, face, base, rough, metal, ao, scattering, scattering_color };
+    let coat_n = if look.coat_weight > 0.0 && look.coat_normal != Vec3::new(0.5, 0.5, 1.0) {
+        let t = look.coat_normal * 2.0 - 1.0;
+        let sign_y = if s.normal_y_flip { -1.0 } else { 1.0 };
+        let mapped = (tan * t.x - bit * t.y * sign_y + face * t.z.max(0.05)).normalize_or_zero();
+        if mapped.dot(v) < 0.0 { face } else { mapped }
+    } else {
+        face
+    };
+    let bitangent = if look.anisotropy_angle != 0.0 {
+        let (sin, cos) = (look.anisotropy_angle * std::f32::consts::TAU).sin_cos();
+        bit * cos + tan * sin
+    } else {
+        bit
+    };
+    let surface = Surface { n, v, bitangent, p, face, coat_n, base, rough, metal, ao, scattering, scattering_color };
 
     let (mut color, transmitted) = match look.shader {
         Shader::Blinn | Shader::Lambert => (classic(scene, light, s, look, px, &surface), Vec3::ZERO),
@@ -1100,7 +1146,7 @@ fn ground_color(scene: &Scene, light: &Lighting, s: &Settings, point: Vec3, px: 
     let sky = if s.env_light { light.diffuse(rotate_y(Vec3::Y, px.env_turn)) } else { Vec3::ZERO } + Vec3::from(s.ambient);
     let mut lit = sky * (1.0 - ground.shadow_intensity * (1.0 - open));
 
-    for point_light in s.lights.into_iter().flatten() {
+    for point_light in s.lights.into_iter().flatten().filter(|_| s.ground_local_lights) {
         let position = scene.center + Vec3::from(point_light.position) * scene.radius;
         let to_light = position - start;
         let Some(direction) = to_light.try_normalize() else { continue };

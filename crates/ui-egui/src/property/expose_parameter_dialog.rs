@@ -86,17 +86,23 @@ impl ExposeParameterDialog {
 
         let Self { target, node, parameter, mut draft, mut held } = dialog;
         let issue = validation(&draft.0, app);
-        let mut form = FormDialog::new(tr("Expose Parameter"), Bind::bound(&mut draft)).held(&mut held).ok_enabled(issue.is_none());
+        // A pending draft opens this form even if another dialog was just canceled.
+        let mut open = true;
+        let mut form =
+            FormDialog::new(tr("Expose Parameter"), Bind::bound(&mut draft)).opened(Bind::bound(&mut open)).held(&mut held).ok_enabled(issue.is_none());
         let env = Env::of(ui);
         let graphite = crate::appearance::is_graphite(&env);
-        if graphite {
+        let size = graphite.then(|| {
             // Keep the footer in place when the chosen editor adds or removes its limits.
-            // Allow eleven field rows, the extra description lines, help and a validation message.
+            // Allow thirteen field rows, the extra description lines, help and a validation message.
             let tokens = &env.tokens;
             let row = crate::toolbar::field_height(tokens) + tokens.space.gap.row;
-            let size = egui::vec2(tokens.size.dialog.wrap, 11.0 * row + 5.0 * tokens.typography.body.line_height);
-            form = form.shaped(move |dialog| dialog.resizable(true).default_body_size(size));
-        }
+            egui::vec2(tokens.size.dialog.wrap, 13.0 * row + 5.0 * tokens.typography.body.line_height)
+        });
+        form = form.shaped(move |dialog| {
+            let dialog = dialog.id_salt("expose-parameter");
+            if let Some(size) = size { dialog.resizable(true).default_body_size(size) } else { dialog }
+        });
         if let Some((_, message)) = issue {
             // A rule whose field is hidden still explains the disabled OK.
             form = form.ok_reason(tr(message));
@@ -113,7 +119,7 @@ impl ExposeParameterDialog {
             );
             validation(&draft.0, app).is_none()
         });
-        if output.closed.is_some() {
+        if !open || output.closed.is_some() {
             return;
         }
 
@@ -151,7 +157,7 @@ fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedPara
     let mut group_entries = vec![Entry::new(String::new(), tr("None"))];
     group_entries.extend(groups.into_iter().map(|group| Entry::new(group.clone(), group)));
     let editor = input.editor();
-    let with_limits = matches!(editor, ParameterEditor::Slider | ParameterEditor::Input | ParameterEditor::Color);
+    let with_limits = matches!(editor, ParameterEditor::Slider | ParameterEditor::Input | ParameterEditor::Color | ParameterEditor::Angle);
 
     let group = FieldGroup::new(tr("Expose Parameter"));
     let group = if graphite { group.labels(LabelScheme::Inspector) } else { group };
@@ -167,6 +173,12 @@ fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedPara
         });
         let _ = row("Description", issue).show(ui, |ui, _| {
             let _ = TextField::new(tr("Description"), Bind::bound(&mut input.description)).lines(4).show(ui);
+        });
+        let _ = row("User Data", issue).show(ui, |ui, _| {
+            let _ = TextField::new(tr("User Data"), Bind::bound(&mut input.user_data)).show(ui);
+        });
+        let _ = row("Visible if", issue).show(ui, |ui, _| {
+            let _ = TextField::new(tr("Visible if"), Bind::bound(&mut input.visible_if)).show(ui);
         });
         let kind = tr(ValueType::of(&input.default).map_or("Value", ValueType::label));
         let _ = row("Type", issue).value(kind).show(ui, |ui, _| {

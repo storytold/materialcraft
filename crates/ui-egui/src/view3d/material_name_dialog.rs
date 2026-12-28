@@ -35,7 +35,13 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     }
 
     let named = !draft.0.trim().is_empty();
-    let form = FormDialog::new(tr("Enter Material Name"), Bind::bound(&mut draft)).held(&mut held).ok_enabled(named).opens_on_field(true);
+    let mut open = true;
+    let form = FormDialog::new(tr("Enter Material Name"), Bind::bound(&mut draft))
+        .opened(Bind::bound(&mut open))
+        .shaped(|dialog| dialog.id_salt("material-name"))
+        .held(&mut held)
+        .ok_enabled(named)
+        .opens_on_field(true);
     let output = form.show(ui, |ui, _, draft| {
         let _ = Field::new(tr("Name")).show(ui, |ui, _| {
             let _ = TextField::new(tr("Name"), Bind::bound(&mut draft.0)).sizing(Sizing::FillWidth).show(ui);
@@ -43,7 +49,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         !draft.0.trim().is_empty()
     });
 
-    if output.closed.is_some() {
+    if !open || output.closed.is_some() {
         return;
     }
 

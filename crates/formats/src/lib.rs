@@ -15,6 +15,10 @@ mod guard;
 mod image;
 mod layered_psd;
 mod psd_item;
+mod resource_details;
+mod resource_kind;
+pub use resource_details::{ResourceDetails, resource_details};
+pub use resource_kind::{ResourceKind, resource_kind, validate_graph_icon, validate_image_replacement};
 
 pub use depth::Depth;
 #[cfg(not(target_arch = "wasm32"))]

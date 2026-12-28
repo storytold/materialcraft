@@ -3,7 +3,7 @@ use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::DocKey;
 use craft_ui::runtime::focus::{self, FocusTarget};
 use egui::Ui;
-use materialcraft_engine::{AnnotationSelection, AnnotationTarget, GraphTarget, core::Pin};
+use materialcraft_engine::{AnnotationSelection, GraphTarget, core::Pin};
 use serde_json::json;
 
 /// The pin description field, so a library pin drop can focus it.
@@ -27,33 +27,22 @@ pub(crate) fn refresh_pin_selection(app: &mut MaterialCraftApp, command: &str) {
 }
 
 /// The SBS pin label is edited as its Description property.
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, graph: GraphTarget, canvas: &AnnotationTarget, pin: &Pin) {
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, owner: super::Owner<'_>, pin: &Pin) {
     let id = pin.id;
     crate::properties::section(ui, "pin-parameters", tr("Parameters"), |ui| {
         let label = tr("Description");
         let events = text_row(ui, label, label, &pin.name, 4, Some(PIN_DESCRIPTION));
 
-        // An inactive Properties lock may still receive focus-loss events. The pin command only
-        // supports the active document, so never forward those events to a same-id marker there.
-        if !ui.is_enabled() || graph != GraphTarget::active(&app.session) || canvas != &app.graph.annotation_target {
-            return;
-        }
-
         // Keep the request until a non-measuring pass consumes it
-        if app.graph.pin_description_focus == Some(id)
+        if owner.graph == GraphTarget::active(&app.session)
+            && app.graph.pin_description_focus == Some(id)
             && app.session.annotation_selection == Some(AnnotationSelection::Pin(id))
-            && app.session.annotation_target == *canvas
+            && app.session.annotation_target == *owner.canvas
             && focus::request(ui.ctx(), FocusTarget::Doc(PIN_DESCRIPTION))
         {
             app.graph.pin_description_focus = None;
         }
 
-        let _ = crate::edit_commit::send(app, &events, "graph.pin.edit", |description| {
-            let mut params = canvas.parameters();
-            params["graph"] = json!(graph.graph);
-            params["id"] = json!(id);
-            params["description"] = json!(description);
-            params
-        });
+        owner.send(app, ui, &events, |description| json!({"description":description}));
     });
 }

@@ -133,7 +133,7 @@ impl ExplorerRows {
         ExplorerRows { rows, index, graph_paths: Arc::new(graph_paths) }
     }
 
-    fn row(&self, key: &ExplorerTarget, ctx: &egui::Context, graphite: bool) -> ListRow<'static> {
+    fn row(&self, session: &Session, key: &ExplorerTarget, ctx: &egui::Context, graphite: bool) -> ListRow<'static> {
         let Some(row) = self.index.get(key).and_then(|at| self.rows.get(*at)) else { return ListRow::spacer() };
 
         // The image used on a node has extra padding. Use the full icon slot in the Explorer.
@@ -143,7 +143,16 @@ impl ExplorerRows {
             (_, "mc-node-input-value") if graphite => "wave-sine-bold",
             _ => row.icon,
         };
-        let line = ListRow::new(row.name.clone()).depth(row.depth).icon(IconSpec::svg(IconId::new(icon)));
+        let line = ListRow::new(row.name.clone()).depth(row.depth);
+        let line = if let ExplorerTarget::Graph { document, index } = key
+            && let Ok(package) = session.package(*document)
+            && let Some(graph) = package.graphs.get(*index)
+            && let Some(image) = crate::thumbs::GraphIcon::from_package(package, &graph.icon)
+        {
+            line.thumb(craft_ui::list::ThumbSize::Small, move |cx, rect| image.paint(cx, rect))
+        } else {
+            line.icon(IconSpec::svg(IconId::new(icon)))
+        };
         let line = if matches!(row.target, ExplorerTarget::Package { .. }) { line.strong(!graphite).italic(row.modified) } else { line };
         let line = if row.has_children { line.group(row.open) } else { line };
 
@@ -393,7 +402,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
             }))
             .selection(Bind::bound(&mut selection));
         let graphite = crate::appearance::is_graphite(&Env::of(ui));
-        crate::sidebar::tree(ui, list, &rows, |key| rows.row(key, &ctx, graphite))
+        crate::sidebar::tree(ui, list, &rows, |key| rows.row(session, key, &ctx, graphite))
     };
 
     let (session, state) = (&app.session, &mut app.ui.explorer);

@@ -31,6 +31,17 @@ mod menus;
 mod navigation;
 mod output;
 mod pinned_material;
+
+/// Keep editing in unscaled UV units while showing the model used by the renderer.
+pub(crate) fn material_view(app: &crate::MaterialCraftApp) -> std::borrow::Cow<'_, materialcraft_engine::View3d> {
+    let mut view = std::borrow::Cow::Borrowed(&app.session.view3d);
+    if view.follow_graph_model
+        && let Some(shader) = pinned_material::graph_model(app)
+    {
+        view.to_mut().shader = shader;
+    }
+    view
+}
 pub(crate) use output::displayed_mesh;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use output::{MeshExport, RenderExport, displayed_layers, poll_render};
@@ -135,6 +146,9 @@ fn for_material(index: usize, mut params: serde_json::Value) -> serde_json::Valu
 /// Show a part of the 3D view in the Properties panel, until something else is selected
 pub(crate) fn inspect(app: &mut MaterialCraftApp, subject: Subject) {
     crate::properties::clear_breadcrumb(app);
+    if let Subject::Point(index) = subject {
+        app.view3d.browser.selected = Some(scene_item::SceneItem::Light(index));
+    }
     app.view3d.inspected = Some((subject, crate::properties::panel_context(app)));
     app.ui.dock.focus(crate::docking::Panel::Properties);
 }

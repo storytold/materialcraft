@@ -145,7 +145,7 @@ cargo run --release -p materialcraft                          # desktop app
 cargo run --release -p materialcraft -- package.sbs           # open an SBS package
 cargo run --release -p materialcraft -- --control 7878        # + JSON control channel
 cargo install --path apps/materialcraft-cli --locked         # materialcraft-cli, also the MCP server for agents
-cargo run --release -p materialcraft-cli -- new pbr surface.sbs --name Surface
+cargo run --release -p materialcraft-cli -- new layered surface.sbs --name Surface
 cargo run --release -p materialcraft-cli -- render surface.sbs surface.png --scene sphere --full --hq
 cargo run --release -p materialcraft-cli -- export surface.sbs textures --format png --depth 16
 cargo run --release -p materialcraft-cli -- export my.sbs out --set wear=0.7    # with a graph input "wear" set first
@@ -209,7 +209,7 @@ area, the remaining work and what's next.
 
 **Current focus (2026-11-16):** node behavior, regression coverage and SBS save/load. The old Rust
 procedural library has been removed. The replacement includes 29 main-graph entries, 85 function
-operations and four pattern node kinds. Start with **File → New → Atomic sample**.
+operations and four pattern node kinds. Start with **File → New → Graph** and choose an advanced example.
 
 See [the primitive workflow](docs/atomic-workflow.md) for usage, validation scope and limitations.
 The [catalog status](docs/node-catalog-parity.md) records implemented behavior and remaining work.

@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 
 use super::property_colors::Channels;
 use craft_behavior::value::EditEvents;
-use craft_behavior::{IconId, Value as BoundValue};
+use craft_behavior::{EditEvent, IconId, Value as BoundValue};
 use craft_theme::Srgba;
 use craft_ui::buttons::Button;
 use craft_ui::choice::Checkbox;
@@ -49,8 +49,9 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
 
 pub(crate) fn show_subject(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Subject, material_index: usize) {
     // Keep each material's focused field and pending edits with its own document and slot
-    let target = (subject == Subject::Material).then_some((app.session.document_id, material_index));
+    let target = (app.session.document_id, subject, material_index);
     crate::properties::inspect(app, ui, ("view3d", subject.label(), target), |app, ui| match subject {
+        Subject::Scene => plain_page(ui, |ui| scene_display(app, ui)),
         Subject::Mesh => plain_page(ui, |ui| {
             Text::new(super::scene_label(app)).role(TypeRole::BodyStrong).show(ui);
             if let Some(frame) = &app.view3d.shown_scene {
@@ -60,9 +61,11 @@ pub(crate) fn show_subject(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Sub
             }
             let tangents = checkbox(ui, "Show vertex tangent space", app.session.view3d.vertex_tangent_space, true);
             set(app, "vertexTangentSpace", &tangents);
+            mesh_parts(app, ui);
         }),
         Subject::Material => material(app, ui, material_index),
-        Subject::Lights => lights(app, ui),
+        Subject::MaterialInput(id) => plain_page(ui, |ui| material_input(app, ui, material_index, id)),
+        Subject::Lights | Subject::Ambient | Subject::Point(_) => lights(app, ui, subject),
         Subject::Camera => camera(app, ui),
         Subject::Environment => plain_page(ui, |ui| environment(app, ui)),
         Subject::Renderer => renderer(app, ui),
@@ -194,6 +197,62 @@ fn choice<T: BoundValue>(ui: &mut Ui, label: &'static str, current: &T, entries:
     )
 }
 
+fn note(ui: &mut Ui, text: impl Into<String>) {
+    let _ = Text::new(text.into()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+}
+
+fn scene_display(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    Text::new(super::scene_label(app)).role(TypeRole::BodyStrong).show(ui);
+    let view = &app.session.view3d;
+    for (key, label, value) in [
+        ("wireframe", "Wireframe", view.wireframe),
+        ("axis", "Axes", view.show_axis),
+        ("grid", "Grid", view.show_grid),
+        ("boundingBox", "Bounding box", view.bounding_box),
+        ("lightHelpers", "Light helpers", view.light_helpers),
+        ("resolution", "Resolution overlay", view.show_resolution),
+        ("sceneStats", "Scene statistics", view.scene_stats),
+        ("fps", "Frames per second", view.fps),
+    ] {
+        set(app, key, &checkbox(ui, label, value, true));
+    }
+    note(ui, tr("Each open package has its own view. Save a separate .mcview file to reuse camera, lighting, renderer and material settings."));
+    note(
+        ui,
+        tr("View files exclude mesh data, graph assignments, pins and selections. Loading keeps the current mesh unless you choose to restore a known mesh."),
+    );
+}
+
+fn mesh_parts(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let Some(mesh) = app.view3d.shown_scene.as_ref().map(|frame| frame.scene.mesh.clone()) else { return };
+    if mesh.materials.is_empty() {
+        note(ui, tr("The mesh has no parts"));
+    }
+    if mesh.materials.len() > materialcraft_render::MATERIAL_GROUPS {
+        note(ui, tr("Only the first 64 mesh groups can be assigned"));
+    }
+    for part in mesh.materials.iter().take(materialcraft_render::MATERIAL_GROUPS) {
+        let materials = &app.session.view3d.materials;
+        let selected = materials.iter().position(|material| material.parts.contains(part)).map_or(0, |i| i + 1);
+        let mut entries = vec![Entry::new(0usize, tr("Default"))];
+        entries.extend(materials.iter().enumerate().map(|(i, material)| Entry::new(i + 1, material.name.clone())));
+        let edit = crate::properties::picker_field(ui, |ui| caption::field(ui, part.clone()), || Select::new(part.clone(), Bind::given(selected), &entries));
+        if let Some(index) = edit.iter().find_map(|event| match event {
+            EditEvent::Set { after, .. } | EditEvent::Commit { after, .. } => Some(after),
+            _ => None,
+        }) {
+            let new = *index;
+            let target = if new == 0 { selected } else { new };
+            let Some(added) = target.checked_sub(1).and_then(|i| materials.get(i)) else { continue };
+            let mut parts: Vec<_> = added.parts.iter().filter(|name| *name != part).cloned().collect();
+            if new != 0 {
+                parts.push(part.clone());
+            }
+            app.run("view.3d", json!({"materialIndex":target,"parts":parts}));
+        }
+    }
+}
+
 fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let View3d {
         focal_length,
@@ -222,6 +281,22 @@ fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "autoClip", &checkbox(ui, "Automatic Clip Planes", auto_clip, true));
         set(app, "nearClip", &number_row(ui, "Near Clip Plane", near_clip, View3d::CLIP, 0.5, !auto_clip));
         set(app, "farClip", &number_row(ui, "Far Clip Plane", far_clip, View3d::CLIP, 5.0, !auto_clip));
+        note(ui, tr("The camera resolution takes priority over the renderer while the override is enabled."));
+    });
+    section(ui, "view3d-camera-pose", tr("Camera pose"), |ui| {
+        let View3d { yaw, pitch, distance, .. } = app.session.view3d;
+        set(app, "yaw", &number_row(ui, "Yaw (degrees)", yaw, 0.0..=360.0, 0.5, true));
+        set(app, "pitch", &number_row(ui, "Pitch (degrees)", pitch, -89.0..=89.0, 0.5, true));
+        set(app, "distance", &number_row(ui, "Distance", distance, View3d::DISTANCE, 0.05, true));
+        let limit = app.session.camera.sanitized().pan_limit;
+        for (axis, label) in ["Target X", "Target Y", "Target Z"].into_iter().enumerate() {
+            let target = app.session.view3d.target;
+            send(app, &number_row(ui, label, target[axis], -limit..=limit, 0.01, limit > 0.0), |value| {
+                let mut updated = target;
+                updated[axis] = *value;
+                json!({"target":updated})
+            });
+        }
     });
 }
 
@@ -237,14 +312,20 @@ fn resolution_fields(app: &mut MaterialCraftApp, ui: &mut Ui, render_resolution:
     send(app, &scale, |value| json!({"renderScale": value, "overrideResolution": true}));
 }
 
-fn lights(app: &mut MaterialCraftApp, ui: &mut Ui) {
+fn lights(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Subject) {
     let View3d { ambient, lights, .. } = app.session.view3d;
 
-    section(ui, "view3d-ambient", tr("Ambient Light"), |ui| {
-        light_properties(app, ui, ColorTarget::Ambient, ambient.enabled);
-    });
-
-    for (target, light, title) in [(ColorTarget::Point1, lights[0], "Point Light 1"), (ColorTarget::Point2, lights[1], "Point Light 2")] {
+    if matches!(subject, Subject::Lights | Subject::Ambient) {
+        section(ui, "view3d-ambient", tr("Ambient Light"), |ui| {
+            light_properties(app, ui, ColorTarget::Ambient, ambient.enabled);
+        });
+    }
+    for (index, (target, light, title)) in
+        [(ColorTarget::Point1, lights[0], "Point Light 1"), (ColorTarget::Point2, lights[1], "Point Light 2")].into_iter().enumerate()
+    {
+        if subject != Subject::Lights && subject != Subject::Point(index) {
+            continue;
+        }
         let key = target.key();
         section(ui, key, tr(title), |ui| {
             light_properties(app, ui, target, light.enabled);
@@ -253,6 +334,14 @@ fn lights(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 &slider(ui, "Intensity", light.intensity, 0.0..=PointLight::MAX_INTENSITY, None, 2, light.enabled),
                 |value| json!({key: {"intensity": value}}),
             );
+            for (property, label, current, range, speed) in [
+                ("yaw", "Yaw (degrees)", light.yaw, 0.0..=360.0, 0.5),
+                ("pitch", "Pitch (degrees)", light.pitch, -89.0..=89.0, 0.5),
+                ("distance", "Distance", light.distance, PointLight::DISTANCE, 0.05),
+            ] {
+                let values = number_row(ui, label, current, range, speed, light.enabled);
+                send(app, &values, |value| json!({key:{property:value}}));
+            }
         });
     }
 }
@@ -334,13 +423,29 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         ground_plane,
         ground_height,
         ground_shadow_intensity,
+        ground_local_lights,
         ground_reflections,
         reflections_opacity,
         reflections_roughness,
         path_samples,
         ..
     } = app.session.view3d;
-    let path_tracer = app.viewport_gpu_available() && path_tracer;
+    let gpu = app.viewport_gpu_available() && !app.view3d.material_map_limit;
+    set(app, "pathTracer", &checkbox(ui, "Path tracing", path_tracer, gpu));
+    if app.view3d.material_map_limit {
+        note(
+            ui,
+            tr(
+                "This material exceeds the GPU limit of four RGB and six scalar maps. CPU rendering keeps all inputs. Path tracing and ground reflections are unavailable for this frame.",
+            ),
+        );
+    } else if !gpu {
+        note(ui, tr("CPU rendering is active. Path tracing, target samples and ground reflections require a compatible GPU. Saved settings are retained."));
+    }
+    if app.session.view3d.override_resolution {
+        note(ui, tr("The camera currently overrides the renderer resolution."));
+    }
+    let path_tracer = gpu && path_tracer;
 
     section(ui, "view3d-render-resolution", tr("Resolution"), |ui| {
         let resolution = renderer_resolution;
@@ -400,6 +505,7 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "groundHeight", &height);
         let shadow = slider(ui, "Shadow intensity", ground_shadow_intensity, 0.0..=1.0, None, 2, on);
         set(app, "groundShadowIntensity", &shadow);
+        set(app, "groundLocalLights", &checkbox(ui, "Point lights on ground", ground_local_lights, on));
 
         // The path tracer's ground also mirrors the scene
         if path_tracer {
@@ -426,8 +532,25 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 }
 
+fn material_input(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, id: &str) {
+    let Some(view) = super::material_view(app).as_material(index) else { return };
+    let Some(parameter) = PARAMETERS.iter().find(|p| p.id == id && p.applies_to(view.shader)) else {
+        note(ui, tr("This input is unavailable on the current shader."));
+        return;
+    };
+    let name = index.checked_sub(1).and_then(|i| view.materials.get(i)).map_or_else(|| tr("Default").to_owned(), |added| added.name.clone());
+    Text::new(format!("{} · {}", name, tr(view.shader.label()))).role(TypeRole::BodyStrong).show(ui);
+    note(ui, tr("The switch and value belong to this material. All materials share graph assignments."));
+    let assigned = super::pinned_material::assignments(app);
+    parameter_row(app, ui, &view, index, parameter, &assigned);
+    if !crate::properties::is_pinned(app) && Button::new(tr("All material settings")).show(ui).clicked() {
+        app.view3d.material_index = index;
+        super::inspect(app, Subject::Material);
+    }
+}
+
 fn material(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize) {
-    let Some(view) = app.session.view3d.as_material(index) else { return };
+    let Some(view) = super::material_view(app).as_material(index) else { return };
 
     if let Some(added) = index.checked_sub(1).and_then(|added| view.materials.get(added)) {
         let _ = caption::field(ui, tr("Material name")).show(ui, |ui, _| {
@@ -436,9 +559,18 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize) {
         });
     }
 
+    note(ui, tr("Shader, values and channel switches apply to this material."));
+    if index == 0
+        && let Some(model) = super::pinned_material::graph_model(app)
+    {
+        let follow = checkbox(ui, "Use graph material model", view.follow_graph_model, true);
+        set(app, "followGraphModel", &follow);
+        note(ui, crate::i18n::trf("Graph model · {model}. Choosing a shader overrides it.", &[("model", &tr(model.label()))]));
+    }
     let shaders = Shader::ALL.iter().map(|&shader| Entry::new(shader, tr(shader.label()))).collect();
     let shader = choice(ui, "Shader", &view.shader, shaders, None, true);
     send(app, &shader, |shader| for_material(index, json!({"shader": shader.id()})));
+    note(ui, tr("All materials share graph assignments, UVs, height settings, normal convention and mesh diagnostics."));
     if view.shader == Shader::MeshInfo {
         let shown = MeshInfo::ALL.iter().map(|&shown| Entry::new(shown, tr(shown.label()))).collect();
         set(app, "meshInfo", &choice(ui, "Shown on the mesh", &view.mesh_info, shown, None, true).map(|shown| shown.id()));
@@ -449,7 +581,7 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize) {
         set(app, "technique", &choice(ui, "Height technique", &view.technique, techniques, None, true).map(|technique| technique.id()));
     }
 
-    if view.uses("geometryNormal") {
+    if view.uses("geometryNormal") || view.uses("coatNormal") {
         set(app, "normalYFlip", &checkbox(ui, "Flip normal map Y (DirectX)", view.normal_y_flip, true));
     }
 
@@ -462,7 +594,7 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize) {
     });
 
     // The assigned outputs, by usage: a parameter with one shows where its image comes from
-    let assigned: Vec<&str> = super::pinned_material::outputs(&app.view3d.pinned, &app.session).into_iter().map(|(usage, _)| usage).collect();
+    let assigned = super::pinned_material::assignments(app);
     let listed: Vec<&MaterialParameter> = PARAMETERS.iter().filter(|parameter| parameter.applies_to(view.shader)).collect();
     let groups: Vec<&str> = listed.iter().map(|parameter| parameter.group).fold(Vec::new(), |mut groups, name| {
         if !groups.contains(&name) {
@@ -474,8 +606,7 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize) {
     for name in groups {
         section(ui, &format!("view3d-material-{name}"), tr(name), |ui| {
             for parameter in listed.iter().filter(|parameter| parameter.group == name) {
-                let from_graph = parameter.usage.is_some_and(|usage| assigned.contains(&usage));
-                parameter_row(app, ui, &view, index, parameter, from_graph);
+                parameter_row(app, ui, &view, index, parameter, &assigned);
             }
 
             if name == "Height" {
@@ -489,6 +620,9 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize) {
 
     if listed.is_empty() {
         let _ = Text::new(tr("This shader has no parameters")).shade(Shade::Muted).show(ui);
+    }
+    if index == 0 {
+        note(ui, tr("Resetting the default material also clears shared graph assignments."));
     }
     Row::new().show(ui, |ui, _| {
         if Button::new(tr("Reset Common Parameters")).show(ui).clicked() {
@@ -508,7 +642,14 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize) {
 
 /// One material parameter: a check box that switches it on and its control. One fed by a graph
 /// output shows that in place of the control, since the image replaces the value
-fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, index: usize, parameter: &MaterialParameter, from_graph: bool) {
+fn parameter_row(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    view: &View3d,
+    index: usize,
+    parameter: &MaterialParameter,
+    assigned: &[super::pinned_material::Assignment],
+) {
     let enabled = !view.disabled.contains(parameter.id);
     let value = view.value(parameter.id).unwrap_or_else(|| parameter.kind.default());
     let name = trf("Use {group} {label}", &[("group", &tr(parameter.group)), ("label", &tr(parameter.label))]);
@@ -524,13 +665,27 @@ fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, index: 
         });
         Stack::new().fill_width().show(ui, |ui, _| {
             if !parameter.rendered {
-                let _ = Text::new(tr("Stored with the state; this renderer does not show it")).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                let reason = match parameter.id {
+                    "phongTessellation" | "phongTessellationFactor" => {
+                        tr("Stored only. Mesh subdivision supports height displacement without Phong smoothing.")
+                    }
+                    _ => tr("Stored only. Neither renderer traces spectral dispersion."),
+                };
+                note(ui, reason);
+            } else if parameter.id == "transmissionDepth" {
+                note(ui, tr("Absorption uses a one-unit slab approximation. Thin walls use only the transmission tint."));
+            } else if parameter.id == "subsurfaceRadius" {
+                note(ui, tr("Radius and anisotropy approximate light passing through the surface."));
             }
-            if from_graph {
+            if let Some(binding) = assigned.iter().find(|binding| Some(binding.channel.id()) == parameter.usage) {
+                if parameter.group == "Subsurface" && !view.sss {
+                    note(ui, tr("Subsurface maps are off in Renderer settings. The material uses its local value."));
+                }
                 caption::field(ui, tr(parameter.label)).enabled(enabled).show(ui, |ui, _| {
                     let _ = Icon::new(IconSpec::svg(IconId::new("mc-flow"))).show(ui);
-                    let _ = Text::new(tr("Graph output")).shade(Shade::Muted).show(ui);
+                    let _ = Text::new(tr(binding.channel.label())).shade(Shade::Muted).show(ui);
                 });
+                assignment_info(app, ui, binding);
             } else {
                 changed = parameter_control(app, ui, index, parameter, value, enabled);
             }
@@ -538,6 +693,39 @@ fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, index: 
     });
     send(app, &switched, |on| for_material(index, json!({"channels": {parameter.id: on}})));
     send(app, &changed, |value| for_material(index, json!({"material": {parameter.id: value}})));
+}
+
+fn assignment_info(app: &mut MaterialCraftApp, ui: &mut Ui, binding: &super::pinned_material::Assignment) {
+    let source = &binding.source;
+    let target = materialcraft_engine::GraphTarget { document: binding.document, graph: source.graph };
+    let Ok(graph) = target.get(&app.session) else {
+        note(ui, tr("Source graph unavailable"));
+        return;
+    };
+    let Ok(node) = graph.node(source.node) else {
+        note(ui, tr("Source node unavailable"));
+        return;
+    };
+    let label = crate::graph::node_label(node);
+    let pinned = super::pinned_material::is_pinned(app);
+    let mode = if binding.explicit { tr("Explicit assignment") } else { tr("Automatic assignment") };
+    note(ui, format!("{} · {} #{} / {} / {} #{} / {}", mode, tr("Package"), binding.document, graph.sbs_path(), label, source.node.0, source.port));
+    if let Some(usage) = app.session.package(binding.document).ok().and_then(|pkg| source.usage(pkg, binding.channel)) {
+        let mask = materialcraft_engine::MaterialSource::component_mask(&usage).unwrap_or("RGBA");
+        note(ui, format!("{} · {} · {}", usage.name, mask, usage.color_space.as_deref().unwrap_or(tr("Unspecified"))));
+    }
+    if !binding.available {
+        note(ui, tr("No image is available yet. The renderer uses a fallback value."));
+    }
+    if pinned {
+        note(ui, tr("The 3D view is pinned. Unpin it to change the assignment."));
+    }
+    if !crate::properties::is_pinned(app) && Button::new(tr("Inspect source")).show(ui).clicked() {
+        crate::properties::inspect_owner(app, target, crate::properties::OwnerProperties::Material(source.node));
+    }
+    if binding.explicit && !pinned && Button::new(tr("Remove channel override")).show(ui).clicked() {
+        app.run("view.3d.unassign", json!({"channel":binding.channel.id()}));
+    }
 }
 
 /// The control of a material parameter, and its edits
@@ -556,7 +744,25 @@ fn parameter_control(
         (ParameterKind::Level { .. }, MaterialValue::Number(number)) => {
             slider(ui, parameter.label, number, 0.0..=1.0, None, 2, enabled).map(MaterialValue::Number)
         }
-        (ParameterKind::Color { .. }, MaterialValue::Color(color)) => color_row(app, ui, index, parameter.label, color, enabled).map(MaterialValue::Color),
+        (ParameterKind::Color { .. }, MaterialValue::Color(color)) => {
+            // Normals and scattering distances carry data. A color well would
+            // convert their displayed components through the sRGB curve.
+            let labels = match parameter.id {
+                "coatNormal" => ["Coat normal X", "Coat normal Y", "Coat normal Z"],
+                "geometryNormal" => ["Normal X", "Normal Y", "Normal Z"],
+                "subsurfaceRadiusScale" => ["Radius scale red", "Radius scale green", "Radius scale blue"],
+                _ => return color_row(app, ui, index, parameter.label, color, enabled).map(MaterialValue::Color),
+            };
+            for (axis, label) in labels.into_iter().enumerate() {
+                let component = number_row(ui, label, color[axis], 0.0..=1.0, 0.005, enabled);
+                send(app, &component, |number| {
+                    let mut next = color;
+                    next[axis] = *number;
+                    for_material(index, json!({"material":{parameter.id:next}}))
+                });
+            }
+            EditEvents::default()
+        }
         (ParameterKind::Toggle { .. }, MaterialValue::Toggle(on)) => checkbox(ui, parameter.label, on, enabled).map(MaterialValue::Toggle),
         _ => EditEvents::default(),
     }

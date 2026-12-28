@@ -1,43 +1,55 @@
 use crate::{MaterialCraftApp, properties::PinnedProperties};
-use materialcraft_engine::{GraphTarget, core::GraphData};
-use std::sync::Weak;
+use materialcraft_engine::GraphTarget;
 
-/// An inactive edit does not advance the canvas revision. Watch only the targeted graph's copy-on-write snapshot.
-pub(crate) fn before_pinned_edit(app: &MaterialCraftApp, params: &serde_json::Value) -> Option<Weak<GraphData>> {
-    let PinnedProperties::Graph { tab, .. } = app.pinned_properties.as_ref()? else { return None };
-    if tab.target.document == app.session.document_id || params.get("document")?.as_u64()? != tab.target.document {
-        return None;
+fn pinned_document(app: &MaterialCraftApp) -> Option<u64> {
+    match app.pinned_properties.as_ref()? {
+        PinnedProperties::Graph { tab } | PinnedProperties::Owner(tab, _) | PinnedProperties::Pattern(tab, _) | PinnedProperties::Annotation(tab, _, _) => {
+            Some(tab.target.document)
+        }
+        PinnedProperties::Resource(document, _) | PinnedProperties::Folder(document, _) | PinnedProperties::Package(document) => Some(*document),
+        PinnedProperties::View3d { .. } => None,
     }
-
-    if params.get("graph").is_none() || GraphTarget::resolve(&app.session, params).ok()? != tab.target {
-        return None;
-    }
-
-    Some(tab.target.get(&app.session).ok()?.weak_snapshot())
 }
 
-pub(crate) fn after_pinned_edit(app: &mut MaterialCraftApp, before: Option<Weak<GraphData>>) {
-    let Some(PinnedProperties::Graph { tab, history_canvas }) = app.pinned_properties.as_mut() else { return };
+/// Edits on a background package do not advance the active canvas revision.
+pub(crate) fn before_pinned_edit(app: &MaterialCraftApp, params: &serde_json::Value) -> Option<(u64, u64)> {
+    let document = pinned_document(app)?;
+    if document == app.session.document_id || params.get("document")?.as_u64()? != document {
+        return None;
+    }
+
+    match app.pinned_properties.as_ref()? {
+        PinnedProperties::Graph { tab } | PinnedProperties::Owner(tab, _) | PinnedProperties::Pattern(tab, _) | PinnedProperties::Annotation(tab, _, _) => {
+            if params.get("graph").is_none() || GraphTarget::resolve(&app.session, params).ok()? != tab.target {
+                return None;
+            }
+        }
+        PinnedProperties::Resource(_, name) if params.get("resource")?.as_str()? != name => return None,
+        PinnedProperties::Folder(_, path) if params.get("folder")?.as_str()? != path => return None,
+        _ => {}
+    }
+    Some((document, app.session.document_edit_count(document)?))
+}
+
+pub(crate) fn after_pinned_edit(app: &mut MaterialCraftApp, before: Option<(u64, u64)>) {
     let canvas = (GraphTarget::active(&app.session), app.session.revision());
-    if let Some(before) = before
-        && let Ok(graph) = tab.target.get(&app.session)
-        && !before.ptr_eq(&graph.weak_snapshot())
+    if let Some((document, count)) = before
+        && app.session.document_edit_count(document).is_some_and(|current| current != count)
     {
-        *history_canvas = Some(canvas);
-    } else if *history_canvas != Some(canvas) {
-        *history_canvas = None;
+        app.pinned_history_canvas = Some(canvas);
+    } else if app.pinned_history_canvas != Some(canvas) {
+        app.pinned_history_canvas = None;
     }
 }
 
 pub(crate) fn document(app: &MaterialCraftApp) -> u64 {
-    // Resource moves only edit the active package. A read-only pin must not redirect a canvas undo
-    if matches!(app.pinned_properties, Some(PinnedProperties::Resource(..))) {
-        return app.session.document_id;
+    if let Some(document) = pinned_document(app) {
+        let canvas = (GraphTarget::active(&app.session), app.session.revision());
+        return if app.pinned_history_canvas == Some(canvas) && app.session.package(document).is_ok() { document } else { app.session.document_id };
     }
 
-    if let Some(PinnedProperties::Graph { tab, history_canvas }) = app.pinned_properties.as_ref() {
-        let canvas = (GraphTarget::active(&app.session), app.session.revision());
-        return if *history_canvas == Some(canvas) && tab.target.get(&app.session).is_ok() { tab.target.document } else { app.session.document_id };
+    if let Some((document, _)) = &app.inspected_resource {
+        return *document;
     }
 
     if let Some((document, _)) = &app.inspected_folder {

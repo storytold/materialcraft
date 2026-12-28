@@ -341,6 +341,90 @@ fn every_rendered_parameter_of_the_default_model_changes_the_picture() {
 }
 
 #[test]
+fn material_layer_images_drive_the_same_shading_as_local_values() {
+    use materialcraft_geom::view::MaterialValue::{Color, Number};
+    let scene = Scene::builtin("rounded_cube");
+    let light = Lighting::new("studio");
+    let picture = |view: &View3d, maps: &Maps| render(&scene, maps, &light, &Settings::for_view(view), WIDTH, HEIGHT);
+    for (shader, usage, parameter, value, layer) in [
+        (Shader::SpecularGlossiness, "specular", "specular", Color([0.75, 0.25, 0.125]), None),
+        (Shader::Blinn, "glossiness", "glossiness", Number(0.25), None),
+        (Shader::OpenPbr, "specularLevel", "specularWeight", Number(0.25), None),
+        (Shader::OpenPbr, "specularEdgeColor", "specularEdgeColor", Color([0.0, 0.25, 0.5]), None),
+        (Shader::OpenPbr, "IOR", "specularIor", Number(2.5), None),
+        (Shader::OpenPbr, "anisotropyLevel", "specularAnisotropy", Number(0.75), None),
+        (Shader::OpenPbr, "anisotropyAngle", "specularAnisotropyAngle", Number(0.25), Some("specularAnisotropy")),
+        (Shader::MetallicRoughnessCoated, "coatOpacity", "coatWeight", Number(0.75), None),
+        (Shader::OpenPbr, "coatColor", "coatColor", Color([0.75, 0.25, 0.125]), Some("coatWeight")),
+        (Shader::OpenPbr, "coatNormal", "coatNormal", Color([0.75, 0.25, 1.0]), Some("coatWeight")),
+        (Shader::OpenPbr, "coatRoughness", "coatRoughness", Number(0.75), Some("coatWeight")),
+        (Shader::OpenPbr, "coatIOR", "coatIor", Number(2.5), Some("coatWeight")),
+        (Shader::OpenPbr, "coatSpecularLevel", "coatSpecularLevel", Number(0.25), Some("coatWeight")),
+        (Shader::OpenPbr, "coatAnisotropy", "coatAnisotropy", Number(0.75), Some("coatWeight")),
+        (Shader::OpenPbr, "sheenOpacity", "fuzzWeight", Number(1.0), None),
+        (Shader::OpenPbr, "sheenColor", "fuzzColor", Color([0.0, 0.25, 0.5]), Some("fuzzWeight")),
+        (Shader::OpenPbr, "sheenRoughness", "fuzzRoughness", Number(1.0), Some("fuzzWeight")),
+        (Shader::OpenPbr, "transmissive", "transmissionWeight", Number(0.75), None),
+        (Shader::OpenPbr, "absorptionColor", "absorptionColor", Color([0.5, 0.25, 1.0]), Some("transmissionWeight")),
+        (Shader::OpenPbr, "transmissionColor", "transmissionColor", Color([0.25, 0.5, 1.0]), Some("transmissionWeight")),
+        (Shader::OpenPbr, "diffuseRoughness", "baseDiffuseRoughness", Number(0.75), None),
+        (Shader::OpenPbr, "thinFilm", "thinFilmWeight", Number(0.75), None),
+        (Shader::OpenPbr, "thinFilmThickness", "thinFilmThickness", Number(0.25), Some("thinFilmWeight")),
+        (Shader::OpenPbr, "thinFilmIOR", "thinFilmIor", Number(2.5), Some("thinFilmWeight")),
+        (Shader::MetallicRoughnessSss, "scatteringDistance", "subsurfaceRadius", Number(3.0), Some("subsurfaceWeight")),
+        (Shader::OpenPbr, "scatteringDistanceScale", "subsurfaceRadiusScale", Color([0.0, 0.25, 1.0]), Some("subsurfaceWeight")),
+    ] {
+        let mut view = View3d { shader, background_color: [0.6; 3], ..plain() };
+        if let Some(layer) = layer {
+            view.material.insert(layer.into(), Number(1.0));
+        }
+        let image = match value {
+            Number(number) => Image::filled(2, 2, Kind::Gray, [number; 4]),
+            Color([r, g, b]) => Image::filled(2, 2, Kind::Color, [r, g, b, 1.0]),
+            _ => unreachable!(),
+        };
+        let maps = Maps::from_usages([(usage, &image)]);
+        let mapped = picture(&view, &maps);
+        assert!(mapped != picture(&view, &Maps::default()), "{usage} had no effect");
+        view.material.insert(parameter.into(), value);
+        let local = picture(&view, &Maps::default());
+        assert!(mapped.iter().zip(local).all(|(a, b)| a.abs_diff(b) <= 1), "{usage} differs from {parameter}");
+        view.disabled.insert(parameter.into());
+        assert!(picture(&view, &maps) == picture(&view, &Maps::default()), "{usage} ignored the local switch");
+    }
+}
+
+#[test]
+fn thin_walls_bypass_absorption_depth_and_subsurface_anisotropy_changes_backlighting() {
+    let mut view = View3d { background_color: [0.6; 3], ..plain() };
+    view.material.insert("transmissionWeight".into(), MaterialValue::Number(1.0));
+    view.material.insert("transmissionColor".into(), MaterialValue::Color([0.5, 0.125, 0.75]));
+    let depth = Image::filled(2, 2, Kind::Gray, [4.0; 4]);
+    let maps = Maps::from_usages([("absorptionDistance", &depth)]);
+    let tint = frame("sphere", &Maps::default(), &view);
+    assert!(frame("sphere", &maps, &view) != tint);
+    view.material.insert("geometryThinWalled".into(), MaterialValue::Toggle(true));
+    assert!(frame("sphere", &maps, &view) == tint);
+
+    let mut scattering = with("subsurfaceWeight", MaterialValue::Number(1.0));
+    let before = frame("sphere", &Maps::default(), &scattering);
+    scattering.material.insert("subsurfaceAnisotropy".into(), MaterialValue::Number(0.9));
+    assert!(frame("sphere", &Maps::default(), &scattering) != before);
+}
+
+#[test]
+fn the_ground_point_light_switch_leaves_the_mesh_alone() {
+    let mut view = View3d { pitch: 25.0, ground_plane: true, env_enabled: false, ..plain() };
+    view.lights[0].enabled = true;
+    view.lights[0].pitch = 70.0;
+    let lit = frame("sphere", &Maps::default(), &view);
+    view.ground_local_lights = false;
+    let unlit = frame("sphere", &Maps::default(), &view);
+    assert!(lit != unlit);
+    assert_eq!(center(&lit), center(&unlit));
+}
+
+#[test]
 fn a_channel_switched_off_ignores_its_image() {
     let red = Maps { base_color: Some(Image::filled(4, 4, Kind::Color, [0.9, 0.05, 0.05, 1.0])), ..Maps::default() };
     let shown = center(&frame("sphere", &red, &View3d { shader: Shader::Unlit, ..plain() }));

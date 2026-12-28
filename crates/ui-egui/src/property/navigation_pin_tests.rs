@@ -103,3 +103,30 @@ fn locked_marker_in_another_document_cannot_edit_the_active_marker_with_the_same
     h.run();
     assert_eq!(h.get_by_role_and_label(Role::MultilineTextInput, "Description").value().as_deref(), Some("Second"));
 }
+
+#[test]
+fn editing_a_pinned_marker_explicitly_keeps_changes_and_undo_with_its_original_owner() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let owner = GraphTarget::active(&app.session);
+    app.run("graph.pin.add", json!({"description":"Original"})).unwrap();
+    assert!(super::toggle_pin(&mut app));
+    app.run("file.new", json!({"name":"Other","template":"empty","newPackage":true})).unwrap();
+    app.run("graph.pin.add", json!({"description":"Active"})).unwrap();
+    let mut h = panel(app);
+    h.get_by_label("Edit pinned annotation").click();
+    h.run();
+    let field = h.get_by_role_and_label(Role::MultilineTextInput, "Description");
+    assert!(!field.accesskit_node().is_disabled());
+    field.click();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(Event::Text("Changed".into()));
+    h.run();
+    h.key_press(Key::Tab);
+    h.run();
+    assert_eq!(owner.get(&h.state().session).unwrap().pins[0].name, "Changed");
+    assert_eq!(h.state().session.graph().unwrap().pins[0].name, "Active");
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(owner.get(&h.state().session).unwrap().pins[0].name, "Original");
+    assert_eq!(h.state().session.graph().unwrap().pins[0].name, "Active");
+}

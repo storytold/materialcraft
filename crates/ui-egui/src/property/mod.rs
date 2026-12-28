@@ -5,7 +5,9 @@ mod folder;
 mod function_card;
 mod graph;
 mod graph_attributes;
+mod graph_declaration;
 mod input;
+mod instance;
 pub(crate) use input::install_button_choices;
 #[cfg(test)]
 mod layout_tests;
@@ -27,6 +29,7 @@ mod pinned_properties;
 pub(crate) mod portal;
 mod resource;
 mod section;
+mod selection;
 mod transform_action;
 
 pub(crate) use breadcrumb_properties::pattern_graph;
@@ -143,12 +146,16 @@ pub fn title(app: &MaterialCraftApp) -> String {
 /// `salt` tells one target's controls from another's.
 pub(crate) fn inspect(app: &mut MaterialCraftApp, ui: &mut Ui, salt: impl egui::AsIdSalt, mut body: impl FnMut(&mut MaterialCraftApp, &mut Ui)) {
     let title = title(app);
-    let _ = Panel::new(title)
-        .surface(craft_ui::style::SurfaceKind::Chrome)
-        .pad(craft_ui::contract::Pad::None)
-        .labels(LabelScheme::Inspector)
-        .id_salt(salt)
-        .show(ui, |ui, _| body(app, ui));
+    let _ =
+        Panel::new(title).surface(craft_ui::style::SurfaceKind::Chrome).pad(craft_ui::contract::Pad::None).labels(LabelScheme::Inspector).id_salt(salt).show(
+            ui,
+            |ui, panel| {
+                body(app, ui);
+                if let Some(editor) = app.property_reveal.take() {
+                    panel.reveal_widget(&editor);
+                }
+            },
+        );
 }
 
 /// Inspectors without section headers still use the same field insets as expanded sections.
@@ -229,14 +236,16 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
             if !crate::function::properties::show(app, ui) {
                 let on_graph = app.function_editor.as_ref().is_some_and(|editor| matches!(editor.target, crate::function::FunctionTarget::Graph));
                 let snapshot = app.session.graph().ok().cloned();
-                let owner = app.function_editor.as_ref().and_then(|editor| editor.node).and_then(|id| snapshot.as_ref()?.node(id).ok());
+                let target = app.function_editor.as_ref().and_then(|editor| editor.command_target());
                 let salt = (app.session.graph, "function-fallback");
                 inspect(app, ui, salt, |app, ui| {
                     if on_graph {
                         let target = materialcraft_engine::GraphTarget::active(&app.session);
                         graph::show(app, ui, target);
-                    } else if let Some(owner) = owner {
-                        node::show(app, ui, owner);
+                    } else if let (Some(document), Some(target)) = (&snapshot, &target)
+                        && target.in_graph(document).is_ok()
+                    {
+                        crate::function::properties::body(app, ui, materialcraft_engine::GraphTarget::active(&app.session), document, target);
                     } else {
                         plain_page(ui, |ui| {
                             let _ = craft_ui::display::Text::new(tr("Select a node")).show(ui);
@@ -260,6 +269,18 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some(id) = crate::graph::node_selection::inspected(&app.session.selection, app.graph.inspected_node)
         && app.session.graph().is_ok_and(|graph| graph.node(id).is_ok())
     {
+        if app.session.selection.len() > 1
+            && let Ok(snapshot) = app.session.graph().cloned()
+            && let Ok(node) = snapshot.node(id)
+        {
+            let target = materialcraft_engine::GraphTarget::active(&app.session);
+            let salt = (target, id, app.session.selection.clone());
+            inspect(app, ui, salt, |app, ui| {
+                selection::show(app, ui, &snapshot, node);
+                node::show(app, ui, node);
+            });
+            return;
+        }
         let result = app.session.cooked.nodes.get(&id);
         let view = NodeInspector {
             document: app.session.document_id,
@@ -287,6 +308,7 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
             edit: app.session.revision(),
             modified: app.session.modified,
             preview: app.session.view2d.node.map(|id| id.0),
+            environment: (app.session.environment.time_seconds.to_bits(), app.session.environment.uv_tile, app.session.environment.normal_format),
             preset: app.preset_name.clone(),
             language: app.ui.prefs.language.clone(),
             live_edit: app.pending_text.is_some().then(|| ui.ctx().cumulative_pass_nr()),
@@ -306,6 +328,7 @@ struct GraphInspector<'a> {
     edit: u64,
     modified: bool,
     preview: Option<u64>,
+    environment: (u32, [i32; 2], i32),
     preset: String,
     language: String,
     live_edit: Option<u64>,

@@ -8,6 +8,8 @@ pub struct Resource {
     pub name: String,
     #[serde(default = "default_folder")]
     pub folder: String,
+    #[serde(default = "resource_attributes")]
+    pub attributes: crate::Attributes,
     /// File name inside the package's `resources/` folder
     pub file: String,
     /// External origin retained for linked library saves and repair when bytes are unavailable
@@ -21,7 +23,7 @@ pub struct Resource {
 impl Resource {
     /// A resource named `name`, stored as `file` in the package
     pub fn new(name: impl Into<String>, file: impl Into<String>, bytes: ResourceBytes) -> Resource {
-        Resource { name: name.into(), folder: default_folder(), file: file.into(), source: String::new(), bytes }
+        Resource { name: name.into(), attributes: resource_attributes(), folder: default_folder(), file: file.into(), source: String::new(), bytes }
     }
 
     /// Whether the resource holds a 3D mesh (OBJ, glTF, GLB) rather than an image
@@ -33,6 +35,11 @@ impl Resource {
     pub fn sbs_path(&self) -> String {
         if self.folder.is_empty() { self.name.clone() } else { format!("{}/{}", self.folder, self.name) }
     }
+}
+
+// A package's private textures stay out of library results unless explicitly included
+fn resource_attributes() -> crate::Attributes {
+    crate::Attributes { hide_in_library: true, ..Default::default() }
 }
 
 fn default_folder() -> String {

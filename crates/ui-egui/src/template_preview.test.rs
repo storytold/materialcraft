@@ -6,9 +6,87 @@ use craft_ui::primitives::{Priority, TextureState, ThumbnailOptions, Thumbnails}
 
 use super::super::{TEMPLATE_STORE, TemplateSource, Thumbs};
 
+#[test]
+fn material_recipe_thumbnails_have_material_contrast() {
+    let dir = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from);
+    let source = TemplatePreview::default();
+    let cancel = Cancel::new();
+    for id in ["layered", "layered_direction", "layered_coat", "layered_scatter", "layered_fibers", "layered_full"] {
+        let graph = materialcraft_engine::samples::template(id, "preview", if dir.is_some() { TEMPLATE_COOK_LOG2_SIDE } else { 4 }).unwrap();
+        let side = if dir.is_some() { PREVIEW_SIDE } else { 24 };
+        let bytes = source.render_template(graph, side, &cancel).unwrap();
+        let brightest = bytes.as_chunks::<4>().0.iter().filter(|p| p[3] == 255).map(|p| p[0].max(p[1]).max(p[2])).max().unwrap();
+        let darkest = bytes.as_chunks::<4>().0.iter().filter(|p| p[3] == 255).map(|p| p[0].max(p[1]).max(p[2])).min().unwrap();
+        assert!(brightest > darkest, "{id} has no contrast");
+        if let Some(dir) = &dir {
+            let file = std::fs::File::create(dir.join(format!("{id}.png"))).unwrap();
+            craft_png::write_8bit(std::io::BufWriter::new(file), side, side, craft_png::Layout::Rgba, &bytes).unwrap();
+        }
+    }
+}
+
 fn template_frame(ctx: &egui::Context, draw: impl FnMut(&mut egui::Ui)) {
     let mut frame = ctx.run_ui(Default::default(), draw);
     frame.textures_delta.clear();
+}
+
+#[test]
+fn bundled_cards_are_ready_during_foreground_cooks() {
+    let context = egui::Context::default();
+    let mut thumbs = Thumbs::default();
+    let _ = thumbs.frame(&context, true);
+    let request = ThumbRequest::exact(70.0, 1.0);
+    let picture = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(70.0));
+    let source = thumbs.template_source();
+    template_frame(&context, |ui| {
+        for card in crate::template_card::cards() {
+            let key = ThumbKey::Template(card.id.to_owned());
+            assert!(
+                matches!(thumbs.bundled_templates(ui.ctx()).state(ui.ctx(), &source, &key, &request, Priority::VISIBLE), TextureState::Ready(_)),
+                "{} missing on Home",
+                card.id
+            );
+        }
+        for card in materialcraft_engine::samples::STARTERS {
+            if card.capabilities.contains(&"imageInputs") || !card.capabilities.contains(&"outputs") {
+                assert!(bundled(card.id).is_none(), "{} requires an icon", card.id);
+                continue;
+            }
+            assert!(thumbs.paint_template(ui, picture, card.id), "{} deferred its first paint", card.id);
+            let image = bundled_picture(card.id, PREVIEW_SIDE).unwrap();
+            assert_eq!(image.size, [PREVIEW_SIDE as usize, card.linked_height(PREVIEW_SIDE) as usize], "{}", card.id);
+            // Compare pixels of equal coverage so cutouts and shadows
+            // cannot supply the contrast of an otherwise flat material.
+            let center = image[(image.size[0] / 2, image.size[1] / 2)];
+            assert!(center.a() > 0 && image.pixels.iter().any(|p| p.a() == center.a() && *p != center), "{} has no visible detail", card.id);
+        }
+    });
+    assert!(source.studio.get().is_none(), "using the bundled cards must not cook a graph");
+    thumbs.configure_cache(&context, Default::default(), 1);
+    assert_eq!(thumbs.bundled_templates(&context).cache().statistics(&context).entries, 0);
+}
+
+#[test]
+fn starter_pictures_match_their_map_or_surface() {
+    let dir = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from);
+    let source = TemplatePreview::default();
+    let cancel = Cancel::new();
+    let side = if dir.is_some() { PREVIEW_SIDE } else { 24 };
+    for id in ["standard", "directional", "coat", "scatter", "sheen", "full", "panorama", "loop", "lattice", "noise", "specular", "highlight", "interchange"] {
+        let starter = materialcraft_engine::samples::starter(id).unwrap();
+        let graph = materialcraft_engine::samples::template(id, "preview", if dir.is_some() { TEMPLATE_COOK_LOG2_SIDE } else { 4 }).unwrap();
+        let LoadedPicture::Image(image) = source.graph_picture(graph, side, &cancel).unwrap() else { panic!("missing {id} picture") };
+        assert_eq!(image.size, [side as usize, starter.linked_height(side) as usize], "{id}");
+        assert!(image.pixels.iter().any(|p| p.r().max(p.g()).max(p.b()) > 0), "{id} is black");
+        if starter.graph_type == "material" {
+            assert!(image[(0, 0)].a() < image[(side as usize / 2, side as usize / 2)].a(), "{id}");
+        }
+        if let Some(dir) = &dir {
+            let pixels: Vec<_> = image.pixels.iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
+            let file = std::fs::File::create(dir.join(format!("{id}.png"))).unwrap();
+            craft_png::write_8bit(std::io::BufWriter::new(file), side, starter.linked_height(side), craft_png::Layout::Rgba, &pixels).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -136,4 +214,28 @@ fn studio_thumbnail_ignores_entries_cached_before_the_lighting_update() {
     let result = template_pixels(Some(open()), graph, side, &cancel, |_| Some(current_pixels.clone()));
 
     assert_eq!(result, Some(current_pixels));
+}
+
+#[test]
+fn material_cards_show_a_cutout_sphere_with_distinct_surface_responses() {
+    let source = TemplatePreview::default();
+    let cancel = Cancel::new();
+    let picture = |id| {
+        let graph = materialcraft_engine::samples::template(id, "test", 5).unwrap();
+        let bytes = source.render_template(graph, 32, &cancel).unwrap();
+        ColorImage::from_rgba_unmultiplied([32, 32], &bytes)
+    };
+    let base = picture("layered");
+    let lacquer = picture("layered_coat");
+    let fibers = picture("layered_fibers");
+    let metal = picture("layered_direction");
+    for image in [&base, &lacquer, &fibers, &metal] {
+        assert_eq!(image[(0, 0)].a(), 0, "the card must show through the corners");
+        assert!(image[(16, 16)].a() > image[(0, 16)].a());
+    }
+    let red = lacquer[(16, 16)];
+    let blue = fibers[(16, 16)];
+    assert!(red.r() > red.b() && blue.b() > blue.r());
+    assert!(metal[(16, 16)].r() < base[(16, 16)].r());
+    assert!(metal[(10, 21)].r() > metal[(21, 21)].r(), "the stretched lamp reflection should extend into the lower half");
 }

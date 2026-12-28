@@ -1,0 +1,350 @@
+use materialcraft_engine::{
+    GraphTarget, Session,
+    core::{ExposedParameter, FunctionGraph, Graph, NodeId, Package, Resource, ResourceBytes, Value},
+    eval::identifier,
+    execute, file_cmds,
+    nodes::graph_interface::graph_ports,
+};
+use serde_json::json;
+
+fn add(session: &mut Session, def: &str) -> NodeId {
+    let result = execute(session, "graph.port.add", &json!({"def":def})).unwrap();
+    NodeId(result["id"].as_u64().unwrap())
+}
+
+#[test]
+fn removing_middle_ports_preserves_the_other_ports_and_their_wires() {
+    let mut session = materialcraft_engine::new_session();
+    let first = add(&mut session, "input_color");
+    execute(&mut session, "graph.node.param", &json!({"id":first,"param":"identifier","value":"input3"})).unwrap();
+    let middle = add(&mut session, "input_value");
+    let last = add(&mut session, "input_grayscale");
+    let source = identifier(session.graph().unwrap().node(last).unwrap());
+    assert_ne!(source, "input3");
+    let output = add(&mut session, "output");
+    let retired = add(&mut session, "output");
+    let tail = add(&mut session, "output");
+    let destination = identifier(session.graph().unwrap().node(tail).unwrap());
+    for (from, to) in [(first, output), (last, tail)] {
+        execute(&mut session, "graph.connect", &json!({"from":from,"to":to})).unwrap();
+    }
+    execute(&mut session, "graph.primaryInput", &json!({"id":last})).unwrap();
+    let before = session.graph().unwrap().clone();
+    for id in [first, last, tail] {
+        assert!(execute(&mut session, "graph.port.remove", &json!({"id":id})).is_err());
+    }
+    assert!(execute(&mut session, "graph.primaryInput", &json!({"id":middle})).is_err());
+    assert_eq!(session.graph().unwrap(), &before);
+
+    execute(&mut session, "graph.port.remove", &json!({"id":middle})).unwrap();
+    execute(&mut session, "graph.port.remove", &json!({"id":retired})).unwrap();
+    let reduced = session.graph().unwrap().clone();
+    assert_eq!(reduced.connections, before.connections);
+    assert_eq!(reduced.primary_input, Some(last));
+    assert_eq!(reduced.nodes.iter().map(|node| node.id).collect::<Vec<_>>(), [first, last, output, tail]);
+    for _ in 0..2 {
+        execute(&mut session, "edit.undo", &json!({})).unwrap();
+    }
+    assert_eq!(session.graph().unwrap(), &before);
+    for _ in 0..2 {
+        execute(&mut session, "edit.redo", &json!({})).unwrap();
+    }
+    assert_eq!(session.graph().unwrap(), &reduced);
+
+    for path in ["interface.sbs", "interface.mcraft", "interface.mcmat"] {
+        session.path = Some(path.into());
+        let bytes = if path.ends_with("mcmat") {
+            materialcraft_engine::material_cmds::material_bytes(&session, 0).unwrap()
+        } else {
+            file_cmds::save_bytes(&session).unwrap()
+        };
+        let mut opened = materialcraft_engine::new_session();
+        file_cmds::open_bytes(&mut opened, &bytes, Some(path.into())).unwrap();
+        let graph = opened.graph().unwrap();
+        assert_eq!(graph_ports(graph), graph_ports(&reduced), "{path}");
+        let input = graph.node(graph.primary_input.unwrap()).unwrap();
+        assert_eq!(identifier(input), source);
+        let last = graph.nodes.iter().find(|node| identifier(node) == destination).unwrap();
+        assert_eq!(graph.input_of(last.id, "input").unwrap().from, input.id);
+    }
+}
+
+#[test]
+fn connected_instance_ports_cannot_be_deleted_from_the_source() {
+    let mut source = Graph::new("Source");
+    let output = source.add_node("output", [0.0; 2]);
+    let mut caller = Graph::new("Caller");
+    let instance = caller.add_node("graph_instance", [0.0; 2]);
+    caller.node_mut(instance).unwrap().params.insert("graph".into(), Value::Text(source.name.clone()));
+    let sink = caller.add_node("output", [240.0, 0.0]);
+    caller.connect(instance, "output", sink, "input").unwrap();
+    let mut package = Package::new("References");
+    package.graphs = vec![source, caller];
+    let mut session = Session::new(package);
+    let original = session.pkg.clone();
+    assert!(execute(&mut session, "graph.port.remove", &json!({"graph":"Source","id":output})).is_err());
+    assert!(execute(&mut session, "graph.node.param", &json!({"graph":"Source","id":output,"param":"identifier","value":"other"})).is_err());
+    assert_eq!(session.pkg, original);
+}
+
+#[test]
+fn pinned_port_renames_keep_preview_interpretation_and_primary_input_together() {
+    let mut session = materialcraft_engine::new_session();
+    let target = GraphTarget::active(&session);
+    let first = add(&mut session, "input_color");
+    let second = add(&mut session, "input_grayscale");
+    let graph = session.graph_mut().unwrap();
+    let first_name = identifier(graph.node(first).unwrap());
+    let second_name = identifier(graph.node(second).unwrap());
+    graph.primary_input = Some(first);
+    graph.input_images.insert(first_name.clone(), "Albedo".into());
+    graph.input_images.insert(second_name.clone(), "Mask".into());
+    graph.input_images_from_file.insert(first_name.clone());
+    graph.input_images_linear.insert(second_name.clone());
+    let before = graph.clone();
+    for name in ["Albedo", "Mask"] {
+        session.pkg.resources.push(Resource::new(name, format!("{name}.png"), ResourceBytes::new(vec![1])));
+    }
+    execute(&mut session, "file.newPackage", &json!({"name":"Other"})).unwrap();
+    add(&mut session, "input_color");
+    let active = session.pkg.clone();
+    let rename = |session: &mut Session, id: NodeId, name: &str| {
+        execute(session, "graph.node.param", &json!({"document":target.document,"graph":target.graph,"id":id,"param":"identifier","value":name}))
+    };
+
+    assert!(rename(&mut session, first, &second_name).is_err());
+    assert_eq!(target.get(&session).unwrap(), &before);
+    rename(&mut session, first, "paint").unwrap();
+    rename(&mut session, second, "coverage").unwrap();
+    let after = target.get(&session).unwrap().clone();
+    assert_eq!(after.primary_input, Some(first));
+    assert_eq!(after.input_images, [("paint".into(), "Albedo".into()), ("coverage".into(), "Mask".into())].into());
+    assert_eq!(after.input_images_from_file, ["paint".into()].into());
+    assert_eq!(after.input_images_linear, ["coverage".into()].into());
+
+    for _ in 0..2 {
+        execute(&mut session, "edit.undo", &json!({"document":target.document})).unwrap();
+    }
+    assert_eq!(target.get(&session).unwrap(), &before);
+    for _ in 0..2 {
+        execute(&mut session, "edit.redo", &json!({"document":target.document})).unwrap();
+    }
+    assert_eq!(target.get(&session).unwrap(), &after);
+    assert_eq!(session.pkg, active);
+
+    let bytes = materialcraft_engine::formats::sbs::write_sbs(target.package(&session).unwrap()).unwrap();
+    let loaded = materialcraft_engine::formats::sbs::read_sbs(&bytes, "renamed.sbs", &|_| None).unwrap();
+    let graph = &loaded.pkg.graphs[target.graph];
+    assert_eq!(identifier(graph.node(graph.primary_input.unwrap()).unwrap()), "paint");
+    assert_eq!(graph.input_images, after.input_images);
+    assert_eq!(graph.input_images_linear, after.input_images_linear);
+    assert_eq!(graph.input_images_from_file, after.input_images_from_file);
+}
+
+#[test]
+fn instance_arguments_protect_their_ports_and_reset_to_the_wire() {
+    let mut source = Graph::new("Source");
+    let input = source.add_node("input_value", [0.0; 2]);
+    source.node_mut(input).unwrap().params.extend([("identifier".into(), Value::Text("count".into())), ("default".into(), Value::Int(2))]);
+    let output = source.add_node("output", [0.0; 2]);
+    source.connect(input, "output", output, "input").unwrap();
+    let mut package = Package::new("Source");
+    package.graphs.push(source);
+    let mut session = Session::new(package);
+    let target = GraphTarget::active(&session);
+    session.path = Some("source.sbs".into());
+    execute(&mut session, "file.newPackage", &json!({"name":"Caller"})).unwrap();
+    let instance = execute(&mut session, "graph.instance.add", &json!({"document":target.document,"graph":"Source"})).unwrap()["id"].as_u64().unwrap();
+    let result = |session: &mut Session| session.cook().nodes[&NodeId(instance)].outputs[0].as_value().cloned();
+    let rename = json!({"document":target.document,"graph":target.graph,"id":input,"param":"identifier","value":"other"});
+    let reset = json!({"document":target.document,"graph":target.graph,"id":input,"param":"identifier"});
+    let argument = json!({"id":instance,"param":"count"});
+    execute(&mut session, "graph.node.param", &json!({"id":instance,"param":"count","value":7})).unwrap();
+    assert_eq!(result(&mut session), Some(Value::Int(7)));
+    assert!(execute(&mut session, "graph.node.param", &rename).is_err());
+    assert!(execute(&mut session, "graph.node.reset", &reset).is_err());
+    execute(&mut session, "graph.node.reset", &argument).unwrap();
+    assert_eq!(result(&mut session), Some(Value::Int(2)));
+
+    execute(&mut session, "graph.node.function", &json!({"id":instance,"param":"count","value":5})).unwrap();
+    assert!(execute(&mut session, "graph.node.param", &rename).is_err());
+    execute(&mut session, "graph.node.reset", &argument).unwrap();
+    let wire = execute(&mut session, "graph.node.add", &json!({"def":"input_value","params":{"default":Value::Int(9)}})).unwrap()["id"].clone();
+    execute(&mut session, "graph.connect", &json!({"from":wire,"to":instance,"toPort":"count"})).unwrap();
+    assert!(execute(&mut session, "graph.node.param", &rename).is_err());
+    assert!(execute(&mut session, "graph.node.param", &json!({"id":wire,"param":"default","value":Value::Bool(true)})).is_err());
+    assert!(execute(&mut session, "graph.node.reset", &json!({"id":wire,"param":"default"})).is_err());
+    execute(&mut session, "graph.node.param", &json!({"id":instance,"param":"count","value":4})).unwrap();
+    assert_eq!(result(&mut session), Some(Value::Int(4)));
+    execute(&mut session, "graph.node.reset", &argument).unwrap();
+    assert_eq!(result(&mut session), Some(Value::Int(9)));
+    execute(&mut session, "graph.disconnect", &json!({"to":instance,"toPort":"count"})).unwrap();
+    execute(&mut session, "graph.node.param", &rename).unwrap();
+    assert!(session.input_ports(NodeId(instance)).contains(&"other".into()));
+}
+
+#[test]
+fn image_binding_checks_the_inspected_package_and_removal_clears_only_its_binding() {
+    use materialcraft_engine::{
+        formats::{Depth, encode},
+        image::{Image, Kind},
+    };
+    let mut session = materialcraft_engine::new_session();
+    let target = GraphTarget::active(&session);
+    let id = add(&mut session, "input_color");
+    let name = identifier(session.graph().unwrap().node(id).unwrap());
+    let bytes = encode(&Image::filled(2, 2, Kind::Gray, [0.25; 4]), "png", Depth::U8, false).unwrap();
+    session.pkg.resources.extend([
+        Resource::new("Valid", "image.png", ResourceBytes::new(bytes)),
+        Resource::new("Mesh", "mesh.obj", ResourceBytes::new(vec![1])),
+        Resource::new("Empty", "missing.png", ResourceBytes::default()),
+        Resource::new("Invalid", "broken.png", ResourceBytes::new(vec![1, 2, 3])),
+    ]);
+    execute(&mut session, "file.newPackage", &json!({"name":"Other"})).unwrap();
+    add(&mut session, "input_color");
+    let active = session.pkg.clone();
+    let bind = |resource: &str| json!({"document":target.document,"graph":target.graph,"identifier":name,"resource":resource,"linear":true});
+    execute(&mut session, "graph.input.bind", &bind("Valid")).unwrap();
+    let bound = target.get(&session).unwrap().clone();
+    for invalid in ["Empty", "Invalid", "Mesh"] {
+        assert!(execute(&mut session, "graph.input.bind", &bind(invalid)).is_err());
+        assert_eq!(target.get(&session).unwrap(), &bound);
+    }
+    execute(&mut session, "graph.port.remove", &json!({"document":target.document,"graph":target.graph,"id":id})).unwrap();
+    assert!(!target.get(&session).unwrap().input_images.contains_key(&name));
+    execute(&mut session, "edit.undo", &json!({"document":target.document})).unwrap();
+    assert_eq!(target.get(&session).unwrap(), &bound);
+    execute(&mut session, "edit.redo", &json!({"document":target.document})).unwrap();
+    execute(&mut session, "graph.port.add", &json!({"document":target.document,"graph":target.graph,"def":"input_grayscale"})).unwrap();
+    let graph = target.get(&session).unwrap();
+    assert!(graph.input_images.is_empty() && graph.input_images_linear.is_empty());
+    assert_eq!(session.pkg, active);
+}
+
+#[test]
+fn inactive_function_argument_edits_and_partial_presets_survive_reopening() {
+    let mut session = materialcraft_engine::new_session();
+    let mut function = Graph::new("Function");
+    function.function = Some(FunctionGraph::constant(Value::Bool(true)));
+    function.exposed.push(ExposedParameter::new("Gate", Value::Bool(false)));
+    session.pkg.graphs.push(function);
+    let canvas = session.graph().unwrap().clone();
+    execute(&mut session, "graph.exposed.add", &json!({"graph":1,"id":"Speed","default":0.25,"connectable":true})).unwrap();
+    execute(&mut session, "graph.exposed.edit", &json!({"graph":1,"id":"Speed","label":"Rate","visibleIf":"input.Gate","index":0,"userData":"scale"})).unwrap();
+    execute(&mut session, "graph.exposed.set", &json!({"graph":1,"id":"Speed","value":0.75})).unwrap();
+    execute(&mut session, "graph.preset.save", &json!({"graph":1,"name":"Fast","ids":["Speed"]})).unwrap();
+    execute(&mut session, "graph.preset.edit", &json!({"graph":1,"name":"Fast","duplicate":"Copy","index":0})).unwrap();
+    execute(&mut session, "graph.exposed.reset", &json!({"graph":1,"id":"Speed"})).unwrap();
+    execute(&mut session, "graph.exposed.set", &json!({"graph":1,"id":"Gate","value":true})).unwrap();
+    execute(&mut session, "graph.preset.apply", &json!({"graph":1,"name":"Copy"})).unwrap();
+    assert_eq!(session.graph().unwrap(), &canvas);
+    assert!(execute(&mut session, "graph.port.add", &json!({"graph":1,"def":"input_value"})).is_err());
+    assert!(execute(&mut session, "graph.exposed.edit", &json!({"graph":1,"id":"Speed","type":"String"})).is_err());
+    let bytes = file_cmds::save_bytes(&session).unwrap();
+    let reopened = materialcraft_engine::formats::sbs::read_sbs(&bytes, "arguments.sbs", &|_| None).unwrap().pkg;
+    let graph = &reopened.graphs[1];
+    assert!(graph.exposed[0].connectable);
+    assert_eq!(graph.exposed[0].label, "Rate");
+    assert_eq!(graph.exposed[0].visible_if, "input.Gate");
+    assert_eq!(graph.exposed[0].default, Value::Float(0.25));
+    assert_eq!(graph.input_value("Speed"), Some(&Value::Float(0.75)));
+    assert_eq!(graph.input_value("Gate"), Some(&Value::Bool(true)));
+    assert_eq!(graph.presets[0].name, "Copy");
+    assert!(!graph.presets[0].values.contains_key("Gate"));
+}
+
+#[test]
+fn graph_metadata_tracks_resource_moves_and_publication_is_independent_of_library_visibility() {
+    use materialcraft_engine::{
+        formats::{Depth, encode},
+        image::{Image, Kind},
+        material_cmds::material_bytes,
+    };
+    let mut session = materialcraft_engine::new_session();
+    let input = add(&mut session, "input_color");
+    let output = add(&mut session, "output");
+    execute(&mut session, "graph.connect", &json!({"from":input,"to":output})).unwrap();
+    let pixels = encode(&Image::filled(2, 2, Kind::Gray, [0.25; 4]), "png", Depth::U8, false).unwrap();
+    session.pkg.resources.push(Resource::new("Ink", "ink.png", ResourceBytes::new(pixels)));
+    let rows = json!([{"type":"url","key":"Icon","value":"Resources/Ink"},{"type":"string","key":"Note","value":"Resources/Ink"}]);
+    execute(&mut session, "graph.attributes", &json!({"metadata":rows,"allowPublication":false})).unwrap();
+    execute(&mut session, "folder.create", &json!({"parent":"Resources","name":"Artwork"})).unwrap();
+    execute(&mut session, "explorer.move", &json!({"resource":"Ink","parent":"Resources/Artwork"})).unwrap();
+    assert!(material_bytes(&session, 0).is_err());
+    session.path = Some("graph.mcraft".into());
+    let bytes = file_cmds::save_bytes(&session).unwrap();
+    let mut reopened = materialcraft_engine::new_session();
+    file_cmds::open_bytes(&mut reopened, &bytes, session.path.clone()).unwrap();
+    let graph = reopened.graph().unwrap();
+    assert!(graph.exclude_from_publication);
+    assert!(!graph.attributes.hide_in_library);
+    assert_eq!(graph.metadata[0].value, reopened.pkg.resource("Ink").unwrap().sbs_path());
+    assert_eq!(graph.metadata[1].value, "Resources/Ink");
+    execute(&mut reopened, "graph.attributes", &json!({"allowPublication":true,"hideInLibrary":true})).unwrap();
+    let bytes = material_bytes(&reopened, 0).unwrap();
+    let mut published = materialcraft_engine::new_session();
+    file_cmds::open_bytes(&mut published, &bytes, Some("graph.mcmat".into())).unwrap();
+    assert_eq!(published.pkg.resources.len(), 1);
+    assert_eq!(published.graph().unwrap().metadata[0].value, published.pkg.resources[0].sbs_path());
+}
+
+#[test]
+fn copying_one_setting_preserves_other_fields_and_rejects_drivers_atomically() {
+    use materialcraft_engine::core::BaseParameter;
+    let mut session = materialcraft_engine::new_session();
+    let graph = session.graph_mut().unwrap();
+    let [a, b, c] = [0.0, 1.0, 2.0].map(|x| graph.add_node("uniform", [x, 0.0]));
+    graph.node_mut(a).unwrap().base.seed = 137;
+    graph.node_mut(b).unwrap().base.tiling = [false, true];
+    let before = session.pkg.clone();
+    let patch = json!({"id":a,"ids":[a,b,c],"param":"randomseed"});
+    execute(&mut session, "graph.selection.copyBase", &patch).unwrap();
+    let after = session.graph().unwrap();
+    assert_eq!(after.node(c).unwrap().base.seed, after.node(a).unwrap().base.seed);
+    assert_eq!(after.node(b).unwrap().base.tiling, [false, true]);
+    execute(&mut session, "edit.undo", &json!({})).unwrap();
+    assert_eq!(session.pkg, before);
+    session.graph_mut().unwrap().node_mut(c).unwrap().base.functions.insert(BaseParameter::RandomSeed, FunctionGraph::constant(Value::Int(1)));
+    let before = session.pkg.clone();
+    assert!(execute(&mut session, "graph.selection.copyBase", &patch).is_err());
+    assert_eq!(session.pkg, before);
+}
+
+#[test]
+fn numeric_annotation_edits_route_to_the_pinned_document_and_undo_there() {
+    let mut session = materialcraft_engine::new_session();
+    let owner = GraphTarget::active(&session);
+    let first = execute(&mut session, "graph.comment.add", &json!({"text":"First"})).unwrap();
+    let before = owner.get(&session).unwrap().clone();
+    execute(&mut session, "file.new", &json!({"name":"Other","newPackage":true,"template":"empty"})).unwrap();
+    let other = execute(&mut session, "graph.comment.add", &json!({"text":"Other"})).unwrap();
+    assert_eq!(first["id"], other["id"]);
+    let canvas = session.graph().unwrap().clone();
+    let edit = json!({"id":first["id"],"document":owner.document,"graph":owner.graph,"canvas":{"kind":"graph"},"at":[17.0,-29.0],"size":[100.0,80.0]});
+    execute(&mut session, "graph.comment.edit", &edit).unwrap();
+    assert_eq!(owner.get(&session).unwrap().comments[0].pos, [17.0, -29.0]);
+    assert_eq!(owner.get(&session).unwrap().comments[0].size, [100.0, 80.0]);
+    assert_eq!(session.graph().unwrap(), &canvas);
+    execute(&mut session, "edit.undo", &json!({"document":owner.document})).unwrap();
+    assert_eq!(owner.get(&session).unwrap(), &before);
+    assert_eq!(session.graph().unwrap(), &canvas);
+}
+
+#[test]
+fn graph_base_functions_validate_result_types_and_restore_the_stored_seed() {
+    let mut session = materialcraft_engine::new_session();
+    execute(&mut session, "graph.seed", &json!({"seed":73})).unwrap();
+    let seed = FunctionGraph::constant(Value::Int(8));
+    let size = FunctionGraph::constant(Value::Int2([3, 4]));
+    let edit = |param: &str, function: &FunctionGraph| json!({"param":param,"function":function});
+    execute(&mut session, "graph.baseFunction", &edit("randomseed", &seed)).unwrap();
+    execute(&mut session, "graph.baseFunction", &edit("outputsize", &size)).unwrap();
+    assert!(execute(&mut session, "graph.baseFunction", &edit("outputsize", &seed)).is_err());
+    assert!(execute(&mut session, "graph.baseFunction", &edit("randomseed", &size)).is_err());
+    let graph = session.graph().unwrap();
+    assert_eq!(graph.seed_function.as_ref(), Some(&seed));
+    assert_eq!(graph.output_size_function.as_ref(), Some(&size));
+    execute(&mut session, "graph.baseFunction", &json!({"param":"randomseed","function":null})).unwrap();
+    assert!(session.graph().unwrap().seed_function.is_none());
+    assert_eq!(session.graph().unwrap().seed, 73);
+}

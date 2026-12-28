@@ -173,6 +173,9 @@ entry. Saved links keep the `.sbs` spelling for interoperability. The bundled ar
 Native installations can place the library beside the executable or set `MATERIALCRAFT_SBS_DIR`.
 Installed and browser builds also embed the standard library. Alias paths cannot escape that root. The Function
 Library lists these source graphs and inserts references into Function and processor canvases.
+The engine embeds the editable project archives in `assets/sbs/starters/` directly for desktop,
+headless and browser builds. The node library omits this folder from disk scans and its embedded
+fallback. A separate user library can still organize its own packages under `starters/`.
 Library aliases and packages under the app's `assets/` directory (in the source tree or beside
 the executable) are read-only on disk. The Explorer marks them with a lock on the package icon.
 You can edit a graph in memory. Save asks for a new

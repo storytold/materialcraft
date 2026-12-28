@@ -252,7 +252,7 @@ impl MaterialCraftMcp {
         to_result(self.run("library.list", params(&p)).await)
     }
 
-    #[tool(description = "Add a new graph to the package from a template and open it. Returns {graph, name}.")]
+    #[tool(description = "Create a graph using a template from graph.templates, a function or a blank package.")]
     async fn graph_new(&self, Parameters(p): Parameters<NewGraphParams>) -> Result<CallToolResult, McpError> {
         to_result(self.run("file.new", params(&p)).await)
     }
@@ -354,7 +354,7 @@ impl MaterialCraftMcp {
     name = "materialcraft",
     instructions = "MaterialCraft procedural material designer. A package holds graphs of nodes; each graph's output nodes \
         (usages baseColor, normal, roughness, metallic, height, ambientOcclusion) make a PBR material. Start with graph_new \
-        (templates: empty, pbr, atomics) or package_open, browse nodes with library_list, build with node_add / node_connect \
+        (discover choices with graph.templates) or package_open, browse nodes with library_list, build with node_add / node_connect \
         / node_param (or command_run/command_batch for anything else: command_list), check your work with session_inspect and \
         view_render (3d, or 2d for one node), then package_save, outputs_export or material_export. Undo: command_run edit.undo. \
         `agent_folders` tells where to put files for MaterialCraft and where it saves; with the open app the `ui_*` and \

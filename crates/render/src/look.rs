@@ -1,3 +1,4 @@
+use materialcraft_core::MaterialChannel;
 use materialcraft_geom::glam::Vec3;
 use materialcraft_geom::view::{HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, ParameterKind, SceneMaterial, Shader, View3d};
 
@@ -17,12 +18,22 @@ pub struct Look {
     pub specular_color: Vec3,
     pub roughness: f32,
     pub anisotropy: f32,
+    pub edge_color: Vec3,
+    pub anisotropy_angle: f32,
+    pub transmission_depth: f32,
+    pub thin_walled: bool,
+    pub subsurface_radius: f32,
+    pub subsurface_anisotropy: f32,
+    pub coat_normal: Vec3,
+    pub coat_specular_level: f32,
+    pub coat_anisotropy: f32,
     pub ior: f32,
     /// Specular color and glossiness of the glossy models
     pub glossy_specular: Vec3,
     pub glossiness: f32,
     pub transmission_weight: f32,
     pub transmission_color: Vec3,
+    pub absorption_color: Vec3,
     pub subsurface_weight: f32,
     pub subsurface_color: Vec3,
     /// How strongly each channel of light travels through the surface
@@ -57,9 +68,15 @@ pub struct Look {
     /// view's Enable SSS)
     pub scattering_map: bool,
     pub scattering_color_map: bool,
+    /// Bit set of texture inputs available to this slot's shading model
+    pub layer_maps: u64,
 }
 
 impl Look {
+    pub fn uses_layer(&self, channel: MaterialChannel) -> bool {
+        self.layer_maps & (1_u64 << channel as u32) != 0
+    }
+
     /// The look of a view's material
     pub fn of(view: &View3d) -> Look {
         Self::for_material(view, None)
@@ -106,11 +123,21 @@ impl Look {
             specular_color: color("specularColor"),
             roughness: number("specularRoughness"),
             anisotropy: number("specularAnisotropy"),
+            edge_color: color("specularEdgeColor"),
+            anisotropy_angle: number("specularAnisotropyAngle"),
+            transmission_depth: number("transmissionDepth"),
+            thin_walled: matches!(value("geometryThinWalled"), MaterialValue::Toggle(true)),
+            subsurface_radius: number("subsurfaceRadius"),
+            subsurface_anisotropy: number("subsurfaceAnisotropy"),
+            coat_normal: color("coatNormal"),
+            coat_specular_level: number("coatSpecularLevel"),
+            coat_anisotropy: number("coatAnisotropy"),
             ior: number("specularIor"),
             glossy_specular: color("specular"),
             glossiness: number("glossiness"),
             transmission_weight: number("transmissionWeight"),
             transmission_color: color("transmissionColor"),
+            absorption_color: color("absorptionColor"),
             subsurface_weight: number("subsurfaceWeight"),
             subsurface_color: color("subsurfaceColor"),
             subsurface_tint: color("subsurfaceRadiusScale"),
@@ -139,6 +166,12 @@ impl Look {
             ambient_occlusion_map: map("ambientOcclusion"),
             scattering_map: view.sss && map("subsurfaceWeight"),
             scattering_color_map: view.sss && map("subsurfaceColor"),
+            layer_maps: materialcraft_geom::view::PARAMETERS
+                .iter()
+                .filter(|parameter| parameter.applies_to(shader) && !disabled.contains(parameter.id))
+                .filter_map(|parameter| MaterialChannel::from_id(parameter.usage?))
+                .filter(|channel| view.sss || !matches!(channel, MaterialChannel::ScatteringDistance | MaterialChannel::ScatteringDistanceScale))
+                .fold(0, |bits, channel| bits | (1_u64 << channel as u32)),
         }
     }
 }
@@ -154,7 +187,7 @@ fn absent(parameter: &MaterialParameter) -> MaterialValue {
     match (parameter.id, parameter.kind) {
         // Fully opaque, unoccluded, flat and at rest are the absent states of these
         ("geometryOpacity" | "ambientOcclusion", _) => MaterialValue::Number(1.0),
-        ("geometryNormal" | "height", kind) => kind.default(),
+        ("geometryNormal" | "coatNormal" | "absorptionColor" | "specularEdgeColor" | "height", kind) => kind.default(),
         // A surface always has an index of refraction
         (_, ParameterKind::Slider { default, min, .. }) if min >= 1.0 => MaterialValue::Number(default),
         (_, ParameterKind::Slider { .. } | ParameterKind::Level { .. }) => MaterialValue::Number(0.0),

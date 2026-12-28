@@ -291,16 +291,28 @@ pub(crate) fn with_controls(ui: &mut Ui, id: &str, title: &str, mut controls: im
     });
 }
 
-pub(super) fn with_add(ui: &mut Ui, id: &str, title: &str, action: &str, body: impl FnMut(&mut Ui)) -> bool {
+pub(super) fn with_add(ui: &mut Ui, id: &str, title: &str, action: &str, mut body: impl FnMut(&mut Ui)) -> bool {
+    use craft_ui::contract::Bind;
+    use craft_ui::runtime::memory::{saved_value, set_saved_value};
+
+    // A header action is available even when the section is folded. Reveal the
+    // new entry in that case, and keep the user's disclosure choice otherwise.
+    let key = SaveKey::named(format!("materialcraft.properties.{id}"));
+    let before = saved_value::<Option<bool>>(ui.ctx(), &key).unwrap_or(true);
+    let mut open = before;
     let mut add = false;
-    with_controls(
-        ui,
-        id,
-        title,
-        |ui| {
-            add |= crate::toolbar::option_button(crate::app_icons::add_icon(ui, "plus")).label(action.to_owned()).show(ui).clicked();
-        },
-        body,
-    );
+    frame(ui, title, |ui| {
+        let _ = band(id, title, true)
+            .open(Bind::bound(&mut open))
+            .controls(|ui, _| {
+                add |= crate::toolbar::option_button(crate::app_icons::add_icon(ui, "plus")).label(action.to_owned()).show(ui).clicked();
+            })
+            .show(ui, |ui, _| contents(ui, &mut body));
+    });
+    open |= add;
+    if open != before && craft_ui::runtime::measure::effect(ui.ctx(), "Metadata disclosure") {
+        set_saved_value(ui.ctx(), &key, Some(open));
+        ui.ctx().request_repaint();
+    }
     add
 }

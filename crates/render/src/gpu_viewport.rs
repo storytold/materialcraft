@@ -24,7 +24,7 @@ pub use viewport_frame::ViewportFrame;
 
 const CHANNELS: usize = 10;
 // Roughness, metallic, occlusion, opacity, height and scattering: the shader reads one value from each
-const SCALAR_CHANNELS: [usize; 6] = [2, 3, 4, 6, 7, 8];
+const SCALAR_CHANNELS: [usize; 6] = crate::preview::LayerMaps::SCALAR;
 const WORKGROUP_SIDE: u32 = 8;
 const FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 // Software drivers can spend over a minute compiling a cold viewport dispatch
@@ -527,6 +527,36 @@ mod tests {
         assert!(second[center + 2] > second[center], "the new material did not reach the viewport");
         let cpu = crate::render(&scene, &crate::Maps { base_color: Some(red), ..Default::default() }, &light, &settings, 64, 64);
         assert!(first[center..center + 3].iter().zip(&cpu[center..center + 3]).all(|(gpu, cpu)| gpu.abs_diff(*cpu) <= 8));
+    }
+
+    #[test]
+    fn extra_material_images_use_spare_gpu_bindings_without_replacing_the_base_channels() {
+        use materialcraft_core::MaterialChannel::{CoatColor, CoatOpacity, CoatRoughness};
+        use materialcraft_geom::view::{MaterialValue, View3d};
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("sphere"));
+        let light = Arc::new(Lighting::new("studio"));
+        let tint = Image::filled(4, 4, Kind::Color, [0.75, 0.25, 0.125, 1.0]);
+        let level = Image::filled(4, 4, Kind::Gray, [0.75; 4]);
+        let roughness = Image::filled(4, 4, Kind::Gray, [0.25; 4]);
+        let layout = crate::preview::LayerMaps::pack([false; CHANNELS], [CoatColor, CoatOpacity, CoatRoughness]).unwrap();
+        let settings = Settings { layer_maps: layout, ..Settings::default() };
+        let maps = std::array::from_fn(|index| match layout.at(index) {
+            Some(CoatColor) => Some(MaterialInput::Host(&tint)),
+            Some(CoatOpacity) => Some(MaterialInput::Host(&level)),
+            Some(CoatRoughness) => Some(MaterialInput::Host(&roughness)),
+            _ => None,
+        });
+        let mapped = gpu.render(&scene, maps, &light, &settings, [32; 2]).unwrap().read_rgba8().unwrap();
+        let mut view = View3d::default();
+        let mut plain = |view: &View3d| gpu.render(&scene, [None; CHANNELS], &light, &Settings::for_view(view), [32; 2]).unwrap().read_rgba8().unwrap();
+        assert!(mapped != plain(&view));
+        view.material.insert("coatWeight".into(), MaterialValue::Number(0.75));
+        view.material.insert("coatColor".into(), MaterialValue::Color([0.75, 0.25, 0.125]));
+        view.material.insert("coatRoughness".into(), MaterialValue::Number(0.25));
+        assert!(mapped.iter().zip(plain(&view)).all(|(a, b)| a.abs_diff(b) <= 1));
     }
 
     #[test]

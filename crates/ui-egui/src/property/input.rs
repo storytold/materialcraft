@@ -201,7 +201,12 @@ pub(super) fn input_control(
             super::slider_events(ui, |ui| field.show(ui)).map(|shown| Value::Int(shown.round() as i32))
         }
         Value::Bool(value) => super::caption::checkbox(ui, label.clone(), *value, true).map(Value::Bool),
-        Value::Text(text) => TextField::new(label.clone(), Bind::given(text.clone())).sizing(Sizing::FillWidth).show(ui).events.map(Value::Text),
+        Value::Text(text) => {
+            let field = TextField::new(label.clone(), Bind::given(text.clone())).sizing(Sizing::FillWidth);
+            let multiline = exposed.widget.as_ref().is_some_and(|widget| widget.options.iter().any(|(name, value)| name == "multiline" && value == "1"));
+            let field = if multiline { field.lines(4) } else { field };
+            field.show(ui).events.map(Value::Text)
+        }
         Value::Enum(selected) => {
             // The options are the input author's words, shown as they are
             let mut entries: Vec<Entry<u32>> = exposed.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, option.clone())).collect();

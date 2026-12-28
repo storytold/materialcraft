@@ -59,6 +59,13 @@ impl ComponentUsage {
         Self { id: "user5", label: "User 5" },
         Self { id: "user6", label: "User 6" },
         Self { id: "user7", label: "User 7" },
+        Self { id: "coatAnisotropy", label: "Coat anisotropy" },
+        Self { id: "specularColor", label: "Specular color" },
+        Self { id: "transmissionColor", label: "Transmission color" },
+        Self { id: "diffuseRoughness", label: "Diffuse roughness" },
+        Self { id: "thinFilm", label: "Thin-film weight" },
+        Self { id: "thinFilmThickness", label: "Thin-film thickness" },
+        Self { id: "thinFilmIOR", label: "Thin-film index of refraction" },
     ];
 
     pub const LABELS: &'static [&'static str] = &{

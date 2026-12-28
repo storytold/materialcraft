@@ -57,6 +57,7 @@ mod shortcuts_list;
 mod sidebar;
 pub mod state;
 // owed by the panels and views sets: shell-w12 deletes this module; its readers move off it in their own sets.
+mod image_input_editor;
 pub mod theme;
 pub mod thumbs;
 pub mod toolbar;
@@ -86,16 +87,20 @@ mod user_directory;
 mod value_editor;
 mod view_lettering; // P3(views-w9): vw.A2
 
-/// Keep the guard until the display is dropped. Parallel 2D and 3D tests can otherwise
+/// Keep the guard until the display is dropped. Parallel offscreen tests can otherwise
 /// make the same headless EGL context current on different threads during adapter teardown
 #[cfg(all(test, not(target_arch = "wasm32")))]
-fn native_adapter_test<T>(open: impl FnOnce() -> Option<T>) -> Option<(std::sync::MutexGuard<'static, ()>, T)> {
+fn native_adapter_guard() -> std::sync::MutexGuard<'static, ()> {
     static ADAPTER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ADAPTER.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn native_adapter_test<T>(open: impl FnOnce() -> Option<T>) -> Option<(std::sync::MutexGuard<'static, ()>, T)> {
     let required = std::env::var_os("MC_VIEWPORT_GPU_REQUIRED").filter(|value| !value.is_empty());
     assert!(required.as_ref().is_none_or(|value| value == "1"), "set MC_VIEWPORT_GPU_REQUIRED to 1 or leave it empty");
 
-    let guard = ADAPTER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = native_adapter_guard();
     let Some(display) = open() else {
         assert!(required.is_none(), "MC_VIEWPORT_GPU_REQUIRED needs a compatible GPU display");
         eprintln!("skipping display test without a compatible native GPU adapter");

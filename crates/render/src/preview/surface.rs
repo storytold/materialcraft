@@ -11,6 +11,7 @@ pub(super) struct Surface {
     pub(super) p: Vec3,
     /// The true surface's normal, toward the viewer
     pub(super) face: Vec3,
+    pub(super) coat_n: Vec3,
     pub(super) base: Vec3,
     pub(super) rough: f32,
     pub(super) metal: f32,

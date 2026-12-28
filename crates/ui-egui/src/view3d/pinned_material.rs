@@ -25,8 +25,8 @@ impl PinnedMaterial {
         }
 
         for (channel, source) in &self.sources {
-            if let Some(output) = session.material_output(source).filter(|output| output.image_info().is_some()) {
-                let key = session.material_source_key(source);
+            if let Some(output) = session.channel_output(*channel, source).filter(|output| output.image_info().is_some()) {
+                let key = session.channel_source_key(*channel, source);
                 if self.images.get(channel).is_none_or(|(old, _)| *old != key) {
                     self.images.insert(*channel, (key, output.clone()));
                 }
@@ -40,6 +40,44 @@ pub(super) fn outputs<'a>(pin: &'a Option<PinnedMaterial>, session: &'a Session)
         Some(pin) => pin.images.iter().map(|(channel, (_, output))| (channel.id(), output)).collect(),
         None => session.material_outputs(),
     }
+}
+
+pub(super) struct Assignment {
+    pub document: u64,
+    pub channel: MaterialChannel,
+    pub source: MaterialSource,
+    pub explicit: bool,
+    pub available: bool,
+}
+
+/// Keep the source visible during a pending cook, including while another document is active.
+pub(super) fn assignments(app: &MaterialCraftApp) -> Vec<Assignment> {
+    let session = &app.session;
+    let (document, preview, sources) = if let Some(pin) = &app.view3d.pinned {
+        (pin.document, &pin.preview, pin.sources.clone())
+    } else {
+        (session.document_id, &session.material_preview, session.material_preview.sources(&session.pkg))
+    };
+    let images = outputs(&app.view3d.pinned, session);
+    sources
+        .into_iter()
+        .map(|(channel, source)| Assignment {
+            document,
+            channel,
+            source,
+            explicit: preview.channels.contains_key(&channel),
+            available: images.iter().any(|(name, _)| *name == channel.id()),
+        })
+        .collect()
+}
+
+pub(super) fn graph_model(app: &MaterialCraftApp) -> Option<materialcraft_engine::geom::view::Shader> {
+    if let Some(pin) = &app.view3d.pinned
+        && let Ok(package) = app.session.package(pin.document)
+    {
+        return pin.preview.graph_model(package);
+    }
+    app.session.material_preview.graph_model(&app.session.pkg)
 }
 
 pub(super) fn rendered_view(app: &MaterialCraftApp) -> materialcraft_engine::View3d {

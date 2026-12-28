@@ -793,7 +793,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
         "ui.set" => {
             // Apply hook keys separately after merging the state
             let mut patch = p.clone();
-            let keys = match crate::control_hooks::SetKeys::take(&mut patch) {
+            let keys = match crate::control_hooks::SetKeys::take(&mut patch).and_then(|keys| keys.validate_view(app)) {
                 Ok(keys) => keys,
                 Err(e) => return Some(err(e)),
             };

@@ -336,28 +336,26 @@ pub(crate) fn windows(app: &mut MaterialCraftApp, ui: &mut Ui) {
 /// A dock can override chrome and field colors, so restore the window theme here.
 fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, modes: &mut ColorModes) -> bool {
     let mut open = true;
-    let env = Env::of(ui);
+    let env = Env::of_root(ui.ctx());
+    let tokens = &env.tokens;
+    let width = tokens.size.dialog.columns - 2.0 * tokens.space.pad.dialog;
+    let height = tokens.size.plot.width + tokens.space.gap.item + tokens.size.thumb.md;
     let mut dialog = Dialog::new(tr("Color Editor"))
         .id_salt(("property-color-editor", control.id))
         .modeless()
         .resizable(true)
         .close_on_enter(false)
+        .default_body_size(egui::vec2(width, height))
+        .overlay(|overlay| overlay.fit_saved_layer_size_to_room(true))
+        .buttons([FooterButton::new(tr("Close"), DialogRole::Accept)])
         .opened(Bind::bound(&mut open));
-    let dark = crate::appearance::is_graphite(&env);
     if let Some(root) = crate::appearance::graphite::menu_theme(&env) {
-        let tokens = &env.tokens;
-        let width = tokens.size.dialog.columns - 2.0 * tokens.space.pad.dialog;
-        let height = tokens.size.plot.width + tokens.space.gap.item + tokens.size.thumb.md;
-        dialog = dialog
-            .theme(ThemeScope::new().theme(root.clone()))
-            .default_body_size(egui::vec2(width, height))
-            .overlay(|overlay| overlay.fit_saved_layer_size_to_room(true))
-            .buttons([FooterButton::new(tr("Close"), DialogRole::Accept)]);
-        if control.channels == Channels::Swatch {
-            dialog = dialog.footer(|ui, _| {
-                Text::new(tr("Alpha is saved with the swatch only. It does not affect the render.")).shade(Shade::Muted).show(ui);
-            });
-        }
+        dialog = dialog.theme(ThemeScope::new().theme(root.clone()));
+    }
+    if control.channels == Channels::Swatch {
+        dialog = dialog.footer(|ui, _| {
+            Text::new(tr("Alpha is saved with the swatch only. It does not affect the render.")).shade(Shade::Muted).show(ui);
+        });
     }
 
     dialog.show(ui, |ui, _| {
@@ -365,11 +363,11 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, m
         let stacked = ui.available_width() < 2.0 * tokens.size.plot.width;
         let mut contents = |ui: &mut Ui| {
             Stack::new().gap(Gap::Item).show(ui, |ui, _| {
-                color_plane(control, ui, modes, dark);
+                color_plane(control, ui, modes);
                 color_tools(app, ui, control, modes);
             });
             Stack::new().fill_width().gap(Gap::Item).show(ui, |ui, _| {
-                color_fields(app, ui, control, modes, dark);
+                color_fields(app, ui, control, modes);
             });
         };
         if stacked {
@@ -377,14 +375,11 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, m
         } else {
             Row::new().fill_width().gap(Gap::Item).show(ui, |ui, _| contents(ui));
         }
-        if !dark && control.channels == Channels::Swatch {
-            Text::new(tr("Alpha is saved with the swatch only. It does not affect the render.")).show(ui);
-        }
     });
     open
 }
 
-fn color_plane(control: &mut ColorControl, ui: &mut Ui, modes: &mut ColorModes, dark: bool) {
+fn color_plane(control: &mut ColorControl, ui: &mut Ui, modes: &mut ColorModes) {
     let color = control.color;
     let visible = control.preview(color, modes);
     modes.remember(visible);
@@ -393,7 +388,7 @@ fn color_plane(control: &mut ColorControl, ui: &mut Ui, modes: &mut ColorModes, 
     let values = old.map_or_else(|| ModelValues::new(AreaMode::Hue.model().id(), &[hsv.h, hsv.s * 100.0, hsv.b * 100.0]), |edit| edit.values);
     Row::new().gap(Gap::Item).show(ui, |ui, _| {
         let area = ColorArea::new(tr("Saturation and brightness"), AreaMode::Hue, Bind::given(values));
-        let area = if dark { area.shape(AreaShape::Square) } else { area }.show(ui);
+        let area = area.shape(AreaShape::Square).show(ui);
         let hue = ColorStrip::new(tr("Hue strip"), AreaMode::Hue, Bind::given(values)).show(ui);
         for edit in [area, hue] {
             if let Some(model) = edit.events.value() {
@@ -453,16 +448,13 @@ fn color_tools(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorContr
     });
 }
 
-fn color_fields(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, modes: &mut ColorModes, dark: bool) {
-    let group = FieldGroup::new(tr("Color channels"));
-    let group = if dark { group.labels(LabelScheme::Inspector).gap(Gap::Item) } else { group };
+fn color_fields(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, modes: &mut ColorModes) {
+    let group = FieldGroup::new(tr("Color channels")).labels(LabelScheme::Inspector).gap(Gap::Item);
     group.show(ui, |ui, _| {
         with_values(
             ui,
             |values| {
-                if dark {
-                    values.set(NumberLook::Plain);
-                }
+                values.set(NumberLook::Plain);
             },
             |ui| {
                 channels(control, ui, modes, false, control.channels != Channels::Rgb);
@@ -492,6 +484,58 @@ fn icon(ui: &mut Ui, glyph: &'static str, name: &'static str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn color_editor_keeps_the_plane_fields_and_footer_inside_the_window() {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _guard = std::env::var_os("MC_SNAPSHOT_DIR").map(|_| crate::native_adapter_guard());
+        use egui::accesskit::Role;
+        use egui_kittest::{
+            Harness,
+            kittest::{By, NodeT as _, Queryable},
+        };
+        for (index, (theme, mode)) in crate::appearance::brightness_choices().into_iter().enumerate() {
+            let mut state = crate::UiState::default();
+            state.prefs.appearance.theme = Some(theme);
+            state.prefs.appearance.mode = Some(mode);
+            let prefs = state.prefs.clone();
+            let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), state);
+            let channels = if index == 0 { Channels::Swatch } else { Channels::Rgba };
+            let swatch = ColorControl::new(egui::Id::unique("editor-test"), Srgba::rgb(0.23, 0.52, 0.68), channels, false);
+            let mut h = Harness::builder()
+                .with_size(egui::vec2(900.0, 720.0))
+                .with_context_setup(move |ctx| {
+                    MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+                    craft_ui::shell::embed::before_input(ctx, |_| craft_ui::runtime::frame::FrameInput::new(crate::appearance::root_env(&prefs)));
+                })
+                .build_ui_state(
+                    |ui, (app, control, modes): &mut (MaterialCraftApp, ColorControl, ColorModes)| {
+                        editor(app, ui, control, modes);
+                    },
+                    (app, swatch, ColorModes::default()),
+                );
+            h.run();
+            if let Some(dir) = std::env::var_os("MC_SNAPSHOT_DIR") {
+                let dir = std::path::Path::new(&dir);
+                let tree = h
+                    .query_all(By::new())
+                    .map(|n| {
+                        let a = n.accesskit_node();
+                        format!("{:?} {:?} {:?} {:?}", a.role(), a.label(), n.value(), a.data().bounds())
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                std::fs::write(dir.join(format!("color-editor-{index}.txt")), tree).unwrap();
+                h.render().unwrap().save(dir.join(format!("color-editor-{index}.png"))).unwrap();
+            }
+            let plane = h.get_by_label("Saturation and brightness").rect();
+            let hex = h.get_by_role_and_label(Role::TextInput, "Hex color").rect();
+            assert!(!plane.intersects(hex));
+            let screen = h.ctx.content_rect();
+            assert!(screen.contains_rect(plane) && screen.contains_rect(hex));
+            assert!(h.query_all(By::new().role(Role::Button).label("Close")).any(|b| b.rect().top() > hex.bottom() && screen.contains_rect(b.rect())));
+        }
+    }
 
     #[test]
     fn a_graph_pick_matches_the_cooked_preview_and_the_selected_display_space() {

@@ -23,6 +23,7 @@ pub(crate) fn normalize_references(package: &mut Package, path: &str) {
         }
     }
 
+    package.remap_header_dependencies(|source| Some(document_path::resolve(path, source)));
     for node in package.graphs.iter_mut().flat_map(|graph| graph.nodes.iter_mut()) {
         node.remap_metadata_dependencies(|source| Some(document_path::resolve(path, source)));
     }

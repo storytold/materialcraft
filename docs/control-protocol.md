@@ -221,11 +221,16 @@ Methods that drive the app into a state a capture shows, or report what is on sc
 | `ui.properties.expose {id, param, identifier?, label?, group?, description?, open?}` | open the Expose Parameter dialog with fields filled; `open: "group"` opens its group list |
 | `ui.library.select {entry, menu?}` | select a library entry, and open its context menu |
 | `ui.library.filter {open}` | open or close the Library filter popup |
-| `ui.graph.openFunction {node, parameter, base?}` | open a parameter's function editor; with the FX-Map editor open, `node` is the pattern node |
+| `ui.graph.openFunction {node?, parameter, base?, document?, graph?}` | Open a node function. On a pattern canvas, `node` is the pattern node. Omit `node` and pass `base:true` with `randomseed` or `outputsize` to open an existing graph driver in its owning document and graph. |
 | `ui.drag.hold {graph, document?, pos}` / `ui.drag.release {drop?}` | hold a graph drag payload with the pointer at `pos`; release it there (`drop`, default true) or cancel it |
 
 `ui.set` keys: `preferencesPage`, `cookHold` (holds cooking and thumbnails), `view3d
-{sceneBrowser, tool, navigationTool, selectionTool, displayToolsHidden, selected, inspected}`.
+{sceneBrowser, tool, navigationTool, selectionTool, displayToolsHidden, selected, inspected, materialIndex}`.
+The `inspected` key accepts `scene`, `mesh`, `material`, `lights`, `ambient`, `light1`, `light2`,
+`camera`, `environment`, `renderer`, or `null` to release 3D inspection. Choose a specific material
+input with, for example, `{"view3d":{"materialIndex":0,"inspected":"material.specularRoughness"}}`.
+The suffix is the shader parameter ID. Slot 0 is the default material. The patch is rejected
+if the slot does not exist or its shader lacks the requested input.
 `navigationTool` chooses the camera or light for dragging. `selectionTool` enables mesh picking
 on click. The legacy `tool` field also accepts `select`. `ui.inspect` adds `wires`,
 `nodeSearch`, `view3d`, `view2dImage`, `view3dPicture`, `cookProgress` (parent dimensions, completed and total nodes during a native editor cook), `preferencesPage`, `cookHold`,
@@ -240,7 +245,9 @@ the read).
 | `session.environment` | `{timeSeconds?, uvTile?: [int, int], normalFormat?: int}` updates host evaluation values without modifying the package; `{}` reads them; defaults are zero and the normal-format code is passed through |
 | `graph.context` | `{physicalSize?: [x, y, z], pixelSize?: [width, height], pixelRatio?: 0\|1, tiling?: [horizontal, vertical], pixelSizeMode?, pixelRatioMode?, tilingMode?, document?, graph?}` edits a material graph with undo. Pixel size scales sampling on each axis within ±8192 and leaves the image dimensions unchanged. Supplying a value selects `absolute`. An explicit mode takes precedence and can restore `relativeToParent` without changing the literal. `{}` reads the context. Reusable functions receive their caller's context. |
 | `graph.outputSize` | `{document?, graph?, value: [width, height], inheritance?: absolute\|relativeToParent}` edits local output dimensions. Use integer log2 exponents from 0 to 13 for absolute dimensions or signed offsets from −12 to 13 for parent-relative dimensions. Omit `inheritance` to preserve the existing mode. The command leaves the parent dimensions set by `graph.size` unchanged and rejects function graphs or function-driven sizes. |
-| `file.new` | `{template?, name?, folder?, kind?, size?, height?, document?, newPackage?}`. Use `graph.templates` for the supported material templates. `size` is the width in pixels and `height` defaults to it (powers of two, 1 to 8192). `document` selects an open package. `newPackage: true` creates a new untitled package and cannot be combined with `document` or a nonempty `folder` |
+| `graph.templates` | Lists 30 editable projects embedded from `assets/sbs/starters/`, the empty graph and templates in open packages. Each includes `id`, `label`, `description`, `kind`, `category`, `section`, `graphType`, `materialModel`, `aspect` and `capabilities`. A local entry also gives its `source` package, document, graph path, size and icon. Use its session-local ID with `file.new` while the source is open. Standalone blank functions and packages have separate actions. |
+| `file.new` | `{template?, name?, folder?, kind?, size?, height?, document?, newPackage?}`. The starter determines the kind. An explicit `kind` must agree (`material`, `function` or `package`). For compatibility, `{"kind":"function","template":"empty"}` also creates a standalone function. For older calls, `pbr` (the command default) resolves to `standard`, and `atomics` resolves to `loop`. Only the current starter IDs appear in the catalog. New Graph opens on `layered` at 128 × 128 with a new package selected. Image dimensions are powers of two from 1 to 8192. Height defaults to the template aspect, normally square or 2:1 for `panorama`. Explicit height overrides it. `document` selects an open package by ID. `newPackage: true` cannot be combined with `document` or a nonempty `folder`. |
+| `file.newPackage` | `{name?, empty?}`. For compatibility, the default includes one graph with six connected material outputs. `empty: true`, `file.new {"template":"package"}` and the Empty package menu action create a package with no graphs. The `empty` template creates one empty material graph. |
 | `graph.node.edit` | `{}` resolves the selected FX-Map, processor or graph instance to `{kind, node, parameter?, graph?, document?, path?}`; use `ui.menu.invoke` to open its reference in the graph panel |
 | `graph.node.info` | `{id}` returns `{text}` describing a main-graph node without changing the document or node clipboard |
 | `graph.instance.add` | `{document or package, graph, function?: FunctionGraphTarget, at?, snapToGrid?, connectFrom? or connectTo?: {node, port, instancePort}}` adds a linked graph instance from an open or library package; requires a source output and rejects dependency cycles. Material graph connections use the existing node and port plus the selected instance port, and are part of the same undo step as insertion |
@@ -256,20 +263,29 @@ the read).
 | `graph.connect` / `graph.disconnect` | `{from, fromPort?, to, toPort?}` / `{to, toPort}` |
 | `graph.wire.insertDot` | `{to, toPort, at?}`: split the wire feeding `to.toPort` with a reroute Dot node at `at` (graph point, default midway), selected |
 | `graph.wire.swap` / `graph.wire.delete` | `{wires: [{to, toPort}, ...]}`: exchange the sources of exactly two wires / delete any listed wires, one undo step each |
-| `graph.node.param` | `{id?, param, value}`: numbers, `[x, y]`, `"#rrggbb"`, enum index, curve `[[x, y], …]`, gradient `[[pos, color], …]`, or a typed value `{"t": "function", "v": {...}}` |
+| `graph.node.param` | `{id?, document?, graph?, param, value}`: numbers, `[x, y]`, `"#rrggbb"`, enum index, curve `[[x, y], …]`, gradient `[[pos, color], …]`, or a typed value `{"t": "function", "v": {...}}` |
+| `graph.node.value_input` | `{id, name, type?, rename?, remove?, document?, graph?}` edits an extra typed socket. Renaming updates its wire and local function references. Disconnect and remove local references before changing type or removing the socket. |
 | `graph.node.input_setting` | `{id?, setting, value}` edits a value input's editor, choices, limits, step, clamp or visibility. A list keeps its selected stored value if present, otherwise it selects the first remaining entry. |
 | `graph.node.fx_map.auto_level` | `{id?}` updates the global opacity of an FX-Map from its cooked luminance, in one undo step. |
 | `graph.node.port_settings` / `graph.node.output_settings` | `{id?, usages?, visibleIf?, metadata?, document?, graph?}` edits a graph port. Each usage has a `name` and optional `components` and `colorSpace`. Metadata entries have a `type` (`string` or `url`), `key` and `value`. A resource URL uses its path within the package and optionally the external `package` file. Passing an empty list clears that list. The output-specific command accepts only outputs. |
 | `graph.node.portal` | `{id?, name?, source?, document?, graph?}` names a Dot or links its input to a named Dot in the same graph. A null source clears the portal connection. Function graphs accept the equivalent `portalName` and `portalInput` edits through `graph.function.edit`. |
-| `graph.node.base` | `{id?, param, value?, inheritance?}` edits one base parameter; legacy `{sizeMode?, size?, format?, seed?, tiling?}` fields remain supported |
+| `graph.node.base` | `{id?, document?, graph?, param, value?, inheritance?}` edits one base parameter; legacy `{sizeMode?, size?, format?, seed?, tiling?}` fields remain supported |
+| `graph.selection.copyBase` | `{id, ids, param, document?, graph?}` copies the specified node's value and inheritance to the other nodes in `ids` as one undo step. Include the source in `ids`. A missing node, incompatible port or driven setting aborts the whole copy. |
+| `graph.port.add` | `{def, type?, document?, graph?}` creates an `input_color`, `input_grayscale`, `input_value` or `output` node. Only a value input accepts a `type`. The result contains the node `id` and generated `identifier`. |
+| `graph.port.remove` | `{id, document?, graph?}` removes an unwired interface node. Disconnect or reset instance references first. Remaining ports keep their names and order. |
+| `graph.primaryInput` | `{id, document?, graph?}` selects an image input as the source for input-relative settings. Pass `null` as the ID to clear the selection. |
+| `graph.baseFunction` | `{param, function, document?, graph?}` attaches a function to the material graph. Use `randomseed` with an integer result or `outputsize` with an integer pair. A null function restores the stored literal. |
 | `graph.exposed.prepare` | `{bind: {node, param}, default?}` returns editable input settings without changing the graph; only Specific Parameters can be exposed |
-| `graph.exposed.add` / `graph.exposed.set` | `{id?, label?, group?, description?, userData?, default?, min?, max?, editor?, clamp?, step?, bind?: {node, param}}` (with `bind`, `id` may be omitted: `opacity`, `opacity_1`…) / `{id, value, document?, graph?}`. Authored numeric clamps apply to overrides. The `editor` is `slider`, `input`, `color`, `dropdown`, `toggle` or `text`, subject to the parameter type |
-| `graph.node.function` | `{id?, param, base?, mode?: empty\|constant, value?, function?, remove?}` attaches an owned parameter function; constant creation captures its current value, or uses the supplied `value`; empty creation has no output |
-| `graph.node.bind` | `{id?, param, base?, input}` attaches a typed input function; `input: null` clears the driver |
+| `graph.exposed.add` / `graph.exposed.set` | `{document?, graph?, id?, label?, group?, description?, userData?, visibleIf?, connectable?, default?, min?, max?, editor?, clamp?, step?, bind?: {node, param}}` / `{id, value, document?, graph?}`. With `bind`, the identifier can be generated automatically. Authored numeric clamps apply to overrides. The `editor` is `slider`, `angle`, `input`, `color`, `dropdown`, `toggle` or `text`, subject to the parameter type |
+| `graph.node.function` | `{id?, document?, graph?, param, base?, mode?: empty\|constant, value?, function?, remove?}` attaches an owned parameter function; constant creation captures its current value, or uses the supplied `value`; empty creation has no output |
+| `graph.node.bind` | `{id?, document?, graph?, param, base?, input}` attaches a typed input function; `input: null` clears the driver |
 | `graph.node.function.edit` | `{id?, param, base?}` resolves the function target and opens it when dispatched by the UI |
-| `graph.node.parameterInfo` | `{id?, param, base?}` returns the expected type, current value or error, function, input link, inheritance and warnings |
-| `graph.node.reset` | `{id?, param?, base?}` removes the driver and restores defaults; omit `param` to reset the selected parameter section |
-| `graph.preset.save` / `.apply` / `.delete` | `{name}`: store, restore or remove the current input values |
+| `graph.node.parameterInfo` | `{id?, document?, graph?, param, base?}` returns the expected type, current value or error, function, input link, inheritance and warnings |
+| `graph.node.reset` | `{id?, document?, graph?, param?, base?}` removes the driver and restores defaults; omit `param` to reset the selected parameter section |
+| `graph.exposed.edit` | `{id, document?, graph?, identifier?, label?, description?, group?, userData?, connectable?, visibleIf?, default?, type?, editor?, min?, max?, clamp?, step?, choices?, widgetOption?, index?}` updates the declaration. Use ordered `[integer, label]` pairs for `choices`, a single `[key, value]` pair for `widgetOption` and a zero-based index for reordering. |
+| `graph.exposed.reset` / `graph.exposed.delete` | `{document?, graph?, id?}` clears an override. Omitting `id` resets all overrides. Delete requires `id` and removes the declaration. |
+| `graph.preset.save` / `.apply` / `.delete` | `{name, document?, graph?}` stores, applies or removes a preset. Save accepts optional `ids` to store a subset of inputs. |
+| `graph.preset.edit` | `{name, document?, graph?, rename?, duplicate?, index?}` renames, copies or reorders a preset. Supply the new name in `rename` or `duplicate`. |
 | `graph.createFromSelection` | `{name?, ids?}`: move nodes into a sub-graph and replace them with an instance |
 | `view.2d` | `{node?, port?}` picks what the 2D view shows. Display: `channel` (`rgba`\|`r`\|`g`\|`b`\|`a`), `tiled` (repeat the image across the view), `checkerboard` (behind transparent pixels, else black), `premultiplied` (colors already multiplied by alpha), `srgb` (values are sRGB encoded, the default; false shows them as linear light), `physicalSize` (proportions of the graph's physical size), `maintainZoom` (keep the zoom when the image size changes, the default; false keeps the image's size on screen), `uv` (overlay the UV layout of the 3D view's mesh), `background` (an image file stretched over the image, or null to clear it). The window reloads an explicitly supplied path and rejects an unreadable replacement before applying any settings. The headless engine stores the path without decoding it. `backgroundMix` sets the share of the background from 0 (the source alone) to 1 (the background alone), default 0.5. Information panel: `information`, `sampler` (`[x, y]` in 0..1 from the top-left corner, or null). Histogram panel: `histogram`, `histogramChannel` (`luminance`\|`red`\|`green`\|`blue`\|`rgb`\|`alpha`), `histogramBits` (8\|16\|32; 0 follows the image), `histogramSqrt`, `histogramSelection` (`[low, high]` in 0..1, or null). A rejected parameter changes nothing; the result and `session.inspect` (`view2d`) hold every setting. Pan and zoom are UI state: `ui.set {imageCamera: {zoom, center, fit}}` (`zoom` in points per image pixel, `center` the image point at the middle of the view); a field left out keeps its value. `offset` is a legacy field: a state that sets it is read with the default centre and refits once, and it is no longer written |
 | `view.3d` | Every setting of the 3D view, each optional; the reply is the whole view. See [3D view settings](#3d-view-settings) |
@@ -288,7 +304,7 @@ the read).
 | `view.3d.exportLayers` | `{path, replaceMaterials?}` writes the displayed mesh including displacement to OBJ. Each part uses its displayed material name or its original group name when unassigned. The MTL uses matte definitions without baking shaders or graph textures. The command returns the library path in `materials` and the source part count in `parts`. Overlapping ranges use the first matching part at each triangle start. Gaps use the default material. The picker selects a numbered companion if needed. A command requires `replaceMaterials: true` to replace the same-stem library. Both files are staged. If OBJ publication fails, the command rolls back the library and reports any rollback error. The two renames cannot be atomic across a process interruption. |
 | `view.3d.createResource` | `{name?}` stores the mesh the 3D view shows, displacement included, as an OBJ resource in `Resources` (one undo step). The app supplies the displayed mesh; the menu entry is Scene > Create 3D Resource From Current Scene... |
 | `library.list` | `{filter?, category?}`: every node with ports and parameters |
-| `library.tree` | `{filter?, category? (Top or Top/Sub), canvas? (material\|function\|pattern\|view3d)}`: the Library panel's category tree and its entries. The category "FxMap nodes" is now "FX-Map nodes"; the old spelling is still accepted. Each entry has `id`, `label`, `category`, `type` (`node`, `comment`, `frame`, `pin`, `instance`, `operation`, `functionInstance`, `pattern`, `bitmap`, `environment`), the `canvas` that takes it (`any` for shared graph items), `missing` when MaterialCraft lacks the library package it needs, and `warning` when it can be added but is incomplete |
+| `library.tree` | `{filter?, category? (Top or Top/Sub), canvas? (material\|function\|pattern\|view3d)}`: the Library panel's category tree and its entries. The category "FxMap nodes" is now "FX-Map nodes"; the old spelling is still accepted. Each entry has `id`, `label`, `category`, `type` (`node`, `comment`, `frame`, `pin`, `instance`, `operation`, `functionInstance`, `pattern`, `imageResource`, `bitmap`, `environment`), the `canvas` that takes it (`any` for shared graph items), `missing` when MaterialCraft lacks the library package it needs, and `warning` when it can be added but is incomplete |
 | `library.add` | `{entry, at?, snapToGrid?, function?: FunctionGraphTarget, pattern?: owner node id}`: assign an environment to the 3D view or add a `library.tree` entry to the open graph (function entries to a Function canvas; FX-Map nodes use `graph.pattern.edit`). Entries with `missing` refuse with the reason |
 | `library.reload` | `{}`: read the SBS library folder again |
 | `graph.cook` | `{full?, graph?: index}` cooks now and returns per-node timings, execution backend and errors. Another material graph of the package cooks at full size into the cache. |
@@ -425,6 +441,32 @@ writes no line. Other ids read from a file are kept and shown as they are. A fun
 Edits belong to the target package's undo history. Size, format, and seed commands accept the same
 optional targets.
 
+`graph.attributes` accepts a `materialModel` shader ID on a material graph.
+`graph.properties` reports the available `materialModels`, their channels and
+`identityWarnings`. The default 3D material follows the model of the graph being
+previewed. Choosing a shader explicitly disables this behavior until
+`view.3d {"followGraphModel":true}` or a full reset of the default material.
+An empty ID uses the view shader. Unknown IDs read from a file are preserved
+and reported, with the view shader used for display.
+
+For either graph kind, `icon` takes the name of a bitmap or vector image in the
+same package. Empty text restores the default icon. `template` accepts partial
+updates to `enabled`, `category` and `description`. These fields are independent
+of library metadata. For example, `graph.attributes {"template":{"enabled":true,"category":"Stone"}}`
+makes the graph available in New while the package is open. The copy receives
+its own identifier, helper graphs, functions and image resources. It starts
+unlisted. Missing dependencies fail creation before the destination changes.
+Material model, icon and template settings are MaterialCraft extensions saved
+with the graph in both SBS and MaterialCraft archives.
+
+`graph.properties` reports the package, graph path, interface nodes, exposed declarations,
+overrides, presets, preview bindings and base settings. On a standalone function inspect
+`result` for its declared and resolved type, output node and any type error.
+`graph.attributes` also accepts ordered `metadata` entries in the same format as
+`graph.node.port_settings`. Referenced resources travel with reachable graphs in portable
+materials. With `allowPublication: false`, a material graph remains usable by other graphs
+but cannot be the root of a portable publication. This setting is independent of Library visibility.
+
 Main graphs with outputs can be instanced in other main graphs. Cross-file sources must be saved
 first; the target stores a file reference and connector metadata, not a copy of the source nodes.
 Unsaved source edits update open instances and mark dependent packages modified, including
@@ -478,7 +520,7 @@ and changes nothing. One mesh unit is 50 scene units; a built-in mesh is 100 acr
 | Height | `displacement` (raise the mesh), `heightScaleFactor` (0 to 10, default 1, where 1 is 0.04 mesh radii), `heightScale` (stored depth in mesh radii, 0 to 0.5), `heightLevel` (0 to 1, default 0.5, the height that stays on the surface), `tessellation` (1, 2, 4 or 8, default 1, other numbers snap to the nearest factor by ratio), `normalYFlip` (DirectX normal maps; default false, OpenGL) |
 | Materials | `materialIndex` (1 onward: an added material; absent: the default) makes `shader`, `material` and `channels` in the same call edit that material. With it, `materialName` renames it and `parts` (list of the mesh's material group names: OBJ `usemtl`, glTF materials, the built-in meshes' parts) gives it those parts, taking them from any other added material. Only the first 64 mesh material groups can be assigned. Assigning a later group fails without changing the view. The default material paints every part no added material has. Another `scene` removes the added materials |
 | Path tracer | `pathTracer` (the GPU path tracer: while the camera rests the frame keeps adding rays, with one diffuse bounce between surfaces, until it has `pathSamples` per pixel, 1 to 4096, default 256; a moving camera shows the ray tracer, and a view without a GPU shows the CPU ray tracer), `groundReflections`, `reflectionsOpacity` (0 to 1, default 1), `reflectionsRoughness` (0 to 1, default 0): the ground plane mirrors the scene in the path tracer |
-| Renderer | `samples` (rays per pixel of a resting frame, 1 to 16), `diagnosticMode` (shown in place of the lit material: `none`, `emission`, `vertexColors`, `uvs`, `geometricNormals`, `interpolatedNormals`, `shadingNormals`, `shadingTangents`, `shadingBitangents`, `primitives`; normals and tangents as 0.5 + 0.5 × direction, a color per triangle for `primitives`), `ambientOcclusion` (rays, 0 to 32), `ambientOcclusionOpacity` (how strongly occlusion darkens, 0 to 1), `sss` (the scattering and scattering color outputs drive the subsurface scattering), `groundPlane`, `groundHeight` (scene units above the mesh's lowest point), `groundShadowIntensity` (0 to 1), `transparency` (see through where the alpha is below one), `alphaView` (show the alpha channel), `viewChannels` (`rgb`, `r`, `g`, `b`), `colorSpace` (`aces`, `srgb`) |
+| Renderer | `samples` (rays per pixel of a resting frame, 1 to 16), `diagnosticMode` (shown in place of the lit material: `none`, `emission`, `vertexColors`, `uvs`, `geometricNormals`, `interpolatedNormals`, `shadingNormals`, `shadingTangents`, `shadingBitangents`, `primitives`; normals and tangents as 0.5 + 0.5 × direction, a color per triangle for `primitives`), `ambientOcclusion` (rays, 0 to 32), `ambientOcclusionOpacity` (how strongly occlusion darkens, 0 to 1), `sss` (the scattering and scattering color outputs drive the subsurface scattering), `groundPlane`, `groundLocalLights` (point lights reach the floor, enabled by default), `groundHeight` (scene units above the mesh's lowest point), `groundShadowIntensity` (0 to 1), `transparency` (see through where the alpha is below one), `alphaView` (show the alpha channel), `viewChannels` (`rgb`, `r`, `g`, `b`), `colorSpace` (`aces`, `srgb`) |
 
 Each tessellation factor sets a budget of 125,000 triangles times the factor. The highest
 setting and high quality renders allow up to 1,000,000 triangles. Older scenes set to 16
@@ -516,12 +558,44 @@ and Alt+C copies it. See the [platform shortcut guide](keyboard-shortcuts.md).
 `graph` accepts an index or name and defaults to the open graph. Ordinary application preserves
 unmatched channel assignments; `reset: true` clears them while preserving the scene, camera and lighting.
 Outputs with unsupported usages or scalar/vector results cannot supply material textures.
+Automatic preview considers all usages in declaration order. The first supported image
+for each channel wins. Packed outputs accept component masks `R`, `G`, `B`, `A`, `RG`, `RGB`
+or `RGBA`. An empty mask uses the full image. Single components supply grayscale, `RG`
+fills blue with zero, and `RG` and `RGB` supply opaque alpha. These operations affect only
+the 3D preview. The original graph pixels remain available in 2D.
 
 `view.3d.assign {graph?, node?, port?, channel, reset?}` assigns an individual image to `baseColor`,
-`normal`, `roughness`, `metallic`, `height`, `ambientOcclusion`, `emissive` or `opacity`.
+`normal`, `roughness`, `metallic`, `height`, `ambientOcclusion`, `emissive`, `opacity`,
+`scattering` or `scatteringColor`. The following additional inputs are available in both automatic and explicit assignment.
+
+| Model or layer | Usage IDs |
+| --- | --- |
+| Specular Glossiness and Blinn | `specular`, `glossiness` |
+| Metallic shaders | `specularLevel`, `specularEdgeColor` |
+| OpenPBR specular | `specularColor`, `anisotropyLevel`, `anisotropyAngle` (turns), `IOR` |
+| OpenPBR and subsurface | `scatteringDistance`, `scatteringDistanceScale` |
+| OpenPBR transmission | `transmissive`, `transmissionColor`, `absorptionColor`, `absorptionDistance` |
+| OpenPBR base and thin film | `diffuseRoughness`, `thinFilm`, `thinFilmThickness`, `thinFilmIOR` |
+| OpenPBR and coated | `coatOpacity`, `coatColor`, `coatRoughness`, `coatSpecularLevel`, `coatNormal`, `coatIOR` |
+| OpenPBR coat and fuzz | `coatAnisotropy`, `sheenOpacity`, `sheenColor`, `sheenRoughness` |
+
+`diffuse` resolves to `baseColor`. Transmission and absorption colors both tint transmitted light.
+The preview receives linear RGB and raw vector data from the cook. Scalar inputs use the
+selected component or luminance of an RGB image. Export color encoding leaves the preview
+unchanged. A normal or RGB radius scale uses its raw components. Generic masks and user
+channels remain available for export without acquiring an automatic rendering role.
+
+Both renderers approximate subsurface backlighting from radius and anisotropy. Transmission
+depth uses absorption through a one-unit slab. Thin walls and zero depth use the tint directly.
+Phong tessellation and spectral dispersion settings are stored only. A desktop frame using
+more than four RGB or six scalar textures falls back to the CPU with all maps intact. The
+renderer panel and `ui.inspect.view3d.materialMapLimit` report this limit.
+
+
 The node defaults to the selection only in the open graph. The port accepts an identifier or index;
 terminal Output nodes use `output` or index 0. Assignments refer to their source graph and named port,
 update when that source changes, and remain active while editing a Function Graph.
+`view.3d.unassign {channel}` removes a single override and reveals any automatic source.
 `view.3d.clear {}` removes assignments without resetting the scene.
 
 Opening a material graph automatically previews its output usages. Selecting or previewing a node
@@ -531,10 +605,22 @@ commands; the 3D view's material properties mark each parameter a graph output f
 sampling, not Base Color; assign that image to `baseColor` to inspect its grayscale pattern on the mesh.
 
 `session.inspect.material3d` reports assignments and resolved channels, including source graph/node/port,
-image dimensions and mean values. Assignment commands leave the package and document undo history
+whether the assignment is automatic, its usage and mask, image dimensions and mean values.
+Each channel reports the destination `parameter`, whether it is `scalar` and the
+`enabledSlots` whose shader and switches allow that input. Slot zero is the default material.
+The session’s `effectiveShader` and `material3d.storedOnly` fields identify the default model and settings without a rendering effect.
+All material slots share assignments, UV scaling, normal convention, height settings and
+mesh diagnostics. Each slot keeps its own shader, channel switches and literal values.
+View state files exclude graph assignments, mesh bytes and inspector selections.
+`view.3d.loadState` reports a `warnings` array when unavailable resources or out-of-range
+settings required adjustments. Assignment commands leave the package and document undo history
 unchanged. Document undo restores the associated source references; replacing a package clears them.
 
 ## Function graphs
+
+Home offers common choices and opens the full catalog with **Browse all templates**. New offers a card grid and compact list. Filtering out the selected choice disables Create until a visible entry is selected. The size link restores the selected template's aspect. Cancel discards changes to the form. Open packages with identical names remain distinct by document ID.
+
+An `unwiredOutputs` starter declares its interface without an implicit connection. The mesh mask starter supplies grouped controls to wire into a custom effect. Connect outputs before publishing. The scan and measurement starters process supplied maps. They do not extract measurements from photographs. The lighting starter produces an exportable floating-point image. Additional surface roles are available to graph callers and export, with only supported image channels assigned automatically in the 3D view.
 
 `file.new {"kind": "function", "name": "Calculation"}` creates a standalone Function Graph.
 Omit `kind`, or use `"material"`, for a Graph. `graph.function.set {"function": {...}}` replaces
@@ -542,11 +628,31 @@ the active standalone function through one validated, undoable command.
 Both `graph.function.set` and `graph.function.edit` accept an optional `target`: `{"kind":"graph"}`
 (the default), `{"kind":"parameter","node":12,"parameter":"function"}`,
 `{"kind":"dynamic","node":12,"parameter":"opacity"}`,
-`{"kind":"base","node":12,"parameter":"outputsize"}`, or
+`{"kind":"base","node":12,"parameter":"outputsize"}`,
+`{"kind":"graphBase","parameter":"randomseed"}`, or
 `{"kind":"pattern","owner":12,"node":3,"parameter":"patternrotation"}`.
+
+Use `graph.baseFunction` to attach or remove a driver on a material graph. In Properties,
+the function button beside Random seed or Output size starts from the stored value or opens
+the existing canvas. The `graphBase` target takes `randomseed` (Integer) or `outputsize`
+(Integer2) without a node ID. Both function commands accept `document` and `graph` for the
+owner. A replacement or explicit output choice must have the expected type. Incremental
+edits can leave the function incomplete. The canvas and `session.inspect` report warnings.
 
 Base function identifiers are `outputsize` (Integer2), `pixelsize` (Float2), and `format`,
 `pixelratio`, `tiling`, `randomseed` (Integer). Their inheritance is independent of the driver.
+Node edits can name an open `document` and `graph` with an explicit node `id`.
+Function evaluation requires an active graph. A background driver can be inspected,
+replaced or removed while the stored fallback remains available.
+
+MaterialCraft saves two optional controls in its native project data. On `blend`,
+`crop_shape` is text. Empty text or `rectangle` uses the `crop` rectangle, `disabled`
+keeps those bounds dormant, and `ellipse` uses the inscribed ellipse. Other shape
+names report a cook error. On `gradient_map`, `smoothness` ranges from zero to one
+in smooth mode, from a linear ramp to full smoothing with per-segment midpoint bias.
+Linear interpolation leaves both the strength and midpoints untouched. These controls
+use the MaterialCraft extensions `mccropshape` and `mcsmoothness` in package XML.
+
 `graph.node.base {id, param, inheritance}` changes inheritance while keeping its function;
 add `value` to replace the function with a literal. Output size uses log2 dimensions in absolute
 mode and log2 offsets in relative modes. Its relative-mode function reads the inherited nominal
@@ -683,6 +789,10 @@ execution use bounded iterative traversal and reject cycles.
 `graph.frame.edit` accepts `title`, `titleVisible`, `description`, `color` and `rect`.
 `graph.frame.move {"id": ..., "by": [dx, dy], "snapToGrid": true}` moves enclosed nodes,
 comments, nested frames and pins together. `graph.comment.edit` accepts `text`, `at` and `size`.
+Frame, comment and pin edit commands can also target a pinned annotation by supplying
+`document`, a numeric `graph` and its `canvas` together. Use `{"kind":"graph"}` for the top
+level, `{"kind":"function","target":...}` for an embedded function or
+`{"kind":"pattern","owner":...}` for a map. IDs are local to that canvas.
 `session.inspect` includes annotation selection and the standalone function; `ui.inspect`
 includes frame, comment and pin rectangles for synthetic input.
 
@@ -741,6 +851,10 @@ The named profiles choose their own file names and formats. Use `--format` and `
 | `file.saveAll` | Native only. `{}` saves every modified package with a writable local path and returns `{saved, withoutFile, failed, warnings}`. `saved` lists paths, `withoutFile` lists packages that need `file.saveAs`, `failed` lists `{package, error}` entries, and `warnings` lists `{path, message}` entries for successfully saved packages. The original package stays active |
 | `file.importBitmap` / `file.importVector` | `{path, name?, folder?}` imports a supported bitmap / SVG into Resources or a subfolder without adding a node. Unsaved imports and their original bytes participate in undo. `session.inspect` reports resource name, folder, file, byte count and missing status |
 | `graph.resource.add` | `{resource, document?, at?}` places a resource from the source document on the active material graph. Cross-document drops copy the asset; resource and node creation undo together |
+| `package.properties` / `package.attributes` | `{document?}` inspects the selected package. Add `name?`, `description?` or ordered `metadata?: [{type, key, value, package?}]` to edit. Metadata uses the same string and resource URL rows as graph ports. These fields belong to the project, including when it has no graphs |
+| `resource.properties` / `resource.attributes` | `{document?, resource}` inspects the named resource, including available image or preview mesh details. Edit the identifier, label, description, author, author URL, tags, category, group and user data with the attributes command. Set `hideInLibrary` to false to include a library package’s bitmap or vector image in scans. Inserting it copies the image into the destination package |
+| `resource.replace` | `{document?, resource, sourceResource}` copies a compatible package resource into an existing entry. The native command also accepts a local `path` in place of `sourceResource`. Confined agents import through `bitmap_import` first. Replacement validates before changing bytes and preserves the target name, folder and references |
+| `explorer.move` | `{document?, resource, parent}` moves a named resource within its own package and updates local metadata URLs |
 | `folder.properties` / `folder.attributes` | `{folder, document?}` reads Identifier/Description; add `identifier?` and/or `description?` to edit. Folder attributes persist as native SBS group identifiers and descriptions. The reserved root Resources identifier cannot change |
 | `library.functions` | `{filter?}`: list reusable SBS functions with package URI, full graph path, typed ports and missing status |
 | `library.function.add` | `{graph, package? (default: sbs://functions.sbs), function?: FunctionGraphTarget, at?, snapToGrid?}`: insert a reference into the active Function or processor canvas |

@@ -45,13 +45,13 @@ const MAX_PASSES = 96u;
 const MIN_THROUGHPUT = 1e-3;
 
 // Must match LOOK_ROWS in uniform.rs and PRIMITIVE_BITS in geometry.rs
-const LOOK_ROWS = 14u;
+const LOOK_ROWS = 21u;
 const PRIMITIVE_BITS = 22u;
 const PRIMITIVE_MASK = 0x3FFFFFu;
 
 /// The look of the material that paints the surface being shaded (`load_look`), row for row as uniform.rs
 /// `look_rows` writes it
-var<private> q: array<vec4<f32>, 14>;
+var<private> q: array<vec4<f32>, 21>;
 
 // Must match LIGHT_SIZE in preview.rs
 const LIGHT_SIZE = 0.1;
@@ -369,7 +369,7 @@ fn ground(point: vec3<f32>, seed: vec2<f32>) -> GroundSurface {
     for (var index = 0u; index < 2u; index++) {
         let lamp = p[26u + index * 2u];
         let direction = norm(lamp.xyz - start);
-        if (lamp.w != 0.0 && direction.y > 0.0) {
+        if (flag(9u) && lamp.w != 0.0 && direction.y > 0.0) {
             let reaching = 1.0 - p[39].z * (1.0 - light_open(start, vec3(0.0, 1.0, 0.0), lamp.xyz));
             light += p[27u + index * 2u].rgb * direction.y * reaching;
         }

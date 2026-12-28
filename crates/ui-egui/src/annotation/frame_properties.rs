@@ -22,23 +22,23 @@ pub(super) fn text_row(ui: &mut Ui, caption: &'static str, name: &'static str, v
         .unwrap_or_default()
 }
 
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, frame: &materialcraft_engine::core::Frame) {
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, frame: &materialcraft_engine::core::Frame, owner: super::Owner<'_>) {
     let id = frame.id;
 
     crate::properties::section(ui, "frame-parameters", tr("Parameters"), |ui| {
         let events = crate::properties::caption::checkbox(ui, tr("Title Visible"), frame.title_visible, true);
-        let _ = crate::edit_commit::send(app, &events, "graph.frame.edit", |v| json!({"id": id, "titleVisible": v}));
+        owner.send(app, ui, &events, |v| json!({"titleVisible":v}));
 
         let events = text_row(ui, tr("Title"), "Frame title", &frame.title, 1, None);
-        let _ = crate::edit_commit::send(app, &events, "graph.frame.edit", |v| json!({"id": id, "title": v}));
+        owner.send(app, ui, &events, |v| json!({"title":v}));
 
         let events = crate::properties::caption::field(ui, tr("Frame Color"))
             .show(ui, |ui, _| property_colors::linear_input(app, ui, ("frame", id), tr("Frame Color"), Srgba::from_array(frame.color), Channels::Rgba))
             .inner
             .unwrap_or_default();
-        let _ = crate::edit_commit::send(app, &events, "graph.frame.edit", |v| json!({"id": id, "color": v.to_array()}));
+        owner.send(app, ui, &events, |v| json!({"color":v.to_array()}));
 
         let events = text_row(ui, tr("Description"), "Frame description", &frame.description, 8, None);
-        let _ = crate::edit_commit::send(app, &events, "graph.frame.edit", |v| json!({"id": id, "description": v}));
+        owner.send(app, ui, &events, |v| json!({"description":v}));
     });
 }

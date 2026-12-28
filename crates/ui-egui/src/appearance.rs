@@ -74,6 +74,17 @@ pub(crate) fn brightness_labels() -> [&'static str; Brightness::ALL.len()] {
     [tr("Dark"), tr("Medium dark"), tr("Light")]
 }
 
+/// Raw egui popups sit beside Craft menus and use their panel, edge and radius.
+pub(crate) fn popup_frame(ui: &egui::Ui) -> egui::Frame {
+    use craft_ui::style::rgba_color;
+    let env = craft_ui::runtime::env::Env::of(ui);
+    let tokens = &env.tokens;
+    egui::Frame::popup(ui.style())
+        .fill(rgba_color(tokens.color.surface.panel))
+        .stroke(egui::Stroke::new(tokens.stroke.thin, rgba_color(tokens.color.line.border)))
+        .corner_radius(tokens.shape.radius.surface)
+}
+
 fn selection(prefs: &Prefs) -> (ThemeId, ModeChoice, Size) {
     static DEFAULTS: LazyLock<AppDefaults> = LazyLock::new(app_defaults);
     let choice = &prefs.appearance;
@@ -294,6 +305,8 @@ pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     let (id, mode, density) = selection(prefs);
     let level = Brightness::matching(&id, mode);
     let mut root = RootEnv::new().theme(id).mode(mode).density(density).scale(Scale::new(prefs.ui_scale));
+    // The rounded surface and its title share one backdrop on desktop, web and captured frames
+    root.values.set(craft_ui::dialog::DialogPlacement::Layer);
     // Graphs draw the same socket and label above the wire as on direct hover
     root.values.set(craft_ui::runtime::drag::CustomDropMark::for_payload::<craft_ui::graph::WireDrag>());
     if let Some(level) = level {

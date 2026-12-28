@@ -7,6 +7,11 @@ pub const PACKAGE_EXT: &str = "sbs";
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Package {
     pub name: String,
+    /// Freeform package description and ordered text and resource entries
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metadata: Vec<crate::MetadataEntry>,
     /// Original SBS format header. The writer chooses its schema revision for new packages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format_version: Option<String>,
@@ -32,14 +37,38 @@ fn version() -> u32 {
 }
 
 impl Package {
-    /// The external resource packages referenced by graph port metadata.
+    /// The external resource packages referenced by the package and its graph ports.
     pub fn metadata_dependencies(&self) -> impl Iterator<Item = &str> {
-        self.graphs.iter().flat_map(|graph| &graph.nodes).flat_map(crate::Node::metadata_dependencies)
+        self.metadata
+            .iter()
+            .filter_map(crate::MetadataEntry::dependency)
+            .chain(self.graphs.iter().flat_map(|graph| &graph.metadata).filter_map(crate::MetadataEntry::dependency))
+            .chain(self.graphs.iter().flat_map(|graph| &graph.nodes).flat_map(crate::Node::metadata_dependencies))
+    }
+
+    /// Rebase package metadata with the same mapping used by the ports.
+    pub fn remap_header_dependencies(&mut self, mut replacement: impl FnMut(&str) -> Option<String>) {
+        for graph in &mut self.graphs {
+            for index in 0..graph.metadata.len() {
+                if let Some(path) = graph.metadata[index].dependency().and_then(&mut replacement)
+                    && path != graph.metadata[index].package
+                {
+                    graph.metadata[index].package = path;
+                }
+            }
+        }
+        for entry in &mut self.metadata {
+            if let Some(path) = entry.dependency().and_then(&mut replacement) {
+                entry.package = path;
+            }
+        }
     }
 
     pub fn new(name: &str) -> Package {
         Package {
             name: name.into(),
+            description: String::new(),
+            metadata: Vec::new(),
             format_version: None,
             graphs: Vec::new(),
             folders: Vec::new(),

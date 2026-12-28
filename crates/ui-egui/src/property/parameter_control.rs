@@ -32,6 +32,8 @@ enum Action {
     Expose,
     /// Bind the parameter to the exposed input of that id.
     Bind(String),
+    /// Detach the driver while retaining its authored fallback.
+    Restore,
     /// Restore the default.
     Reset,
 }
@@ -65,6 +67,16 @@ fn bound<'n>(node: &'n Node, id: &str, base: Option<BaseParameter>, graph: Optio
         .or_else(|| base.is_none().then(|| node.bindings.get(id).map(String::as_str)).flatten())
 }
 
+pub(super) fn specific_changed(saved: &Node, node: &Node, id: &str) -> bool {
+    saved.params.get(id) != node.params.get(id) || saved.functions.get(id) != node.functions.get(id) || saved.bindings.get(id) != node.bindings.get(id)
+}
+
+pub(super) fn base_changed(saved: &Node, node: &Node, parameter: BaseParameter) -> bool {
+    parameter.value(&saved.base) != parameter.value(&node.base)
+        || parameter.inheritance(&saved.base) != parameter.inheritance(&node.base)
+        || saved.base.functions.get(&parameter) != node.base.functions.get(&parameter)
+}
+
 /// The cooked value of a parameter, when the preview is current and the node cooked without error.
 pub(super) fn evaluated(app: &MaterialCraftApp, node: NodeId, id: &str, base: Option<BaseParameter>) -> Option<Value> {
     crate::cook::preview_ready(app)
@@ -94,6 +106,7 @@ fn actions(
     ];
     if driven {
         rows.push(Entry::new(Action::EditFunction, tr("Edit function")).icon(IconId::new("mc-edit-graph")).into());
+        rows.push(Entry::new(Action::Restore, tr("Use stored value")).into());
     }
     if let Some(input) = bound {
         rows.push(Entry::new(Action::EditInput, format!("{}: {input}", tr("Edit exposed input"))).icon(IconId::new("mc-edit-graph")).into());
@@ -118,6 +131,81 @@ fn actions(
     rows.push(Entry::separator().into());
     rows.push(Entry::new(Action::Reset, tr("Reset to default")).icon(IconId::new("mc-reset-color")).into());
     rows
+}
+
+/// A pinned graph can edit its own drivers without switching the active canvas.
+/// Never capture the active graph's cooked result for a different owner.
+pub(super) fn background(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    target: materialcraft_engine::GraphTarget,
+    node: &Node,
+    descriptor: &ParameterDescriptor,
+    base: Option<BaseParameter>,
+) -> bool {
+    let driver = function(node, &descriptor.id, base);
+    let owner = target.get(&app.session).ok();
+    let link = bound(node, &descriptor.id, base, owner);
+    let driven = driver.is_some() || link.is_some();
+    let label = tr(&descriptor.label);
+    let button_name = format!("{}: {}", tr("Parameter actions"), label);
+    let button = action_button("mc-menu", &button_name).show(ui);
+    let menu = Menu::new(button_name).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
+        let mut rows: Vec<MenuRow<Action>> = vec![Entry::new(Action::Empty, tr("Empty function")).into()];
+        if driven {
+            rows.push(Entry::new(Action::Restore, tr("Use stored value")).into());
+        } else {
+            rows.push(Entry::new(Action::Constant, tr("Constant value")).into());
+        }
+        if base.is_none()
+            && let Some(graph) = owner
+        {
+            let inputs: Vec<_> = graph
+                .exposed
+                .iter()
+                .filter(|input| ValueType::of(&input.default) == ValueType::of(&descriptor.default))
+                .map(|input| Entry::new(Action::Bind(input.id.clone()), input.label.clone()).into())
+                .collect();
+            if !inputs.is_empty() {
+                rows.push(MenuRow::Submenu(tr("Bind to input").into(), inputs));
+            }
+        }
+        rows.push(Entry::new(Action::Reset, tr("Reset to default")).into());
+        menu_rows(ui, &rows)
+    });
+    if let Some(picked) = menu.inner.flatten() {
+        let mut params = json!({"document":target.document,"graph":target.graph,"id":node.id,"param":descriptor.id,"base":base.is_some()});
+        let command = match picked {
+            Action::Bind(id) => {
+                params["input"] = json!(id);
+                "graph.node.bind"
+            }
+            Action::Restore => {
+                params["remove"] = json!(true);
+                "graph.node.function"
+            }
+            Action::Reset => "graph.node.reset",
+            Action::Empty | Action::Constant => {
+                params["mode"] = json!(if picked == Action::Empty { "empty" } else { "constant" });
+                "graph.node.function"
+            }
+            _ => return driven,
+        };
+        app.run(command, params);
+    }
+    if let Some(input) = link {
+        Text::new(format!("{} · {}", tr("Exposed input"), input)).show(ui);
+    }
+    if let Some(function) = driver {
+        super::function_card::editor(app, ui, target, node.id, &descriptor.id, function, Some(base.is_some()));
+    }
+    if driven {
+        let fallback = base.map(|p| p.value(&node.base));
+        let stored = fallback.as_ref().or_else(|| node.params.get(&descriptor.id)).unwrap_or(&descriptor.default);
+        super::display_value(ui, label, stored);
+        Text::new(tr("Stored value. Open this graph to evaluate the driver.")).role(TypeRole::Caption).show(ui);
+    }
+    driven
 }
 
 /// Compact trailing actions leave space for the translated caption at narrow dock widths.
@@ -159,7 +247,7 @@ pub(super) fn row(
     // A closed parameter menu needs neither its translated rows nor a scan
     // of every exposed input for the binding submenu.
     let graph = app.session.graph().ok().cloned();
-    let cooked = function.and_then(|_| evaluated(app, node.id, &descriptor.id, base));
+    let cooked = driven.then(|| evaluated(app, node.id, &descriptor.id, base)).flatten();
 
     // Keep the scripted request until its menu closes
     let request =
@@ -181,8 +269,8 @@ pub(super) fn row(
 
     // Unsaved base and driven values share the italic caption and asterisk
     let unsaved = super::caption::saved_node(app, node.id).is_some_and(|saved| match base {
-        Some(parameter) => parameter.value(&saved.base) != parameter.value(&node.base),
-        None => saved.params.get(&descriptor.id) != node.params.get(&descriptor.id),
+        Some(parameter) => base_changed(saved, node, parameter),
+        None => specific_changed(saved, node, &descriptor.id),
     });
     let actions_name = format!("{}: {}", tr("Parameter actions"), descriptor.label);
     let mut randomize_seed = false;
@@ -237,6 +325,17 @@ pub(super) fn row(
         });
     }
 
+    if driven {
+        if let Some(value) = &cooked {
+            super::display_value(ui, "Current value", value);
+        } else {
+            Text::new(tr("Current value unavailable")).role(TypeRole::Caption).show(ui);
+        }
+        let fallback = base.map(|p| p.value(&node.base));
+        if let Some(value) = fallback.as_ref().or_else(|| node.params.get(&descriptor.id)) {
+            super::display_value(ui, "Stored value", value);
+        }
+    }
     if randomize_seed {
         let seed = random_seed(node.id.0);
         crate::edit_commit::run_alone(app, "graph.node.base", json!({"id":node.id,"param":BaseParameter::RandomSeed.identifier(),"value":seed}));
@@ -282,6 +381,9 @@ fn run(app: &mut MaterialCraftApp, node: &Node, descriptor: &ParameterDescriptor
         Action::Expose => super::ExposeParameterDialog::open(app, node.id, &descriptor.id, &descriptor.label, evaluated),
         Action::Bind(input) => {
             app.run("graph.node.bind", json!({"id": node.id, "param": descriptor.id, "base": base.is_some(), "input": input}));
+        }
+        Action::Restore => {
+            app.run("graph.node.function", json!({"id":node.id,"param":descriptor.id,"base":base.is_some(),"remove":true}));
         }
         Action::Reset => {
             app.run("graph.node.reset", json!({"id": node.id, "param": descriptor.id, "base": base.is_some()}));

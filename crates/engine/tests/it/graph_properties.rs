@@ -19,6 +19,9 @@ fn graph_parent_dimensions_round_up_and_include_a_single_texel() {
     assert_eq!(session.graph().unwrap().size_px(), [1, 8192]);
 }
 
+#[path = "graph_property/interface.rs"]
+mod interface;
+
 #[path = "graph_property/history_preferences.rs"]
 mod history_preferences;
 

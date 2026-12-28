@@ -9,21 +9,14 @@ use materialcraft_engine::{AnnotationSelection, AnnotationTarget, GraphTab, Grap
 /// The inspector's explicit target while its title pin is set.
 #[derive(Clone)]
 pub(crate) enum PinnedProperties {
-    Graph {
-        tab: GraphTab,
-        /// Canvas at the last successful edit through this pin. A canvas edit or switch takes history back
-        history_canvas: Option<(GraphTarget, u64)>,
-    },
+    Graph { tab: GraphTab },
     Owner(GraphTab, OwnerProperties),
     Pattern(GraphTab, NodeId),
     Annotation(GraphTab, AnnotationTarget, AnnotationSelection),
     Folder(u64, String),
     Resource(u64, String),
     Package(u64),
-    View3d {
-        subject: crate::view3d::Subject,
-        material_index: usize,
-    },
+    View3d { subject: crate::view3d::Subject, material_index: usize },
 }
 
 impl PinnedProperties {
@@ -50,7 +43,7 @@ impl PinnedProperties {
         if app.inspected_graph.is_some() {
             return Some(match breadcrumb_properties::owner(app) {
                 Some(owner) => Self::Owner(graph, owner.clone()),
-                None => Self::Graph { tab: graph, history_canvas: None },
+                None => Self::Graph { tab: graph },
             });
         }
 
@@ -62,10 +55,13 @@ impl PinnedProperties {
             if let Some(node) = node_selection::inspected(&editor.selection, editor.inspected_node) {
                 return Some(Self::Owner(graph, OwnerProperties::Function { target: editor.command_target()?, node }));
             }
+            if let crate::function::FunctionTarget::GraphBase(parameter) = &editor.target {
+                return Some(Self::Owner(graph, OwnerProperties::GraphBase(*parameter)));
+            }
 
             return Some(match editor.node {
                 Some(owner) => Self::Owner(graph, OwnerProperties::Material(owner)),
-                None => Self::Graph { tab: graph, history_canvas: None },
+                None => Self::Graph { tab: graph },
             });
         }
 
@@ -78,13 +74,13 @@ impl PinnedProperties {
 
         Some(match node_selection::inspected(&app.session.selection, app.graph.inspected_node) {
             Some(id) => Self::Owner(graph, OwnerProperties::Material(id)),
-            None => Self::Graph { tab: graph, history_canvas: None },
+            None => Self::Graph { tab: graph },
         })
     }
 
     pub(super) fn label(&self, app: &MaterialCraftApp) -> Option<String> {
         Some(match self {
-            Self::Graph { tab, .. } => tab.target.get(&app.session).ok()?.name.clone(),
+            Self::Graph { tab } => tab.target.get(&app.session).ok()?.name.clone(),
             Self::Owner(tab, owner) => owner.label(tab.target.get(&app.session).ok()?)?,
             Self::Pattern(tab, owner) => {
                 pattern_graph(tab.target.get(&app.session).ok()?, *owner)?;
@@ -100,7 +96,7 @@ impl PinnedProperties {
 
     pub(super) fn show(&self, app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         match self {
-            Self::Graph { tab, .. } => inspect(app, ui, tab.target, |app, ui| graph::show(app, ui, tab.target)),
+            Self::Graph { tab } => inspect(app, ui, tab.target, |app, ui| graph::show(app, ui, tab.target)),
             Self::Owner(tab, owner) => owner.show(app, ui, tab.target),
             Self::Pattern(tab, owner) => crate::pattern::properties::show_at(app, ui, tab.target, *owner, None),
             Self::Annotation(tab, canvas, selection) => inspect(app, ui, (tab.target, canvas, format!("{selection:?}")), |app, ui| {
@@ -120,6 +116,7 @@ pub(crate) fn is_pinned(app: &MaterialCraftApp) -> bool {
 
 pub(crate) fn toggle_pin(app: &mut MaterialCraftApp) -> bool {
     crate::edit_commit::flush_pending_text(app);
+    app.pinned_history_canvas = None;
     if app.pinned_properties.take().is_none() {
         app.pinned_properties = PinnedProperties::capture(app);
     }
@@ -132,7 +129,7 @@ pub(crate) fn refresh_pin(app: &mut MaterialCraftApp, command: &str) {
 
     let graph_only = matches!(pin, PinnedProperties::Graph { .. });
     match &mut pin {
-        PinnedProperties::Graph { tab, .. } | PinnedProperties::Owner(tab, _) | PinnedProperties::Annotation(tab, _, _) | PinnedProperties::Pattern(tab, _) => {
+        PinnedProperties::Graph { tab } | PinnedProperties::Owner(tab, _) | PinnedProperties::Annotation(tab, _, _) | PinnedProperties::Pattern(tab, _) => {
             if command == "file.reload" && tab.target.document == app.session.document_id {
                 // Only a graph path identifies a target across reloads
                 if !graph_only {

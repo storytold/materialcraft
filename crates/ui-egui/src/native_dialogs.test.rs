@@ -635,3 +635,21 @@ fn a_browser_svg_pick_rejects_a_bitmap_without_editing_the_graph() {
     assert_eq!(app.session.graph().unwrap().nodes.len(), nodes);
     assert!(app.status.contains("Choose an SVG file"));
 }
+
+#[test]
+fn an_answer_cannot_replace_a_new_asset_that_reused_the_old_name() {
+    use materialcraft_engine::core::{Resource, ResourceBytes};
+    let (mut app, files) = scripted();
+    let file = |width| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="6"/>"#).into_bytes();
+    let resource = Resource::new("Ink", "ink.svg", ResourceBytes::new(file(8)));
+    app.session.pkg.resources.push(resource.clone());
+    let document = app.session.document_id;
+    ask(&mut app, PickRequest::open("import"), Then::ReplaceResource { document, resource: Box::new(resource) });
+    let current = ResourceBytes::new(file(16));
+    app.session.pkg.resources.clear();
+    app.session.pkg.resources.push(Resource::new("Ink", "ink.svg", current.clone()));
+
+    answer_all(&mut app, &files, Picked::Contents(vec![("later.svg".into(), file(32))]));
+
+    assert_eq!(app.session.pkg.resource("Ink").unwrap().bytes, current);
+}

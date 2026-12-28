@@ -30,6 +30,9 @@ pub struct Node {
     pub functions: BTreeMap<String, crate::FunctionGraph>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub input_values: BTreeMap<String, crate::ValueType>,
+    /// Explicitly shown (true) and omitted (false) image slots. Other indices follow the wires.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub image_inputs: BTreeMap<u8, bool>,
     /// Absent on legacy nodes, which derive their usage from the catalog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port_metadata: Option<std::sync::Arc<crate::GraphPortMetadata>>,
@@ -53,6 +56,7 @@ impl Node {
             bindings: BTreeMap::new(),
             functions: BTreeMap::new(),
             input_values: BTreeMap::new(),
+            image_inputs: BTreeMap::new(),
             port_metadata: None,
             base: BaseParameters::default(),
             disabled: false,

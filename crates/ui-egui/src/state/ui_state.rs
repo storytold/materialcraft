@@ -60,7 +60,20 @@ pub struct UiState {
     pub new_graph_linked: bool,
     /// The category of templates shown; `None` lists them all
     #[serde(skip)]
-    pub new_graph_category: Option<materialcraft_engine::core::GraphKind>,
+    pub new_graph_category: Option<String>,
+    #[serde(skip)]
+    pub new_graph_source: Option<&'static str>,
+    #[serde(skip)]
+    pub new_graph_grouping: Option<&'static str>,
+    #[serde(skip)]
+    pub new_graph_initial_focus: bool,
+    /// Visible template pictures still cooking or waiting for upload.
+    #[serde(skip)]
+    pub new_graph_previews_pending: usize,
+    pub new_graph_list: bool,
+    /// Accepted fields while the dialog edits the visible values
+    #[serde(skip)]
+    pub(crate) new_graph_before: Option<crate::new_graph_dialog::NewGraph>,
     /// The package a new graph goes in; `None` is a new package
     #[serde(skip)]
     pub new_graph_package: Option<u64>,
@@ -112,12 +125,18 @@ impl Default for UiState {
             library_reveal: None,
             recent: Vec::new(),
             new_graph_kind: materialcraft_engine::core::GraphKind::Material,
-            new_graph_template: "pbr".into(),
-            new_graph_name: "New_graph".into(),
-            new_graph_size: materialcraft_engine::core::DEFAULT_PARENT_SIZE,
-            new_graph_height: materialcraft_engine::core::DEFAULT_PARENT_SIZE,
+            new_graph_template: "layered".into(),
+            new_graph_name: String::new(),
+            new_graph_size: 128,
+            new_graph_height: 128,
             new_graph_linked: true,
             new_graph_category: None,
+            new_graph_source: None,
+            new_graph_grouping: None,
+            new_graph_initial_focus: false,
+            new_graph_previews_pending: 0,
+            new_graph_list: false,
+            new_graph_before: None,
             new_graph_package: None,
             export: crate::export::ExportSettings::default(),
             export_tab: crate::export::ExportTab::default(),

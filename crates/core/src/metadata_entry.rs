@@ -13,8 +13,13 @@ pub struct MetadataEntry {
 }
 
 impl MetadataEntry {
+    /// Path of a package asset, excluding ordinary text and standalone URLs.
+    pub fn resource_path(&self) -> Option<&str> {
+        (self.kind == MetadataKind::Url && !self.value.is_empty() && !self.value.contains("://")).then_some(self.value.as_str())
+    }
+
     /// Package dependency for a resource URL, as stored by the SBS writer.
     pub fn dependency(&self) -> Option<&str> {
-        (self.kind == MetadataKind::Url && !self.value.is_empty() && !self.value.contains("://") && !self.package.is_empty()).then_some(self.package.as_str())
+        (self.resource_path().is_some() && !self.package.is_empty()).then_some(self.package.as_str())
     }
 }

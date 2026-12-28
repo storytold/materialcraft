@@ -1,7 +1,8 @@
-use super::section;
+use super::{graph_port::metadata_table, section};
 use crate::edit_commit::commit_only;
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::display::Text;
 use craft_ui::pickers::Select;
 use craft_ui::text::TextField;
 use materialcraft_engine::GraphTarget;
@@ -46,6 +47,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
         if let Some(current) = graph_type {
             super::graph::physical_size(app, ui, target);
             show_type(app, ui, target, current.clone());
+            let events = super::caption::checkbox(ui, tr("Allow publication as a material"), !graph.exclude_from_publication, true);
+            let _ = crate::edit_commit::send(
+                app,
+                &events,
+                "graph.attributes",
+                |allow| json!({"document":target.document,"graph":target.graph,"allowPublication":allow}),
+            );
         }
         let events = crate::properties::caption::checkbox(ui, tr("Include in Library scans"), listed, true);
         let _ = crate::edit_commit::send(
@@ -55,6 +63,90 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
             |listed| json!({"document": target.document, "graph": target.graph, "hideInLibrary": !listed}),
         );
     });
+    metadata_table::section(app, ui, metadata_table::Owner::Graph(target));
+    section(ui, "graph-presentation", tr("Graph appearance"), |ui| {
+        if !function {
+            material_model(app, ui, target, &graph.material_model);
+        }
+        icon(app, ui, target, &graph.icon);
+    });
+    section(ui, "graph-template", tr("New project template"), |ui| {
+        let template = &graph.template;
+        let events = super::caption::checkbox(ui, tr("Offer in New while this package is open"), template.enabled, true);
+        let _ = crate::edit_commit::send(
+            app,
+            &events,
+            "graph.attributes",
+            |enabled| json!({"document":target.document,"graph":target.graph,"template":{"enabled":enabled}}),
+        );
+        if template.enabled {
+            for (key, label, text) in [("category", "Template category", &template.category), ("description", "Template description", &template.description)] {
+                let _ = super::caption::field(ui, tr(label)).id_salt(("template", key)).show(ui, |ui, _| {
+                    let mut field = TextField::new(tr(label), Bind::given(text.clone())).sizing(Sizing::FillWidth);
+                    if key == "description" {
+                        field = field.lines(3);
+                    }
+                    let events = field.show(ui).events;
+                    let _ =
+                        commit_only(app, &events, "graph.attributes", |text| json!({"document":target.document, "graph":target.graph, "template":{key:text}}));
+                });
+            }
+            Text::new(tr("New copies include their own dependencies and stay separate from this graph.")).show(ui);
+        }
+    });
+}
+
+fn material_model(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, current: &str) {
+    use materialcraft_engine::geom::view::{PARAMETERS, Shader};
+    let mut entries = vec![Entry::new(String::new(), tr("Use view shader"))];
+    entries.extend(Shader::ALL.iter().map(|shader| Entry::new(shader.id().to_owned(), tr(shader.label()))));
+    let model = Shader::from_id(current);
+    if !current.is_empty() && model.is_none() {
+        entries.push(Entry::new(current.to_owned(), current.to_owned()));
+        Text::new(tr("Unknown model. The 3D view shader is used until you choose a supported model.")).show(ui);
+    }
+    let events = super::picker_field(
+        ui,
+        |ui| super::caption::field(ui, tr("Material model")).id_salt("materialModel"),
+        || Select::new(tr("Material model"), Bind::given(current.to_owned()), &entries),
+    );
+    let _ =
+        crate::edit_commit::send(app, &events, "graph.attributes", |model| json!({"document":target.document, "graph":target.graph, "materialModel":model}));
+    if let Some(model) = model {
+        let channels: Vec<_> = PARAMETERS.iter().filter(|p| p.applies_to(model) && p.usage.is_some()).map(|p| tr(p.label)).collect();
+        let hint = if channels.is_empty() {
+            tr("This model uses no image channels.").to_owned()
+        } else {
+            crate::i18n::trf("Image channels · {channels}", &[("channels", &channels.join(", "))])
+        };
+        Text::new(hint).show(ui);
+        if !app.session.view3d.follow_graph_model {
+            Text::new(tr("The default 3D material currently overrides the graph model.")).show(ui);
+        }
+    }
+}
+
+fn icon(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, current: &str) {
+    use materialcraft_engine::formats::{ResourceKind, resource_kind};
+    let Ok(package) = target.package(&app.session) else { return };
+    let mut entries = vec![Entry::new(String::new(), tr("Default icon"))];
+    let mut found = current.is_empty();
+    for resource in &package.resources {
+        if !resource.bytes.is_empty() && matches!(resource_kind(&resource.file), ResourceKind::Bitmap | ResourceKind::Svg) {
+            found |= current == resource.name;
+            entries.push(Entry::new(resource.name.clone(), resource.sbs_path()));
+        }
+    }
+    if !found {
+        entries.push(Entry::new(current.to_owned(), current.to_owned()));
+        Text::new(tr("Graph icon unavailable. Choose an image in this package.")).show(ui);
+    }
+    let events = super::picker_field(
+        ui,
+        |ui| super::caption::field(ui, tr("Graph icon")).id_salt("icon"),
+        || Select::new(tr("Graph icon"), Bind::given(current.to_owned()), &entries),
+    );
+    let _ = crate::edit_commit::send(app, &events, "graph.attributes", |icon| json!({"document":target.document, "graph":target.graph, "icon":icon}));
 }
 
 /// The graph type picker. A type this version does not know stays selected under its id.

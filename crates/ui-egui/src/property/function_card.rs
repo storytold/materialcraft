@@ -19,13 +19,31 @@ use serde_json::json;
 /// separate text editor with Apply and Revert. Text under edit lives in `app.function_json`, one
 /// draft per graph, node and parameter, until it is applied or reverted; Apply and Revert act on the shown draft only.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, param: &str, function: &FunctionGraph) {
-    let key = (materialcraft_engine::GraphTarget::active(&app.session), node, param.to_owned());
+    show_at(app, ui, materialcraft_engine::GraphTarget::active(&app.session), node, param, function);
+}
+
+pub(super) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: materialcraft_engine::GraphTarget, node: NodeId, param: &str, function: &FunctionGraph) {
+    editor(app, ui, target, node, param, function, None);
+}
+
+pub(super) fn editor(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    target: materialcraft_engine::GraphTarget,
+    node: NodeId,
+    param: &str,
+    function: &FunctionGraph,
+    driver: Option<bool>,
+) {
+    let key = (target, node, driver.map_or_else(|| param.to_owned(), |base| format!("driver-{base}-{param}")));
     let title = tr("Edit function as text");
     let editor = ui.scope_id().with(("function-source", &key));
     let mut open = ui.data(|d| d.get_temp::<bool>(editor)).unwrap_or_default();
     let mut anchor = None;
     Row::new().show(ui, |ui, _| {
-        if Button::new(tr("Edit function graph...")).icon(IconId::new("mc-edit-graph")).variant(Variant::PRIMARY).show(ui).clicked() {
+        if target == materialcraft_engine::GraphTarget::active(&app.session)
+            && Button::new(tr("Edit function graph...")).icon(IconId::new("mc-edit-graph")).variant(Variant::PRIMARY).show(ui).clicked()
+        {
             crate::graph::subgraph_navigation::open_function(app, node, crate::function::FunctionTarget::Parameter(param.to_string()));
         }
         let button = crate::toolbar::option_button(IconSpec::svg(IconId::new("code"))).label(title).tooltip(title).popup(PopupKind::Dialog).show(ui).response;
@@ -51,9 +69,18 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, param:
         if apply {
             match serde_json::from_str::<FunctionGraph>(&text) {
                 Ok(graph) => {
-                    let value = serde_json::to_value(Value::Function(Box::new(graph))).unwrap_or_default();
-                    app.run("graph.node.param", json!({"id": node.0, "param": param, "value": value}));
-                    app.function_json.remove(&key);
+                    let applied = if let Some(base) = driver {
+                        app.run(
+                            "graph.node.function",
+                            json!({"document":target.document,"graph":target.graph,"id":node,"param":param,"base":base,"function":graph}),
+                        )
+                    } else {
+                        let value = Value::Function(Box::new(graph));
+                        app.run("graph.node.param", json!({"document":target.document,"graph":target.graph,"id": node.0, "param": param, "value": value}))
+                    };
+                    if applied.is_some() {
+                        app.function_json.remove(&key);
+                    }
                 }
                 Err(error) => app.toast(format!("{}: {error}", tr("Bad function")), true),
             }

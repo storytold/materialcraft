@@ -316,8 +316,8 @@ const MAX_DEPTH: usize = 6;
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_FILES: usize = 2048;
 
-/// Every library package as a stable `sbs://` path, sorted: the files under the asset folder
-/// (resource folders skipped), or the bundled packages when there is no folder
+/// Every node library package as a sorted `sbs://` path. The app's graph starters have a
+/// separate catalog. When there is no library folder, use the bundled packages.
 pub fn files() -> Vec<String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -355,6 +355,11 @@ fn scan(directory: &std::path::Path, prefix: &str, depth: usize, found: &mut BTr
 
         // Skip symlinks during discovery and validate the canonical target on read
         if kind.is_dir() && depth < MAX_DEPTH && !name.ends_with(".resources") && !name.starts_with('.') {
+            // A user library may have its own folder with this name
+            if depth == 0 && name == "starters" && is_app_asset(&directory.join(name)) {
+                continue;
+            }
+
             scan(&directory.join(name), &format!("{prefix}{name}/"), depth + 1, found);
         } else if kind.is_file()
             && !name.rsplit_once('.').is_some_and(|(stem, extension)| extension.eq_ignore_ascii_case("sbs") && archives.contains(stem))
@@ -427,6 +432,34 @@ mod tests {
         scan(directory.path(), "", 0, &mut aliases);
 
         assert!(aliases.contains("sbs://b.sbs"));
+    }
+
+    #[test]
+    fn app_starters_stay_out_of_the_disk_and_embedded_node_libraries() {
+        let root = source_assets().join("sbs");
+        let mut starters = std::fs::read_dir(root.join("starters")).unwrap();
+        assert!(starters.any(|entry| entry.unwrap().path().extension().is_some_and(|ext| ext == crate::project::EXT)));
+        let mut aliases = BTreeSet::new();
+
+        scan(&root, "", 0, &mut aliases);
+
+        assert!(aliases.contains("sbs://functions.sbs"));
+        assert!(!aliases.iter().any(|uri| uri.starts_with("sbs://starters/")));
+        assert!(!BUNDLED.iter().any(|uri| uri.starts_with("sbs://starters/")));
+        assert!(!EMBEDDED_ASSETS.iter().any(|(path, _, _)| path.starts_with("starters/")));
+    }
+
+    #[test]
+    fn a_user_library_can_still_supply_a_package_under_starters() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("starters");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("custom.mcraft"), b"package").unwrap();
+        let mut aliases = BTreeSet::new();
+
+        scan(directory.path(), "", 0, &mut aliases);
+
+        assert!(aliases.contains("sbs://starters/custom.sbs"));
     }
 
     /// The shipped fallback preserves the exact SBS and resource bytes.

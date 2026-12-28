@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, Weak};
 
-use craft_texture::Image;
+use craft_texture::{Image, Kind};
 use materialcraft_core::{GraphData, MaterialChannel, NodeId, Package};
 use materialcraft_eval::NodeOutput;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,7 @@ struct Binding {
     channel: MaterialChannel,
     source: MaterialSource,
     port: Option<usize>,
+    mask: &'static str,
 }
 
 /// Only the graph topology and assignments determine ports. Images and their cook keys are read live.
@@ -30,6 +32,13 @@ pub(crate) struct MaterialBindings {
 }
 
 impl MaterialPreview {
+    /// The declared shader of the graph that supplies the panel's material.
+    pub fn graph_model(&self, package: &Package) -> Option<materialcraft_geom::view::Shader> {
+        let index = self.graph.or_else(|| self.channels.values().next().map(|source| source.graph))?;
+        let graph = package.graphs.get(index).filter(|graph| graph.function.is_none())?;
+        materialcraft_geom::view::Shader::from_id(&graph.material_model)
+    }
+
     pub fn for_graph(package: &Package, graph: usize) -> Self {
         Self { graph: package.graphs.get(graph).filter(|graph| graph.function.is_none()).map(|_| graph), channels: BTreeMap::new() }
     }
@@ -41,10 +50,14 @@ impl MaterialPreview {
         {
             for node in graph.nodes.iter().filter(|node| node.def == "output") {
                 let source = MaterialSource { graph: index, node: node.id, port: "output".into() };
-                if let Some(channel) = MaterialChannel::from_id(materialcraft_eval::output_usage(node))
-                    && source.is_image(package)
-                {
-                    sources.entry(channel).or_insert(source);
+                if source.is_image(package) {
+                    for usage in node.usage_bindings() {
+                        if let Some(channel) = MaterialChannel::from_id(&usage.name)
+                            && MaterialSource::component_mask(&usage).is_some()
+                        {
+                            sources.entry(channel).or_insert_with(|| source.clone());
+                        }
+                    }
                 }
             }
         }
@@ -62,6 +75,79 @@ impl MaterialPreview {
         for source in self.channels.values_mut() {
             if source.graph > graph {
                 source.graph -= 1;
+            }
+        }
+    }
+}
+
+fn mask_for(source: &MaterialSource, package: &Package, channel: MaterialChannel) -> &'static str {
+    source.usage(package, channel).as_ref().and_then(MaterialSource::component_mask).unwrap_or("RGBA")
+}
+
+/// Keep the full source available for 2D, exports and assignments to other channels.
+fn extract(image: &Image, mask: &str, cancel: Option<&AtomicBool>) -> Option<NodeOutput> {
+    let kind = if mask.len() == 1 { Kind::Gray } else { Kind::Color };
+    let component = "RGBA".find(mask)?;
+    let mut samples = Vec::new();
+    let pixels = (image.width() as usize).checked_mul(image.height() as usize)?;
+    samples.try_reserve_exact(pixels.checked_mul(if kind == Kind::Gray { 1 } else { 4 })?).ok()?;
+    for y in 0..i64::from(image.height()) {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return None;
+        }
+        for x in 0..i64::from(image.width()) {
+            let pixel = image.get(x, y, false);
+            if kind == Kind::Gray {
+                samples.push(pixel[component]);
+            } else {
+                samples.extend_from_slice(&[pixel[0], pixel[1], if mask == "RGB" { pixel[2] } else { 0.0 }, 1.0]);
+            }
+        }
+    }
+    let image = Image::from_data(image.width(), image.height(), kind, samples, &craft_texture::Limits::default()).ok()?;
+    Some(NodeOutput::Image(image))
+}
+
+fn channel_plane<'a>(cooked: &'a materialcraft_eval::Cooked, node: NodeId, port: usize, mask: &'static str) -> Option<&'a NodeOutput> {
+    let output = cooked.nodes.get(&node)?.outputs.get(port)?;
+    if mask == "RGBA" {
+        return Some(output);
+    }
+    let plane = cooked.material_planes.get(&(node, mask))?;
+    if let Some(ready) = plane.get() {
+        return ready.as_ref();
+    }
+    let image = output.as_image()?;
+    plane.get_or_init(|| extract(image, mask, None)).as_ref()
+}
+
+/// Prepare the first automatic assignments in the worker. A later explicit choice can use
+/// another output without cooking the graph again. Repeated usages share the same plane.
+pub(crate) fn prepare_planes(package: &Package, graph: usize, cooked: &mut materialcraft_eval::Cooked, material: bool, cancel: Option<&AtomicBool>) {
+    if cooked.cancelled {
+        return;
+    }
+    let Some(graph) = package.graphs.get(graph) else {
+        return;
+    };
+    let mut assigned = BTreeSet::new();
+    for node in graph.nodes.iter().filter(|node| node.def == "output") {
+        for usage in node.usage_bindings() {
+            let Some(channel) = MaterialChannel::from_id(&usage.name) else { continue };
+            let Some(mask) = MaterialSource::component_mask(&usage) else { continue };
+            let active = material && assigned.insert(channel);
+            if mask != "RGBA" {
+                let plane = cooked.material_planes.entry((node.id, mask)).or_default();
+                if active
+                    && plane.get().is_none()
+                    && let Some(image) = cooked.nodes.get(&node.id).and_then(|n| n.outputs.first()).and_then(NodeOutput::as_image)
+                {
+                    plane.get_or_init(|| extract(image, mask, cancel));
+                    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                        cooked.cancelled = true;
+                        return;
+                    }
+                }
             }
         }
     }
@@ -87,7 +173,8 @@ impl Session {
             .into_iter()
             .map(|(channel, source)| {
                 let port = source.port_index(&self.pkg);
-                Binding { channel, source, port }
+                let mask = mask_for(&source, &self.pkg, channel);
+                Binding { channel, source, port, mask }
             })
             .collect();
         *held = Some(MaterialBindings {
@@ -108,6 +195,11 @@ impl Session {
     /// Apply the physical scale of the material displayed by a particular view.
     pub fn rendered_view3d_for(&self, material: &MaterialPreview, package: &Package) -> crate::View3d {
         let mut view = self.view3d.clone();
+        if view.follow_graph_model
+            && let Some(model) = material.graph_model(package)
+        {
+            view.shader = model;
+        }
         if !view.physical_size {
             return view;
         }
@@ -184,6 +276,11 @@ impl Session {
         cooked.nodes.get(&source.node)?.outputs.get(port)
     }
 
+    /// Material view of this port, with its channel-specific component mask applied.
+    pub fn channel_output(&self, channel: MaterialChannel, source: &MaterialSource) -> Option<&NodeOutput> {
+        channel_plane(self.preview_cooked(source.graph)?, source.node, source.port_index(&self.pkg)?, mask_for(source, &self.pkg, channel))
+    }
+
     /// Last published preview for a graph in the active package, including additional displayed graphs.
     pub fn preview_cooked(&self, graph: usize) -> Option<&materialcraft_eval::Cooked> {
         if self.cooked_graph == Some(graph) { Some(&self.cooked) } else { self.material_cooked.get(&graph) }
@@ -195,7 +292,7 @@ impl Session {
             .iter()
             .filter_map(|binding| {
                 let cooked = self.preview_cooked(binding.source.graph)?;
-                Some((binding.channel.id(), cooked.image(binding.source.node, binding.port?)?))
+                Some((binding.channel.id(), channel_plane(cooked, binding.source.node, binding.port?, binding.mask)?.as_image()?))
             })
             .collect()
     }
@@ -205,13 +302,13 @@ impl Session {
         self.material_bindings().iter().filter(|binding| binding.source.graph == graph).map(|binding| binding.source.node).collect()
     }
 
-    /// Assigned image channels without downloading any device-backed pixels
+    /// Unmasked channels retain the original device-backed pixels.
     pub fn material_outputs(&self) -> Vec<(&'static str, &NodeOutput)> {
         self.material_bindings()
             .iter()
             .filter_map(|binding| {
                 let cooked = self.preview_cooked(binding.source.graph)?;
-                let output = cooked.nodes.get(&binding.source.node)?.outputs.get(binding.port?)?;
+                let output = channel_plane(cooked, binding.source.node, binding.port?, binding.mask)?;
                 output.image_info()?;
                 Some((binding.channel.id(), output))
             })
@@ -220,13 +317,17 @@ impl Session {
 
     /// A source's identity, selected port and cooked content
     pub fn material_source_key(&self, source: &MaterialSource) -> u64 {
-        self.source_key_at(source, source.port_index(&self.pkg))
+        self.source_key_at(source, source.port_index(&self.pkg), "RGBA")
     }
 
-    fn source_key_at(&self, source: &MaterialSource, port: Option<usize>) -> u64 {
+    pub fn channel_source_key(&self, channel: MaterialChannel, source: &MaterialSource) -> u64 {
+        self.source_key_at(source, source.port_index(&self.pkg), mask_for(source, &self.pkg, channel))
+    }
+
+    fn source_key_at(&self, source: &MaterialSource, port: Option<usize>, mask: &str) -> u64 {
         let result = self.preview_cooked(source.graph).and_then(|cooked| cooked.nodes.get(&source.node));
         let mut hash = std::collections::hash_map::DefaultHasher::new();
-        (source, port, result.map(|result| result.key)).hash(&mut hash);
+        (source, port, mask, result.map(|result| result.key)).hash(&mut hash);
         hash.finish()
     }
 
@@ -234,14 +335,14 @@ impl Session {
     pub fn material_channel_key(&self, channel: MaterialChannel) -> Option<u64> {
         let bindings = self.material_bindings();
         let binding = bindings.iter().find(|binding| binding.channel == channel)?;
-        Some(self.source_key_at(&binding.source, binding.port))
+        Some(self.source_key_at(&binding.source, binding.port, binding.mask))
     }
 
     /// Assignment and cooked content both invalidate the rendered preview
     pub fn material_key(&self) -> u64 {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         for binding in self.material_bindings().iter() {
-            (binding.channel, self.source_key_at(&binding.source, binding.port)).hash(&mut hash);
+            (binding.channel, self.source_key_at(&binding.source, binding.port, binding.mask)).hash(&mut hash);
         }
         hash.finish()
     }

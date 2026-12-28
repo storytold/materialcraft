@@ -57,7 +57,7 @@ pub(crate) enum Command {
     ///
     /// The script is JSON: [{"id", "params"}, ...] or {"open": <input>, "steps": [...], "save": <out.sbs>}.
     Batch(BatchArgs),
-    /// A new package with one graph from a template (empty, pbr, atomics)
+    /// A new package, optionally with a graph from the starter catalog
     New(NewArgs),
     /// Print the published outputs, sizes and means for a material, or an authoring graph inspection
     #[command(after_help = INPUTS)]
@@ -191,8 +191,8 @@ pub(crate) struct BatchArgs {
 
 /// `new`'s template, one the engine makes.
 fn template(s: &str) -> Result<String, UnknownTemplate> {
-    let known: Vec<&'static str> = materialcraft_engine::samples::TEMPLATES.iter().map(|(id, _)| *id).collect();
-    if known.contains(&s) { Ok(s.to_string()) } else { Err(UnknownTemplate { name: s.to_string(), known }) }
+    let known: Vec<&'static str> = materialcraft_engine::samples::STARTERS.iter().map(|card| card.id).collect();
+    if materialcraft_engine::samples::starter(s).is_some() { Ok(s.to_string()) } else { Err(UnknownTemplate { name: s.to_string(), known }) }
 }
 
 #[derive(Debug, PartialEq, thiserror::Error)]
@@ -204,7 +204,7 @@ pub(crate) struct UnknownTemplate {
 
 #[derive(Args, Debug)]
 pub(crate) struct NewArgs {
-    /// The template: empty, pbr or atomics
+    /// A material from graph.templates, or the function and package actions
     #[arg(value_name = "TEMPLATE", value_parser = template)]
     pub(crate) template: String,
     #[arg(value_name = "OUT.SBS")]

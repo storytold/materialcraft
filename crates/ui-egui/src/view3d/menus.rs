@@ -268,7 +268,7 @@ fn material_menu(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, parts: &
 /// A shader in a material's submenu: one with height opens its techniques, the mesh information
 /// shader opens what it can show
 fn shader_item(app: &mut MaterialCraftApp, ui: &mut Ui, shader: Shader, index: usize) {
-    let view = &app.session.view3d;
+    let view = &super::material_view(app);
     let selected = index.checked_sub(1).and_then(|slot| view.materials.get(slot)).map_or(view.shader, |added| added.shader);
     let (current, technique, mesh_info) = (selected == shader, view.technique, view.mesh_info);
     let label = if shader == Shader::default() { format!("{} [{}]", tr(shader.label()), tr("Default")) } else { tr(shader.label()).to_string() };

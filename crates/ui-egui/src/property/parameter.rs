@@ -1,6 +1,7 @@
 //! The literal editor of one node parameter, a framework control per value type. Every edit goes through
 //! `edit_commit::send`, so one gesture is one undo step.
 
+mod curve_controls;
 use super::caption::{caption, line, marked};
 use crate::toolbar::dropdown::Picker as _;
 use crate::view3d::property_colors::{self, Channels};
@@ -20,6 +21,7 @@ use craft_ui::runtime::env::UnitKind;
 use craft_ui::text::TextField;
 use craft_ui::value_drag::{AngleDial, AngleOrientation};
 use egui::Ui;
+use materialcraft_engine::GraphTarget;
 use materialcraft_engine::core::{Curve, CurvePoint, Gradient, GradientKey, NodeId, Value};
 use materialcraft_engine::nodes::ParameterDefinition;
 use serde_json::{Value as JsonValue, json};
@@ -47,6 +49,12 @@ fn send<T: Clone>(app: &mut MaterialCraftApp, out: Sender<'_>, events: &EditEven
 /// position, or, when the edit kept the count (a drag), a saved point no shown point sits on, in order, so a point
 /// dragged past its neighbours keeps its own. An added point gets none.
 fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
+    let proposed = match_points(saved, shown, level);
+    let locked = saved.points.iter().filter(|point| point.locked);
+    if proposed.points.iter().filter(|point| point.locked).eq(locked) { proposed } else { saved.clone() }
+}
+
+fn match_points(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
     let position = |point: &CurvePoint| [point.x * level, point.y * level];
     let moved = |point: &CurvePoint, [x, y]: [f32; 2]| CurvePoint {
         x: if point.x * level == x { point.x } else { x / level },
@@ -337,6 +345,14 @@ pub(crate) fn soft_track(
     })
 }
 
+fn controller(app: &MaterialCraftApp, target: GraphTarget, node: NodeId, id: &str) -> Option<Value> {
+    let owner = target.get(&app.session).ok()?.node(node).ok()?;
+    if owner.functions.contains_key(id) || owner.bindings.contains_key(id) {
+        return (target == GraphTarget::active(&app.session)).then(|| super::parameter_control::evaluated(app, node, id, None)).flatten();
+    }
+    owner.params.get(id).or_else(|| materialcraft_engine::nodes::find(&owner.def)?.param(id).map(|p| &p.default)).cloned()
+}
+
 /// The literal editor of a parameter as the parameter's row shows it: its caption above its control, italic with a
 /// trailing " *" while `unsaved`, and `actions` at the caption line's end.
 pub(super) fn param_row(
@@ -349,10 +365,29 @@ pub(super) fn param_row(
     unsaved: bool,
     actions: Actions<'_>,
 ) {
+    param_row_at(app, ui, GraphTarget::active(&app.session), node, definition, parameter, current, unsaved, actions);
+}
+
+pub(super) fn param_row_at(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    target: GraphTarget,
+    node: NodeId,
+    definition: &str,
+    parameter: &ParameterDefinition,
+    current: &Value,
+    unsaved: bool,
+    actions: Actions<'_>,
+) {
     let mut out = |app: &mut MaterialCraftApp, events: &EditEvents<JsonValue>| {
-        let _ = crate::edit_commit::send(app, events, "graph.node.param", |shown| json!({"id": node.0, "param": parameter.id, "value": shown}));
+        let _ = crate::edit_commit::send(
+            app,
+            events,
+            "graph.node.param",
+            |shown| json!({"document":target.document,"graph":target.graph,"id": node.0, "param": parameter.id, "value": shown}),
+        );
     };
-    if let Some(owner) = app.session.graph().ok().and_then(|graph| graph.node(node).ok()) {
+    if let Some(owner) = target.get(&app.session).ok().and_then(|graph| graph.node(node).ok()) {
         let label = tr(parameter.label);
         if let Some(choices) = parameter.modes.or_else(|| (parameter.id == "color_mode").then_some(["Color", "Grayscale"]))
             && let Value::Bool(color) = current
@@ -365,12 +400,7 @@ pub(super) fn param_row(
             return;
         }
 
-        let grayscale = !owner
-            .params
-            .get("color_mode")
-            .or_else(|| materialcraft_engine::nodes::find(&owner.def)?.param("color_mode").map(|p| &p.default))
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
+        let grayscale = controller(app, target, node, "color_mode").as_ref().and_then(Value::as_bool) == Some(false);
         let gray = match (owner.def.as_str(), parameter.id) {
             ("input_grayscale", "default") => current.as_vec4().map(|rgba| rgba[0]),
             ("uniform", "color") | ("text", "background" | "font_color") | ("svg" | "fx_map", "background") if grayscale => {
@@ -382,23 +412,41 @@ pub(super) fn param_row(
         };
         if let Some(level) = gray {
             line(ui, |ui| caption(ui, label, unsaved), actions);
-            let events = property_colors::grayscale(app, ui, (node, parameter.id), label, level);
+            let events = property_colors::grayscale(app, ui, (target, node, parameter.id), label, level);
             send(app, &mut out, &events, |v| match current {
                 Value::Float(_) => json!(v),
                 _ if *v == level => json!(current.as_vec4()),
-                _ => json!([v, v, v, 1.0]),
+                // Editing a scalar gray source authors an opaque level. Compositing
+                // colors retain the opacity of their stored fallback.
+                _ if matches!(definition, "uniform" | "input_grayscale") => json!([v, v, v, 1.0]),
+                _ => json!([v, v, v, current.as_vec4().map_or(1.0, |c| c[3])]),
             });
             return;
         }
     }
     let numeric_limits = materialcraft_engine::nodes::numeric_limits(definition, parameter).unwrap_or((f32::MIN, f32::MAX));
-    param_row_with(app, ui, node, parameter, current, unsaved, numeric_limits, &mut out, actions);
+    literal_at(app, ui, target, node, parameter, current, unsaved, numeric_limits, &mut out, actions);
 }
 
 /// `param_row` with the edits handed to `out`: the FX-Map's node parameters share the material node's rows.
 pub(crate) fn param_row_with(
     app: &mut MaterialCraftApp,
     ui: &mut Ui,
+    node: NodeId,
+    parameter: &ParameterDefinition,
+    current: &Value,
+    unsaved: bool,
+    numeric_limits: (f32, f32),
+    out: Sender<'_>,
+    actions: Actions<'_>,
+) {
+    literal_at(app, ui, GraphTarget::active(&app.session), node, parameter, current, unsaved, numeric_limits, out, actions);
+}
+
+fn literal_at(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    target: GraphTarget,
     node: NodeId,
     parameter: &ParameterDefinition,
     current: &Value,
@@ -418,8 +466,12 @@ pub(crate) fn param_row_with(
         }
 
         Value::Function(_) => {
-            let warning =
-                app.session.graph().ok().and_then(|graph| graph.node(node).ok()).and_then(|owner| super::node::cook_warning(app, owner, Some(parameter.id)));
+            let warning = target
+                .get(&app.session)
+                .ok()
+                .and_then(|graph| graph.node(node).ok())
+                .filter(|_| target == GraphTarget::active(&app.session))
+                .and_then(|owner| super::node::cook_warning(app, owner, Some(parameter.id)));
             line(ui, |ui| super::caption::with_warning(app, ui, warning.as_deref(), |ui| caption(ui, label, unsaved)), &mut *actions);
         }
 
@@ -445,9 +497,11 @@ pub(crate) fn param_row_with(
         Value::Float(value) if parameter.angle => angle_row(app, ui, out, node, parameter, f64::from(*value), numeric_limits),
         Value::Float(value) => {
             let nominal = f64::from(parameter.min)..=f64::from(parameter.max);
-            let key = (app.session.document_id, app.session.graph, node, parameter.id);
-            let owner = app.session.graph().ok().and_then(|g| g.node(node).ok());
-            let fixed = owner.is_some_and(|n| matches!((n.def.as_str(), parameter.id), ("hsl", _) | ("blend", "opacity") | ("gradient_dynamic", "position")));
+            let key = (target.document, target.graph, node, parameter.id);
+            let owner = target.get(&app.session).ok().and_then(|g| g.node(node).ok());
+            let fixed = owner.is_some_and(|n| {
+                matches!((n.def.as_str(), parameter.id), ("hsl", _) | ("blend", "opacity") | ("gradient_dynamic", "position") | ("gradient_map", "smoothness"))
+            });
             let decimals = if f64::from(parameter.max) - f64::from(parameter.min) > COARSE_SPAN { 1 } else { 3 };
             let limits = f64::from(numeric_limits.0)..=f64::from(numeric_limits.1);
             let limits = if fixed { nominal.clone() } else { limits };
@@ -492,24 +546,57 @@ pub(crate) fn param_row_with(
             send(app, out, &events, |shown| json!(shown));
         }
         Value::Color(color) => {
-            let events = property_colors::graph_input(app, ui, (node, parameter.id), label, *color, Channels::Rgba);
+            let events = property_colors::graph_input(app, ui, (target, node, parameter.id), label, *color, Channels::Rgba);
             send(app, out, &events, |value| json!(value));
         }
         Value::Enum(selected) => {
             let entries: Vec<Entry<u32>> = parameter.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, tr(option))).collect();
-            let events = super::picker(ui, || Select::new(label, Bind::given(*selected), &entries).placeholder("?"));
+            let unknown = format!("{} ({selected})", tr("Unknown option"));
+            let events = super::picker(ui, || Select::new(label, Bind::given(*selected), &entries).placeholder(unknown.clone()));
+            send(app, out, &events, |shown| json!(shown));
+        }
+        Value::Text(text) if parameter.id == "crop_shape" => {
+            let mut entries = vec![
+                Entry::new(String::new(), tr("Rectangle")),
+                Entry::new("disabled".to_string(), tr("Disabled")),
+                Entry::new("ellipse".to_string(), tr("Ellipse")),
+            ];
+            if !matches!(text.as_str(), "" | "rectangle" | "disabled" | "ellipse") {
+                entries.push(Entry::new(text.clone(), text.clone()));
+            }
+            let selected = if text == "rectangle" { String::new() } else { text.clone() };
+            let events = super::picker(ui, || Select::new(label, Bind::given(selected.clone()), &entries));
             send(app, out, &events, |shown| json!(shown));
         }
         Value::Text(text) if parameter.resource => {
-            let entries: Vec<Entry<String>> =
-                app.session.pkg.resources.iter().map(|resource| Entry::new(resource.name.clone(), resource.name.clone())).collect();
-            let events = super::picker(ui, || Select::new(label, Bind::given(text.clone()), &entries).placeholder(tr("(checker)")));
+            use materialcraft_engine::formats::{ResourceKind, resource_kind};
+            let owner = target.get(&app.session).ok().and_then(|graph| graph.node(node).ok());
+            let is_svg_node = owner.is_some_and(|node| node.def == "svg");
+            let unresolved = owner.and_then(|node| node.params.get("unresolved_resource"));
+            let selected = if let Some(Value::Text(reference)) = unresolved {
+                Text::new(format!("{} · {}", tr("Unresolved resource"), reference)).tone(craft_theme::variant::Tone::Bad).show(ui);
+                reference.clone()
+            } else {
+                text.clone()
+            };
+            let kind = if is_svg_node { ResourceKind::Svg } else { ResourceKind::Bitmap };
+            let mut entries = vec![Entry::new(String::new(), tr("None"))];
+            let mut matched = selected.is_empty();
+            for resource in target.package(&app.session).ok().into_iter().flat_map(|package| &package.resources) {
+                if resource_kind(&resource.file) == kind && !resource.bytes.is_empty() {
+                    matched |= resource.name == selected;
+                    entries.push(Entry::new(resource.name.clone(), resource.name.clone()));
+                }
+            }
+            if !matched {
+                entries.push(Entry::new(selected.clone(), format!("{} ({})", selected, tr("Unavailable"))).enabled(false));
+            }
+            let events = super::picker(ui, || Select::new(label, Bind::given(selected.clone()), &entries));
             send(app, out, &events, |shown| json!(shown));
 
-            let is_svg_node = app.session.graph().ok().and_then(|graph| graph.node(node).ok()).is_some_and(|node| node.def == "svg");
             let (import_label, import_command) =
                 if is_svg_node { (tr("Import SVG..."), "file.importVector") } else { (tr("Import bitmap..."), "file.importBitmap") };
-            if Button::new(import_label).icon(IconId::new("mc-folder")).show(ui).clicked() {
+            if target == GraphTarget::active(&app.session) && Button::new(import_label).icon(IconId::new("mc-folder")).show(ui).clicked() {
                 crate::menus::invoke(app, ui.ctx(), import_command);
             }
         }
@@ -520,10 +607,11 @@ pub(crate) fn param_row_with(
                 Entry::new(materialcraft_engine::nodes::atomic::BUILTIN_STROKE_FONT.to_owned(), tr("Built-in stroke font (MaterialCraft only)").to_string()),
             ];
             entries.extend(
-                app.session
-                    .pkg
-                    .resources
-                    .iter()
+                target
+                    .package(&app.session)
+                    .ok()
+                    .into_iter()
+                    .flat_map(|p| &p.resources)
                     .filter(|resource| {
                         resource
                             .file
@@ -543,7 +631,7 @@ pub(crate) fn param_row_with(
         }
         Value::Curve(curve) => {
             let level = CURVE_LEVELS as f32;
-            let key = ui.make_persistent_id(("curve gesture", app.session.document_id, app.session.graph, node, parameter.id));
+            let key = ui.make_persistent_id(("curve gesture", target.document, target.graph, node, parameter.id));
             let revision = app.session.revision();
 
             // Replay the exact proposal so f32 scaling cannot cancel the drag
@@ -555,7 +643,7 @@ pub(crate) fn param_row_with(
             let channels = [CurveChannel::new(label, ChannelColor::Accent)];
             let ctx = ui.ctx().clone();
 
-            let events = CurveEditor::new(label, Bind::given(shape))
+            let output = CurveEditor::new(label, Bind::given(shape))
                 .channels(&channels)
                 .handles(PointHandles::Round)
                 .fields(false)
@@ -563,9 +651,13 @@ pub(crate) fn param_row_with(
                 .levels(CURVE_LEVELS)
                 .max_points(CURVE_MAX_POINTS)
                 .sampler(|points: &[[f32; 2]]| curve_preview(&ctx, curve, points))
-                .show(ui)
-                .edit
-                .events;
+                .show(ui);
+            let events = output.edit.events;
+            if let Some(index) = output.selected
+                && events.is_empty()
+            {
+                ui.push_id((key, index), |ui| curve_controls::show(app, ui, curve, index, out));
+            }
 
             if !events.is_empty() {
                 let saved = gesture_start(&mut app.parameter_gesture, key, curve, &events);
@@ -581,10 +673,10 @@ pub(crate) fn param_row_with(
             }
         }
         Value::Gradient(gradient) => {
-            let key = ui.make_persistent_id(("gradient gesture", app.session.document_id, app.session.graph, node, parameter.id));
+            let key = ui.make_persistent_id(("gradient gesture", target.document, target.graph, node, parameter.id));
             let revision = app.session.revision();
-            let gray =
-                app.session.graph().ok().and_then(|g| g.node(node).ok()).and_then(|n| n.params.get("color_mode")).and_then(Value::as_bool) == Some(false);
+            let gray = controller(app, target, node, "color_mode").as_ref().and_then(Value::as_bool) == Some(false);
+            let smooth = controller(app, target, node, "interpolation").as_ref().and_then(Value::as_i32) == Some(1);
             let preview = |[r, g, b, a]: [f32; 4]| {
                 let rgb = if gray { [(r + g + b) / 3.0; 3] } else { [r, g, b] };
                 Srgba::from_rgb_array(rgb).with_alpha(a)
@@ -603,7 +695,7 @@ pub(crate) fn param_row_with(
             };
 
             let output =
-                GradientEditor::new(label, Bind::given(stops)).rules(StopRules::new(StopRows::Combined)).midpoints(false).opacity_midpoints(false).show(ui);
+                GradientEditor::new(label, Bind::given(stops)).rules(StopRules::new(StopRows::Combined)).midpoints(smooth).opacity_midpoints(false).show(ui);
             let events = &output.edit.events;
             if !events.is_empty() {
                 let saved = gesture_start(&mut app.parameter_gesture, key, gradient, events);
@@ -637,8 +729,16 @@ pub(crate) fn param_row_with(
             if let Some(StopRef::Color(index)) = output.selected
                 && let Some(stop) = gradient.keys.get(index)
             {
+                if smooth && index + 1 < gradient.keys.len() {
+                    let edits = slider_row(ui, tr("Segment midpoint"), f64::from(stop.midpoint), 0.0..=1.0, 3);
+                    send(app, out, &edits, |value| {
+                        let mut updated = gradient.clone();
+                        updated.keys[index].midpoint = *value as f32;
+                        json!(Value::Gradient(updated))
+                    });
+                }
                 // The stop's own well and keyboard activation open the same picker as a color parameter
-                let owner = (node, parameter.id, index);
+                let owner = (target, node, parameter.id, index);
                 if output.color_requested.is_some() {
                     property_colors::open(app, ui, owner);
                 }
@@ -657,7 +757,11 @@ pub(crate) fn param_row_with(
             }
         }
         Value::Function(function) => {
-            super::function_card::show(app, ui, node, parameter.id, function);
+            if target == GraphTarget::active(&app.session) {
+                super::function_card::show(app, ui, node, parameter.id, function);
+            } else {
+                super::function_card::show_at(app, ui, target, node, parameter.id, function);
+            }
         }
     }
 }
@@ -665,6 +769,17 @@ pub(crate) fn param_row_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_position_lock_survives_deletion_and_drag_gestures_on_the_plot() {
+        let mut curve = Curve::default();
+        curve.points[0].locked = true;
+        assert_eq!(with_saved_handles(&curve, &[[1.0; 2]], 1.0), curve);
+        assert_eq!(with_saved_handles(&curve, &[[0.2; 2], [1.0; 2]], 1.0), curve);
+        let moved = with_saved_handles(&curve, &[[0.0; 2], [0.8; 2]], 1.0);
+        assert_eq!(moved.points[0], curve.points[0]);
+        assert_ne!(moved.points[1], curve.points[1]);
+    }
 
     #[test]
     fn changing_slider_bounds_does_not_restore_a_stale_expansion() {

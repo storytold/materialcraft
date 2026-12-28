@@ -76,7 +76,13 @@ impl PackageSave {
 
         let mut form = SaveForm { name: request.name.clone(), archive: request.archive };
         let dark = crate::appearance::is_graphite(&Env::of(ui));
-        let dialog = FormDialog::new(tr("Save package"), Bind::bound(&mut form)).ok_label(tr("Download")).accent_ok(dark).opens_on_field(true);
+        let mut open = true;
+        let dialog = FormDialog::new(tr("Save package"), Bind::bound(&mut form))
+            .opened(Bind::bound(&mut open))
+            .shaped(|dialog| dialog.id_salt("save-package"))
+            .ok_label(tr("Download"))
+            .accent_ok(dark)
+            .opens_on_field(true);
         let shown = dialog.show(ui, |ui, _, form| {
             let group = FieldGroup::new(tr("Package"));
             let group = if dark { group.labels(LabelScheme::Inspector) } else { group };

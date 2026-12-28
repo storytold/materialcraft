@@ -180,7 +180,7 @@ pub(crate) fn package_dialog(open: bool, archive: bool) -> PickRequest {
     package_filters(open, archive).into_iter().chain(download).fold(request, |request, (name, extensions)| request.filter(name, extensions))
 }
 
-fn resource_dialog(vector: bool) -> PickRequest {
+pub(crate) fn resource_dialog(vector: bool) -> PickRequest {
     resource_filters(vector).into_iter().fold(PickRequest::open("import"), |request, (label, extensions)| request.filter(label, extensions))
 }
 

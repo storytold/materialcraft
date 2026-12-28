@@ -8,7 +8,7 @@ use materialcraft_core::{Graph, Package, Resource, ResourceBytes};
 use materialcraft_formats::{Depth, encode, output_name};
 
 use crate::commands::{CommandSpec, always, bad, boolp, has_graph, has_package, strp, u64p};
-use crate::samples::{TEMPLATES, template};
+use crate::samples::{catalog, instantiate, resolve, template};
 use crate::{ExportRequest, Result, Session, cmd};
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
@@ -18,11 +18,19 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Graph...",
             ["File", "New"],
             Some("Ctrl+N"),
-            "{name?, folder?, kind? (material|function), template? (see graph.templates), size? (px, power of two), height? (px, power of two; default size), document? (open package id), newPackage?} adds a graph and opens it",
+            "{name?, folder?, kind? (material|function|package), template? (see graph.templates), size? (px, power of two), height? (px, power of two; default template aspect), document? (open package id), newPackage?} adds a graph and opens it",
             always,
             new_graph
         ),
-        cmd!("file.newPackage", "Empty package", ["File", "New"], None, "{name?} opens a new package alongside the existing packages", always, new_package),
+        cmd!(
+            "file.newPackage",
+            "New package",
+            ["File", "New"],
+            None,
+            "{name?, empty?} opens a package with material outputs by default or zero graphs with empty: true",
+            always,
+            new_package
+        ),
         cmd!(
             "file.open",
             "Open...",
@@ -52,30 +60,50 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             has_package,
             import_bitmap
         ),
-        cmd!("graph.templates", "Graph templates", [], None, "{} lists the templates for file.new", always, |_, _| Ok(json!(
-            TEMPLATES.iter().map(|(id, l)| json!({"id": id, "label": l})).collect::<Vec<_>>()
-        ))),
+        cmd!(
+            "graph.templates",
+            "Graph templates",
+            [],
+            None,
+            "{} lists all file.new starters with kinds, categories, aspect and capabilities",
+            always,
+            |session, _| Ok(json!(catalog(session)))
+        ),
     ]
 }
 
 fn new_graph(session: &mut Session, parameters: &J) -> Result<J> {
-    let kind = match strp(parameters, "kind").unwrap_or("material") {
-        "material" => materialcraft_core::GraphKind::Material,
-        "function" => materialcraft_core::GraphKind::Function,
-        _ => return Err(bad("file.new", "kind must be material or function")),
+    let requested = strp(parameters, "kind");
+    let default_id = match requested {
+        Some("function") => "function",
+        Some("package") => "package",
+        _ => "pbr",
     };
-
-    let template_id = strp(parameters, "template").unwrap_or("pbr");
-    let label = if kind == materialcraft_core::GraphKind::Function {
-        "Function Graph"
-    } else {
-        TEMPLATES.iter().find(|entry| entry.0 == template_id).map_or("Graph", |entry| entry.1)
+    // Legacy callers used the empty template with an explicit function kind.
+    let template_id = match (requested, strp(parameters, "template")) {
+        (Some("function"), Some("empty")) => "function",
+        (_, template) => template.unwrap_or(default_id),
     };
+    let (card, source) = resolve(session, template_id)?;
+    if requested.is_some_and(|kind| kind != card.kind) {
+        return Err(bad("file.new", "kind must match the selected template"));
+    }
 
-    let width = u64p(parameters, "size").unwrap_or(u64::from(materialcraft_core::DEFAULT_PARENT_SIZE));
-    let height = u64p(parameters, "height").unwrap_or(width);
-    let [width_log2, height_log2] = [width, height].map(Graph::parent_size_log2);
-    let base = strp(parameters, "name").map(str::to_string).unwrap_or_else(|| label.replace(' ', "_"));
+    let kind = card.kind;
+    let label = if kind == "function" && source.is_none() { "Function Graph" } else { card.label.as_str() };
+    let default_width = card.source.as_ref().and_then(|s| s.size).map_or(materialcraft_core::DEFAULT_PARENT_SIZE, |size| size[0]);
+    let width = u64p(parameters, "size").unwrap_or(u64::from(default_width));
+    let width_log2 = Graph::parent_size_log2(width);
+    let height = u64p(parameters, "height").unwrap_or_else(|| u64::from(card.linked_height(1 << width_log2)));
+    let height_log2 = Graph::parent_size_log2(height);
+    let base = match strp(parameters, "name") {
+        Some(given) => given.into(),
+        None => match source {
+            Some(target) => format!("{}_copy", target.get(session)?.name),
+            // Display labels can contain path separators (for example "w/").
+            None => label.split([' ', '/', '\\']).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("_"),
+        },
+    };
     let folder = strp(parameters, "folder").unwrap_or("");
     let in_new_package = boolp(parameters, "newPackage").unwrap_or(false);
     let target_document = parameters
@@ -85,6 +113,14 @@ fn new_graph(session: &mut Session, parameters: &J) -> Result<J> {
         .transpose()?;
     if in_new_package && target_document.is_some() {
         return Err(bad("file.new", "`document` and `newPackage` cannot be used together"));
+    }
+
+    if kind == "package" {
+        if target_document.is_some() || !folder.is_empty() {
+            return Err(bad("file.new", "an empty package cannot go in another package or folder"));
+        }
+
+        return new_package(session, &json!({"empty":true, "name":strp(parameters,"name")}));
     }
 
     let target = target_document.map(|document| session.package(document)).transpose()?;
@@ -101,15 +137,12 @@ fn new_graph(session: &mut Session, parameters: &J) -> Result<J> {
     let destination = target.unwrap_or_else(|| new_package.insert(Package::new("Untitled package")));
     let name = crate::folder_path::unique(destination, folder, base);
 
-    let mut graph = if kind == materialcraft_core::GraphKind::Function {
-        let mut graph = materialcraft_core::Graph::new(&name);
-        graph.function = Some(materialcraft_core::FunctionGraph::default());
-        graph
-    } else {
-        template(template_id, &name, width_log2)?
+    let mut copied = source.map(|target| instantiate(session, target, destination, folder, &name)).transpose()?;
+    let mut graph = match &mut copied {
+        Some(package) => package.graphs.pop().ok_or_else(|| bad("file.new", "The source template has no graph"))?,
+        None => template(template_id, &name, width_log2)?,
     };
-
-    if kind == materialcraft_core::GraphKind::Material {
+    if kind == "material" {
         graph.size = [width_log2, height_log2];
     }
     graph.folder = folder.into();
@@ -123,21 +156,30 @@ fn new_graph(session: &mut Session, parameters: &J) -> Result<J> {
     }
 
     session.edit("New graph", |session| {
+        if let Some(package) = copied {
+            session.pkg.resources.extend(package.resources);
+            session.pkg.graphs.extend(package.graphs);
+        }
         session.pkg.graphs.push(graph);
         session.graph = session.pkg.graphs.len() - 1;
         session.open_material_preview();
         session.selection.clear();
         session.annotation_selection = None;
         session.view2d.node = None;
-        Ok(json!({"graph": session.graph, "name": name, "kind": kind}))
+        Ok(json!({"graph": session.graph, "name": name, "kind": kind, "template":template_id, "document":session.document_id}))
     })
 }
 
 fn new_package(s: &mut Session, p: &J) -> Result<J> {
     let mut pkg = Package::new(strp(p, "name").unwrap_or("Untitled package"));
-    pkg.graphs.push(template("pbr", "New_graph", materialcraft_core::DEFAULT_PARENT_SIZE.ilog2())?);
+    if boolp(p, "empty").unwrap_or(false) {
+        pkg.name = crate::folder_path::name(&pkg.name)?.to_owned();
+    } else {
+        pkg.graphs.push(template("pbr", "New_graph", materialcraft_core::DEFAULT_PARENT_SIZE.ilog2())?);
+    }
+
     s.open_package(pkg, None)?;
-    Ok(json!({"name": s.pkg.name}))
+    Ok(json!({"name": s.pkg.name, "kind":"package","document":s.document_id, "graphs":s.pkg.graphs.len()}))
 }
 
 /// Replace the active document explicitly, resetting its history and views
@@ -324,23 +366,21 @@ fn package_for_save(session: &Session, path: Option<&str>) -> Package {
             instance.package.clone_from(reference);
         }
 
-        for node in package.graphs.iter_mut().flat_map(|graph| graph.nodes.iter_mut()) {
-            node.remap_metadata_dependencies(|source| {
-                if in_place && source.starts_with("sbs://") {
-                    return None;
-                }
+        let mut remap = |source: &str| {
+            if in_place && source.starts_with("sbs://") {
+                return None;
+            }
 
-                Some(
-                    packages
-                        .entry(source.to_owned())
-                        .or_insert_with_key(
-                            |source| {
-                                if in_place { crate::document_path::relative(path, source) } else { package_reference(session, path, source) }
-                            },
-                        )
-                        .clone(),
-                )
-            });
+            Some(
+                packages
+                    .entry(source.to_owned())
+                    .or_insert_with_key(|source| if in_place { crate::document_path::relative(path, source) } else { package_reference(session, path, source) })
+                    .clone(),
+            )
+        };
+        package.remap_header_dependencies(&mut remap);
+        for node in package.graphs.iter_mut().flat_map(|graph| graph.nodes.iter_mut()) {
+            node.remap_metadata_dependencies(&mut remap);
         }
     }
 

@@ -23,11 +23,12 @@ use std::time::Duration;
 use egui::{ColorImage, Rect, TextureOptions, vec2};
 use materialcraft_engine::{
     View3d,
+    core::MaterialChannel,
     eval::NodeOutput,
     geom::{Mesh, view::Background},
     image::{Image, srgb_to_linear},
 };
-use materialcraft_render::{Lighting, Maps, Scene, Settings};
+use materialcraft_render::{Lighting, Maps, Scene, Settings, preview::LayerMaps};
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::build_job::BuildJob;
@@ -65,6 +66,7 @@ fn rest_pause(quick_full: bool, change: FrameChange, frame_seconds: f32) -> f64 
 fn quick_full_frame(app: &MaterialCraftApp, ctx: &egui::Context, key: u64) -> bool {
     app.view3d.full_ms.is_some_and(|ms| ms <= MOVE_BUDGET_MS)
         && app.viewport_gpu_available()
+        && !app.view3d.material_map_limit
         && app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.can_draw(key, ctx))
         && materialcraft_render::gpu_viewport::GpuViewport::supports(&frame_settings(&super::pinned_material::rendered_view(app), 1, true))
 }
@@ -834,6 +836,10 @@ fn scene_inputs(app: &mut MaterialCraftApp, supersample: u32, resting: bool) -> 
         settings.background_color = [r, g, b].map(|channel| srgb_to_linear(f32::from(channel) / 255.0));
     }
     settings.materials = materialcraft_render::MeshMaterials::of(&view, &scene.mesh);
+    let outputs = super::pinned_material::outputs(&app.view3d.pinned, &app.session);
+    let layout = layer_layout(&settings, &outputs);
+    app.view3d.material_map_limit = layout.is_none();
+    settings.layer_maps = layout.unwrap_or_default();
 
     // The frame keeps the rays per pixel it renders with: a moving frame takes fewer than the view's resting count
     let view = View3d { samples: settings.supersample, ..view };
@@ -856,6 +862,22 @@ fn frame_maps(settings: &Settings, outputs: &[(&str, &NodeOutput)]) -> [(&'stati
         let more = look_maps(settings, look, outputs);
         std::array::from_fn(|channel| (maps[channel].0, maps[channel].1 || more[channel].1))
     })
+}
+
+fn layer_channel(settings: &Settings, base: &[(&str, bool); 10], usage: &str) -> Option<MaterialChannel> {
+    if base.iter().any(|(id, _)| *id == usage) {
+        return None;
+    }
+    MaterialChannel::from_id(usage).filter(|&channel| settings.uses_layer(channel))
+}
+
+/// Preserve the fixed base layout for resident images. Additional inputs
+/// share the same ten slots where the base model leaves them free.
+fn layer_layout(settings: &Settings, outputs: &[(&str, &NodeOutput)]) -> Option<LayerMaps> {
+    let base = frame_maps(settings, outputs);
+    let occupied = base.map(|(id, enabled)| enabled && outputs.iter().any(|(usage, _)| *usage == id));
+    let layers = outputs.iter().filter_map(|(usage, _)| layer_channel(settings, &base, usage));
+    LayerMaps::pack(occupied, layers)
 }
 
 /// The map channels one material's look reads, in the GPU viewport's binding order
@@ -920,7 +942,7 @@ fn inputs(app: &mut MaterialCraftApp, ctx: &egui::Context, supersample: u32, res
     }
 
     // Tessellation already consumed the height during mesh construction
-    outputs.retain(|(usage, _)| channels.contains(&(*usage, true)));
+    outputs.retain(|(usage, _)| channels.contains(&(*usage, true)) || layer_channel(&settings, &channels, usage).is_some());
 
     // Limit simultaneous readbacks to one 4K color plane, or a single larger channel
     const READBACK_BYTES: u64 = 4096 * 4096 * size_of::<[u16; 4]>() as u64;
@@ -969,7 +991,7 @@ fn start_gpu(
     }
 
     let Some((mut scene, light, mut settings)) = scene_inputs(app, samples, full) else { return false };
-    if !materialcraft_render::gpu_viewport::GpuViewport::supports(&settings) {
+    if app.view3d.material_map_limit || !materialcraft_render::gpu_viewport::GpuViewport::supports(&settings) {
         return false;
     }
 
@@ -989,7 +1011,9 @@ fn start_gpu(
     }
 
     let outputs = super::pinned_material::outputs(&app.view3d.pinned, &app.session);
-    let maps = frame_maps(&settings, &outputs).map(|(channel, enabled)| {
+    let base = frame_maps(&settings, &outputs);
+    let maps = std::array::from_fn(|index| {
+        let (channel, enabled) = settings.layer_maps.at(index).map_or(base[index], |layer| (layer.id(), true));
         if !enabled {
             return None;
         }
@@ -1632,6 +1656,26 @@ mod tests {
         assert_eq!(update_relief(&mut app, &egui::Context::default()), Ok(None));
 
         assert!(!base.keeps_relief(), "a view without a height output retained its subdivided mesh");
+    }
+
+    #[test]
+    fn the_layer_layout_reserves_base_maps_and_refuses_overflow_without_losing_inputs() {
+        use materialcraft_engine::image::Kind;
+        let mut view = View3d::default();
+        let image = NodeOutput::Image(Image::filled(1, 1, Kind::Color, [0.5; 4]));
+        let outputs = ["baseColor", "normal", "coatColor", "coatNormal", "sheenColor", "specular", "coatOpacity"].map(|channel| (channel, &image));
+        assert!(layer_layout(&Settings::for_view(&view), &outputs).is_none());
+        view.disabled.insert("coatNormal".into());
+        let layout = layer_layout(&Settings::for_view(&view), &outputs).unwrap();
+        assert!(layout.at(0).is_none() && layout.at(1).is_none());
+        let mapped = (0..10).filter_map(|slot| layout.at(slot)).collect::<Vec<_>>();
+        assert!(mapped.contains(&MaterialChannel::CoatColor));
+        assert!(mapped.contains(&MaterialChannel::CoatOpacity));
+        assert!(mapped.contains(&MaterialChannel::SheenColor));
+        assert!(!mapped.contains(&MaterialChannel::Specular));
+        view.alpha_view = true;
+        let layout = layer_layout(&Settings::for_view(&view), &outputs).unwrap();
+        assert!((0..10).all(|slot| layout.at(slot).is_none()));
     }
 
     #[test]

@@ -4,6 +4,8 @@ use materialcraft_core::Package;
 /// Snapshot stacks and gesture boundaries shared by active and inactive documents
 #[derive(Default)]
 pub(crate) struct DocumentHistory {
+    /// Counts edits even if a gesture merges or the retained stack is already full
+    pub(crate) edits: u64,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     merge_key: Option<String>,
@@ -11,6 +13,8 @@ pub(crate) struct DocumentHistory {
 
 impl DocumentHistory {
     pub(crate) fn record(&mut self, snapshot: Snapshot, key: Option<&str>, limit: usize) {
+        self.edits = self.edits.wrapping_add(1);
+
         // Retain the state before a gesture, while each edit still has its own rollback snapshot
         if key.is_none() || self.merge_key.as_deref() != key || self.undo.is_empty() {
             self.undo.push(snapshot);

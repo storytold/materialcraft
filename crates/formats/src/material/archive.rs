@@ -85,6 +85,8 @@ pub fn srgb_usage(usage: &str) -> bool {
             | "emissive"
             | "specular"
             | "specularEdgeColor"
+            | "specularColor"
+            | "transmissionColor"
             | "scatteringColor"
             | "absorptionColor"
             | "coatColor"

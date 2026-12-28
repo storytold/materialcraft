@@ -73,6 +73,10 @@ impl FunctionEditor {
         Self::with_target(graph, None, FunctionTarget::Graph)
     }
 
+    pub(crate) fn graph_base(graph: usize, parameter: materialcraft_engine::core::BaseParameter) -> Self {
+        Self::with_target(graph, None, FunctionTarget::GraphBase(parameter))
+    }
+
     pub fn new(graph: usize, node: NodeId, target: FunctionTarget) -> Self {
         Self::with_target(graph, Some(node), target)
     }
