@@ -699,10 +699,7 @@ impl<'text> SbsReader<'text, '_> {
             path.clone_from(moved);
         }
         let own_graph = local && self.graph_names.contains(&path);
-        let external = dependency.as_deref().filter(|file| {
-            *file != SELF_DEPENDENCY
-                && file.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("sbs") || ext.eq_ignore_ascii_case(crate::project::EXT))
-        });
+        let external = dependency.as_deref().filter(|file| *file != SELF_DEPENDENCY && crate::project::package_path(file));
         if own_graph || external.is_some() {
             let (id, index, node) = push_node(graph, "graph_instance", pos);
             if let Some(node) = node {

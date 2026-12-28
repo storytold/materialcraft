@@ -13,6 +13,55 @@ fn add(session: &mut Session, def: &str) -> NodeId {
 }
 
 #[test]
+fn changing_a_declaration_cannot_break_a_shared_socket_or_is_defined_lookup() {
+    let mut graph = Graph::new("Shared");
+    graph.exposed.push(ExposedParameter::new("Amount", Value::Float(0.5)));
+    graph.exposed.push(ExposedParameter::new("Gate", Value::Bool(false)));
+    let input = graph.add_node("input_value", [0.0; 2]);
+    graph.node_mut(input).unwrap().params.insert("identifier".into(), Value::Text("Amount".into()));
+    let mut lookup = FunctionGraph::default();
+    lookup.output = Some(lookup.add("isdefined", &[], Some(Value::Text("Gate".into()))));
+    let processor = graph.add_node("value_processor", [0.0; 2]);
+    graph.node_mut(processor).unwrap().params.insert("function".into(), Value::Function(Box::new(lookup)));
+    let mut package = Package::new("Shared");
+    package.graphs.push(graph);
+    let mut session = Session::with_library(package, Default::default());
+    let before = session.pkg.clone();
+    for edit in [json!({"id":"Amount","type":"String"}), json!({"id":"Gate","identifier":"Changed"})] {
+        assert!(execute(&mut session, "graph.exposed.edit", &edit).is_err());
+        assert_eq!(session.pkg, before);
+    }
+}
+
+#[test]
+fn an_instance_using_the_resolved_source_path_protects_its_arguments() {
+    use materialcraft_engine::core::GraphInstance;
+
+    let mut graph = Graph::new("Source");
+    graph.exposed.push(ExposedParameter::new("Amount", Value::Float(0.5)));
+    let mut package = Package::new("Source");
+    package.graphs.push(graph);
+    let mut session = Session::with_library(package, Default::default());
+    let source = GraphTarget::active(&session);
+    let resolved = std::env::temp_dir().join("source.sbs").to_string_lossy().into_owned();
+    session.set_file_path("source.sbs".into(), resolved.clone());
+    execute(&mut session, "file.newPackage", &json!({"name":"Caller"})).unwrap();
+    let graph = session.graph_mut().unwrap();
+    let id = graph.add_node("graph_instance", [0.0; 2]);
+    graph.node_mut(id).unwrap().instance = Some(GraphInstance {
+        package: resolved,
+        graph: "Source".into(),
+        label: String::new(),
+        defaults: Default::default(),
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+    });
+    let edit = json!({"document":source.document,"graph":source.graph,"id":"Amount","identifier":"Changed"});
+    assert!(execute(&mut session, "graph.exposed.edit", &edit).is_err());
+    assert_eq!(source.get(&session).unwrap().exposed[0].id, "Amount");
+}
+
+#[test]
 fn port_visibility_tracks_overrides_and_value_defaults_without_hiding_declarations() {
     let mut session = materialcraft_engine::new_session();
     execute(&mut session, "graph.exposed.add", &json!({"id":"enabled","default":Value::Bool(false)})).unwrap();
@@ -39,8 +88,33 @@ fn port_visibility_tracks_overrides_and_value_defaults_without_hiding_declaratio
     execute(&mut session, "graph.node.param", &json!({"id":gate,"param":"default","value":0.0})).unwrap();
     inspect(&mut session, false);
 
-    execute(&mut session, "graph.port.remove", &json!({"id":gate})).unwrap();
+    assert!(execute(&mut session, "graph.port.remove", &json!({"id":gate})).is_err());
+    inspect(&mut session, false);
+
+    // A file already missing the input must still fail open, with its original condition intact.
+    session.graph_mut().unwrap().remove_nodes(&[gate]);
     inspect(&mut session, true);
+}
+
+#[test]
+fn value_port_rename_keeps_visibility_references_and_removal_protects_them() {
+    let mut session = materialcraft_engine::new_session();
+    let gate = add(&mut session, "input_value");
+    let output = add(&mut session, "output");
+    let rename = |session: &mut Session, name: &str| execute(session, "graph.node.param", &json!({"id":gate,"param":"identifier","value":name}));
+    rename(&mut session, "mode").unwrap();
+    let condition = r#"input.mode && input['mode'] && input [ "mode" ] && input.mode2 && input["input.mode"]"#;
+    execute(&mut session, "graph.node.port_settings", &json!({"id":output,"visibleIf":condition})).unwrap();
+    execute(&mut session, "graph.exposed.add", &json!({"id":"extra","default":Value::Bool(false),"visibleIf":"!input.mode"})).unwrap();
+    rename(&mut session, "enabled").unwrap();
+    let graph = session.graph().unwrap();
+    assert_eq!(graph.exposed.iter().find(|input| input.id == "extra").unwrap().visible_if, "!input.enabled");
+    assert_eq!(
+        graph.node(output).unwrap().port_metadata.as_ref().unwrap().visible_if,
+        r#"input.enabled && input['enabled'] && input [ "enabled" ] && input.mode2 && input["input.mode"]"#
+    );
+    execute(&mut session, "graph.node.port_settings", &json!({"id":output,"visibleIf":""})).unwrap();
+    assert!(execute(&mut session, "graph.port.remove", &json!({"id":gate})).is_err());
 }
 
 #[test]
@@ -250,6 +324,62 @@ fn image_binding_checks_the_inspected_package_and_removal_clears_only_its_bindin
     let graph = target.get(&session).unwrap();
     assert!(graph.input_images.is_empty() && graph.input_images_linear.is_empty());
     assert_eq!(session.pkg, active);
+}
+
+#[test]
+fn imported_choice_lists_keep_implicit_codes_when_editing_labels() {
+    let mut session = materialcraft_engine::new_session();
+    let mut input = ExposedParameter::new("Style", Value::Enum(1));
+    input.options = vec!["First".into(), "Second".into()];
+    session.pkg.graphs[0].exposed.push(input);
+
+    let reopen = |session: &Session| {
+        let bytes = file_cmds::save_bytes(session).unwrap();
+        let package = materialcraft_engine::formats::sbs::read_sbs(&bytes, "style.sbs", &|_| None).unwrap().pkg;
+        package.graphs[0].exposed[0].clone()
+    };
+    let imported = reopen(&session);
+    assert!(imported.option_values.is_empty());
+    session.pkg.graphs[0].exposed[0] = imported;
+    execute(&mut session, "graph.exposed.edit", &json!({"id":"Style","widgetOption":["buttonGroup","1"]})).unwrap();
+    let buttons = reopen(&session);
+    assert_eq!(buttons.options, ["First", "Second"]);
+    assert_eq!(buttons.widget.unwrap().name, "enumbuttons");
+
+    execute(&mut session, "graph.exposed.edit", &json!({"id":"Style","widgetOption":["buttonGroup","0"]})).unwrap();
+    execute(&mut session, "graph.exposed.edit", &json!({"id":"Style","choices":[[0,"First"],[1,"Renamed"],[2,"Third"]]})).unwrap();
+    for edited in [session.pkg.graphs[0].exposed[0].clone(), reopen(&session)] {
+        assert_eq!(edited.options, ["First", "Renamed", "Third"]);
+        assert_eq!(edited.default, Value::Enum(1));
+        assert!(edited.option_values.is_empty());
+    }
+}
+
+#[test]
+fn changing_choice_codes_preserves_overrides_and_presets_or_fails_atomically() {
+    let mut session = materialcraft_engine::new_session();
+    let mut input = ExposedParameter::new("Style", Value::Enum(1));
+    input.options = vec!["First".into(), "Second".into(), "Third".into()];
+    let graph = session.graph_mut().unwrap();
+    graph.exposed.push(input);
+    graph.inputs.insert("Style".into(), Value::Enum(0));
+    execute(&mut session, "graph.preset.save", &json!({"name":"First"})).unwrap();
+    session.graph_mut().unwrap().inputs.insert("Style".into(), Value::Enum(1));
+
+    let before = session.graph().unwrap().clone();
+    for missing in [0, 1] {
+        let choices = json!([[1 - missing, "Keep"], [7, "New"]]);
+        assert!(execute(&mut session, "graph.exposed.edit", &json!({"id":"Style","choices":choices})).is_err());
+        assert_eq!(session.graph().unwrap(), &before);
+    }
+
+    execute(&mut session, "graph.exposed.edit", &json!({"id":"Style","choices":[[0,"First"],[1,"Second"],[7,"New"]]})).unwrap();
+    let graph = session.graph().unwrap();
+    assert_eq!(graph.exposed[0].default, Value::Int(1));
+    assert_eq!(graph.inputs["Style"], Value::Int(1));
+    assert_eq!(graph.presets[0].values["Style"], Value::Int(0));
+    execute(&mut session, "graph.preset.apply", &json!({"name":"First"})).unwrap();
+    assert_eq!(session.graph().unwrap().inputs["Style"], Value::Int(0));
 }
 
 #[test]

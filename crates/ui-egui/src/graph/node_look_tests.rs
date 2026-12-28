@@ -250,6 +250,16 @@ fn hovering_an_outer_pin_keeps_its_siblings_visible_without_duplicate_letters() 
             port.label
         );
     }
+
+    // Keep the card centred as the sockets get closer than the height of the lettering.
+    let offset = frames.app.graph.view.size() * (0.5 / 0.125);
+    frames.app.ui.graph_camera = crate::state::GraphCamera { pan: [-f64::from(offset.x), -f64::from(offset.y)], zoom: 0.125, ..Default::default() };
+    settle(&mut frames);
+    let inputs: Vec<_> = frames.app.graph.ports.iter().filter(|port| port.node == blend && !port.output).cloned().collect();
+    frames.run(vec![egui::Event::PointerMoved(inputs[0].pos)], Modifiers::NONE);
+    let label =
+        |index: usize| frames.canvas_runs.iter().find(|(name, bounds, ..)| name == &inputs[index].label && bounds.right() < inputs[index].pos.x).unwrap().1;
+    assert!(label(0).bottom() <= label(1).top(), "hovered {:?} overlaps {:?}", label(0), label(1));
 }
 
 #[test]

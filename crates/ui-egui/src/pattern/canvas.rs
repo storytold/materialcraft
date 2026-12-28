@@ -226,7 +226,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
                             Node::new(*key, kind)
                         });
                         let radius = crate::graph::port_radius(&label_style);
-                        let drop = PortDrop::outside(&response, &space.view, &rects, &kind_refs, radius);
+                        let drop = PortDrop::at_release(ui.ctx(), &response, &space.view, &rects, &kind_refs, radius);
                         paint.finish(ui, space.view.rect, radius);
                         crate::graph::node_fade::fade_unmatched(
                             ui,

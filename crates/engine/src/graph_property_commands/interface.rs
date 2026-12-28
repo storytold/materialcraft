@@ -180,6 +180,7 @@ pub(crate) fn rename_port(session: &mut Session, target: GraphTarget, id: NodeId
     let move_preview = owns_preview(graph, node, &previous);
     target.edit_merged(session, &format!("param:{}:{}:identifier", target.graph, id.0), "Set parameter", |package| {
         let graph = package.graph_mut(target.graph)?;
+        super::port_visibility::update(graph, id, &previous, Some(name), COMMAND)?;
         let node = graph.node_mut(id)?;
         node.functions.remove("identifier");
         node.bindings.remove("identifier");
@@ -243,6 +244,7 @@ pub(super) fn remove(session: &mut Session, params: &Json) -> Result<Json> {
     let clear_preview = owns_preview(graph, node, &name);
     target.edit(session, "Remove graph port", |package| {
         let graph = package.graph_mut(target.graph)?;
+        super::port_visibility::update(graph, id, &name, None, COMMAND)?;
         graph.remove_nodes(&[id]);
         if clear_preview {
             graph.input_images.remove(&name);

@@ -15,9 +15,14 @@ use materialcraft_engine::core::{MAX_SIZE_LOG2, MIN_SIZE_LOG2, ParameterInherita
 /// The two halves of the relative track cover reciprocal scale factors, so the centre is always 1:1.
 const RELATIVE_LIMIT: i32 = 12;
 
-pub(super) fn initial(mode: ParameterInheritance) -> [i32; 2] {
+pub(super) fn initial(current: SizeMode, size: [i32; 2], mode: ParameterInheritance) -> [i32; 2] {
     const DEFAULT_ABSOLUTE_EXPONENT: i32 = 8;
-    if mode == ParameterInheritance::Absolute { [DEFAULT_ABSOLUTE_EXPONENT; 2] } else { [0; 2] }
+    match (current, mode) {
+        (SizeMode::Absolute, ParameterInheritance::Absolute) => size,
+        (_, ParameterInheritance::Absolute) => [DEFAULT_ABSOLUTE_EXPONENT; 2],
+        (SizeMode::Absolute, _) => [0; 2],
+        _ => size,
+    }
 }
 
 /// Link state belongs to the inspector. Only a change to the exponents enters history.

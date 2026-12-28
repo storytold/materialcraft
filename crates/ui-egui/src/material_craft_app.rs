@@ -143,8 +143,7 @@ pub struct MaterialCraftApp {
     pub(crate) inspected_graph: Option<materialcraft_engine::GraphTarget>,
     pub(crate) breadcrumb_properties: Option<crate::properties::BreadcrumbProperties>,
     pub(crate) pinned_properties: Option<crate::properties::PinnedProperties>,
-    /// Canvas at the last successful edit through a pin. A canvas edit or switch takes history back
-    pub(crate) pinned_history_canvas: Option<(materialcraft_engine::GraphTarget, u64)>,
+    pub(crate) pinned_history: Option<crate::history::PinnedHistory>,
     pub(crate) inspected_folder: Option<(u64, String)>,
     pub(crate) inspected_resource: Option<(u64, String)>,
     /// The document of the package row picked in the Explorer
@@ -409,7 +408,7 @@ impl MaterialCraftApp {
             inspected_graph: None,
             breadcrumb_properties: None,
             pinned_properties: None,
-            pinned_history_canvas: None,
+            pinned_history: None,
             inspected_folder: None,
             inspected_resource: None,
             inspected_package: None,
@@ -627,31 +626,7 @@ impl MaterialCraftApp {
                     }
                 }
 
-                if id == "resource.attributes"
-                    && let Some(old) = params["resource"].as_str()
-                    && let Some(name) = v["name"].as_str().filter(|name| *name != old)
-                {
-                    let document = params["document"].as_u64().unwrap_or(self.session.document_id);
-                    if let Some((owner, identifier)) = &mut self.inspected_resource
-                        && *owner == document
-                        && identifier == old
-                    {
-                        *identifier = name.into();
-                    }
-                    if let Some(crate::properties::PinnedProperties::Resource(owner, identifier)) = &mut self.pinned_properties
-                        && *owner == document
-                        && identifier == old
-                    {
-                        *identifier = name.into();
-                    }
-                    if let Some(crate::explorer::ExplorerTarget::Resource { document: owner, name: identifier }) = &mut self.ui.explorer.selected
-                        && *owner == document
-                        && identifier == old
-                    {
-                        *identifier = name.into();
-                    }
-                }
-                self.after_command(id, &params, previous_document, view_before_edit);
+                self.after_command(id, &params, &v, previous_document, view_before_edit);
                 crate::history::after_pinned_edit(self, pinned_before);
                 self.show_pattern_selection(id, &params, &v);
                 if id == "graph.node.function.edit"
@@ -689,18 +664,7 @@ impl MaterialCraftApp {
         }
 
         let current_document = self.session.has_package().then_some(self.session.document_id);
-        let effective = crate::view3d::material_view(self);
-        let override_view = match effective {
-            std::borrow::Cow::Owned(view) => Some(view),
-            std::borrow::Cow::Borrowed(_) => None,
-        };
-        self.view3d.reconcile_scene(
-            id,
-            params,
-            override_view.as_ref().unwrap_or(&self.session.view3d),
-            previous_document != current_document,
-            &mut self.pinned_properties,
-        );
+        self.reconcile_scene(id, params, previous_document != current_document);
 
         let prefs = &mut self.ui.prefs;
         match id {
@@ -713,13 +677,47 @@ impl MaterialCraftApp {
         }
     }
 
+    pub(crate) fn reconcile_scene(&mut self, id: &str, params: &Value, document_changed: bool) {
+        let override_view = match crate::view3d::material_view(self) {
+            std::borrow::Cow::Owned(view) => Some(view),
+            std::borrow::Cow::Borrowed(_) => None,
+        };
+        self.view3d.reconcile_scene(id, params, override_view.as_ref().unwrap_or(&self.session.view3d), document_changed, &mut self.pinned_properties);
+    }
+
     pub(crate) fn after_command(
         &mut self,
         command: &str,
         params: &Value,
+        result: &Value,
         previous_document: Option<u64>,
         before: Option<graph::graph_view_before_edit::GraphViewBeforeEdit>,
     ) {
+        if command == "resource.attributes"
+            && let Some(old) = params["resource"].as_str()
+            && let Some(name) = result["name"].as_str().filter(|name| *name != old)
+        {
+            let document = params["document"].as_u64().unwrap_or(self.session.document_id);
+            if let Some((owner, identifier)) = &mut self.inspected_resource
+                && *owner == document
+                && identifier == old
+            {
+                *identifier = name.into();
+            }
+            if let Some(crate::properties::PinnedProperties::Resource(owner, identifier)) = &mut self.pinned_properties
+                && *owner == document
+                && identifier == old
+            {
+                *identifier = name.into();
+            }
+            if let Some(crate::explorer::ExplorerTarget::Resource { document: owner, name: identifier }) = &mut self.ui.explorer.selected
+                && *owner == document
+                && identifier == old
+            {
+                *identifier = name.into();
+            }
+        }
+
         self.sync_after_command(command, params, previous_document);
         if matches!(command, "file.open" | "file.reload") {
             crate::windows::after_open(self);

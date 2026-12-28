@@ -197,42 +197,6 @@ fn gallery_geometry_and_form_stay_visible_together() {
         h.get_by_role_and_label(Role::ComboBox, "Category").click();
         h.run_steps(4);
         capture(&mut h, "new-graph-category-menu");
-        if std::env::var_os("MC_STARTER_REVIEW").is_some() {
-            review_starters(&mut h);
-        }
-    }
-}
-
-fn review_starters(h: &mut Harness<'static, MaterialCraftApp>) {
-    use std::time::{Duration, Instant};
-
-    h.key_press(Key::Escape);
-    h.run_steps(4);
-    if h.state().ui.windows.new_graph {
-        h.get_by_role_and_label(Role::Button, "Cancel").click();
-        h.run_steps(4);
-    }
-    for template in ["layered", "layered_full", "filter_gray", "filter_mesh"] {
-        open(h, "ui.newGraph");
-        h.state_mut().ui.new_graph_template = template.into();
-        h.state_mut().ui.new_graph_list = true;
-        h.run_steps(3);
-        h.get_by_role_and_label(Role::Button, "Create").click();
-        h.run_steps(4);
-        assert!(!h.state().ui.windows.new_graph);
-
-        // Background cooks finish independently of the harness clock
-        let start = Instant::now();
-        let count = h.state().session.graph().unwrap().nodes.len();
-        while h.state().session.cooked.nodes.len() < count {
-            assert!(start.elapsed() < Duration::from_secs(90), "waiting for {template} previews");
-            std::thread::sleep(Duration::from_millis(50));
-            h.run_steps(2);
-        }
-        h.state_mut().ui.frame_all = true;
-        h.hover_at(Pos2::ZERO);
-        h.run_steps(8);
-        capture(h, &format!("starter-{template}"));
     }
 }
 

@@ -6,7 +6,7 @@ implementations have been removed.
 
 ## Try it
 
-Choose **File → New → Atomic sample**, or open [`examples/atomic_sample.sbs`](../examples/atomic_sample.sbs).
+Choose **File → Open** and select [`examples/atomic_sample.sbs`](../examples/atomic_sample.sbs).
 The sample connects a value input to a multiplication function, feeds that value into a pixel
 function, combines its gradient with an iterated pattern, and blurs the result. It has an image
 output and a value output.
@@ -106,9 +106,9 @@ checks, undo, embedded SVG, function control flow, cycle rejection and execution
 
 ## Graph editing
 
-Node placement and dragging snap to the 32-unit grid by default. The graph toolbar and Tools
-menu toggle snapping. Function nodes use the same setting. Opening an SBS preserves its saved
-positions; snapping takes effect when nodes are placed or moved.
+Node placement and dragging snap to the 32-unit grid by default. Toggle **Snap to grid**
+in **Preferences → Graph**. Function nodes use the same setting. Opening an SBS preserves
+its saved positions. Snapping takes effect when nodes are placed or moved.
 
 A new Value Processor has a Float input named `value1` and a function that returns it. Its
 separate `Image 0` input is for image sampling. Drag an Input Value output to the orange value

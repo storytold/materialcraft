@@ -211,7 +211,7 @@ pub(crate) fn choice_options(
     command: &str,
     set: impl Fn(Vec<(i32, String)>) -> serde_json::Value,
 ) {
-    let options: Vec<_> = input.option_values.iter().copied().zip(input.options.iter().cloned()).collect();
+    let options: Vec<_> = input.options.iter().enumerate().map(|(i, label)| (input.option_values.get(i).copied().unwrap_or(i as i32), label.clone())).collect();
     for (index, (number, name)) in options.iter().enumerate() {
         ui.push_id(index, |ui| {
             let label = tr("Stored value");
@@ -246,7 +246,7 @@ pub(crate) fn choice_options(
         });
     }
     if crate::properties::add_action(ui, tr("Add option")) {
-        let next = (0..=i32::MAX).find(|v| !input.option_values.contains(v)).unwrap_or(0);
+        let next = (0..=i32::MAX).find(|v| options.iter().all(|(code, _)| code != v)).unwrap_or(0);
         let mut updated = options;
         updated.push((next, next.to_string()));
         app.run(command, set(updated));

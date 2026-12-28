@@ -383,9 +383,11 @@ fn published_images_can_be_added_from_a_library_package_and_undone() {
     let entries = session.library_entries();
     assert!(!entries.iter().any(|entry| entry.label == "Private"));
     let ink = entries.iter().find(|entry| entry.label == "Purple ink").unwrap();
-    run(&mut session, "library.add", json!({"entry":ink.id}));
+    let grid = session.grid_size as f32;
+    run(&mut session, "library.add", json!({"entry":ink.id,"at":[grid * 0.75, grid * -0.75],"snapToGrid":true}));
     assert_eq!(session.pkg.resource("Ink").unwrap().bytes, bytes);
     assert_eq!(session.graph().unwrap().nodes[0].def, "svg");
+    assert_eq!(session.graph().unwrap().nodes[0].pos, [grid, -grid]);
     run(&mut session, "edit.undo", json!({}));
     assert!(session.graph().unwrap().nodes.is_empty());
     assert!(session.pkg.resources.is_empty());

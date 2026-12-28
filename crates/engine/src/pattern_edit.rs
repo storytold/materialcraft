@@ -105,6 +105,9 @@ impl PatternEdit {
                 }
 
                 // Zero means the embedded index on a packed type. Normalize the type when choosing slot zero explicitly
+                if *index == 0 && matches!(node.parameters.get("patterntype"), Some(Value::Function(_))) {
+                    return Err("A pattern type function can select its own image slot. Use a literal pattern type before selecting slot zero.".into());
+                }
                 if *index == 0
                     && node
                         .parameters

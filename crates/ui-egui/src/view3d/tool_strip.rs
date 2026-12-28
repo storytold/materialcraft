@@ -96,13 +96,17 @@ fn tools(app: &mut MaterialCraftApp, ui: &mut Ui, body: &mut BodyCx<'_>) {
         app.view3d.tool == Tool::Camera,
         view.background == Background::Environment,
         app.view3d.active_light() == 1,
-        app.viewport_gpu_available(),
+        path_tracer_available(app),
         view.path_tracer,
         view.shadows,
         view.ground_plane,
     ];
     MemoView::new("scene-tools", ToolButtons { states, app }, |buttons, ui| scene_tools(buttons.app, ui)).shown_out_of_view().show(ui);
     displacement(app, ui, body);
+}
+
+fn path_tracer_available(app: &MaterialCraftApp) -> bool {
+    app.viewport_gpu_available() && !app.view3d.material_map_limit
 }
 
 fn scene_tools(app: &mut MaterialCraftApp, ui: &mut Ui) {
@@ -136,7 +140,7 @@ fn scene_tools(app: &mut MaterialCraftApp, ui: &mut Ui) {
         super::inspect(app, Subject::Renderer);
     }
 
-    let gpu = app.viewport_gpu_available();
+    let gpu = path_tracer_available(app);
     if toggle_available(ui, "gradient-fill", "Enable path tracer", gpu && app.session.view3d.path_tracer, gpu) {
         app.run("view.3d", json!({"pathTracer": !app.session.view3d.path_tracer}));
     }

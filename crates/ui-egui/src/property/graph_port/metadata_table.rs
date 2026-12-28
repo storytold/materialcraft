@@ -187,7 +187,9 @@ fn show(app: &mut MaterialCraftApp, ui: &mut Ui, owner: Owner, state: &mut Table
         })
         .output;
 
-    app.property_reveal = reveal_editor;
+    if reveal_editor.is_some() {
+        app.property_reveal = reveal_editor;
+    }
     for (i, field) in edits {
         match field {
             MetadataFieldEdit::Key(events) => edit_metadata(app, owner, i, &events, |row, key| row.key.clone_from(key)),

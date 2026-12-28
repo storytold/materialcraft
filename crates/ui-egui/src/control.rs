@@ -345,7 +345,7 @@ fn agent_files(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: 
         "package.open" => {
             app.ui.frame_all = true;
             app.toast(format!("{} {}", crate::i18n::tr("An AI agent opened"), app.session.path.clone().unwrap_or_default()), false);
-            app.after_command("file.open", &params, previous_document, before);
+            app.after_command("file.open", &params, &result, previous_document, before);
         }
         "package.save" => app.toast(format!("{} {}", crate::i18n::tr("An AI agent saved"), app.session.path.clone().unwrap_or_default()), false),
         _ => {}
@@ -725,6 +725,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
             }
 
             let view_before_edit = crate::graph::view_tabs::before_edit(app, id);
+            let pinned_before = crate::history::before_pinned_edit(app, &params);
             let previous_document = app.session.has_package().then_some(app.session.document_id);
             match crate::cook::guard("command request", || {
                 Ok(crate::view2d::with_background(app, id, &params, |session| {
@@ -732,7 +733,8 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                 }))
             }) {
                 Ok(Ok(v)) => {
-                    app.after_command(id, &params, previous_document, view_before_edit);
+                    app.after_command(id, &params, &v, previous_document, view_before_edit);
+                    crate::history::after_pinned_edit(app, pinned_before);
                     app.show_pattern_selection(id, &params, &v);
                     ok(v)
                 }

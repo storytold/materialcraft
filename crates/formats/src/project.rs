@@ -31,6 +31,14 @@ pub fn is_archive(bytes: &[u8]) -> bool {
     bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06")
 }
 
+/// The file opener also accepts SBS XML with no extension. Dots in parent directories
+/// are unrelated to the source filename, including when reading Windows paths elsewhere.
+pub(crate) fn package_path(path: &str) -> bool {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+    !matches!(name, "" | "." | "..")
+        && std::path::Path::new(name).extension().is_none_or(|ext| ext.eq_ignore_ascii_case(EXT) || ext.eq_ignore_ascii_case(sbs::SBS_EXT))
+}
+
 fn graph_references(graph: &materialcraft_core::Graph) -> impl Iterator<Item = &str> {
     let instances = graph.instances().map(|instance| instance.package.as_str());
     let legacy = graph.nodes.iter().filter_map(|node| match node.params.get("sbs_package") {
@@ -187,11 +195,7 @@ pub fn read_files(
 
             // The engine resolves these links under the caller's file access rules
             // Assets and older archives still use the private member resolver below
-            if external_packages
-                && file == *root
-                && !reference.contains("://")
-                && reference.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(EXT) || ext.eq_ignore_ascii_case(sbs::SBS_EXT))
-            {
+            if external_packages && file == *root && !reference.contains("://") && package_path(&reference) {
                 continue;
             }
 

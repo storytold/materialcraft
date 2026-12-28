@@ -170,7 +170,8 @@ fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
                 .and_then(|source| source.resource(resource))
                 .cloned()
                 .ok_or_else(|| bad(ADD, "The source image is unavailable"))?;
-            crate::resource_commands::place(session, source, true, at)?
+            let position = crate::graph_grid::snap_position(at, session.snap_grid(snap));
+            crate::resource_commands::place(session, source, true, position)?
         }
         LibraryItem::Node { def } => crate::execute(session, "graph.node.add", &json!({"def": def, "at": at, "snapToGrid": snap}))?,
         LibraryItem::Comment => crate::execute(session, "graph.comment.add", &json!({"at": at}))?,

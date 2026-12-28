@@ -180,6 +180,20 @@ pub fn validate(workspace: &Workspace) -> Result<(), String> {
     if found { Ok(()) } else { Err("The panel layout must contain the graph".into()) }
 }
 
+/// Older workspaces could share frames. A panel's location describes both its current
+/// neighbours (including floating groups) and where a hidden or undocked panel returns.
+fn has_panel_tabs(workspace: &Workspace) -> bool {
+    let shared = |location: &Location<Panel>| {
+        // A lone floating window uses an unanchored tab. Accordion entries have their own state.
+        location.stack.is_none()
+            && (location.closed_with.len() > 1
+                || location.anchor.is_some() && matches!(location.placement, DockPlacement::Tab { .. } | DockPlacement::Split(DockSide::Center)))
+    };
+    let layout = workspace.layout();
+    workspace.hidden().iter().chain(workspace.floated()).any(|(_, location)| shared(location))
+        || layout.panels().into_iter().any(|panel| layout.location(panel).is_ok_and(|location| shared(&location)))
+}
+
 // ---------------------------------------------------------------------------------------------
 // The live dock
 
@@ -293,7 +307,7 @@ impl Dock {
 
         // The title can reopen the graph even though dock gestures protect its slot
         workspace.reconcile(|_| true, |panel| permissions(panel).closable(true), &default);
-        if validate(&workspace).is_err() {
+        if validate(&workspace).is_err() || has_panel_tabs(&workspace) {
             return Dock::default();
         }
 
@@ -1080,6 +1094,12 @@ mod tests {
             sync_image_panels(&mut app);
             assert!(app.session.view2d.information && app.ui.dock.is_visible(Panel::Information));
             assert!(!app.session.view2d.histogram && !app.ui.dock.is_open(Panel::Histogram));
+
+            // Deleting the last graph leaves the open image tools available to close.
+            app.run("graph.delete", serde_json::json!({"graph": 0})).unwrap();
+            assert!(invoke(&mut app, PanelTitleTarget::Panel(Panel::Information), PanelTitleAction::Close));
+            sync_image_panels(&mut app);
+            assert!(!app.session.view2d.information && !app.ui.dock.is_open(Panel::Information));
         }
     }
 
@@ -1090,6 +1110,33 @@ mod tests {
         for panel in Panel::ALL {
             assert!(w.layout().contains(&panel) || w.hidden().iter().any(|(p, _)| *p == panel), "{panel:?} is neither shown nor hidden");
         }
+    }
+
+    #[test]
+    fn loading_a_tabbed_workspace_resets_only_the_panel_layout() {
+        use Panel::{Explorer, Library};
+        use craft_behavior::dock::Target;
+
+        let load = |workspace: &Workspace| {
+            let state: crate::UiState = serde_json::from_value(serde_json::json!({"dock": workspace, "librarySearch": "stone"})).unwrap();
+            assert_eq!(state.library_search, "stone");
+            state.dock
+        };
+        let rect = egui::Rect::from_min_size(egui::pos2(100.0, 100.0), vec2(400.0, 300.0));
+        let mut tabbed = default_workspace();
+        tabbed.apply(Action::move_beside(Library, Explorer, DockPlacement::tab(None)), false, |_| Permissions::default()).unwrap();
+        assert_eq!(load(&tabbed), Dock::default());
+        for action in [Action::close(Library), Action::float(Library, rect), Action::move_panel(Library, Target::float(rect))] {
+            let mut saved = tabbed.clone();
+            saved.apply(action, false, |_| Permissions::default()).unwrap();
+            assert_eq!(load(&saved), Dock::default());
+        }
+
+        let mut compatible = Dock::default();
+        compatible.apply(Action::float(Library, rect));
+        compatible.close(Explorer);
+        assert!(compatible.is_visible(Library) && !compatible.is_open(Explorer));
+        assert_eq!(load(compatible.workspace()), compatible);
     }
 
     #[test]

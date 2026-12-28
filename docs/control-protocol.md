@@ -246,7 +246,7 @@ the read).
 | `graph.function.variables` | `{id, target?: FunctionGraphTarget}` lists names for Get, Set and Is Defined. Get filters by result type and scope. Set offers local names matching its connected value. |
 | `session.environment` | `{timeSeconds?, uvTile?: [int, int], normalFormat?: int}` updates host evaluation values without modifying the package; `{}` reads them; defaults are zero and the normal-format code is passed through |
 | `graph.context` | `{physicalSize?: [x, y, z], pixelSize?: [width, height], pixelRatio?: 0\|1, tiling?: [horizontal, vertical], pixelSizeMode?, pixelRatioMode?, tilingMode?, document?, graph?}` edits a material graph with undo. Pixel size scales sampling on each axis within ±8192 and leaves the image dimensions unchanged. Supplying a value selects `absolute`. An explicit mode takes precedence and can restore `relativeToParent` without changing the literal. `{}` reads the context. Reusable functions receive their caller's context. |
-| `graph.outputSize` | `{document?, graph?, value: [width, height], inheritance?: absolute\|relativeToParent}` edits local output dimensions. Use integer log2 exponents from 0 to 13 for absolute dimensions or signed offsets from −12 to 13 for parent-relative dimensions. Omit `inheritance` to preserve the existing mode. The command leaves the parent dimensions set by `graph.size` unchanged and rejects function graphs or function-driven sizes. |
+| `graph.outputSize` | `{document?, graph?, value: [width, height], inheritance?: absolute\|relativeToParent\|relativeToInput}` edits local output dimensions. Use integer log2 exponents from 0 to 13 for absolute dimensions. Both relative modes accept signed offsets from −12 to 13. For example, `{"inheritance":"relativeToInput","value":[-1,-1]}` halves both dimensions of the input image. Omit `inheritance` to preserve the existing mode. The command leaves the parent dimensions set by `graph.size` unchanged and rejects function graphs or function-driven sizes. |
 | `graph.templates` | Lists 29 editable projects embedded from `assets/sbs/starters/`, the empty graph and templates in open packages. Each includes `id`, `label`, `description`, `kind`, `category`, `section`, `graphType`, `materialModel`, `aspect` and `capabilities`. A local entry also gives its `source` package, document, graph path, size and icon. Use its session-local ID with `file.new` while the source is open. Standalone blank functions and packages have separate actions. |
 | `file.new` | `{template?, name?, folder?, kind?, size?, height?, document?, newPackage?}`. The starter determines the kind. An explicit `kind` must agree (`material`, `function` or `package`). For compatibility, `{"kind":"function","template":"empty"}` also creates a standalone function. For older calls, `pbr` (the command default) resolves to `standard`, and `atomics` resolves to `loop`. Only the current starter IDs appear in the catalog. New Graph opens on `layered` at 128 × 128 with a new package selected. Image dimensions are powers of two from 1 to 8192. Height defaults to the template aspect, normally square or 2:1 for `panorama`. Explicit height overrides it. `document` selects an open package by ID. `newPackage: true` cannot be combined with `document` or a nonempty `folder`. |
 | `file.newPackage` | `{name?, empty?}`. For compatibility, the default includes one graph with six connected material outputs. `empty: true`, `file.new {"template":"package"}` and the Empty package menu action create a package with no graphs. The `empty` template creates one empty material graph. |
@@ -608,7 +608,7 @@ the 3D preview. The original graph pixels remain available in 2D.
 | Model or layer | Usage IDs |
 | --- | --- |
 | Specular Glossiness and Blinn | `specular`, `glossiness` |
-| Metallic shaders | `specularLevel`, `specularEdgeColor` |
+| Metallic shaders | `specularLevel`, `specularWeight`, `specularEdgeColor` |
 | OpenPBR specular | `specularColor`, `anisotropyLevel`, `anisotropyAngle` (turns), `tangent`, `IOR` |
 | OpenPBR and subsurface | `scatteringDistance`, `scatteringDistanceScale` |
 | OpenPBR transmission | `transmissive`, `transmissionColor`, `absorptionColor`, `absorptionDistance` |
@@ -623,8 +623,13 @@ For example, `[1, 0.5, 0.5]` follows the mesh tangent and `[0.5, 1, 0.5]` turns 
 The specular rotation in turns adds to the main tangent direction. A centered, disabled or
 absent map uses the mesh direction by default. At zero anisotropy, orientation has no effect.
 
-The preview resolves equivalent usages such as `diffuse` to `baseColor`, `specularWeight`
-to `specularLevel`, and `subsurfaceWeight` or `translucency` to `scattering` while preserving
+The preview accepts separate maps for `specularLevel` and `specularWeight`. The Specular
+Weight switch controls both. A level of 0.5 preserves dielectric reflectance (4% at
+normal incidence with the default IOR). Changing the level leaves metals unchanged.
+A weight of 1 preserves the specular response of both dielectrics and metals.
+
+The preview resolves equivalent usages such as `diffuse` to `baseColor` and
+`subsurfaceWeight` or `translucency` to `scattering` while preserving
 the authored names. When several usages target one channel, the first supported image
 and component mask win unless an explicit assignment overrides them.
 
@@ -713,6 +718,10 @@ sampling, not Base Color; assign that image to `baseColor` to inspect its graysc
 
 `session.inspect.material3d` reports assignments and resolved channels, including source graph/node/port,
 whether the assignment is automatic, its usage and mask, image dimensions and mean values.
+The cook prepares packed channels for the active and pinned materials. Extracted
+images share the cache budget. If readback fails or a plane exceeds the budget,
+`material3d.channels[].error` explains why the preview lacks that channel. The original
+output remains available in the 2D view.
 Each channel reports the destination `parameter`, whether it is `scalar` and the
 `enabledSlots` whose shader and switches allow that input. Slot zero is the default material.
 The session’s `effectiveShader` and `material3d.storedOnly` fields identify the default model and settings without a rendering effect.
@@ -922,7 +931,14 @@ includes frame, comment and pin rectangles for synthetic input.
 
 ## Portable materials (TextureCraft)
 
-A v3 `.mcmat` publishes a single material graph for procedural cooking. Choose **Export material… → MCMAT → Root graph** or give the graph's full SBS path to the CLI.
+A v3 `.mcmat` publishes one root graph and its dependencies for procedural cooking. Choose **Export material… → MCMAT → Root graph** or give the graph's full SBS path to the CLI.
+
+Publication writes the reachable graphs into `source.sbs` with local references and
+stores the required assets under `resources/`. Some older materials have descriptive
+metadata URLs that no longer match the packaged resources. On open, MaterialCraft
+reports a warning and omits those entries without consulting external files. Missing
+resources needed to cook the graph still prevent loading. New publications must
+resolve their metadata links too.
 
 The commands below assume `surfaces.sbs` has a connected material graph at `Materials/Oak`, a scalar control named `wear`, a preset named `Worn`, and an image input named `curvature`. Supply a mesh map at `mesh/curvature.exr`.
 
@@ -966,6 +982,7 @@ Choose **DDS** under **Format** in Export outputs, pass `--format dds` to the CL
 
 - **Default** preserves the cooked channel count and precision, including half floats. The shared **Bit depth** setting (`depth`) overrides precision for all selected outputs set to Default. A specific node format selects its own storage, so a single export can mix grayscale, RGBA and block-compressed BC1, BC2 or BC3 textures. BC2 and BC3 also offer premultiplied alpha. Float textures default to linear values.
 - **Full chain** generates every level through 1 × 1. **None** writes just the original size. A count from 2 to 15 includes the original level and stops at 1 × 1 if reached sooner. Filtering happens before sRGB encoding.
+- **sRGB** applies only when the DDS header can identify the chosen format as sRGB. Grayscale and 16-bit normalized RGBA retain linear samples even when the output requests sRGB.
 
 Use `graph.node.param` to set the zero-based menu indices `export_format` (0–13) and `mipmaps` (0–15). For example, set `export_format` to 9 for BC3 and `mipmaps` to 3 for three levels. Exporting a 1024 × 512 graph then produces a DDS with 1024 × 512, 512 × 256 and 256 × 128 images. The output settings survive saving and reopening `.sbs`, `.mcraft` and published `.mcmat` materials.
 

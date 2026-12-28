@@ -108,17 +108,21 @@ fn pattern_locals(pattern: &materialcraft_core::PatternGraph, selected: u32, par
             parents.entry(*child).or_default().push(node.id);
         }
     }
-    let mut scope = BTreeSet::new();
-    let mut pending = vec![selected];
-    while let Some(id) = pending.pop() {
-        if scope.insert(id)
-            && let Some(incoming) = parents.get(&id)
-        {
-            pending.extend(incoming);
+    let mut distance = BTreeMap::from([(selected, 0usize)]);
+    let mut pending = std::collections::VecDeque::from([(selected, 0usize)]);
+    while let Some((id, depth)) = pending.pop_front() {
+        for &parent in parents.get(&id).into_iter().flatten() {
+            if let std::collections::btree_map::Entry::Vacant(slot) = distance.entry(parent) {
+                slot.insert(depth + 1);
+                pending.push_back((parent, depth + 1));
+            }
         }
     }
 
-    for node in pattern.nodes.iter().filter(|node| scope.contains(&node.id)) {
+    // Assignments closer to the selected node shadow those in more distant scopes
+    let mut scope: Vec<_> = pattern.nodes.iter().filter_map(|node| distance.get(&node.id).map(|depth| (*depth, node))).collect();
+    scope.sort_by_key(|(depth, _)| std::cmp::Reverse(*depth));
+    for (_, node) in scope {
         for (key, value) in &node.parameters {
             let Value::Function(body) = value else { continue };
             if quadrant_mode(node.kind, key) || (node.id == selected && key == parameter) || !body.nodes.iter().any(|candidate| candidate.op == "set") {

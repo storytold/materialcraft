@@ -305,6 +305,7 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
     } else {
         let view = GraphInspector {
             document: app.session.document_id,
+            path: app.session.path.clone(),
             graph: app.session.graph,
             edit: app.session.revision(),
             modified: app.session.modified,
@@ -325,6 +326,7 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
 #[derive(craft_ui::contract::MemoProps)]
 struct GraphInspector<'a> {
     document: u64,
+    path: Option<String>,
     graph: usize,
     edit: u64,
     modified: bool,
@@ -333,7 +335,7 @@ struct GraphInspector<'a> {
     preset: String,
     language: String,
     live_edit: Option<u64>,
-    #[memo_props(covered_by = "edit", reason = "the graph and resources follow the session revision, the remaining inspector inputs are keyed above")]
+    #[memo_props(covered_by = "edit", reason = "the graph and resources follow the session revision, the saved path and other inputs are keyed separately")]
     app: &'a mut MaterialCraftApp,
 }
 

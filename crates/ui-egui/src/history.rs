@@ -1,6 +1,19 @@
 use crate::{MaterialCraftApp, properties::PinnedProperties};
 use materialcraft_engine::GraphTarget;
 
+/// Undo may release a renamed resource's pin. Redo still belongs to its document.
+#[derive(Clone, Copy)]
+pub(crate) struct PinnedHistory {
+    document: u64,
+    canvas: (GraphTarget, u64),
+}
+
+impl PinnedHistory {
+    fn current(self, app: &MaterialCraftApp) -> bool {
+        self.canvas == (GraphTarget::active(&app.session), app.session.revision()) && app.session.package(self.document).is_ok()
+    }
+}
+
 fn pinned_document(app: &MaterialCraftApp) -> Option<u64> {
     match app.pinned_properties.as_ref()? {
         PinnedProperties::Graph { tab } | PinnedProperties::Owner(tab, _) | PinnedProperties::Pattern(tab, _) | PinnedProperties::Annotation(tab, _, _) => {
@@ -32,20 +45,23 @@ pub(crate) fn before_pinned_edit(app: &MaterialCraftApp, params: &serde_json::Va
 }
 
 pub(crate) fn after_pinned_edit(app: &mut MaterialCraftApp, before: Option<(u64, u64)>) {
-    let canvas = (GraphTarget::active(&app.session), app.session.revision());
     if let Some((document, count)) = before
         && app.session.document_edit_count(document).is_some_and(|current| current != count)
     {
-        app.pinned_history_canvas = Some(canvas);
-    } else if app.pinned_history_canvas != Some(canvas) {
-        app.pinned_history_canvas = None;
+        let canvas = (GraphTarget::active(&app.session), app.session.revision());
+        app.pinned_history = Some(PinnedHistory { document, canvas });
+    } else if app.pinned_history.is_some_and(|history| !history.current(app)) {
+        app.pinned_history = None;
     }
 }
 
 pub(crate) fn document(app: &MaterialCraftApp) -> u64 {
-    if let Some(document) = pinned_document(app) {
-        let canvas = (GraphTarget::active(&app.session), app.session.revision());
-        return if app.pinned_history_canvas == Some(canvas) && app.session.package(document).is_ok() { document } else { app.session.document_id };
+    if let Some(history) = app.pinned_history.filter(|history| history.current(app)) {
+        return history.document;
+    }
+
+    if pinned_document(app).is_some() {
+        return app.session.document_id;
     }
 
     if let Some((document, _)) = &app.inspected_resource {
@@ -76,6 +92,35 @@ mod tests {
     use super::*;
     use crate::properties::toggle_pin;
     use serde_json::json;
+
+    #[test]
+    fn a_control_rename_keeps_resource_inspection_and_redo_on_the_background_package() {
+        use crate::explorer::{ExplorerTarget, select};
+        let mut session = materialcraft_engine::new_session();
+        session.pkg.resources.push(materialcraft_engine::core::Resource::new("Mark", "mark.svg", Default::default()));
+        let source = session.document_id;
+        let mut app = MaterialCraftApp::headless(session, crate::UiState::default());
+        app.run("file.new", json!({"name": "Canvas", "template": "empty", "newPackage": true})).unwrap();
+        let canvas = app.session.document_id;
+        let row = |name: &str| ExplorerTarget::Resource { document: source, name: name.into() };
+        select(&mut app, row("Mark"));
+        assert!(toggle_pin(&mut app));
+
+        let params = json!({"document": source, "resource": "Mark", "identifier": "Stamp"});
+        let request = json!({"id":"resource.attributes", "params": params});
+        let reply = crate::control::handle(&mut app, &egui::Context::default(), "command.run", &request);
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(app.inspected_resource, Some((source, "Stamp".into())));
+        assert_eq!(app.ui.explorer.selected, Some(row("Stamp")));
+        assert!(matches!(&app.pinned_properties, Some(PinnedProperties::Resource(owner, name)) if *owner == source && name == "Stamp"));
+
+        app.run("edit.undo", json!({})).unwrap();
+        assert!(app.session.package(source).unwrap().resource("Mark").is_some());
+        assert_eq!(enabled(&app, "edit.redo"), Some(true));
+        app.run("edit.redo", json!({})).unwrap();
+        assert!(app.session.package(source).unwrap().resource("Stamp").is_some());
+        assert_eq!(app.session.document_id, canvas);
+    }
 
     #[test]
     fn a_pinned_edit_owns_undo_until_the_canvas_changes_or_the_pin_is_released() {

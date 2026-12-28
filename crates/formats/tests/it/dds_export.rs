@@ -62,6 +62,22 @@ fn each_output_format_encodes_the_selected_channels_depth_and_alpha() {
 }
 
 #[test]
+fn formats_without_an_srgb_variant_keep_linear_samples() {
+    let image = Image::filled(2, 2, Kind::Color, [0.25, 0.25, 0.25, 1.0]);
+    for format in [0, 2, 4, 10] {
+        let settings = output(format, 0);
+        let bytes = DdsExport::new(&image, OutputFormat::U16).with_output(&settings).unwrap().encode(true).unwrap();
+        let mut decoder = Decoder::new(bytes.as_slice()).unwrap();
+
+        assert!(!decoder.header().is_srgb());
+        for side in [2, 1] {
+            let pixels = read_surface(&mut decoder, Size::new(side, side));
+            assert!((pixels[0] - 0.25).abs() < 0.003, "{format}");
+        }
+    }
+}
+
+#[test]
 fn mipmaps_count_the_base_level_and_filter_linear_light_before_transfer() {
     let width = 8192_u32;
     let image = Image::gray(width, 1, |x, _| (x % 2) as f32);

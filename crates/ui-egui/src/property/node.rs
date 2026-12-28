@@ -359,7 +359,7 @@ fn base_params_at(
             if let Some(mode) = picked {
                 let mut params = json!({"document":target.document,"graph":target.graph,"id":node.id,"param":parameter.identifier(),"inheritance":mode});
                 if parameter == BaseParameter::OutputSize && !driven {
-                    params["value"] = json!(super::output_size::initial(mode));
+                    params["value"] = json!(super::output_size::initial(node.base.size_mode, node.base.size, mode));
                 }
                 edit_commit::run_alone(app, "graph.node.base", params);
             }
@@ -665,6 +665,7 @@ mod tests {
         app.run("graph.exposed.add", json!({"id": "opacity", "label": "Opacity", "default": 0.5})).unwrap();
         app.run("graph.exposed.add", json!({"id": "height_contrast", "label": "Contrast", "group": "Height", "default": 0.25})).unwrap();
         app.run("graph.exposed.add", json!({"id": "diffuse_hue", "label": "Hue", "group": "Diffuse", "default": 0.5})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "gain", "label": "", "default": 0.5})).unwrap();
 
         app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
         let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
@@ -691,6 +692,9 @@ mod tests {
         assert!(fields.iter().any(|&y| y > diffuse && y < hue), "the first Contrast precedes Hue in Diffuse");
         assert!(hue < opacity && opacity < height, "Opacity stays between the complete Diffuse group and Height");
         assert!(fields.iter().any(|&y| y > height), "the other sits in Height");
+        assert!(top("gain").is_finite());
+        assert!(top("Parameter actions: gain").is_finite());
+        assert!(top("Parameter actions: Mix").is_finite());
     }
 
     /// Guards #453: an instance hides an input while its visibility condition is false and shows it once the

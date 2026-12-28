@@ -25,6 +25,7 @@ const PREVIEW_USAGES: &[MaterialChannel] = &[
     MaterialChannel::TransmissionScatterAnisotropy,
     MaterialChannel::TransmissionDispersionScale,
     MaterialChannel::TransmissionDispersionAbbeNumber,
+    MaterialChannel::SpecularWeight,
 ];
 
 impl ComponentUsage {

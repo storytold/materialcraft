@@ -42,6 +42,20 @@ fn widget(input: &mut ExposedParameter, kind: ValueType) -> &mut GraphInputWidge
     input.widget.get_or_insert_with(|| Box::new(GraphInputWidget { value_type: kind, name: name.into(), options: Vec::new() }))
 }
 
+fn choice_widget(input: &mut ExposedParameter, name: &str) {
+    use std::fmt::Write as _;
+
+    let default = input.default.as_i32().unwrap_or_default();
+    let mut text = input.option_values.iter().position(|code| *code == default).map_or_else(|| default.to_string(), |i| i.to_string());
+    for (index, label) in input.options.iter().enumerate() {
+        let code = input.option_values.get(index).copied().unwrap_or(index as i32);
+        let _ = write!(text, ";{code};{label}");
+    }
+    let widget = widget(input, ValueType::Integer);
+    widget.name = name.into();
+    widget.set_option("parameters", text);
+}
+
 fn settings(input: &mut ExposedParameter, parameters: &Json, function: bool) -> Result<()> {
     for (key, slot) in [
         ("label", &mut input.label),
@@ -72,20 +86,19 @@ fn settings(input: &mut ExposedParameter, parameters: &Json, function: bool) -> 
             return Err(bad(COMMAND, "supply distinct integer choices and labels without semicolons"));
         }
         let selected = choices.iter().position(|(code, _)| Some(*code) == input.default.as_i32()).unwrap_or(0);
-        let mut text = selected.to_string();
-        for (code, label) in &choices {
-            use std::fmt::Write as _;
-            let _ = write!(text, ";{code};{label}");
-        }
         let button_group = input.widget.as_ref().is_some_and(|widget| widget.name == "enumbuttons");
-        if !codes.contains(&input.default.as_i32().unwrap_or_default()) || matches!(input.default, Value::Enum(_)) {
+        let implicit = matches!(input.default, Value::Enum(_)) && choices.iter().enumerate().all(|(i, (code, _))| *code == i as i32);
+        if implicit {
+            input.default = Value::Enum(selected as u32);
+        } else {
             input.default = Value::Int(choices[selected].0);
         }
         (input.option_values, input.options) = choices.into_iter().unzip();
+        if implicit {
+            input.option_values.clear();
+        }
         input.editor = Some(ParameterEditor::Dropdown);
-        let widget = widget(input, kind);
-        widget.name = if button_group { "enumbuttons" } else { "dropdownlist" }.into();
-        widget.set_option("parameters", text);
+        choice_widget(input, if button_group { "enumbuttons" } else { "dropdownlist" });
     }
     if let Some(value) = parameters.get("editor") {
         let editor = serde_json::from_value::<ParameterEditor>(value.clone()).map_err(|_| bad(COMMAND, "unknown editor"))?;
@@ -100,7 +113,7 @@ fn settings(input: &mut ExposedParameter, parameters: &Json, function: bool) -> 
     if let Some(value) = parameters.get("widgetOption") {
         let (key, text) = serde_json::from_value::<(String, String)>(value.clone()).map_err(|_| bad(COMMAND, "expected a widget name and value"))?;
         match key.as_str() {
-            "buttonGroup" if kind == ValueType::Boolean || input.has_integer_list() => {
+            "buttonGroup" if kind == ValueType::Boolean || materialcraft_core::has_choice_list(input) => {
                 let name = if text == "1" {
                     "enumbuttons"
                 } else if kind == ValueType::Boolean {
@@ -108,7 +121,11 @@ fn settings(input: &mut ExposedParameter, parameters: &Json, function: bool) -> 
                 } else {
                     "dropdownlist"
                 };
-                widget(input, kind).name = name.into();
+                if kind == ValueType::Integer {
+                    choice_widget(input, name);
+                } else {
+                    widget(input, kind).name = name.into();
+                }
             }
             "label0" | "label1" | "label2" | "label3" | "multiline" => widget(input, kind).set_option(&key, text),
             _ => return Err(bad(COMMAND, "unsupported widget option")),
@@ -176,14 +193,25 @@ pub(super) fn edit(session: &mut Session, parameters: &Json) -> Result<Json> {
         }
     }
     if input.id != id || ValueType::of(&input.default) != ValueType::of(&entry.default) {
-        let bound = graph.functions().flat_map(|f| &f.nodes).any(|n| n.op.starts_with("get_") && matches!(&n.value,Some(Value::Text(key)) if key==id))
+        if graph.nodes.iter().any(|node| {
+            node.def == "input_value"
+                && materialcraft_eval::identifier(node) == input.id
+                && Some(node.params.get("default").and_then(ValueType::of).unwrap_or(ValueType::Float)) != ValueType::of(&input.default)
+        }) {
+            return Err(bad(COMMAND, "The value input has a different type. Rename the port first."));
+        }
+
+        let bound = graph.functions().flat_map(|f| &f.nodes).any(|node| node.op != "set" && crate::function_variables::variable_name(node) == Some(id))
             || graph.nodes.iter().any(|node| node.bindings.values().any(|value| value == id))
             || graph.exposed.iter().any(|other| other.visible_if.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_').any(|token| token == id));
         let owner = target.package(session)?;
-        let source_path = session.open_packages().into_iter().find(|entry| entry.0 == target.document).and_then(|entry| entry.2);
-        let used = session.open_packages().into_iter().any(|(document, package, _, _)| {
+        let packages = session.open_packages();
+        let path = packages.iter().find(|entry| entry.0 == target.document).and_then(|entry| entry.2);
+        let identity = session.file_identity(target.document);
+        let used = packages.into_iter().any(|(document, package, _, _)| {
             package.graphs.iter().flat_map(|graph| graph.instances()).any(|instance| {
-                let source = if instance.package.is_empty() { document == target.document } else { Some(instance.package.as_str()) == source_path };
+                let source =
+                    if instance.package.is_empty() { document == target.document } else { [path, identity].contains(&Some(instance.package.as_str())) };
                 source && owner.graph_by_name(&instance.graph).is_some_and(|(index, _)| index == target.graph)
             })
         });
@@ -193,6 +221,16 @@ pub(super) fn edit(session: &mut Session, parameters: &Json) -> Result<Json> {
     }
 
     settings(&mut input, parameters, graph.function.is_some())?;
+    let choices_changed = parameters.get("choices").is_some();
+    if choices_changed {
+        let codes: std::collections::HashSet<_> = (0..input.options.len()).map(|i| input.option_values.get(i).copied().unwrap_or(i as i32)).collect();
+        let stored = graph.inputs.get(id).into_iter().chain(graph.presets.iter().filter_map(|preset| preset.values.get(id)));
+        for value in stored {
+            if !matches!(value, Value::Int(_) | Value::Enum(_)) || !value.as_i32().is_some_and(|code| codes.contains(&code)) {
+                return Err(bad(COMMAND, "Keep the choices used by the current override and saved presets, or update those values first."));
+            }
+        }
+    }
     target.edit_merged(session, &format!("declaration:{}:{id}", target.graph), "Edit graph input", |package| {
         let graph = package.graph_mut(target.graph)?;
         if input.id != id {
@@ -202,6 +240,22 @@ pub(super) fn edit(session: &mut Session, parameters: &Json) -> Result<Json> {
             for preset in &mut graph.presets {
                 if let Some(value) = preset.values.remove(id) {
                     preset.values.insert(input.id.clone(), value);
+                }
+            }
+        }
+        if choices_changed {
+            // Preset application and export require the declaration's exact value representation
+            let convert = |value: &mut Value| {
+                if let Some(code) = value.as_i32() {
+                    *value = if matches!(input.default, Value::Enum(_)) { Value::Enum(code as u32) } else { Value::Int(code) };
+                }
+            };
+            if let Some(value) = graph.inputs.get_mut(&input.id) {
+                convert(value);
+            }
+            for preset in &mut graph.presets {
+                if let Some(value) = preset.values.get_mut(&input.id) {
+                    convert(value);
                 }
             }
         }

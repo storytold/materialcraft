@@ -110,7 +110,7 @@ impl Studio {
         let direction = weight(AnisotropyLevel, 0.0);
         let fuzz = weight(SheenOpacity, 0.0);
         let scatter = level(maps.scattering.as_ref(), u, v, 0.0);
-        let spec = weight(SpecularLevel, 0.5);
+        let spec = weight(SpecularWeight, 1.0) * (weight(SpecularLevel, 0.5) * (1.0 - metal) + 0.5 * metal);
         let highlight = softbox(n, rough, direction);
         let sheen = sample(extra(SheenColor), u, v, base);
         let strength = (1.0 - rough).powi(4);

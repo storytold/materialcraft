@@ -1,5 +1,5 @@
 //! Keep the author's spelling on each reference while cooks share the actual source file.
-use materialcraft_core::{DependencyAliases, DependencySite, FunctionGraph, MetadataEntry, Package, Value};
+use materialcraft_core::{BaseParameter, DependencyAliases, DependencySite, FunctionGraph, MetadataEntry, Node, Package, Value};
 use std::{collections::BTreeMap, sync::Arc};
 
 fn records(package: &Package) -> impl Iterator<Item = &DependencyAliases> {
@@ -28,6 +28,17 @@ pub(crate) fn restore_aliases(package: &mut Package) {
     }
 }
 
+pub(crate) fn restore_private_aliases(package: &mut Package) -> materialcraft_formats::Result<()> {
+    for key in materialcraft_formats::project::ProjectFiles::bundled_dependency_paths(package)? {
+        if let Some(source) = package.dependencies.get_mut(&key)
+            && has_aliases(source)
+        {
+            restore_aliases(Arc::make_mut(source));
+        }
+    }
+    Ok(())
+}
+
 type Targets<'a> = Option<&'a BTreeMap<String, String>>;
 
 fn replace(site: DependencySite, file: &mut String, records: &mut DependencyAliases, targets: Targets<'_>) {
@@ -46,17 +57,89 @@ fn replace(site: DependencySite, file: &mut String, records: &mut DependencyAlia
 }
 
 fn metadata(entries: &mut [MetadataEntry], records: &mut DependencyAliases, targets: Targets<'_>) {
-    for item in entries {
+    for (entry, item) in entries.iter_mut().enumerate() {
         if item.dependency().is_some() {
-            replace(DependencySite::Metadata { key: item.key.clone() }, &mut item.package, records, targets);
+            replace(DependencySite::Metadata { entry }, &mut item.package, records, targets);
         }
     }
 }
 
-fn function(body: &mut FunctionGraph, function: usize, records: &mut DependencyAliases, targets: Targets<'_>) {
+/// Commands replace the whole table. Follow unchanged rows across moves and deletions,
+/// and keep the slot of an edited row even when its key is no longer unique.
+pub(crate) fn edit_metadata(records: &mut DependencyAliases, before: &[MetadataEntry], after: &[MetadataEntry]) {
+    let Some(rows) = records else { return };
+    if !rows.iter().any(|(site, ..)| matches!(site, DependencySite::Metadata { .. })) {
+        return;
+    }
+
+    let mut slots = BTreeMap::new();
+    for (index, item) in after.iter().enumerate().rev() {
+        if before.get(index) != Some(item)
+            && let Some(file) = item.dependency()
+        {
+            slots.entry((&item.key, &item.value, file)).or_insert_with(Vec::new).push(index);
+        }
+    }
+    let mut used = vec![false; after.len()];
+    let mut moved = vec![None; before.len()];
+    for (index, item) in before.iter().enumerate() {
+        if after.get(index) == Some(item) {
+            moved[index] = Some(index);
+            used[index] = true;
+        } else if let Some(file) = item.dependency()
+            && let Some(next) = slots.get_mut(&(&item.key, &item.value, file)).and_then(Vec::pop)
+        {
+            moved[index] = Some(next);
+            used[next] = true;
+        }
+    }
+    Arc::make_mut(rows).retain_mut(|(site, _, file)| {
+        let DependencySite::Metadata { entry } = site else { return true };
+        if let Some(next) = moved.get(*entry).copied().flatten() {
+            *entry = next;
+            return true;
+        }
+        after.get(*entry).is_some_and(|item| !used[*entry] && item.dependency() == Some(file.as_str()))
+    });
+    if rows.is_empty() {
+        *records = None;
+    }
+}
+
+fn function(body: &mut FunctionGraph, site: impl Fn(u32) -> DependencySite, records: &mut DependencyAliases, targets: Targets<'_>) {
     for node in &mut body.nodes {
         if let Some(instance) = &mut node.instance {
-            replace(DependencySite::Function { function, node: node.id }, &mut instance.package, records, targets);
+            replace(site(node.id), &mut instance.package, records, targets);
+        }
+    }
+}
+
+// Use the same owners as graph.node.function. Changing a sibling function must not shift a link.
+fn node_functions(owner: &mut Node, records: &mut DependencyAliases, targets: Targets<'_>) {
+    for (&parameter, body) in &mut owner.base.functions {
+        function(body, |node| DependencySite::BaseFunction { parameter, node }, records, targets);
+    }
+    for (parameter, body) in &mut owner.functions {
+        function(body, |node| DependencySite::ParameterFunction { parameter: parameter.clone(), node }, records, targets);
+    }
+    for (key, value) in &mut owner.params {
+        match value {
+            Value::Function(body) => function(body, |node| DependencySite::DynamicFunction { parameter: key.clone(), node }, records, targets),
+            Value::PatternGraph(pattern) => {
+                for part in &mut pattern.nodes {
+                    for (parameter, value) in &mut part.parameters {
+                        if let Value::Function(body) = value {
+                            function(
+                                body,
+                                |node| DependencySite::PatternFunction { owner: key.clone(), pattern: part.id, parameter: parameter.clone(), node },
+                                records,
+                                targets,
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -81,9 +164,12 @@ fn remap(package: &mut Package, targets: Targets<'_>) {
 
         let graph = &mut **owner;
         metadata(&mut graph.metadata, &mut graph.dependency_aliases, targets);
-        for (index, body) in [&mut graph.function, &mut graph.output_size_function, &mut graph.seed_function].into_iter().enumerate() {
+        if let Some(body) = &mut graph.function {
+            function(body, |node| DependencySite::GraphFunction { node }, &mut graph.dependency_aliases, targets);
+        }
+        for (parameter, body) in [(BaseParameter::OutputSize, &mut graph.output_size_function), (BaseParameter::RandomSeed, &mut graph.seed_function)] {
             if let Some(body) = body {
-                function(body, index, &mut graph.dependency_aliases, targets);
+                function(body, |node| DependencySite::BaseFunction { parameter, node }, &mut graph.dependency_aliases, targets);
             }
         }
         if targets.is_none() {
@@ -108,9 +194,7 @@ fn remap(package: &mut Package, targets: Targets<'_>) {
             {
                 metadata(&mut Arc::make_mut(port).entries, &mut records, targets);
             }
-            for (index, body) in node.functions_mut().enumerate() {
-                function(body, index, &mut records, targets);
-            }
+            node_functions(node, &mut records, targets);
             if targets.is_some() {
                 node.dependency_aliases = records;
             }

@@ -85,7 +85,15 @@ fn align(session: &mut Session, parameters: &Json) -> Result<Json> {
                 let index = GraphIndex::new(graph);
                 let selected: std::collections::HashSet<_> = ids.iter().copied().collect();
                 for node in graph.nodes.iter().filter(|node| selected.contains(&node.id.0)) {
-                    let (inputs, outputs) = materialcraft_eval::ports_with_connections(&session.pkg, node, index.incoming(node.id).iter().copied());
+                    let (mut inputs, mut outputs) = materialcraft_eval::ports_with_connections(&session.pkg, node, index.incoming(node.id).iter().copied());
+                    if node.def == "graph_instance"
+                        && let Some((_, source)) = session.pkg.instance_graph(node)
+                    {
+                        let values = crate::graph_visibility::GraphVisibility::new(source);
+                        values.filter_instance_ports(node, &index, &mut inputs, &mut outputs, |port| {
+                            values.instance_port_visible(session, node, port, !session.dirty)
+                        });
+                    }
                     heights.insert(node.id, node_card_height(inputs.len(), outputs.len()));
                 }
             }

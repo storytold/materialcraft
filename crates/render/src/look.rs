@@ -15,6 +15,8 @@ pub struct Look {
     pub metalness: f32,
     pub diffuse_roughness: f32,
     pub specular_weight: f32,
+    /// A level map scales only dielectric reflectance. Half intensity leaves the IOR unchanged.
+    pub specular_level: f32,
     pub specular_color: Vec3,
     pub roughness: f32,
     pub anisotropy: f32,
@@ -83,7 +85,7 @@ pub struct Look {
 
 impl Look {
     pub fn uses_layer(&self, channel: MaterialChannel) -> bool {
-        self.layer_maps & (1_u64 << channel as u32) != 0
+        self.layer_maps & (1_u64 << channel.switch() as u32) != 0
     }
 
     /// The look of a view's material
@@ -135,6 +137,7 @@ impl Look {
             metalness: number("baseMetalness"),
             diffuse_roughness: number("baseDiffuseRoughness"),
             specular_weight: number("specularWeight"),
+            specular_level: 0.5,
             specular_color: color("specularColor"),
             roughness: number("specularRoughness"),
             anisotropy: number("specularAnisotropy"),

@@ -1,6 +1,6 @@
 //! Write numbered recovery copies and retain the newest copies for each document
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
@@ -47,6 +47,9 @@ fn next_path(folder: &Path) -> io::Result<PathBuf> {
         let path = folder.join(format!("{version}{EXTENSION}"));
 
         // A directory or link can occupy a name without counting toward retention
+        if path.with_extension("sidecars").try_exists()? {
+            continue;
+        }
         match path.symlink_metadata() {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(path),
             Err(error) => return Err(error),
@@ -158,6 +161,59 @@ fn prune(folder: &Path, keep: u32, mut remove: impl FnMut(&Path) -> io::Result<(
     first_error.map_or(Ok(()), Err)
 }
 
+/// Private package files have content-derived paths, so different versions may share them.
+/// Keep an inventory beside each affected archive instead of loading every recovery ZIP.
+fn sidecars(path: &Path) -> io::Result<BTreeMap<String, [u8; 32]>> {
+    let inventory = path.with_extension("sidecars");
+    match inventory.symlink_metadata() {
+        Ok(meta) if meta.is_file() => serde_json::from_reader(File::open(inventory)?).map_err(io::Error::other),
+        Ok(_) => Err(io::Error::other("Invalid recovery inventory")),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(error) => Err(error),
+    }
+}
+
+fn remove_sidecars(folder: &Path, archive: &Path) -> io::Result<()> {
+    let mut unused = sidecars(archive)?;
+    if unused.is_empty() {
+        return Ok(());
+    }
+    for copy in copies(folder)? {
+        let retained = sidecars(&folder.join(copy?.1))?;
+        unused.retain(|path, _| !retained.contains_key(path));
+        if unused.is_empty() {
+            break;
+        }
+    }
+    let root = folder.canonicalize()?;
+    for (name, expected) in unused {
+        // Never follow a replaced directory or let an edited inventory reach outside the
+        // generated package tree. Unlisted files and directories belong to the user.
+        let parts = name.split('/').collect::<Vec<_>>();
+        let (hash, file) = match parts.as_slice() {
+            ["resources", "packages", hash, file] | ["resources", "packages", hash, "resources", file] => (*hash, *file),
+            _ => continue,
+        };
+        if hash.len() != 16 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) || file.contains(['\\', ':']) || matches!(file, "" | "." | "..") {
+            continue;
+        }
+        let path = root.join(&name);
+        if !path.try_exists()? || path.canonicalize()? != path {
+            continue;
+        }
+        let mut digest = Sha256::new();
+        std::io::copy(&mut File::open(&path)?, &mut digest)?;
+        if <[u8; 32]>::from(digest.finalize()) != expected {
+            continue;
+        }
+        std::fs::remove_file(&path)?;
+        let directory = root.join("resources").join("packages").join(hash);
+        let _ = std::fs::remove_dir(directory.join("resources"));
+        let _ = std::fs::remove_dir(directory);
+    }
+    std::fs::remove_file(archive.with_extension("sidecars"))
+}
+
 pub(crate) fn save(folder: &Path, package: &Package, keep: u32) -> io::Result<()> {
     let files = ProjectFiles::build(package, "autosave.mcraft", true).map_err(io::Error::other)?;
     std::fs::create_dir_all(folder)?;
@@ -170,8 +226,42 @@ pub(crate) fn save(folder: &Path, package: &Package, keep: u32) -> io::Result<()
 
     // Publish by rename so the numbered file is never visible during copying
     let options = WriteOptions::default().with_new_file_permissions(NewFilePermissions::Private);
-    files.write_archive_with_options(&path, options).map_err(io::Error::other)?;
-    prune(folder, keep, |path| std::fs::remove_file(path))
+    if !files.sidecars.is_empty() || folder.join("resources").join("packages").is_dir() {
+        // Reopening a recovery turns its generated files into ordinary external links.
+        // Keep the complete dependency set, including its resources, for those links.
+        let mut referenced = BTreeSet::new();
+        for path in package.dependencies.keys() {
+            if let Some((_, relative)) = path.replace('\\', "/").rsplit_once("resources/packages/")
+                && let Some((hash, _)) = relative.split_once('/')
+            {
+                referenced.insert(hash.to_owned());
+            }
+        }
+        // Do not claim ownership of files that were here before autosave started.
+        let mut names = BTreeMap::new();
+        for copy in copies(folder)? {
+            let owned = sidecars(&folder.join(copy?.1))?;
+            names.extend(
+                owned.into_iter().filter(|(name, _)| files.sidecars.contains_key(name) || name.split('/').nth(2).is_some_and(|hash| referenced.contains(hash))),
+            );
+        }
+        for (name, bytes) in &files.sidecars {
+            if !folder.join(name).try_exists()? {
+                names.insert(name.clone(), <[u8; 32]>::from(Sha256::digest(bytes.as_slice())));
+            }
+        }
+        if !names.is_empty() {
+            options.atomic_write(&path.with_extension("sidecars"), &serde_json::to_vec(&names).map_err(io::Error::other)?)?;
+        }
+    }
+    if let Err(error) = files.write_archive_with_options(&path, options) {
+        remove_sidecars(folder, &path)?;
+        return Err(io::Error::other(error));
+    }
+    prune(folder, keep, |path| {
+        std::fs::remove_file(path)?;
+        remove_sidecars(folder, path)
+    })
 }
 
 #[cfg(test)]
@@ -220,6 +310,15 @@ mod tests {
         assert!(links.contains(&external.canonicalize().unwrap().as_path()));
         assert!(links.iter().any(|link| link.is_file() && link.starts_with(folder.canonicalize().unwrap())));
         assert_eq!(formats::project::unpack(&std::fs::read(archive).unwrap()).unwrap().files.len(), 1);
+
+        let extracted = links.into_iter().find(|path| path.starts_with(folder.canonicalize().unwrap())).unwrap();
+        save(&folder, &project, 1).unwrap();
+        assert!(extracted.is_file(), "a retained version still references the same package");
+        save(&folder, &restored.pkg, 1).unwrap();
+        assert!(extracted.is_file(), "the reopened recovery still links to its extracted package");
+        save(&folder, &Package::new("Empty"), 1).unwrap();
+        assert!(!extracted.parent().unwrap().exists());
+        assert!(external.is_file());
     }
 
     #[test]

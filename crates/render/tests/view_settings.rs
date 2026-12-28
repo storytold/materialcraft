@@ -508,6 +508,36 @@ fn transmission_dispersion_splits_opposite_edges_of_white_light() {
 }
 
 #[test]
+fn rear_point_lights_illuminate_the_scattering_medium_only() {
+    use MaterialValue::{Color, Number};
+
+    let mut view = View3d { env_enabled: false, background_color: [0.0; 3], pitch: 89.0, shadows: true, ..plain() };
+    let sample = |view: &View3d| brightness(center(&frame("plane", &Maps::default(), view)));
+    let dark = sample(&view);
+    view.lights[0] = materialcraft_geom::view::PointLight { enabled: true, pitch: -89.0, intensity: 3.0, ..view.lights[0] };
+    assert_eq!(sample(&view), dark);
+
+    view.material.insert("transmissionWeight".into(), Number(1.0));
+    view.material.insert("transmissionDepth".into(), Number(1.0));
+    view.material.insert("transmissionScatter".into(), Color([0.5; 3]));
+    let lit = sample(&view);
+    view.lights[0].enabled = false;
+    assert!(lit > sample(&view));
+}
+
+#[test]
+fn a_grazing_coat_normal_reduces_the_underlying_ambient_light() {
+    let mut view = View3d { env_enabled: false, pitch: 89.0, ..plain() };
+    view.ambient.color = [0.5; 3];
+    view.material.insert("coatWeight".into(), MaterialValue::Number(1.0));
+    let sample = |view: &View3d| brightness(center(&frame("plane", &Maps::default(), view)));
+    let straight = sample(&view);
+
+    view.material.insert("coatNormal".into(), MaterialValue::Color([1.0, 0.5, 0.55]));
+    assert!(sample(&view) < straight);
+}
+
+#[test]
 fn transmission_scatter_requires_depth_and_uses_signed_anisotropy() {
     use MaterialValue::{Color, Number};
 
@@ -574,6 +604,25 @@ fn black_scalar_maps_override_positive_layer_values() {
 }
 
 #[test]
+fn specular_level_is_neutral_at_half_and_does_not_scale_metals() {
+    let scene = Scene::builtin("rounded_cube");
+    let light = Lighting::new("studio");
+    let picture = |view: &View3d, maps: &Maps| render(&scene, maps, &light, &Settings::for_view(view), WIDTH, HEIGHT);
+    let level = |value| Maps::from_usages([("specularLevel", &Image::filled(2, 2, Kind::Gray, [value; 4]))]);
+    for shader in [Shader::MetallicRoughness, Shader::OpenPbr] {
+        let mut view = View3d { shader, ..plain() };
+        let reference = picture(&view, &Maps::default());
+        assert_eq!(picture(&view, &level(0.5)), reference);
+        assert!(picture(&view, &level(0.0)) != reference);
+        view.material.insert("baseMetalness".into(), MaterialValue::Number(1.0));
+        assert_eq!(picture(&view, &level(0.0)), picture(&view, &level(1.0)));
+        view.disabled.insert("specularWeight".into());
+        view.material.insert("baseMetalness".into(), MaterialValue::Number(0.0));
+        assert_eq!(picture(&view, &level(1.0)), picture(&view, &Maps::default()));
+    }
+}
+
+#[test]
 fn material_layer_images_drive_the_same_shading_as_local_values() {
     use materialcraft_geom::view::MaterialValue::{Color, Number};
     let scene = Scene::builtin("rounded_cube");
@@ -583,7 +632,7 @@ fn material_layer_images_drive_the_same_shading_as_local_values() {
         (Shader::SpecularGlossiness, "specular", "specular", Color([0.75, 0.25, 0.125]), None),
         (Shader::Blinn, "glossiness", "glossiness", Number(0.25), None),
         (Shader::OpenPbr, "baseWeight", "baseWeight", Number(0.25), None),
-        (Shader::OpenPbr, "specularLevel", "specularWeight", Number(0.25), None),
+        (Shader::OpenPbr, "specularWeight", "specularWeight", Number(0.25), None),
         (Shader::OpenPbr, "specularEdgeColor", "specularEdgeColor", Color([0.0, 0.25, 0.5]), None),
         (Shader::OpenPbr, "IOR", "specularIor", Number(2.5), None),
         (Shader::OpenPbr, "anisotropyLevel", "specularAnisotropy", Number(0.75), None),

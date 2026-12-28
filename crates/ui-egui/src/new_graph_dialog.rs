@@ -37,7 +37,7 @@ pub(crate) struct NewGraph {
 }
 
 const MIN_SIDE: u32 = 16;
-const MAX_SIDE: u32 = 4096;
+const MAX_SIDE: u32 = 1 << materialcraft_engine::core::MAX_SIZE_LOG2;
 
 impl NewGraph {
     fn draft(ui: &UiState) -> Self {

@@ -512,7 +512,7 @@ fn output_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, gra
         picked = super::parameter_control::inheritance_menu(ui, label, current, accepts_input, None).picked;
     });
     if let Some(mode) = picked {
-        let value = super::output_size::initial(mode);
+        let value = super::output_size::initial(effective, size, mode);
         edit_commit::run_alone(app, "graph.outputSize", params(target, json!({"inheritance": mode, "value": value})));
     }
 
@@ -746,6 +746,7 @@ fn presets_bar(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, gra
         if IconButton::new(IconId::new("mc-save")).label(tr("Save preset")).enabled(named).show(ui).clicked() {
             let ids: Vec<_> = graph.graph.exposed.iter().map(|entry| &entry.id).filter(|id| !excluded.contains(*id)).collect();
             if app.run("graph.preset.save", params(target, json!({"name": name,"ids":ids}))).is_some() {
+                name = name.trim().to_owned();
                 selected = Some(name.clone());
             }
         }
@@ -760,9 +761,10 @@ fn presets_bar(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, gra
         if Button::new(tr("Apply preset")).show(ui).clicked() {
             app.run("graph.preset.apply", params(target, json!({"name":preset.name})));
         }
-        if !name.trim().is_empty() && name != preset.name {
+        if !name.trim().is_empty() && name.trim() != preset.name {
             for (label, key) in [("Rename preset", "rename"), ("Duplicate preset", "duplicate")] {
                 if Button::new(tr(label)).show(ui).clicked() && app.run("graph.preset.edit", params(target, json!({"name":preset.name,(key):name}))).is_some() {
+                    name = name.trim().to_owned();
                     selected = Some(name.clone());
                 }
             }

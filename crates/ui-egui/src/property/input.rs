@@ -93,7 +93,7 @@ pub(super) fn input_editor(
     actions: super::parameter::Actions<'_>,
     send: impl FnOnce(&mut crate::MaterialCraftApp, &EditEvents<Value>),
 ) {
-    let label = Label::from(if exposed.label.is_empty() { exposed.id.clone() } else { exposed.label.clone() });
+    let label = Label::from(materialcraft_engine::core::exposed_label(exposed).to_owned());
     let stack = Stack::new().id_salt(exposed.id.as_str()).fill_width();
     let stack = if exposed.description.is_empty() { stack } else { stack.tooltip(exposed.description.clone()) };
     let events = stack

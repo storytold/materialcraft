@@ -322,8 +322,8 @@ pub(crate) fn run_package_shortcut(app: &mut MaterialCraftApp, action: &str) {
     if action == "package.close"
         && let Some(ExplorerTarget::Graph { index, .. }) = selected
     {
-        let active = document == app.session.document_id && *index == app.session.graph;
-        if !active || crate::graph::view_tabs::multiple(app) {
+        let target = materialcraft_engine::GraphTarget { document, graph: *index };
+        if crate::graph::view_tabs::multiple(app) && crate::graph::view_tabs::has_target(app, target) {
             if app.run("graph.tab.close", json!({"document":document, "graph":index})).is_some() {
                 app.toast_only(tr("Graph tab closed").to_owned(), false);
             }

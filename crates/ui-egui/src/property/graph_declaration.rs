@@ -107,9 +107,10 @@ pub(super) fn edit(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
         let events = TextField::new(label, Bind::given(option(&key))).sizing(Sizing::FillWidth).show(ui).events;
         let _ = edit_commit::commit_only(app, &events, COMMAND, |value| patch("widgetOption", json!([key, value])));
     }
+    let choice_list = materialcraft_engine::core::has_choice_list(input);
     let toggle = if kind == ValueType::String {
         Some(("multiline", "Multiline", option("multiline") == "1"))
-    } else if kind == ValueType::Boolean || input.has_integer_list() {
+    } else if kind == ValueType::Boolean || choice_list {
         Some(("buttonGroup", "Button group", options.is_some_and(|widget| widget.name == "enumbuttons")))
     } else {
         None
@@ -119,12 +120,12 @@ pub(super) fn edit(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
         let _ = edit_commit::send(app, &events, COMMAND, |enabled| patch("widgetOption", json!([key, if *enabled { "1" } else { "0" }])));
     }
 
-    if let Value::Int(default) = input.default {
-        if input.has_integer_list() {
-            crate::value_input_editor::choice_options(app, ui, input, COMMAND, |choices| patch("choices", json!(choices)));
-        } else if super::add_action(ui, tr("Create choice list")) {
-            app.run(COMMAND, patch("choices", json!([[default, default.to_string()]])));
-        }
+    if choice_list {
+        crate::value_input_editor::choice_options(app, ui, input, COMMAND, |choices| patch("choices", json!(choices)));
+    } else if let Value::Int(default) = input.default
+        && super::add_action(ui, tr("Create choice list"))
+    {
+        app.run(COMMAND, patch("choices", json!([[default, default.to_string()]])));
     }
     for node in &graph.nodes {
         let bindings = node

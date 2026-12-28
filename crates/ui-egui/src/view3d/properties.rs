@@ -720,6 +720,12 @@ fn parameter_row(
                         restore = button.clicked();
                     }
                 }
+                for binding in
+                    assigned.iter().filter(|binding| binding.channel != binding.channel.switch() && Some(binding.channel.switch().id()) == parameter.usage)
+                {
+                    note(ui, tr(binding.channel.label()));
+                    assignment_info(app, ui, binding);
+                }
             });
         });
     });
@@ -918,6 +924,11 @@ mod tests {
 
         assert_ne!(app.view3d.active_light(), previous);
         assert!(app.session.view3d.lights[app.view3d.active_light()].enabled);
+
+        // Disabled lights remain visible. Selecting one again must survive unrelated edits.
+        app.view3d.browser.selected = Some(SceneItem::Light(previous));
+        app.run("view.3d", json!({"light1":{"intensity": 2.0}})).unwrap();
+        assert_eq!(app.view3d.active_light(), previous);
     }
 
     #[test]

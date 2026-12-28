@@ -187,6 +187,9 @@ impl<'a> SnapshotBuilder<'a> {
 
             match node.def.as_str() {
                 "bitmap" | "svg" => {
+                    if self.editing && node.params.get("resource").is_none_or(|v| matches!(v, Value::Text(name) if name.is_empty())) {
+                        continue;
+                    }
                     let Some(Value::Text(name)) = node.params.get_mut("resource").filter(|v| !matches!(v, Value::Text(s) if s.is_empty())) else {
                         return Err(bad(format!("missing resource for {} node {} in `{path}`", node.def, node.id.0)));
                     };
@@ -249,6 +252,24 @@ mod tests {
         graph.node_mut(instance).unwrap().params.insert("graph".into(), Value::Text(target.into()));
         let output = graph.add_node("output", [0.0; 2]);
         graph.connect(instance, "output", output, "input").unwrap();
+    }
+
+    #[test]
+    fn editable_templates_keep_unset_bitmap_and_svg_nodes() {
+        for def in ["bitmap", "svg"] {
+            let mut package = Package::new("Template");
+            let mut graph = Graph::new("Surface");
+            let node = graph.add_node(def, [0.0; 2]);
+            graph.node_mut(node).unwrap().params.insert("resource".into(), Value::Text(String::new()));
+            let output = graph.add_node("output", [0.0; 2]);
+            graph.connect(node, "output", output, "input").unwrap();
+            package.graphs.push(graph);
+
+            assert_eq!(template_source(&package, 0).unwrap().graphs[0].node(node).unwrap().def, def);
+            assert!(snapshot(&package, 0).is_err());
+            package.graphs[0].node_mut(node).unwrap().params.insert("resource".into(), Value::Text("Missing".into()));
+            assert!(template_source(&package, 0).is_err());
+        }
     }
 
     #[test]

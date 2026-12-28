@@ -157,7 +157,7 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
                 let image = session.channel_output(channel, &source).and_then(materialcraft_eval::NodeOutput::as_image);
                 let usage = source.usage(&session.pkg, channel);
                 let automatic = !session.material_preview.channels.contains_key(&channel);
-                let parameter = materialcraft_geom::view::PARAMETERS.iter().find(|parameter| parameter.usage == Some(channel.id()));
+                let parameter = materialcraft_geom::view::PARAMETERS.iter().find(|parameter| parameter.usage == Some(channel.switch().id()));
                 let enabled = material_models.iter().enumerate().filter_map(|(index, &(shader, disabled, scatter))| {
                     let parameter = parameter?;
                     let scattering = parameter.group == "Subsurface";
@@ -165,7 +165,8 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
                 }).collect::<Vec<_>>();
                 json!({"channel": channel, "source": source, "automatic": automatic, "usage": usage,
                     "parameter": parameter.map(|p| p.id), "enabledSlots": enabled, "scalar": channel.is_scalar(),
-                    "size": image.map(|image| [image.width(), image.height()]), "mean": image.map(&mut mean)})
+                    "size": image.map(|image| [image.width(), image.height()]), "mean": image.map(&mut mean),
+                    "error": session.channel_error(channel, &source)})
             }).collect::<Vec<_>>(),
         },
         "camera": session.camera,

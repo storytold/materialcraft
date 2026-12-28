@@ -225,6 +225,7 @@ impl SetKeys {
         }
         if let Some(index) = self.material_index {
             view.material_index = index;
+            app.reconcile_scene("ui.set", &Value::Null, false);
         }
         match self.inspected {
             Some(Some(subject)) => crate::view3d::inspect(app, subject),
@@ -822,6 +823,9 @@ mod tests {
         app.run("view.3d", json!({"materialIndex":1,"shader":"unlit"})).unwrap();
         assert_eq!(crate::view3d::inspected(&app), Some(Subject::Material));
         refused(&set(&mut app, 1, "material.geometryNormal"), "material input is not available");
+        assert_eq!(set(&mut app, 0, "material.geometryNormal")["ok"], true);
+        assert_eq!(crate::control::handle(&mut app, &ctx, "ui.set", &json!({"view3d":{"materialIndex":1}}))["ok"], true);
+        assert_eq!(crate::view3d::inspected(&app), Some(Subject::Material));
         assert_eq!(set(&mut app, 1, "light2")["ok"], true);
         assert_eq!(crate::view3d::inspected(&app), Some(Subject::Point(1)));
         app.run("view.3d", json!({"light2":{"enabled":false}})).unwrap();

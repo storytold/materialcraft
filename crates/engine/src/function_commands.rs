@@ -1,4 +1,4 @@
-use crate::commands::{CommandSpec, bad, has_graph};
+use crate::commands::{CommandSpec, always, bad};
 use crate::{FunctionGraphTarget, GraphTarget, Result, Session, cmd};
 use materialcraft_core::FunctionGraph;
 use serde_json::{Value as Json, json};
@@ -10,7 +10,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         [],
         None,
         "{function, target?: {kind: graph|graphBase|parameter|base|dynamic|pattern, node?, owner?, parameter?}, document?, graph?} replaces a function graph",
-        has_graph,
+        always,
         set
     )]
 }

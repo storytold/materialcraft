@@ -116,7 +116,7 @@ pub(crate) fn is_pinned(app: &MaterialCraftApp) -> bool {
 
 pub(crate) fn toggle_pin(app: &mut MaterialCraftApp) -> bool {
     crate::edit_commit::flush_pending_text(app);
-    app.pinned_history_canvas = None;
+    app.pinned_history = None;
     if app.pinned_properties.take().is_none() {
         app.pinned_properties = PinnedProperties::capture(app);
     }

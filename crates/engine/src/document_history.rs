@@ -74,8 +74,15 @@ impl DocumentHistory {
     // Resolve only the restored snapshot so a save does not copy every shared graph in history
     fn restore_links(&self, snapshot: &mut Package, current: &Package) {
         materialcraft_formats::project::remap_package_references(snapshot, &self.migrated_packages);
-        let targets = crate::linked_files::alias_targets(current);
-        if crate::linked_files::alias_targets(snapshot) != targets {
+        let mut targets = crate::linked_files::alias_targets(snapshot);
+        let active = crate::linked_files::alias_targets(current);
+        if targets != active {
+            // An absent link may be the one being undeleted. Only supersede its old target
+            // when the current document resolved that alias, including a library fallback.
+            for file in crate::linked_packages::references(current).filter(|file| file.starts_with("sbs://")) {
+                targets.remove(file);
+            }
+            targets.extend(active);
             crate::linked_files::restore_aliases(snapshot);
             crate::linked_files::apply_aliases(snapshot, &targets);
         }

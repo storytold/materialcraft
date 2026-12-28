@@ -1,4 +1,5 @@
 mod interface;
+mod port_visibility;
 mod selection_base;
 
 pub(crate) use interface::{check_value_type, rename_port};
@@ -228,6 +229,8 @@ fn attributes(session: &mut Session, parameters: &Value) -> Result<Value> {
         graph.icon = icon;
         graph.template = template;
         if let Some(entries) = entries {
+            let graph = &mut **graph;
+            crate::linked_files::edit_metadata(&mut graph.dependency_aliases, &graph.metadata, &entries);
             graph.metadata = entries;
         }
         if let Some(allow) = allow {

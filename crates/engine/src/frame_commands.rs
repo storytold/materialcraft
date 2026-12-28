@@ -1,4 +1,4 @@
-use crate::commands::{CommandSpec, bad, boolp, has_graph, point, strp, u64p};
+use crate::commands::{CommandSpec, always, bad, boolp, has_graph, point, strp, u64p};
 use crate::graph_cmds::nodes_rect;
 use crate::{AnnotationSelection, Result, Session, cmd};
 use materialcraft_core::Frame;
@@ -21,7 +21,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             [],
             None,
             "{id, title?, titleVisible?, description?, rect?, color?, document?, graph?, canvas?}",
-            has_graph,
+            always,
             frame_edit
         ),
         cmd!("graph.frame.delete", "Delete frame", [], None, "{id}", has_graph, frame_delete),

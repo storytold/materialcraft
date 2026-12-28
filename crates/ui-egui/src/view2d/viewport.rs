@@ -35,8 +35,6 @@ const CHECKER_LIGHT: Color32 = Color32::from_gray(0x9a);
 const CHECKER_DARK: Color32 = Color32::from_gray(0x66);
 /// Radius of the ring that marks the color sampler
 const SAMPLER_RADIUS: f32 = 5.0;
-/// Opacity of the backing behind the size line
-const SIZE_LINE_BACKING: u8 = 200;
 /// The largest background image file that is read
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_BACKGROUND_BYTES: u64 = 256 << 20;
@@ -618,16 +616,18 @@ fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, information: bool, held: Op
     let env = Env::of(ui);
     let cx = StyleCx::of_env(ui.ctx(), &env);
     let ink = ViewportInk::of(&cx);
+    let surface = cx.tokens.color.surface.canvas;
+    let lettering = craft_theme::ensure_contrast(ink.text, surface, 4.5);
     let size = cx.tokens.typography.get(craft_theme::TypeRole::Caption).size;
     let inset = env.tokens.space.pad.regular;
     let pad = env.tokens.space.pad.control;
 
     let mut corner = ui.new_child(UiBuilder::new().max_rect(rect.shrink(inset)).layout(Layout::bottom_up(Align::Min)));
     let backing = corner.painter().add(Shape::Noop);
-    let run = DocRun::new(line, FontRef::proportional(), size, DataColor::new(rgba_color(ink.text)));
+    let run = DocRun::new(line, FontRef::proportional(), size, DataColor::new(rgba_color(lettering)));
     let text = Text::spans(&[run]).show(&mut corner);
     ui.ctx().accesskit_node_builder(text.id, |node| node.set_live(egui::accesskit::Live::Polite));
-    corner.painter().set(backing, Shape::rect_filled(text.rect.expand(pad), env.tokens.shape.radius.sm, Color32::from_black_alpha(SIZE_LINE_BACKING)));
+    corner.painter().set(backing, Shape::rect_filled(text.rect.expand(pad), env.tokens.shape.radius.sm, rgba_color(surface)));
 }
 
 /// The position under `pointer` as fractions of the image; with tiling every repeat counts as the image

@@ -32,6 +32,20 @@ fn color(session: &mut Session, channel: &str) -> [f32; 4] {
 }
 
 #[test]
+fn assigning_a_generator_directly_enables_the_layered_shader() {
+    use materialcraft_engine::geom::view::Shader;
+
+    let mut session = new_session();
+    session.graph_mut().unwrap().material_model = "metallicRoughness".into();
+    let weight = source(&mut session, [0.5; 4]);
+    session.material_preview = MaterialPreview::for_graph(&session.pkg, session.graph);
+    let model = |s: &Session| s.material_preview.preview_model(&s.pkg, &s.material_preview.sources(&s.pkg));
+    assert_eq!(model(&session), Some(Shader::MetallicRoughness));
+    execute(&mut session, "view.3d.assign", &json!({"channel":"coatOpacity","node":weight})).unwrap();
+    assert_eq!(model(&session), Some(Shader::OpenPbr));
+}
+
+#[test]
 fn connected_emission_luminance_changes_only_the_rendered_material() {
     use materialcraft_engine::{core::ComponentUsage, geom::view::MaterialValue};
 
@@ -171,6 +185,38 @@ fn ordered_usage_masks_split_packed_channels_without_mutating_preview_pixels() {
     assert_ne!(key, session.material_channel_key(MaterialChannel::Height));
     let inspection = execute(&mut session, "session.inspect", &json!({})).unwrap();
     assert_eq!(inspection["material3d"]["channels"][0]["usage"]["components"], "R");
+}
+
+#[test]
+fn manual_packed_outputs_wait_for_the_worker_and_report_budget_failures() {
+    use materialcraft_engine::core::{MaterialChannel, UsageBinding};
+
+    let mut session = new_session();
+    session.graph_mut().unwrap().size = [4; 2];
+    let first = source(&mut session, [0.125; 4]);
+    output(&mut session, first, 0);
+    let second = source(&mut session, [0.25, 0.5, 0.75, 1.0]);
+    let packed = output(&mut session, second, 0);
+    session.graph_mut().unwrap().node_mut(packed).unwrap().set_usage_bindings(vec![UsageBinding {
+        name: "baseColor".into(),
+        components: Some("RGB".into()),
+        color_space: None,
+    }]);
+    session.cook();
+    execute(&mut session, "view.3d.assign", &json!({"node":packed,"channel":"baseColor"})).unwrap();
+    let source = session.material_preview.channels[&MaterialChannel::BaseColor].clone();
+    assert!(session.channel_output(MaterialChannel::BaseColor, &source).is_none());
+
+    assert_eq!(color(&mut session, "baseColor"), [0.25, 0.5, 0.75, 1.0]);
+    let bytes = session.cooked.material_bytes();
+    assert!(bytes > 0 && session.cache.lock().unwrap().bytes() >= bytes);
+    session.cache.lock().unwrap().set_limit(bytes - 1);
+    session.cook();
+    assert!(session.channel_output(MaterialChannel::BaseColor, &source).is_none());
+    assert!(session.channel_error(MaterialChannel::BaseColor, &source).unwrap().contains("budget"));
+    assert!(session.log.iter().any(|line| line.contains("budget")));
+    assert!(session.cooked.image(packed, 0).is_some(), "the source remains available outside the material preview");
+    assert!(session.cache.lock().unwrap().bytes() < bytes);
 }
 
 #[test]
@@ -467,16 +513,18 @@ fn equivalent_surface_roles_use_the_first_supported_plane_and_keep_the_authored_
         {"name":"specularWeight","components":"B"},
         {"name":"specularLevel","components":"G"},
         {"name":"subsurfaceWeight","components":"A"},
+        {"name":"scattering","components":"G"},
         {"name":"coatRoughnessAnisotropy","components":"R"},
         {"name":"tangent","components":"RGB"},
         {"name":"custom_mask","components":"A"}
     ]);
     execute(&mut session, "graph.node.output_settings", &json!({"id":packed,"usages":roles})).unwrap();
-    assert_eq!(color(&mut session, "specularLevel")[0], 0.5);
+    assert_eq!(color(&mut session, "specularWeight")[0], 0.5);
+    assert_eq!(color(&mut session, "specularLevel")[0], 0.25);
     assert_eq!(color(&mut session, "scattering")[0], 0.75);
     assert_eq!(color(&mut session, "coatAnisotropy")[0], 0.125);
     assert_eq!(color(&mut session, "tangent"), [0.125, 0.25, 0.5, 1.0]);
-    assert_eq!(session.material_maps().len(), 4);
+    assert_eq!(session.material_maps().len(), 5);
     let rows = session.graph().unwrap().node(packed).unwrap().usage_bindings();
     assert_eq!(rows.len(), roles.as_array().unwrap().len());
     for (row, authored) in rows.iter().zip(roles.as_array().unwrap()) {

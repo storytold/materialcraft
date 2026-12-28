@@ -38,8 +38,6 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-# Standard Base64 output; strict SBS decoding remains app-local
-craft-mime = { git = "https://github.com/storytold/craft-libs", rev = "3042ad57885215dfc11953de97a355b6fe771598", version = "0.1.0" }
 # Read 3D meshes through craft-mesh; keep mesh processing app-local
 craft-mesh = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "3042ad57885215dfc11953de97a355b6fe771598", default-features = false, features = ["obj", "gltf"] }
 # Shared XML escaping and bounded XML parsing; SBS model and serialization policy stay app-local

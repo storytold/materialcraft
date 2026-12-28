@@ -2,7 +2,7 @@ mod aliases;
 mod dependency_reader;
 mod recovery;
 
-pub(crate) use aliases::{alias_targets, apply_aliases, restore_aliases};
+pub(crate) use aliases::{alias_targets, apply_aliases, edit_metadata, restore_aliases, restore_private_aliases};
 
 use crate::document_path;
 use materialcraft_core::Package;
@@ -265,6 +265,40 @@ impl crate::Session {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn release_unused_catalog_links(&mut self, mut previous: BTreeSet<String>, changed: &mut BTreeSet<String>) {
+        use crate::linked_packages::references;
+
+        if previous.is_empty() {
+            return;
+        }
+
+        // A migrated dependency can still be shared by a different document or library entry
+        let mut keep = Vec::new();
+        for (document, package, _, _) in self.open_packages() {
+            keep.extend(self.file_identity(document));
+            keep.extend(references(package));
+        }
+        for (file, package) in &self.linked_sources {
+            if !previous.contains(file) {
+                keep.extend(references(package));
+            }
+        }
+        while let Some(file) = keep.pop() {
+            if previous.remove(file)
+                && let Some(package) = self.linked_sources.get(file)
+            {
+                keep.extend(references(package));
+            }
+        }
+
+        for file in previous {
+            self.linked_sources.remove(&file);
+            self.library_sources.remove(&file);
+            changed.insert(file);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn refresh_saved_links(&mut self, path: &str, mut dependency_paths: BTreeMap<String, String>) {
         use materialcraft_formats::sbs::library;
         use std::path::Path;
@@ -295,8 +329,20 @@ impl crate::Session {
             if !aliases.is_empty() {
                 let mut registry = Package { dependencies: self.linked_sources.clone(), ..Default::default() };
                 let mut previous_members = Vec::new();
+                let mut previous_links = BTreeSet::new();
                 for uri in &aliases {
-                    registry.dependencies.remove(uri);
+                    if let Some(previous) = registry.dependencies.remove(uri) {
+                        // Catalog reloads own their top-level entries. A save also owns links
+                        // discovered only while loading the previous version of this entry.
+                        for file in crate::linked_packages::reachable(&previous, &self.linked_sources) {
+                            if file.starts_with("sbs://")
+                                && !self.library.packages.contains_key(file)
+                                && self.library_sources.get(file).zip(self.linked_sources.get(file)).is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+                            {
+                                previous_links.insert(file.to_owned());
+                            }
+                        }
+                    }
                     let prefix = materialcraft_formats::project::dependency_prefix(uri);
                     for (name, owned) in self.library_sources.range(prefix.clone()..).take_while(|(name, _)| name.starts_with(&prefix)) {
                         if registry.dependencies.get(name).is_some_and(|source| Arc::ptr_eq(source, owned)) {
@@ -324,6 +370,7 @@ impl crate::Session {
                     aliases.into_iter().filter(|uri| registry.dependencies.get(uri).is_some_and(|source| self.linked_sources.get(uri) != Some(source))),
                 );
                 self.linked_sources.extend(registry.dependencies);
+                self.release_unused_catalog_links(previous_links, &mut changed);
                 self.library_installed();
             }
         }
@@ -542,6 +589,66 @@ fn install(sources: &mut BTreeMap<String, Arc<Package>>, path: &str, package: Pa
 mod tests {
     use super::*;
     use std::{cell::Cell, sync::Arc};
+
+    #[test]
+    fn metadata_aliases_follow_each_entry_even_when_keys_and_targets_match() {
+        use materialcraft_core::{MetadataEntry, MetadataKind};
+
+        let mut package = Package::new("Source");
+        let names = ["sbs://one/local.sbs", "sbs://two/local.sbs"];
+        package.metadata =
+            names.map(|file| MetadataEntry { key: "key".into(), kind: MetadataKind::Url, value: "resource".into(), package: file.into() }).to_vec();
+        apply_aliases(&mut package, &BTreeMap::from(names.map(|name| (name.to_owned(), "local.mcraft".into()))));
+        let mut next = package.metadata.clone();
+        next[0].key = "renamed".into();
+        edit_metadata(&mut package.dependency_aliases, &package.metadata, &next);
+        package.metadata = next;
+        let mut saved = package.clone();
+        restore_aliases(&mut saved);
+        assert_eq!(saved.metadata[0].package, names[0]);
+        assert_eq!(saved.metadata[1].package, names[1]);
+
+        let next = package.metadata[1..].to_vec();
+        edit_metadata(&mut package.dependency_aliases, &package.metadata, &next);
+        package.metadata = next;
+        restore_aliases(&mut package);
+        assert_eq!(package.metadata[0].package, names[1]);
+    }
+
+    #[test]
+    fn private_helper_aliases_survive_removing_an_earlier_parameter_function() {
+        use materialcraft_core::{FunctionGraph, Graph, GraphInstance, MetadataEntry, MetadataKind};
+
+        let mut source = Package::new("Helper");
+        let mut graph = Graph::new("Graph");
+        let node = graph.add_node("uniform", [0.; 2]);
+        let first = "sbs://one/local.sbs";
+        let second = "sbs://two/local.sbs";
+        for (key, name) in [("a", first), ("b", second)] {
+            let mut body = FunctionGraph::default();
+            body.output = Some(body.add("instance", &[], None));
+            body.nodes[0].instance = Some(GraphInstance {
+                package: name.into(),
+                graph: "fn".into(),
+                label: String::new(),
+                defaults: Default::default(),
+                inputs: vec![],
+                outputs: vec![],
+            });
+            graph.node_mut(node).unwrap().functions.insert(key.into(), body);
+        }
+        source.graphs.push(graph);
+        apply_aliases(&mut source, &BTreeMap::from([first, second].map(|name| (name.to_owned(), "local.mcraft".into()))));
+        source.graphs[0].node_mut(node).unwrap().functions.remove("a");
+        let source = Arc::new(source);
+        let member = "mcraft://test/helper.sbs";
+        let mut package = Package::new("Caller");
+        package.metadata.push(MetadataEntry { key: "thumbnail".into(), kind: MetadataKind::Url, value: "image".into(), package: member.into() });
+        package.dependencies.insert(member.into(), source.clone());
+        restore_private_aliases(&mut package).unwrap();
+        assert_eq!(package.dependencies[member].graphs[0].instances().next().unwrap().package, second);
+        assert_eq!(source.graphs[0].instances().next().unwrap().package, "local.mcraft");
+    }
 
     #[test]
     fn saving_corrects_release_headers_and_preserves_other_schema_revisions() {

@@ -160,6 +160,8 @@ impl View3dState {
         if command == "view.3d.material.remove" || replaced {
             self.browser = super::scene_browser::SceneBrowser::default();
         } else if let Some(super::scene_item::SceneItem::Light(index)) = self.browser.selected
+            && command == "view.3d"
+            && params[if index == 1 { "light2" } else { "light1" }]["enabled"] == false
             && !view.lights.get(index).is_some_and(|light| light.enabled)
         {
             self.browser.selected = None;

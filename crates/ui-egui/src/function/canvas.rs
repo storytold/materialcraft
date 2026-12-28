@@ -269,7 +269,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                             Node::new(*key, kind)
                         });
                         let radius = crate::graph::port_radius(&label_style);
-                        let drop = PortDrop::outside(&response, &space.view, &rects, &kinds, radius);
+                        let drop = PortDrop::at_release(ui.ctx(), &response, &space.view, &rects, &kinds, radius);
                         if let Some(pass) = &mut overview {
                             pass.flush(&label_ctx, usize::MAX);
                         }

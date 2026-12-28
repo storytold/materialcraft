@@ -40,6 +40,28 @@ fn output_port_drags_branch_to_two_fresh_processors() {
     assert!(graph.connections.iter().all(|wire| wire.from == ids[0]));
 }
 
+#[test]
+fn a_wire_released_outside_overlapping_cards_finds_the_nearer_socket() {
+    let mut frames = Frames::new(new_session());
+    let mut add = |def, x| NodeId(frames.app.run("graph.node.add", json!({"def":def,"at":[x,0],"snapToGrid":false})).unwrap()["id"].as_u64().unwrap());
+    let source = add("uniform", 0);
+    let near = add("blur", 320);
+    let far = add("blur", 321);
+    frames.app.ui.frame_all = true;
+    for _ in 0..4 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    let socket = |id| frames.app.graph.ports.iter().find(|port| port.node == id && port.output == (id == source)).unwrap().pos;
+    let (output, first, last) = (socket(source), socket(near), socket(far));
+    let radius = frames.app.graph.port_radius;
+    let from = output + vec2(radius * 0.8, 0.0);
+    let at = first - vec2(radius * 0.6, 0.0);
+    assert!(at.distance(first) < at.distance(last) && at.distance(last) < radius, "{at:?} {first:?} {last:?} {radius}");
+    drag(&mut frames, from, at);
+    let wires = &frames.app.session.graph().unwrap().connections;
+    assert!(wires.iter().any(|wire| wire.from == source && wire.to == near), "{from:?} -> {at:?} {first:?} {last:?} {radius}, wires {wires:?}");
+}
+
 /// Guards the new-graph view: an empty graph opens at the default camera, with the graph origin near the canvas's
 /// top left, and a resize keeps it there (the canvas keeps a view's centre, the graph camera its top left).
 #[test]

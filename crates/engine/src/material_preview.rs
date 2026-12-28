@@ -58,10 +58,13 @@ impl MaterialPreview {
             return Some(declared);
         }
         let layers = [MaterialChannel::AnisotropyLevel, MaterialChannel::SheenOpacity, MaterialChannel::CoatOpacity, MaterialChannel::Scattering];
-        let connected = layers
-            .iter()
-            .filter_map(|role| images.get(role))
-            .any(|source| package.graphs.get(source.graph).is_some_and(|graph| graph.input_of(source.node, "input").is_some()));
+        let connected = layers.iter().any(|role| {
+            let Some(source) = images.get(role) else { return false };
+            if self.channels.get(role) == Some(source) {
+                return source.is_image(package);
+            }
+            package.graphs.get(source.graph).is_some_and(|graph| graph.input_of(source.node, "input").is_some())
+        });
         Some(if connected { Shader::OpenPbr } else { declared })
     }
 
@@ -111,17 +114,26 @@ fn mask_for(source: &MaterialSource, package: &Package, channel: MaterialChannel
 }
 
 /// Keep the full source available for 2D, exports and assignments to other channels.
-fn extract(image: &Image, mask: &str, cancel: Option<&AtomicBool>) -> Option<NodeOutput> {
+fn extract(output: &NodeOutput, mask: &str, remaining: &mut usize, cancel: Option<&AtomicBool>) -> Result<NodeOutput, String> {
     let kind = if mask.len() == 1 { Kind::Gray } else { Kind::Color };
-    let component = "RGBA".find(mask)?;
+    let component = "RGBA".find(mask).ok_or("unsupported component mask")?;
+    let ([width, height], _) = output.image_info().ok_or("missing image")?;
+    let channels = if kind == Kind::Gray { 1 } else { 4 };
+    let count = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(channels)).ok_or("image too large")?;
+    let bytes = count.checked_mul(size_of::<f32>()).ok_or("image too large")?;
+    if bytes > *remaining {
+        return Err("packed channel exceeds the preview cache budget. Increase the cache size or reduce the graph size.".into());
+    }
+
+    // Check the budget before starting any device readback or allocating a plane
+    let image = output.as_image().ok_or("could not read the source image from the device")?;
     let mut samples = Vec::new();
-    let pixels = (image.width() as usize).checked_mul(image.height() as usize)?;
-    samples.try_reserve_exact(pixels.checked_mul(if kind == Kind::Gray { 1 } else { 4 })?).ok()?;
-    for y in 0..i64::from(image.height()) {
+    samples.try_reserve_exact(count).map_err(|error| error.to_string())?;
+    for y in 0..i64::from(height) {
         if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            return None;
+            return Err("cancelled".into());
         }
-        for x in 0..i64::from(image.width()) {
+        for x in 0..i64::from(width) {
             let pixel = image.get(x, y, false);
             if kind == Kind::Gray {
                 samples.push(pixel[component]);
@@ -130,51 +142,58 @@ fn extract(image: &Image, mask: &str, cancel: Option<&AtomicBool>) -> Option<Nod
             }
         }
     }
-    let image = Image::from_data(image.width(), image.height(), kind, samples, &craft_texture::Limits::default()).ok()?;
-    Some(NodeOutput::Image(image))
+    let image = Image::from_data(width, height, kind, samples, &craft_texture::Limits::default()).map_err(|error| error.to_string())?;
+    *remaining -= bytes;
+    Ok(NodeOutput::Image(image))
 }
 
 fn channel_plane<'a>(cooked: &'a materialcraft_eval::Cooked, node: NodeId, port: usize, mask: &'static str) -> Option<&'a NodeOutput> {
-    let output = cooked.nodes.get(&node)?.outputs.get(port)?;
     if mask == "RGBA" {
-        return Some(output);
+        return cooked.nodes.get(&node)?.outputs.get(port);
     }
-    let plane = cooked.material_planes.get(&(node, mask))?;
-    if let Some(ready) = plane.get() {
-        return ready.as_ref();
-    }
-    let image = output.as_image()?;
-    plane.get_or_init(|| extract(image, mask, None)).as_ref()
+    cooked.material_planes.get(&(node, mask))?.as_ref().ok()
 }
 
-/// Prepare the first automatic assignments in the worker. A later explicit choice can use
-/// another output without cooking the graph again. Repeated usages share the same plane.
-pub(crate) fn prepare_planes(package: &Package, graph: usize, cooked: &mut materialcraft_eval::Cooked, material: bool, cancel: Option<&AtomicBool>) {
+/// Prepare only the packed channels used by the active and pinned materials, once per mask.
+pub(crate) fn prepare_planes(
+    package: &Package,
+    graph: usize,
+    cooked: &mut materialcraft_eval::Cooked,
+    previews: &[MaterialPreview],
+    remaining: &mut usize,
+    cancel: Option<&AtomicBool>,
+) {
     if cooked.cancelled {
         return;
     }
-    let Some(graph) = package.graphs.get(graph) else {
-        return;
+
+    let automatic;
+    let previews = if previews.is_empty() {
+        automatic = [MaterialPreview::for_graph(package, graph)];
+        &automatic[..]
+    } else {
+        previews
     };
-    let mut assigned = BTreeSet::new();
-    for node in graph.nodes.iter().filter(|node| node.def == "output") {
-        for usage in node.usage_bindings() {
-            let Some(channel) = MaterialChannel::from_usage(&usage.name) else { continue };
-            let Some(mask) = MaterialSource::component_mask(&usage) else { continue };
-            let active = material && assigned.insert(channel);
-            if mask != "RGBA" {
-                let plane = cooked.material_planes.entry((node.id, mask)).or_default();
-                if active
-                    && plane.get().is_none()
-                    && let Some(image) = cooked.nodes.get(&node.id).and_then(|n| n.outputs.first()).and_then(NodeOutput::as_image)
-                {
-                    plane.get_or_init(|| extract(image, mask, cancel));
-                    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-                        cooked.cancelled = true;
-                        return;
-                    }
-                }
+    for preview in previews {
+        for (channel, source) in preview.sources(package) {
+            if source.graph != graph {
+                continue;
             }
+            let mask = mask_for(&source, package, channel);
+            if mask == "RGBA" || cooked.material_planes.contains_key(&(source.node, mask)) {
+                continue;
+            }
+            let result = cooked
+                .nodes
+                .get(&source.node)
+                .and_then(|node| node.outputs.first())
+                .ok_or_else(|| "missing source output".to_owned())
+                .and_then(|output| extract(output, mask, remaining, cancel));
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                cooked.cancelled = true;
+                return;
+            }
+            cooked.material_planes.insert((source.node, mask), result);
         }
     }
 }
@@ -183,6 +202,11 @@ pub(crate) fn prepare_planes(package: &Package, graph: usize, cooked: &mut mater
 const MESH_SIZE: f32 = 100.0;
 
 impl Session {
+    pub(crate) fn account_material_planes(&self) {
+        let bytes = std::iter::once(&self.cooked).chain(self.material_cooked.values()).map(materialcraft_eval::Cooked::material_bytes).sum();
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner).set_material_bytes(bytes);
+    }
+
     fn material_bindings(&self) -> BoundSources {
         let mut held = self.material_bindings.lock().unwrap_or_else(PoisonError::into_inner);
         let graphs = &self.pkg.graphs;
@@ -296,6 +320,7 @@ impl Session {
             self.cooked = cooked;
             self.cooked_graph = Some(self.graph);
         }
+        self.account_material_planes();
     }
 
     pub(crate) fn clear_preview_results(&mut self) {
@@ -303,6 +328,7 @@ impl Session {
         self.cooked = Default::default();
         self.cooked_graph = None;
         self.material_cooked.clear();
+        self.account_material_planes();
     }
 
     /// Published pixels can change between edits when a background cook finishes.
@@ -315,6 +341,7 @@ impl Session {
         let previous = self.material_cooked.len();
         self.material_cooked.retain(|graph, _| graphs.contains(graph));
         if self.material_cooked.len() != previous {
+            self.account_material_planes();
             self.preview_generation = self.preview_generation.wrapping_add(1);
         }
     }
@@ -333,6 +360,12 @@ impl Session {
     /// Material view of this port, with its channel-specific component mask applied.
     pub fn channel_output(&self, channel: MaterialChannel, source: &MaterialSource) -> Option<&NodeOutput> {
         channel_plane(self.preview_cooked(source.graph)?, source.node, source.port_index(&self.pkg)?, mask_for(source, &self.pkg, channel))
+    }
+
+    /// A failed extraction is distinct from waiting for the next worker result.
+    pub fn channel_error(&self, channel: MaterialChannel, source: &MaterialSource) -> Option<&str> {
+        let mask = mask_for(source, &self.pkg, channel);
+        self.preview_cooked(source.graph)?.material_planes.get(&(source.node, mask))?.as_ref().err().map(String::as_str)
     }
 
     /// Last published preview for a graph in the active package, including additional displayed graphs.

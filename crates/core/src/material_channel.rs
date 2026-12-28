@@ -19,6 +19,7 @@ pub enum MaterialChannel {
     Specular,
     Glossiness,
     SpecularLevel,
+    SpecularWeight,
     SpecularEdgeColor,
     AnisotropyLevel,
     AnisotropyAngle,
@@ -57,7 +58,7 @@ pub enum MaterialChannel {
 }
 
 impl MaterialChannel {
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::BaseColor,
         Self::Normal,
         Self::Roughness,
@@ -71,6 +72,7 @@ impl MaterialChannel {
         Self::Specular,
         Self::Glossiness,
         Self::SpecularLevel,
+        Self::SpecularWeight,
         Self::SpecularEdgeColor,
         Self::AnisotropyLevel,
         Self::AnisotropyAngle,
@@ -105,6 +107,14 @@ impl MaterialChannel {
         Self::TransmissionDispersionAbbeNumber,
     ];
 
+    /// Both specular maps follow the weight switch, but only the weight map replaces its slider.
+    pub const fn switch(self) -> Self {
+        match self {
+            Self::SpecularLevel => Self::SpecularWeight,
+            channel => channel,
+        }
+    }
+
     pub const fn id(self) -> &'static str {
         match self {
             Self::BaseColor => "baseColor",
@@ -120,6 +130,7 @@ impl MaterialChannel {
             Self::Specular => "specular",
             Self::Glossiness => "glossiness",
             Self::SpecularLevel => "specularLevel",
+            Self::SpecularWeight => "specularWeight",
             Self::SpecularEdgeColor => "specularEdgeColor",
             Self::AnisotropyLevel => "anisotropyLevel",
             Self::AnisotropyAngle => "anisotropyAngle",
@@ -170,6 +181,7 @@ impl MaterialChannel {
             Self::Specular => "Specular",
             Self::Glossiness => "Glossiness",
             Self::SpecularLevel => "Specular level",
+            Self::SpecularWeight => "Specular weight",
             Self::SpecularEdgeColor => "Specular edge color",
             Self::AnisotropyLevel => "Anisotropy level",
             Self::AnisotropyAngle => "Anisotropy angle",
@@ -245,7 +257,6 @@ impl MaterialChannel {
             ("baseMetalness", MaterialChannel::Metallic),
             ("metalness", MaterialChannel::Metallic),
             ("baseDiffuseRoughness", MaterialChannel::DiffuseRoughness),
-            ("specularWeight", MaterialChannel::SpecularLevel),
             ("specularRoughness", MaterialChannel::Roughness),
             ("specularRoughnessAnisotropy", MaterialChannel::AnisotropyLevel),
             ("specularAnisotropy", MaterialChannel::AnisotropyLevel),

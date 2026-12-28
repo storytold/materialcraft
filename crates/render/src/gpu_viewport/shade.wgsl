@@ -92,11 +92,13 @@ fn arrived(surface: Surface, index: u32) -> vec3<f32> {
 }
 
 /// The point light's color as much of it reaches the surface: a shadow takes the shadow opacity's share away
-fn reaching(surface: Surface, index: u32) -> vec3<f32> {
+fn reaching(surface: Surface, index: u32, scatter: bool) -> vec3<f32> {
     let light = p[26u + index * 2u];
     let color = p[27u + index * 2u].rgb;
-    if (light.w == 0.0 || dot(surface.face, light.xyz - surface.point) <= 0.0) { return color; }
-    return color * (1.0 - p[40].w * (1.0 - light_open(surface.point, surface.face, light.xyz)));
+    let front = dot(surface.face, light.xyz - surface.point) > 0.0;
+    if (light.w == 0.0 || (!front && !scatter)) { return vec3(0.0); }
+    let side = select(-surface.face, surface.face, front);
+    return color * (1.0 - p[40].w * (1.0 - light_open(surface.point, side, light.xyz)));
 }
 
 fn classic(surface: Surface, bounced: vec3<f32>) -> vec3<f32> {
@@ -114,7 +116,7 @@ fn classic(surface: Surface, bounced: vec3<f32>) -> vec3<f32> {
     }
     for (var index = 0u; index < 2u; index++) {
         let direction = arrived(s, index);
-        let light = reaching(s, index);
+        let light = reaching(s, index, false);
         let facing = max(dot(s.n, direction), 0.0);
         color += s.base * light * facing / PI;
         if (highlights) { color += q[6].rgb * light * pow(max(dot(s.n, norm(s.v + direction)), 0.0), 2.0 + gloss * gloss * 256.0) * facing; }
@@ -129,7 +131,8 @@ fn physical(s: Surface, bounced: vec3<f32>) -> LitSurface {
     let metallic = s.metalness;
     let rough = s.roughness;
     let glossy = q[5].w == 4.0;
-    var f0 = select(mix(reflectance(q[5].x) * q[3].rgb * q[3].w, s.base * q[3].w, metallic), q[6].rgb, glossy);
+    let dielectric = reflectance(q[5].x) * (2.0 * q[6].w) * q[3].rgb * q[3].w;
+    var f0 = select(mix(dielectric, s.base * q[3].w, metallic), q[6].rgb, glossy);
     if (q[13].x > 0.0) {
         let ior = max(q[13].z, 1.0);
         let inside = sqrt(max(1.0 - (1.0 - ndv * ndv) / (ior * ior), 0.0));
@@ -166,19 +169,22 @@ fn physical(s: Surface, bounced: vec3<f32>) -> LitSurface {
         }
     }
     if (path_mode()) { color += bounced * diffuse * s.ao; }
-    let lights = array(reaching(s, 0u), reaching(s, 1u));
+    let scatter = scattering_medium(transmitted);
+    let lights = array(reaching(s, 0u, scatter), reaching(s, 1u, scatter));
     var scattered = vec3(0.0);
     for (var index = 0u; index < 2u; index++) {
         let direction = arrived(s, index);
         color += direct(s.n, s.v, direction, diffuse, f0, rough, q[14].rgb, s.bitangent, q[8].w) * lights[index];
-        if (scattering_medium(transmitted) && any(direction != vec3(0.0))) {
-            scattered += lights[index] * phase(dot(direction, -s.v));
+        if (scatter) {
+            let toward = norm(p[26u + index * 2u].xyz - s.point);
+            if (any(toward != vec3(0.0))) { scattered += lights[index] * phase(dot(toward, -s.v)); }
         }
     }
     let coat = q[10].w;
     if (coat > 0.0) {
         let coat_f0 = reflectance(q[11].x) * q[15].z;
-        let fresnel = (coat_f0 + (1.0 - coat_f0) * fifth(1.0 - ndv)) * coat;
+        let coat_ndv = clamp(dot(s.coat_n, s.v), 1e-4, 1.0);
+        let fresnel = (coat_f0 + (1.0 - coat_f0) * fifth(1.0 - coat_ndv)) * coat;
         let coat_rough = clamp(q[11].y, 0.02, 1.0);
         color *= mix(vec3(1.0), q[10].rgb, coat) * (1.0 - fresnel) * (1.0 - 0.18 * coat * q[11].z);
         if (flag(6u)) {
@@ -420,10 +426,13 @@ fn bounce_layer(ray: Ray, hit: Hit) -> Shaded {
             let lamp = p[26u + index * 2u];
             let toward = norm(lamp.xyz - at);
             let ndl = dot(normal, toward);
-            if (lamp.w != 0.0 && ndl > 0.0 && dot(facing, toward) > 0.0) {
-                let shadowed = 1.0 - p[40].w * (1.0 - light_open(at, facing, lamp.xyz));
-                radiance += albedo / PI * ndl * p[27u + index * 2u].rgb * shadowed;
-                if (scattering_medium(transmitted)) {
+            let front = dot(facing, toward) > 0.0;
+            let reflect_light = ndl > 0.0 && front;
+            let scatter = scattering_medium(transmitted) && any(toward != vec3(0.0));
+            if (lamp.w != 0.0 && (reflect_light || scatter)) {
+                let shadowed = 1.0 - p[40].w * (1.0 - light_open(at, select(-facing, facing, front), lamp.xyz));
+                if (reflect_light) { radiance += albedo / PI * ndl * p[27u + index * 2u].rgb * shadowed; }
+                if (scatter) {
                     scattered += p[27u + index * 2u].rgb * shadowed * phase(dot(toward, direction));
                 }
             }

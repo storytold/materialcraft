@@ -40,7 +40,10 @@ impl ViewTabs {
 }
 
 pub(crate) fn has_view(app: &MaterialCraftApp, graph: usize) -> bool {
-    let target = GraphTarget { document: app.session.document_id, graph };
+    has_target(app, GraphTarget { document: app.session.document_id, graph })
+}
+
+pub(crate) fn has_target(app: &MaterialCraftApp, target: GraphTarget) -> bool {
     app.view_tabs.tabs.iter().any(|tab| tab.graph(app) == target)
 }
 

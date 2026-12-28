@@ -46,7 +46,7 @@ pub(crate) fn material_view(app: &crate::MaterialCraftApp) -> std::borrow::Cow<'
 pub(crate) use output::displayed_mesh;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use output::{MeshExport, RenderExport, displayed_layers, poll_render};
-pub(crate) use pinned_material::{active_material_nodes, cook_graphs, is_pinned, refresh_pin, toggle_pin};
+pub(crate) use pinned_material::{active_material_nodes, cook_graphs, cook_previews, is_pinned, refresh_pin, toggle_pin};
 mod overlay;
 mod overlay_line;
 mod overlay_mark;

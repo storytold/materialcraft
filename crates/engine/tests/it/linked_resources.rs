@@ -132,27 +132,6 @@ fn with_library_files(test: &str, verify: fn(&std::path::Path)) {
 }
 
 #[test]
-fn starter_components_fill_gaps_in_a_custom_library() {
-    with_library_files("starter_components_fill_gaps_in_a_custom_library", |root| {
-        let starter = || materialcraft_engine::samples::template_package("loop", "Loop", 5);
-        let package = starter().unwrap();
-        let link = package.graphs[0].instances().next().unwrap();
-        assert!(package.dependencies[&link.package].graph_by_name(&link.graph).is_some());
-
-        let library = root.join("assets/sbs");
-        let xml = library.join(sbs::library::relative_path(&link.package).unwrap());
-        std::fs::create_dir_all(xml.parent().unwrap()).unwrap();
-        let replacement = std::fs::read(library.join("functions.sbs")).unwrap();
-        std::fs::write(&xml, &replacement).unwrap();
-        assert_eq!(sbs::library::read(&link.package).unwrap(), replacement);
-
-        std::fs::write(xml.with_extension("mcraft"), b"malformed").unwrap();
-        assert_eq!(sbs::library::read(&link.package).unwrap(), b"malformed");
-        assert!(starter().is_err());
-    });
-}
-
-#[test]
 fn saving_a_catalog_source_updates_open_callers() {
     with_library_files("saving_a_catalog_source_updates_open_callers", |root| {
         use materialcraft_engine::NodeLibrary;

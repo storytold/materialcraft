@@ -415,7 +415,7 @@ fn search_bar(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget) {
             if buttons < 3 {
                 let label = tr("More library tools");
                 let more = crate::toolbar::option_button(IconId::new("mc-overflow")).label(label).tooltip(label).popup(PopupKind::Dialog).show(ui);
-                let mut open = buttons == 1 && app.hooks.library_filter.is_some();
+                let mut open = buttons == 1 && app.hooks.library_filter == Some(true);
                 let binding = if open { Bind::bound(&mut open) } else { Bind::kept() };
                 craft_ui::popover::Popover::new(label, binding).opened_by(&more.response).show(ui, |ui, _| {
                     Row::new().gap(Gap::Tight).show(ui, |ui, _| {
@@ -426,6 +426,10 @@ fn search_bar(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget) {
                         view_actions(app, ui, true);
                     });
                 });
+                // When More was closed, its filter menu had no opportunity to consume a close.
+                if buttons == 1 && app.hooks.library_filter == Some(false) && craft_ui::runtime::measure::effect(ui.ctx(), "Library filter menu") {
+                    app.hooks.library_filter = None;
+                }
             } else {
                 favorite_button(app, ui);
                 view_actions(app, ui, buttons == 4);

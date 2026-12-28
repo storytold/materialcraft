@@ -33,3 +33,13 @@ pub use missing_node::missing_ports;
 pub use node::Node;
 pub use package::{Package, metadata_resource_path};
 pub use resource::Resource;
+
+/// Preserve an intentionally blank label in the document while naming its controls.
+pub fn exposed_label(input: &ExposedParameter) -> &str {
+    if input.label.is_empty() { &input.id } else { &input.label }
+}
+
+/// Imported zero-based dropdowns use enum indices in place of explicit integer codes.
+pub fn has_choice_list(input: &ExposedParameter) -> bool {
+    input.has_integer_list() || (matches!(input.default, Value::Enum(_)) && !input.options.is_empty())
+}

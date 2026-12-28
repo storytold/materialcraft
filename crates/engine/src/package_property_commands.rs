@@ -142,6 +142,7 @@ fn attributes(session: &mut Session, params: &Value) -> Result<Value> {
             package.description = description.into();
         }
         if let Some(entries) = entries {
+            crate::linked_files::edit_metadata(&mut package.dependency_aliases, &package.metadata, &entries);
             package.metadata = entries;
         }
         Ok(json!({"document":document}))

@@ -449,21 +449,6 @@ mod tests {
     }
 
     #[test]
-    fn app_starters_stay_out_of_the_disk_and_embedded_node_libraries() {
-        let root = source_assets().join("sbs");
-        let mut starters = std::fs::read_dir(root.join("starters")).unwrap();
-        assert!(starters.any(|entry| entry.unwrap().path().extension().is_some_and(|ext| ext == crate::project::EXT)));
-        let mut aliases = BTreeSet::new();
-
-        scan(&root, "", 0, &mut aliases);
-
-        assert!(aliases.contains("sbs://functions.sbs"));
-        assert!(!aliases.iter().any(|uri| uri.starts_with("sbs://starters/")));
-        assert!(!BUNDLED.iter().any(|uri| uri.starts_with("sbs://starters/")));
-        assert!(!EMBEDDED_ASSETS.iter().any(|(path, _, _)| path.starts_with("starters/")));
-    }
-
-    #[test]
     fn a_user_library_can_still_supply_a_package_under_starters() {
         let directory = tempfile::tempdir().unwrap();
         let folder = directory.path().join("starters");

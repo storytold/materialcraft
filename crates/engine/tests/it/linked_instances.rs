@@ -31,6 +31,32 @@ fn open(session: &mut Session, package: &Package, file: &str) -> u64 {
 }
 
 #[test]
+fn extensionless_sources_remain_external_when_an_archive_reopens() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("sources.v1");
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("source");
+    let archive = root.path().join("caller.mcraft");
+    let (source, _) = source();
+    std::fs::write(&path, formats::sbs::write_sbs(&source).unwrap()).unwrap();
+    let mut session = Session::new(Package::new("Initial"));
+    file_cmds::open_file(&mut session, path.to_str().unwrap()).unwrap();
+    let document = session.document_id;
+    let mut caller = Package::new("Caller");
+    caller.graphs.push(float_graph("Target"));
+    open(&mut session, &caller, root.path().join("caller.sbs").to_str().unwrap());
+    execute(&mut session, "graph.instance.add", &json!({"document":document,"graph":"Source"})).unwrap();
+    execute(&mut session, "file.saveAs", &json!({"path":archive})).unwrap();
+    assert_eq!(formats::project::unpack(&std::fs::read(&archive).unwrap()).unwrap().files.len(), 1);
+
+    let mut reopened = Session::new(Package::new("Initial"));
+    file_cmds::open_file(&mut reopened, archive.to_str().unwrap()).unwrap();
+    let instance = reopened.graph().unwrap().instances().next().unwrap();
+    assert_eq!(std::path::Path::new(&instance.package).canonicalize().unwrap(), path.canonicalize().unwrap());
+    assert!(reopened.pkg.dependencies.contains_key(&instance.package));
+}
+
+#[test]
 fn finishing_a_download_keeps_changes_to_a_linked_source_unsaved() {
     let (source, value) = source();
     let mut session = Session::new(source);
@@ -40,12 +66,15 @@ fn finishing_a_download_keeps_changes_to_a_linked_source_unsaved() {
     let target_id = open(&mut session, &target, "target.sbs");
     execute(&mut session, "graph.instance.add", &json!({"document": 0, "graph": "Source"})).unwrap();
     let written = session.pkg.clone();
+    execute(&mut session, "folder.create", &json!({"name":"Pending"})).unwrap();
 
     session.activate_document(0).unwrap();
     execute(&mut session, "graph.node.param", &json!({"id": value, "param": "color", "value": [0.9, 0.1, 0.8, 1.0]})).unwrap();
     session.activate_document(target_id).unwrap();
     session.record_download("target.mcraft", &written);
     assert!(session.modified, "the linked source changed while the download was pending");
+    session.undo().unwrap();
+    assert!(session.modified, "undo refreshes the linked source from the current registry");
     let current = session.pkg.clone();
     session.record_download("target.mcraft", &current);
     assert!(!session.modified);
@@ -513,6 +542,11 @@ fn library_aliases_prefer_the_adjacent_archive_then_xml_per_document() {
     assert_instance_color(&mut session, instance, [0.25, 0.5, 0.75, 1.0]);
 
     session.activate_document(first_document).unwrap();
+    assert_instance_color(&mut session, instance, archive_color);
+    session.selection = vec![instance];
+    execute(&mut session, "edit.delete", &json!({})).unwrap();
+    assert!(session.graph().unwrap().instances().next().is_none());
+    session.undo().unwrap();
     assert_instance_color(&mut session, instance, archive_color);
 }
 

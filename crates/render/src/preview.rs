@@ -734,24 +734,24 @@ impl Shaded {
     }
 }
 
+/// Offset shadow rays from the hit to avoid intersecting the surface itself
+const SURFACE_OFFSET: f32 = 2e-4;
+
 /// Light arriving at a surface from the point lights and the key light, as (direction, color) pairs
-fn arriving(scene: &Scene, s: &Settings, px: &Px, surface: &Surface) -> impl Iterator<Item = (Vec3, Vec3)> + Clone {
+fn arriving(scene: &Scene, s: &Settings, px: &Px, surface: &Surface, scatter: bool) -> impl Iterator<Item = (Vec3, Vec3)> + Clone {
+    // A scattering slab also receives light through its rear face
+    let origin = |direction| {
+        if surface.face.dot(direction) > 0.0 { Some(surface.p) } else { scatter.then(|| surface.p - surface.face * (2.0 * scene.radius * SURFACE_OFFSET)) }
+    };
     let [first, second] = s.lights.map(|light| {
         let light = light?;
         let position = scene.center + Vec3::from(light.position) * scene.radius;
-        let to_light = position - surface.p;
-        let distance = to_light.length();
-        let direction = to_light.try_normalize()?;
-
-        if surface.face.dot(direction) <= 0.0 || distance <= 0.0 {
-            return None;
-        }
-
-        let reaching = 1.0 - s.shadow_opacity * (1.0 - light_open(scene, s, px, surface.p, position));
+        let direction = (position - surface.p).try_normalize()?;
+        let reaching = 1.0 - s.shadow_opacity * (1.0 - light_open(scene, s, px, origin(direction)?, position));
         (reaching > 0.0).then_some((direction, Vec3::from(light.color) * reaching))
     });
     let key_light =
-        (s.key_light > 0.0 && surface.face.dot(px.key) > 0.0 && !scene.bvh.occluded(surface.p, px.key, f32::MAX)).then_some((px.key, Vec3::splat(s.key_light)));
+        (s.key_light > 0.0 && origin(px.key).is_some_and(|from| !scene.bvh.occluded(from, px.key, f32::MAX))).then_some((px.key, Vec3::splat(s.key_light)));
 
     [first, second, key_light].into_iter().flatten()
 }
@@ -767,7 +767,7 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px,
 
     // The glossy models carry their own specular color; the others derive it from the metalness
     let glossy = matches!(look.shader, Shader::SpecularGlossiness);
-    let dielectric = Vec3::splat(reflectance(look.ior)) * look.specular_color * look.specular_weight;
+    let dielectric = Vec3::splat(reflectance(look.ior) * (2.0 * look.specular_level)) * look.specular_color * look.specular_weight;
     let mut f0 = if glossy { look.glossy_specular } else { dielectric.lerp(base * look.specular_weight, metal) };
     if look.thin_film_weight > 0.0 {
         f0 *= Vec3::ONE.lerp(thin_film(ndv, look.thin_film_thickness, look.thin_film_ior) * 2.0, look.thin_film_weight);
@@ -812,8 +812,10 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px,
     }
 
     // The coat and base share the same shadow rays
-    let lights = arriving(scene, s, px, surface);
+    let scatter = transmitted > 0.0 && !look.thin_walled && look.transmission_depth > 0.0 && look.transmission_scatter.max_element() > 0.0;
+    let lights = arriving(scene, s, px, surface, scatter);
     let (medium, through) = transmission::slab(light, s, look, px, surface, lights.clone());
+    let lights = lights.filter(|(direction, _)| surface.face.dot(*direction) > 0.0);
     let lobe = SpecularLobe { normal: n, bitangent: surface.bitangent, roughness: rough, anisotropy: look.anisotropy };
     for (direction, arriving) in lights.clone() {
         color += direct(&lobe, v, direction, diffuse, f0, look.edge_color) * arriving;
@@ -821,7 +823,8 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px,
 
     if look.coat_weight > 0.0 {
         let coat_f0 = reflectance(look.coat_ior) * look.coat_specular_level;
-        let fresnel = (coat_f0 + (1.0 - coat_f0) * (1.0 - ndv).powi(5)) * look.coat_weight;
+        let coat_ndv = surface.coat_n.dot(v).clamp(1e-4, 1.0);
+        let fresnel = (coat_f0 + (1.0 - coat_f0) * (1.0 - coat_ndv).powi(5)) * look.coat_weight;
         let coat_rough = look.coat_roughness.clamp(0.02, 1.0);
         let coat_n = surface.coat_n;
         let across = surface.coat_bitangent.cross(v).cross(surface.coat_bitangent);
@@ -852,7 +855,7 @@ fn classic(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px, 
         let reflected = (n * (2.0 * n.dot(v)) - v).normalize_or_zero();
         color += light.specular(rotate_y(reflected, px.env_turn), 1.0 - look.glossiness) * look.glossy_specular * (environment * ao);
     }
-    for (direction, arriving) in arriving(scene, s, px, surface) {
+    for (direction, arriving) in arriving(scene, s, px, surface, false) {
         let facing = n.dot(direction).max(0.0);
         color += base * arriving * (facing / std::f32::consts::PI);
         if highlights {
@@ -1051,7 +1054,7 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
     // The true surface (a displaced scene's facets), offset to avoid self-hits
     let face = outward.normalize_or_zero();
     let face = if face.dot(nrm) < 0.0 { -face } else { face };
-    let p = origin + dir * hit.t + face * scene.radius * 2e-4;
+    let p = origin + dir * hit.t + face * scene.radius * SURFACE_OFFSET;
     let scattering = if look.scattering_map { tex_gray(&maps.scattering, uv, look.subsurface_weight) } else { look.subsurface_weight }.clamp(0.0, 1.0);
     let scattering_color =
         if look.scattering_color_map { tex(&maps.scattering_color, uv).map(|c| Vec3::new(c[0], c[1], c[2])) } else { None }.unwrap_or(look.subsurface_color);

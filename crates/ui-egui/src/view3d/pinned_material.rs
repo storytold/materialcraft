@@ -35,6 +35,8 @@ impl PinnedMaterial {
                 if self.images.get(channel).is_none_or(|(old, _)| *old != key) {
                     self.images.insert(*channel, (key, output.clone()));
                 }
+            } else if session.channel_error(*channel, source).is_some() {
+                self.images.remove(channel);
             }
         }
     }
@@ -228,6 +230,16 @@ pub(crate) fn cook_graphs(app: &MaterialCraftApp) -> std::collections::BTreeSet<
         graphs.extend(pin.preview.graphs());
     }
     graphs
+}
+
+pub(crate) fn cook_previews(app: &MaterialCraftApp) -> Vec<MaterialPreview> {
+    let mut previews = vec![app.session.material_preview.clone()];
+    if let Some(pin) = &app.view3d.pinned
+        && pin.document == app.session.document_id
+    {
+        previews.push(pin.preview.clone());
+    }
+    previews
 }
 
 #[cfg(test)]

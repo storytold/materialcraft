@@ -641,6 +641,12 @@ fn selecting_zero_on_a_packed_pattern_changes_the_effective_slot_and_undo_restor
     execute(&mut session, "edit.undo", &json!({})).unwrap();
     assert_eq!(selected(&session), before);
     assert_ne!(before, Some(0));
+
+    let Value::PatternGraph(pattern) = session.graph_mut().unwrap().node_mut(owner).unwrap().params.get_mut("pattern").unwrap() else { unreachable!() };
+    pattern.nodes[0].parameters.insert("patterntype".into(), Value::Function(Box::new(FunctionGraph::constant(Value::Int(259)))));
+    let before = session.pkg.clone();
+    assert!(execute(&mut session, "graph.pattern.edit", &json!({"id":owner,"edit":{"action":"selectImage","id":root,"index":0}})).is_err());
+    assert_eq!(session.pkg, before);
 }
 
 #[test]
@@ -662,12 +668,21 @@ fn traversal_assignments_are_suggested_only_during_pattern_traversal() {
     for parameter in ["imagepremul", "patternrotation"] {
         params.insert(parameter.into(), Value::Function(Box::new(lookup.clone())));
     }
+    // The ancestor is stored last. Its assignment must not replace the nearer one.
+    let parent = pattern.add(PatternNodeKind::Quadrant).unwrap();
+    pattern.root = Some(parent);
+    let ancestor = pattern.nodes.iter_mut().find(|node| node.id == parent).unwrap();
+    ancestor.children[0] = Some(root);
+    let mut assignment = FunctionGraph::default();
+    let integer = assignment.add_constant(Value::Int(1));
+    assignment.output = Some(assignment.add("set", &[integer], Some(Value::Text("phase".into()))));
+    ancestor.parameters.insert("imageindex".into(), Value::Function(Box::new(assignment)));
     package.graphs[0].node_mut(owner).unwrap().params.insert("pattern".into(), Value::PatternGraph(Box::new(pattern)));
     let session = Session::new(package);
     let suggested = |parameter: &str| {
         let target = materialcraft_engine::FunctionGraphTarget::Pattern { owner, node: root, parameter: parameter.to_owned() };
-        target.variables(&session, id).unwrap().iter().any(|name| name.name == "phase")
+        target.variables(&session, id).unwrap().into_iter().find(|name| name.name == "phase").map(|name| name.value_type)
     };
-    assert!(suggested("patternrotation"));
-    assert!(!suggested("imagepremul"));
+    assert_eq!(suggested("patternrotation"), Some(materialcraft_engine::core::ValueType::Float));
+    assert!(suggested("imagepremul").is_none());
 }

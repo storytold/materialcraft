@@ -223,7 +223,7 @@ pub(crate) const BAR: &[Row] = &joined::<{ total(BAR_PARTS) }>(BAR_PARTS);
 const GRAPH_ACTIONS: &[Row] = &[
     it("Graph", "Compute graph", "graph.cook", None),
     it("Graph", "Snap to grid", "ui.graph.snapToGrid", None),
-    it("Graph", "Compute nodes thumbnails", "ui.graph.computeThumbnails", None),
+    it("Graph", "Compute node thumbnails", "ui.graph.computeThumbnails", None),
     it("Graph", "Rebuild node thumbnails", "ui.graph.clearThumbnails", None),
     it("Graph", "Previous pin", "ui.graph.previousPin", None),
     it("Graph", "Next pin", "ui.graph.nextPin", Some("F2")),

@@ -142,35 +142,11 @@ impl CanvasTopology {
     ) -> Option<Box<[usize]>> {
         let (_, source) = app.session.pkg.instance_graph(node)?;
         let values = GraphVisibility::new(source);
-        let mut hidden_inputs = HashSet::new();
-        let mut hidden_outputs = HashSet::new();
-        for port in source.nodes.iter().filter(|port| port.is_graph_port()) {
-            if port.port_metadata.as_ref().is_none_or(|m| m.visible_if.is_empty()) {
-                continue;
-            }
-
+        values.filter_instance_ports(node, index, inputs, outputs, |port| {
             if !node.functions.is_empty() || !node.bindings.is_empty() || !index.incoming(node.id).is_empty() {
                 self.condition_preview = Some((app.session.preview_generation(), crate::cook::preview_ready(app)));
             }
-            if crate::properties::instance_port_visible(app, node, &values, port) {
-                continue;
-            }
-
-            let id = identifier(port);
-            if port.def == "output" {
-                hidden_outputs.insert(id);
-            } else if index.input_of(node.id, &id).is_none() {
-                hidden_inputs.insert(id);
-            }
-        }
-
-        inputs.retain(|port| !hidden_inputs.contains(&port.id));
-        if hidden_outputs.is_empty() {
-            return None;
-        }
-
-        let slots = outputs.iter().enumerate().filter_map(|(slot, port)| (!hidden_outputs.contains(&port.id)).then_some(slot)).collect();
-        outputs.retain(|port| !hidden_outputs.contains(&port.id) || index.outgoing(node.id).iter().any(|wire| wire.from_port == port.id));
-        Some(slots)
+            crate::properties::instance_port_visible(app, node, &values, port)
+        })
     }
 }

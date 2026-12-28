@@ -288,10 +288,14 @@ fn open_package_bytes(
     }
 
     if name.as_deref().is_some_and(|path| has_extension(path, "mcmat")) || materialcraft_formats::material::is_material(bytes) {
-        let (package, entry) = materialcraft_formats::material::read_material(bytes)?;
-        session.open_package(package, None)?;
+        let (read, entry) = materialcraft_formats::material::read_material_with_warnings(bytes)?;
+        session.open_package(read.pkg, None)?;
         session.graph = entry;
         session.open_material_preview();
+        for warning in &read.warnings {
+            session.warn(warning.clone());
+        }
+        session.load_warnings = read.warnings;
         return Ok(());
     }
 
@@ -484,7 +488,8 @@ pub fn save_files_with_dependency_paths_at(session: &Session, path: &str) -> Res
     use materialcraft_formats::project::ProjectFiles;
 
     session.package(session.document_id)?;
-    let package = package_for_save(session, Some(path));
+    let mut package = package_for_save(session, Some(path));
+    crate::linked_files::restore_private_aliases(&mut package)?;
     let filename = std::path::Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or("package.sbs");
     #[cfg(not(target_arch = "wasm32"))]
     let workers = session.cook_resources.save_workers();

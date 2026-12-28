@@ -34,6 +34,11 @@ L5  ui-egui   the egui shell: docking (craft-ui), graph editor, library, propert
 apps          materialcraft (desktop), materialcraft-cli, materialcraft-web
 ```
 
+MaterialCraft keeps `Graph`, `Node` and `Package` in `crates/core` while the project and
+material file formats are being finalized. This lets the app change how these types handle
+links, editing and publication without changing the shared API on each revision. Once
+the formats are stable, a separate change can move reusable definitions into `craft-libs`.
+
 ## Cooking
 
 A node's cook is a pure function `fn(&CookContext) -> Result<Vec<Image>, String>`: `CookContext` carries the output

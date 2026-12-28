@@ -157,8 +157,7 @@ fn reset_material(session: &mut Session, parameters: &J) -> Result<J> {
     } else {
         // An added material resets its own shader and values only: the mesh and its relief belong to the whole view
         let fresh = current.with_default_material(common);
-        let follow_graph_model = index == 0 || current.follow_graph_model;
-        View3d { shader: fresh.shader, follow_graph_model, material: fresh.material, disabled: fresh.disabled, ..current }
+        View3d { shader: fresh.shader, material: fresh.material, disabled: fresh.disabled, ..current }
     };
     edited.swap_material(index);
 

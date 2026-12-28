@@ -1,4 +1,4 @@
-use crate::commands::{CommandSpec, bad, has_graph, point, strp, u64p};
+use crate::commands::{CommandSpec, always, bad, has_graph, point, strp, u64p};
 use crate::{AnnotationSelection, AnnotationTarget, Result, Session, cmd};
 use materialcraft_core::Pin;
 use serde_json::{Value, json};
@@ -13,7 +13,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             [],
             None,
             "{id, description?, at? [x, y], function?, pattern?, document?, graph?, canvas?}",
-            has_graph,
+            always,
             edit
         ),
         cmd!("graph.pin.delete", "Delete pin", [], None, "{id, function?, pattern?}", has_graph, delete),

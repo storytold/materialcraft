@@ -95,7 +95,7 @@ pub const PARAMETERS: &[MaterialParameter] = &[
     color("baseColor", "Color", "Base", LIGHT_GRAY, Some("baseColor"), SURFACE),
     level("baseMetalness", "Metalness", "Base", 0.0, Some("metallic"), METALLIC),
     level("baseDiffuseRoughness", "Diffuse roughness", "Base", 0.0, Some("diffuseRoughness"), OPEN_PBR),
-    level("specularWeight", "Weight", "Specular", 1.0, Some("specularLevel"), METALLIC),
+    level("specularWeight", "Weight", "Specular", 1.0, Some("specularWeight"), METALLIC),
     color("specularColor", "Color", "Specular", WHITE, Some("specularColor"), OPEN_PBR),
     color("specular", "Specular", "Specular", [0.04; 3], Some("specular"), GLOSSY),
     level("glossiness", "Glossiness", "Specular", 0.7, Some("glossiness"), GLOSSY),

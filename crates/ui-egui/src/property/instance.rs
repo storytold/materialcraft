@@ -11,7 +11,7 @@ use egui::Ui;
 use materialcraft_engine::{
     GraphTarget,
     core::{ExposedParameter, Graph, Node, Value},
-    graph_visibility::{GraphVisibility, condition_number},
+    graph_visibility::GraphVisibility,
     nodes::ParameterDescriptor,
 };
 use serde_json::json;
@@ -37,24 +37,6 @@ fn bridge_input(node: &Node) -> ExposedParameter {
     entry
 }
 
-/// A socket cannot reuse another graph's cached result even if the node IDs happen to match.
-fn wired_value(app: &MaterialCraftApp, target: GraphTarget, node: &Node, id: &str) -> Option<Value> {
-    if target != GraphTarget::active(&app.session) || !crate::cook::preview_ready(app) {
-        return None;
-    }
-    let wire = target.get(&app.session).ok()?.input_of(node.id, id)?;
-    let cooked = &app.session.cooked;
-    if cooked.nodes.get(&node.id)?.error.is_some() {
-        return None;
-    }
-    let source = cooked.nodes.get(&wire.from)?;
-    if source.error.is_some() {
-        return None;
-    }
-    let port = app.session.output_ports(wire.from).iter().position(|port| *port == wire.from_port)?;
-    source.outputs.get(port)?.as_value().cloned()
-}
-
 fn bridge_inputs(graph: &Graph) -> Vec<ExposedParameter> {
     graph
         .nodes
@@ -65,35 +47,8 @@ fn bridge_inputs(graph: &Graph) -> Vec<ExposedParameter> {
         .collect()
 }
 
-/// Resolve the same argument for Properties and the instance's canvas sockets.
-fn instance_condition(app: &MaterialCraftApp, target: GraphTarget, node: &Node, source: &GraphVisibility<'_>, id: &str) -> Option<f64> {
-    let inherited = source.input(id)?;
-    // A driven input needs a current cook because its literal can be stale
-    if node.functions.contains_key(id) || node.bindings.contains_key(id) {
-        if target == GraphTarget::active(&app.session) {
-            return super::parameter_control::evaluated(app, node.id, id, None).as_ref().and_then(condition_number);
-        }
-
-        let binding = node.bindings.get(id)?;
-        return target.get(&app.session).ok()?.input_value(binding).and_then(condition_number);
-    }
-
-    if let Some(current) = node.params.get(id) {
-        return condition_number(current);
-    }
-
-    // Instance arguments from wires live on the source output, not in the instance's parameter map
-    if target.get(&app.session).ok()?.input_of(node.id, id).is_some() {
-        return wired_value(app, target, node, id).as_ref().and_then(condition_number);
-    }
-
-    condition_number(inherited)
-}
-
 pub(crate) fn instance_port_visible(app: &MaterialCraftApp, node: &Node, source: &GraphVisibility<'_>, port: &Node) -> bool {
-    let Some(metadata) = &port.port_metadata else { return true };
-    let target = GraphTarget::active(&app.session);
-    materialcraft_engine::core::visibility::visible(&metadata.visible_if, |id| instance_condition(app, target, node, source, id))
+    source.instance_port_visible(&app.session, node, port, crate::cook::preview_ready(app))
 }
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, node: &Node, saved: Option<&Node>) {
@@ -111,7 +66,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
     let exposes_inputs = entries().next().is_some();
 
     let visibility = GraphVisibility::new(&subgraph);
-    let value = |id: &str| instance_condition(app, target, node, &visibility, id);
+    let value = |id: &str| visibility.instance_condition(&app.session, target, node, id, crate::cook::preview_ready(app));
     let exposed: Vec<&ExposedParameter> = entries().filter(|entry| materialcraft_engine::core::visibility::visible(&entry.visible_if, value)).collect();
 
     if active && super::section::action_button(ui, tr("Open graph"), IconId::new("mc-edit-graph")) {
@@ -166,7 +121,7 @@ fn instance_param(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, 
     let driven = node.functions.contains_key(id) || node.bindings.contains_key(id);
     let wire = target.get(&app.session).ok().and_then(|graph| graph.input_of(node.id, id));
     let wired = wire.is_some();
-    let supplied = if wired { wired_value(app, target, node, id) } else { None };
+    let supplied = if wired { GraphVisibility::wired_value(&app.session, target, node, id, crate::cook::preview_ready(app)).cloned() } else { None };
     let inherited = descriptor.as_ref().map_or(&entry.default, |descriptor| &descriptor.default);
     let current = stored.or(supplied.as_ref()).unwrap_or(inherited).clone();
     if let Some(wire) = wire {

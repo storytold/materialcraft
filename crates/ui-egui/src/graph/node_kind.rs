@@ -208,6 +208,7 @@ pub(crate) struct MaterialKind<'a> {
     graphite: bool,
     footer: Option<String>,
     error: Option<String>,
+    pending: bool,
     rendered: Option<(NodeThumb, Arc<Vec<NodeOutput>>)>,
     texture: OnceCell<Option<(egui::TextureId, egui::Rect)>>,
     pub(super) face: CardFace,
@@ -312,7 +313,7 @@ impl NodeKind<()> for MaterialKind<'_> {
     fn paint_body(&self, draw: &Draw<'_>, rect: egui::Rect, cx: &StyleCx<'_>) {
         if self.card.dot {
             paint_dot(draw, rect, &self.face, cx);
-            if self.failed() || self.rendered.is_none() {
+            if self.failed() || self.pending {
                 self.paint_status(draw, rect, cx);
             }
             return;
@@ -338,7 +339,7 @@ impl NodeKind<()> for MaterialKind<'_> {
             body.min.y += HEADER_HEIGHT;
             if let Some(value) = self.value() {
                 super::value_text::paint_card_text(draw, body, cx, &value, None);
-            } else if self.failed() || self.rendered.is_none() {
+            } else if self.failed() || self.pending {
                 self.paint_status(draw, body, cx);
             } else if let Some(icon) = NodeType::Material(&self.card.def).icon() {
                 let side = cx.tokens.size.control.md.min(body.width()).min(body.height());
@@ -412,6 +413,7 @@ impl<'a> MaterialKind<'a> {
             graphite,
             footer,
             error: result.and_then(|r| r.error.clone()),
+            pending: result.is_none(),
             rendered: result.zip(preview_port).map(|(r, port)| (NodeThumb { cook: r.key, port }, r.outputs.clone())),
             texture: OnceCell::new(),
             face: CardFace::default(),

@@ -1,50 +1,62 @@
-//! Craft accepts a drop inside a row. Half a socket -- or all of a Dot's connector -- can
-//! lie outside that row. Resolve a loose endpoint there before offering the node search.
+//! Resolve overlapping sockets and connectors outside the row with the same hit test as hover.
 
 use craft_behavior::CanvasView;
 use craft_ui::contract::CollectionEvent;
-use craft_ui::graph::{NodeEvent, NodeGraphResponse, NodeId, NodeKind, PortDirection, PortRef};
+use craft_ui::graph::{NodeEvent, NodeGraphResponse, NodeId, NodeKind, PortDirection, PortRef, WireDrag};
 use egui::Rect;
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct PortDrop(Option<(PortRef, PortRef, bool)>);
+#[derive(Clone, Copy)]
+pub(crate) enum PortDrop {
+    Native,
+    Refused,
+    Matched { source: PortRef, target: PortRef, reverse: bool },
+}
 
 impl PortDrop {
-    pub(crate) fn outside(response: &NodeGraphResponse<()>, view: &CanvasView, cards: &[Rect], kinds: &[&dyn NodeKind<()>], radius: f32) -> Self {
+    pub(crate) fn at_release(
+        ctx: &egui::Context,
+        response: &NodeGraphResponse<()>,
+        view: &CanvasView,
+        cards: &[Rect],
+        kinds: &[&dyn NodeKind<()>],
+        radius: f32,
+    ) -> Self {
         for event in &response.collection.events {
-            let CollectionEvent::Item(_, NodeEvent::WireEnded { from, loose: Some(at), op: None, refused: None, .. }) = event else { continue };
-            if !view.rect.contains(super::to_screen(view, *at)) {
+            let CollectionEvent::Item(_, event) = event else { continue };
+            let (from, pointer) = match event {
+                NodeEvent::WireEnded { from, loose: Some(at), op: None, refused: None, .. } => (*from, super::to_screen(view, *at)),
+                // Craft may have accepted another row under the same pointer. Only override
+                // its choice when we can identify the release and which endpoint was dragged.
+                NodeEvent::Wired { from, to, .. } => {
+                    let Some((wire, at)) = craft_ui::runtime::drag::dragging::<WireDrag>(ctx) else { continue };
+                    if wire.from != *from && wire.from != *to {
+                        continue;
+                    }
+                    (wire.from, at)
+                }
+                _ => continue,
+            };
+            if !view.rect.contains(pointer) {
                 continue;
             }
             let Some(source) = kinds.get(from.node.0 as usize) else { continue };
             let direction = source.port_direction(from.port);
-            for (row, (rect, kind)) in cards.iter().zip(kinds).enumerate().rev() {
-                if !rect.expand(radius + crate::graph::DOT_PORT_OFFSET).contains(*at) {
-                    continue;
-                }
-                for port in 0..kind.port_count() {
-                    let center = rect.min + kind.port_offset(port, rect.size());
-                    if center.distance_sq(*at) > radius * radius {
-                        continue;
-                    }
-                    let to = PortRef::new(NodeId::new(row as u32), port);
-                    if from.node == to.node || kind.port_direction(port) == direction {
-                        return Self::default();
-                    }
-                    return Self(Some((*from, to, direction == PortDirection::Input)));
-                }
+            let Some((row, port, _)) = super::PortHover::socket(view, cards, kinds, pointer, radius) else { continue };
+            let to = PortRef::new(NodeId::new(row as u32), port);
+            if from.node == to.node || kinds[row].port_direction(port) == direction {
+                return Self::Refused;
             }
+            return Self::Matched { source: from, target: to, reverse: direction == PortDirection::Input };
         }
-        Self::default()
+        Self::Native
     }
 
     /// Use the regular connection command for either end of a reverse drag as well.
     pub(crate) fn resolve(self, event: &NodeEvent<()>) -> Option<(PortRef, PortRef, Option<u64>)> {
-        match event {
-            NodeEvent::Wired { from, to, detached, .. } => Some((*from, *to, *detached)),
-            NodeEvent::WireEnded { from, op: None, detached, .. } => {
-                let (source, target, reverse) = self.0?;
-                (*from == source).then_some(if reverse { (target, source, *detached) } else { (source, target, *detached) })
+        match (self, event) {
+            (Self::Native, NodeEvent::Wired { from, to, detached, .. }) => Some((*from, *to, *detached)),
+            (Self::Matched { source, target, reverse }, NodeEvent::Wired { detached, .. } | NodeEvent::WireEnded { op: None, detached, .. }) => {
+                Some(if reverse { (target, source, *detached) } else { (source, target, *detached) })
             }
             _ => None,
         }

@@ -63,6 +63,7 @@ impl<'a> DdsExport<'a> {
         self.format.precision() == Precision::F32
     }
 
+    /// Keep linear samples when the requested format has no sRGB declaration.
     pub fn encode(&self, srgb: bool) -> Result<Vec<u8>> {
         let mut header = Header::new_image(self.image.width(), self.image.height(), self.format).with_mipmaps();
         if self.levels > 0 && self.levels < header.mipmap_count().get() {
@@ -71,6 +72,7 @@ impl<'a> DdsExport<'a> {
         if srgb && let Header::Dx10(data) = &mut header {
             data.dxgi_format = data.dxgi_format.to_srgb();
         }
+        let srgb = header.is_srgb();
 
         // Only convert to grayscale here. The encoder can replicate gray into RGB without an extra color plane
         let kind = if self.format.channels() == Channels::Grayscale { Kind::Gray } else { self.image.kind() };

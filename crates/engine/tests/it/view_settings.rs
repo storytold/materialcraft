@@ -498,6 +498,7 @@ fn the_resets_put_back_their_own_part_and_a_saved_default_replaces_the_built_in_
     // The base color is shared by every shader, the glossiness by two
     let common = execute(&mut session, "view.3d.resetMaterial", &json!({"common": true})).unwrap();
     assert_eq!((&common["shader"], &common["material"]), (&json!("blinn"), &json!({})));
+    assert!(!session.view3d.follow_graph_model);
     execute(&mut session, "view.3d", &json!({"material": {"fuzzWeight": 1.0}})).unwrap();
     assert_eq!(
         execute(&mut session, "view.3d.resetMaterial", &json!({"common": true})).unwrap()["material"],
@@ -506,6 +507,7 @@ fn the_resets_put_back_their_own_part_and_a_saved_default_replaces_the_built_in_
     );
     let all = execute(&mut session, "view.3d.resetMaterial", &json!({})).unwrap();
     assert_eq!((&all["shader"], &all["material"]), (&json!("openPbr"), &json!({})));
+    assert!(session.view3d.follow_graph_model);
 
     execute(&mut session, "view.3d", &json!({"scene": "torus", "focalLength": 20.0})).unwrap();
     execute(&mut session, "view.3d.saveDefault", &json!({})).unwrap();

@@ -335,7 +335,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                         });
 
                         let radius = crate::graph::port_radius(&label_style);
-                        let drop = PortDrop::outside(&response, &space.view, &list.positions, &kinds, radius);
+                        let drop = PortDrop::at_release(ui.ctx(), &response, &space.view, &list.positions, &kinds, radius);
                         paint.finish(ui, space.view.rect, radius);
                         // Exports show all nodes at full opacity
                         if !exporting {

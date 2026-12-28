@@ -74,7 +74,7 @@ pub(super) fn rows(app: &MaterialCraftApp, node: Option<NodeId>, at: Pos2) -> Ve
     }
     rows.extend(output_rows(app, node));
     rows.extend([
-        item("ui.graph.computeThumbnails", "Compute nodes thumbnails", Value::Null),
+        item("ui.graph.computeThumbnails", "Compute node thumbnails", Value::Null),
         item("ui.graph.clearThumbnails", "Rebuild node thumbnails", Value::Null),
         item("file.save", "Save package", Value::Null),
     ]);

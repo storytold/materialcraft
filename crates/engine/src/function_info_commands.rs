@@ -1,6 +1,6 @@
 use crate::{
     FunctionGraphTarget, Result, Session, cmd,
-    commands::{CommandSpec, bad, has_graph},
+    commands::{CommandSpec, always, bad},
 };
 use serde_json::{Value as Json, json};
 
@@ -11,7 +11,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         [],
         None,
         "{id, target?: FunctionGraphTarget, document?, graph?} returns text describing a function node without changing the document or node clipboard",
-        has_graph,
+        always,
         info
     )]
 }

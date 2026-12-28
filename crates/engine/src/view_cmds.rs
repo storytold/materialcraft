@@ -5,7 +5,7 @@ use serde_json::{Value as J, json};
 use materialcraft_core::NodeId;
 use materialcraft_geom::view::View3d;
 
-use crate::commands::{CommandSpec, always, bad, has_graph, strp, u64p};
+use crate::commands::{CommandSpec, always, bad, has_package, strp, u64p};
 use crate::{Result, Session, cmd};
 
 /// Built-in 3D view scenes: (id, label), the plain shapes first.
@@ -38,7 +38,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             [],
             None,
             "{node?, port?, channel? (rgba|r|g|b|a), tiled? (repeat the image across the view), checkerboard? (behind transparent pixels), premultiplied? (colors already multiplied by alpha), srgb? (values are sRGB encoded; false shows them as linear), physicalSize? (proportions of the graph's physical size), maintainZoom? (keep the zoom when the image size changes), uv? (overlay the 3D mesh's UV layout), information? (pixel readout panel), sampler? ([x, y] in 0..1 from the top-left corner, or null), histogram?, histogramChannel? (luminance|red|green|blue|rgb|alpha), histogramBits? (8|16|32, 0 follows the image), histogramSqrt?, histogramSelection? ([low, high] in 0..1, or null), background? (image file path stretched over the image and cross-faded with it, or null), backgroundMix? (0 = the image alone, 1 = the background alone, default 0.5)}",
-            has_graph,
+            has_package,
             view2d
         ),
         cmd!(

@@ -54,6 +54,20 @@ fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
     if proposed.points.iter().filter(|point| point.locked).eq(locked) { proposed } else { saved.clone() }
 }
 
+fn send_curve(app: &mut MaterialCraftApp, out: Sender<'_>, events: &EditEvents<CurveShape>, current: &Curve, saved: &Curve, level: f32) {
+    let edits = events.clone().map(|shown| with_saved_handles(saved, shown.points().unwrap_or_default(), level));
+    if edits.value() == Some(current) {
+        // A rejected drag must still close the previous gesture and its own undo group
+        if edits.began() || edits.ended().is_some() {
+            app.gesture_run = None;
+            app.session.finish_edit();
+        }
+        return;
+    }
+
+    out(app, &edits.map(|curve| serde_json::to_value(Value::Curve(curve)).unwrap_or_default()));
+}
+
 fn match_points(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
     let position = |point: &CurvePoint| [point.x * level, point.y * level];
     let moved = |point: &CurvePoint, [x, y]: [f32; 2]| CurvePoint {
@@ -660,9 +674,7 @@ fn literal_at(
 
             if !events.is_empty() {
                 let saved = gesture_start(&mut app.parameter_gesture, key, curve, &events);
-                send(app, out, &events, |shown| {
-                    serde_json::to_value(Value::Curve(with_saved_handles(&saved, shown.points().unwrap_or_default(), level))).unwrap_or_default()
-                });
+                send_curve(app, out, &events, curve, &saved, level);
                 if events.ended().is_none()
                     && app.session.revision() != revision
                     && let Some(shown) = events.landed()
@@ -778,6 +790,26 @@ mod tests {
         let moved = with_saved_handles(&curve, &[[0.0; 2], [0.8; 2]], 1.0);
         assert_eq!(moved.points[0], curve.points[0]);
         assert_ne!(moved.points[1], curve.points[1]);
+    }
+
+    #[test]
+    fn dragging_a_locked_curve_point_never_writes_a_value() {
+        use craft_behavior::value::Mixed;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let mut curve = Curve::default();
+        curve.points[0].locked = true;
+        let gesture = GestureId::new(1);
+        let before = Mixed::Same(CurveShape::smooth(vec![[0.0; 2], [1.0; 2]]));
+        let proposal = CurveShape::smooth(vec![[0.2; 2], [1.0; 2]]);
+        let mut drag = EditEvents::new();
+        drag.push(EditEvent::begin(gesture, before.clone(), "Curve".into(), None));
+        drag.push(EditEvent::update(gesture, proposal.clone()));
+        let release = EditEvents::from(EditEvent::commit(gesture, before, proposal));
+
+        for events in [drag, release] {
+            send_curve(&mut app, &mut |_, edits| assert!(edits.value().is_none()), &events, &curve, &curve, 1.0);
+        }
     }
 
     #[test]

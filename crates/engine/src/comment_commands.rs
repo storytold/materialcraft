@@ -1,4 +1,4 @@
-use crate::commands::{CommandSpec, bad, has_graph, point, strp, u64p};
+use crate::commands::{CommandSpec, always, bad, has_graph, point, strp, u64p};
 use crate::graph_cmds::nodes_rect;
 use crate::{AnnotationSelection, Result, Session, cmd};
 use materialcraft_core::Comment;
@@ -7,7 +7,7 @@ use serde_json::{Value as J, json};
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!("graph.comment.add", "Add Comment", [], None, "{text?, at? [x, y]}", has_graph, comment_add),
-        cmd!("graph.comment.edit", "Edit comment", [], None, "{id, text?, at?, size?, document?, graph?, canvas?}", has_graph, comment_edit),
+        cmd!("graph.comment.edit", "Edit comment", [], None, "{id, text?, at?, size?, document?, graph?, canvas?}", always, comment_edit),
         cmd!("graph.comment.delete", "Delete comment", [], None, "{id}", has_graph, comment_delete),
     ]
 }

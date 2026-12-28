@@ -467,6 +467,7 @@ fn edit_port_settings(session: &mut Session, parameters: &J, command: &'static s
                 metadata.visible_if = condition.into();
             }
             if let Some(entries) = entries {
+                crate::linked_files::edit_metadata(&mut node.dependency_aliases, &metadata.entries, &entries);
                 metadata.entries = entries;
             }
         }

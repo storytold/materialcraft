@@ -413,6 +413,7 @@ impl View3d {
         view.normal_y_flip = fresh.normal_y_flip;
         if !common_only {
             view.shader = fresh.shader;
+            view.follow_graph_model = fresh.follow_graph_model;
             view.technique = fresh.technique;
             view.mesh_info = fresh.mesh_info;
             view.tessellation = fresh.tessellation;

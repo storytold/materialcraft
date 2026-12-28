@@ -156,20 +156,20 @@ pub(crate) fn square(ui: &mut Ui, label: Label, value: bool, enabled: bool, text
                 egui::Rect::from_center_size(slot.center(), size)
             };
             let slot = cell(ui, egui::Vec2::splat(control.sm));
-            let mut check = show_at(ui, Checkbox::new(Bind::given(value)).label(label.clone()), slot, value);
             let mut text = text();
             let size = text.measure_in(ui, craft_behavior::Proposal::Ideal);
             let label_rect = cell(ui, size);
             let caption = text.show_at(ui, label_rect);
             // Keep a single keyboard stop. Clicking the caption focuses and toggles the box.
             let env = Env::of(ui);
-            if env.enabled
+            let caption_clicked = env.enabled
                 && !env.read_only
                 && caption.rect.is_positive()
                 && !craft_ui::runtime::measure::active(ui.ctx())
-                && ui.interact(caption.rect, caption.id.with("toggle"), egui::Sense::CLICK).clicked()
-                && check.events.is_empty()
-            {
+                && ui.interact(caption.rect, caption.id.with("toggle"), egui::Sense::CLICK).clicked();
+            let checked = value ^ caption_clicked;
+            let mut check = show_at(ui, Checkbox::new(Bind::given(checked)).label(label.clone()), slot, checked);
+            if caption_clicked && check.events.is_empty() {
                 check.response.request_focus();
                 check.events.push(EditEvent::set(Mixed::Same(value), !value, label.as_str().into(), None));
             }

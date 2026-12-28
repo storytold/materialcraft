@@ -194,6 +194,8 @@ impl Session {
         let linked: Vec<_> = crate::linked_packages::reachable(written, &written.dependencies)
             .filter(|key| crate::file_cmds::is_mcraft(path) || key.starts_with("mcraft://"))
             .collect();
+        // Undo restores document content but refreshes linked sources from the live registry.
+        let links_current = linked.iter().all(|&key| self.pkg.dependencies.get(key) == written.dependencies.get(key));
         let matches = |pkg: &Package| {
             let Package {
                 name,
@@ -208,7 +210,8 @@ impl Session {
                 dependency_aliases,
                 version,
             } = pkg;
-            name == &written.name
+            links_current
+                && name == &written.name
                 && description == &written.description
                 && metadata == &written.metadata
                 && format_version == &written.format_version
@@ -712,7 +715,7 @@ impl Session {
             options.observer = Some(&observer);
         }
 
-        let targets = crate::PreviewTargets { graph: self.graph, materials, image };
+        let targets = crate::PreviewTargets { graph: self.graph, materials, previews: std::slice::from_ref(&self.material_preview), image };
         let cooked = targets.cook(&self.pkg, &options, &self.cache, &self.preview_sampling());
         self.accept_preview(cooked);
         self.dirty = false;
@@ -727,9 +730,13 @@ impl Session {
             return;
         }
 
+        for warning in result.material_warnings() {
+            self.warn(warning);
+        }
         self.cooked_graph = Some(result.graph);
         self.cooked = result.cooked;
         self.material_cooked = result.materials;
+        self.account_material_planes();
         self.preview_generation = self.preview_generation.wrapping_add(1);
     }
 

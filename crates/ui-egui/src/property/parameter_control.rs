@@ -12,7 +12,7 @@ use craft_ui::primitives::IconSpec;
 use craft_ui::style::TypeRole;
 use egui::Ui;
 use materialcraft_engine::{
-    core::{BaseParameter, FunctionGraph, Graph, Node, NodeId, ParameterInheritance, Value, ValueType},
+    core::{BaseParameter, FunctionGraph, Graph, Node, NodeId, ParameterInheritance, Value, ValueType, exposed_label},
     nodes::ParameterDescriptor,
 };
 use serde_json::json;
@@ -120,7 +120,7 @@ fn actions(
                     .exposed
                     .iter()
                     .filter(|input| ValueType::of(&input.default) == ValueType::of(&descriptor.default))
-                    .map(|input| Entry::new(Action::Bind(input.id.clone()), input.label.clone()).icon(IconId::new("mc-chain")).into())
+                    .map(|input| Entry::new(Action::Bind(input.id.clone()), exposed_label(input).to_owned()).icon(IconId::new("mc-chain")).into())
                     .collect()
             })
             .unwrap_or_default();
@@ -164,7 +164,7 @@ pub(super) fn background(
                 .exposed
                 .iter()
                 .filter(|input| ValueType::of(&input.default) == ValueType::of(&descriptor.default))
-                .map(|input| Entry::new(Action::Bind(input.id.clone()), input.label.clone()).into())
+                .map(|input| Entry::new(Action::Bind(input.id.clone()), exposed_label(input).to_owned()).into())
                 .collect();
             if !inputs.is_empty() {
                 rows.push(MenuRow::Submenu(tr("Bind to input").into(), inputs));
@@ -352,7 +352,7 @@ pub(super) fn row(
     {
         let mut params = json!({"id": node.id, "param": parameter.identifier(), "inheritance": mode});
         if parameter == BaseParameter::OutputSize && !driven {
-            params["value"] = json!(super::output_size::initial(mode));
+            params["value"] = json!(super::output_size::initial(node.base.size_mode, node.base.size, mode));
         }
         crate::edit_commit::run_alone(app, "graph.node.base", params);
     }
@@ -501,12 +501,18 @@ mod tests {
         for (input, default) in [("same", value.clone()), ("other", Value::Bool(true))] {
             graph.exposed.push(serde_json::from_value(json!({"id": input, "label": input, "default": default})).expect("an exposed input"));
         }
+        let mut unlabeled = materialcraft_engine::core::ExposedParameter::new("gain", value.clone());
+        unlabeled.label.clear();
+        graph.exposed.push(unlabeled);
         let mut bound = node.clone();
         bound.bindings.insert(descriptor.id.clone(), "same".to_owned());
         let rows = actions(&bound, &descriptor, None, Some(&graph), None);
         assert_eq!(enabled(&rows, &Action::EditInput), Some(true));
         assert_eq!(enabled(&rows, &Action::Bind("same".into())), Some(true));
         assert_eq!(enabled(&rows, &Action::Bind("other".into())), None);
+        assert!(rows.iter().any(|row| {
+            matches!(row, MenuRow::Submenu(_, items) if items.iter().any(|item| matches!(item, MenuRow::Entry(entry) if entry.label().as_str() == "gain")))
+        }));
 
         // A base parameter has neither Expose nor Bind.
         let base = BaseParameter::RandomSeed;
