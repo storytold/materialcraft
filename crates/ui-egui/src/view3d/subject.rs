@@ -14,6 +14,13 @@ pub enum Subject {
 }
 
 impl Subject {
+    pub(crate) fn input_label(parameter: &materialcraft_engine::geom::view::MaterialParameter) -> Option<&'static str> {
+        if let Some(usage) = parameter.usage {
+            return Some(materialcraft_engine::core::MaterialChannel::from_id(usage).map_or(parameter.label, |channel| channel.label()));
+        }
+        (!parameter.graph_scalar_usages().is_empty()).then_some(parameter.label)
+    }
+
     pub(crate) fn valid_input(self, view: &materialcraft_engine::View3d, slot: usize) -> bool {
         let Self::MaterialInput(id) = self else { return true };
         let shader = match slot {
@@ -23,7 +30,7 @@ impl Subject {
                 None => return false,
             },
         };
-        materialcraft_engine::geom::view::PARAMETERS.iter().any(|p| p.id == id && p.usage.is_some() && p.applies_to(shader))
+        materialcraft_engine::geom::view::MaterialParameter::of(id).is_some_and(|p| Self::input_label(p).is_some() && p.applies_to(shader))
     }
 
     pub(crate) fn properties_label(self, app: &crate::MaterialCraftApp) -> &'static str {
@@ -37,10 +44,7 @@ impl Subject {
             Subject::Ambient => "Ambient Light",
             Subject::Point(0) => "Point Light 1",
             Subject::Point(_) => "Point Light 2",
-            Subject::MaterialInput(id) => materialcraft_engine::geom::view::MaterialParameter::of(id)
-                .and_then(|p| p.usage)
-                .and_then(materialcraft_engine::core::MaterialChannel::from_id)
-                .map_or("Material", |channel| channel.label()),
+            Subject::MaterialInput(id) => materialcraft_engine::geom::view::MaterialParameter::of(id).and_then(Self::input_label).unwrap_or("Material"),
             Subject::Mesh => "Mesh",
             Subject::Material => "Material",
             Subject::Lights => "Lights",

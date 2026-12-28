@@ -118,6 +118,22 @@ pub(super) fn apply_scalars(app: &MaterialCraftApp, view: &mut std::borrow::Cow<
     }
 }
 
+/// Offer a reset only for an explicit override with a live or retained graph value.
+pub(super) fn overrides_graph_value(app: &MaterialCraftApp, index: usize, id: &str) -> bool {
+    let view = &app.session.view3d;
+    let stored = match index.checked_sub(1) {
+        Some(slot) => view.materials.get(slot).is_some_and(|material| material.material.contains_key(id)),
+        None => view.material.contains_key(id),
+    };
+    if !stored {
+        return false;
+    }
+    match &app.view3d.pinned {
+        Some(pin) => pin.scalars.value(id).is_some(),
+        None => app.session.material_preview.scalar_values(&app.session).value(id).is_some(),
+    }
+}
+
 pub(super) fn key(app: &MaterialCraftApp) -> (u64, u64) {
     let Some(pin) = &app.view3d.pinned else { return (app.session.document_id, app.session.material_key()) };
     let mut hash = DefaultHasher::new();

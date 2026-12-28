@@ -229,7 +229,8 @@ Methods that drive the app into a state a capture shows, or report what is on sc
 The `inspected` key accepts `scene`, `mesh`, `material`, `lights`, `ambient`, `light1`, `light2`,
 `camera`, `environment`, `renderer`, or `null` to release 3D inspection. Choose a specific material
 input with, for example, `{"view3d":{"materialIndex":0,"inspected":"material.specularRoughness"}}`.
-The suffix is the shader parameter ID. Slot 0 is the default material. The patch is rejected
+The suffix is the shader parameter ID for an image or scalar input. For example,
+`material.scatteringRedShift` opens the Red shift control. Slot 0 is the default material. The patch is rejected
 if the slot does not exist or its shader lacks the requested input.
 `navigationTool` chooses the camera or light for dragging. `selectionTool` enables mesh picking
 on click. The legacy `tool` field also accepts `select`. `ui.inspect` adds `wires`,
@@ -661,7 +662,9 @@ always follows the graph that supplies the emissive image. The 3D view and start
 scale the emissive color by that value. Zero turns off the glow. A missing or disconnected
 luminance output leaves the image at its own brightness unless the view overrides it.
 An explicit `view.3d` setting such as `{"material":{"emissionLuminance":0}}` survives a
-save and reload. Set the parameter to `null` to use the graph value again.
+save and reload. Set the parameter to `null` to use the graph value again. In material
+Properties or an individual input inspector, **Use graph value** clears the override
+on that material only. The controls follow the pinned graph whenever the view is pinned.
 
 Both renderers approximate subsurface backlighting from radius and anisotropy. For transmission
 they use a one-unit slab with [OpenPBR Surface](https://academysoftwarefoundation.github.io/OpenPBR/)

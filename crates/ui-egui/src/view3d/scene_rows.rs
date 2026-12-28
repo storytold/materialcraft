@@ -42,10 +42,10 @@ impl SceneRows {
                 std::iter::once((tr("Default").to_string(), view.shader)).chain(view.materials.iter().map(|material| (material.name.clone(), material.shader)));
             for (index, (name, shader)) in materials.enumerate() {
                 if rows.branch(browser, SceneItem::Material(index), 2, "palette", name) {
-                    for parameter in PARAMETERS.iter().filter(|parameter| parameter.applies_to(shader) && parameter.usage.is_some()) {
-                        let label =
-                            parameter.usage.and_then(materialcraft_engine::core::MaterialChannel::from_id).map_or(parameter.label, |channel| channel.label());
-                        rows.leaf(SceneItem::Input(index, parameter.id), 3, "mc-node-bitmap", tr(label).to_string());
+                    for parameter in PARAMETERS.iter().filter(|parameter| parameter.applies_to(shader)) {
+                        let Some(label) = super::Subject::input_label(parameter) else { continue };
+                        let icon = if parameter.usage.is_some() { "mc-node-bitmap" } else { "mc-flow" };
+                        rows.leaf(SceneItem::Input(index, parameter.id), 3, icon, tr(label).to_string());
                     }
                 }
             }

@@ -173,7 +173,8 @@ impl SetKeys {
                         let name = value.as_str().unwrap_or_default();
                         let subject = SUBJECTS.iter().find(|(_, subject)| *subject == name).map(|(subject, _)| *subject).or_else(|| {
                             let id = name.strip_prefix("material.")?;
-                            materialcraft_engine::geom::view::PARAMETERS.iter().find(|p| p.id == id && p.usage.is_some()).map(|p| Subject::MaterialInput(p.id))
+                            let parameter = materialcraft_engine::geom::view::MaterialParameter::of(id)?;
+                            Subject::input_label(parameter).map(|_| Subject::MaterialInput(parameter.id))
                         });
                         keys.inspected = Some(Some(
                             subject.ok_or(format!("unknown view3d inspected `{value}` (scene, mesh, material, material.<input>, lights, ambient, light1, light2, camera, environment, renderer, null)"))?,

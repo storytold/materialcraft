@@ -67,11 +67,16 @@ impl MaterialScalars {
         self.0.is_empty()
     }
 
+    /// A connected value before a material slot applies its own override.
+    pub fn value(&self, id: &str) -> Option<MaterialValue> {
+        self.0.iter().find_map(|(parameter, value)| (parameter.id == id).then_some(*value))
+    }
+
     pub fn luminance(&self) -> Option<f32> {
-        self.0.iter().find_map(|(parameter, value)| match value {
-            MaterialValue::Number(value) if parameter.id == "emissionLuminance" => Some(*value),
+        match self.value("emissionLuminance") {
+            Some(MaterialValue::Number(value)) => Some(value),
             _ => None,
-        })
+        }
     }
 
     /// Apply only to a derived view. Each material keeps its own shader, overrides and switches.

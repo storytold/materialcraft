@@ -679,6 +679,7 @@ fn parameter_row(
 
     let mut switched = EditEvents::default();
     let mut changed = EditEvents::default();
+    let mut restore = false;
 
     // Keep the switch, parameter and assignment notes in a single row
     caption::compound(ui, |ui| {
@@ -708,12 +709,26 @@ fn parameter_row(
                     assignment_info(app, ui, binding);
                 } else {
                     changed = parameter_control(app, ui, index, parameter, value, enabled);
+                    if parameter.id == "scatteringRedShift" && !view.scattering_enabled(None) {
+                        note(ui, tr("Red shift takes effect when subsurface scattering is enabled."));
+                    }
+                    if !parameter.graph_scalar_usages().is_empty() && super::pinned_material::overrides_graph_value(app, index, parameter.id) {
+                        let button = Button::new(tr("Use graph value")).show(ui);
+                        ui.ctx().accesskit_node_builder(button.response.id, |node| {
+                            node.set_label(trf("Use graph value for {label} in {group}", &[("group", &tr(parameter.group)), ("label", &tr(parameter.label))]));
+                        });
+                        restore = button.clicked();
+                    }
                 }
             });
         });
     });
     send(app, &switched, |on| for_material(index, json!({"channels": {parameter.id: on}})));
-    send(app, &changed, |value| for_material(index, json!({"material": {parameter.id: value}})));
+    if restore {
+        app.run("view.3d", for_material(index, json!({"material": {parameter.id: null}})));
+    } else {
+        send(app, &changed, |value| for_material(index, json!({"material": {parameter.id: value}})));
+    }
 }
 
 fn assignment_info(app: &mut MaterialCraftApp, ui: &mut Ui, binding: &super::pinned_material::Assignment) {
