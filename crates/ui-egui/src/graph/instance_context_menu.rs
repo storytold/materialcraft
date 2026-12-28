@@ -25,17 +25,19 @@ pub(super) fn rows(app: &MaterialCraftApp, node: NodeId, at: egui::Pos2) -> Vec<
         .iter()
         .filter(|definition| definition.id != "dot")
         .map(|definition| (definition.id, definition.label, if definition.id == "output" { "Output" } else { definition.category }));
-    rows.push(craft_menu::Node::submenu(
-        crate::i18n::tr("Create"),
-        vec![
-            craft_menu::Node::submenu(
-                crate::i18n::tr("Add node"),
-                super::add_node_menu::rows("graph.node.add", catalog, |id| json!({"def": id, "at": point, "snapToGrid": app.ui.prefs.snap_to_grid})),
-            ),
-            item("graph.node.add", "Add Dot node", json!({"def": "dot", "at": point})),
-            item("graph.pin.add", "Add Navigation pin", json!({"at": point})),
-        ],
-    ));
+    let mut create = vec![
+        craft_menu::Node::submenu(
+            crate::i18n::tr("Add node"),
+            super::add_node_menu::rows("graph.node.add", catalog, |id| json!({"def": id, "at": point, "snapToGrid": app.ui.prefs.snap_to_grid})),
+        ),
+        item("graph.node.add", "Add Dot node", json!({"def": "dot", "at": point})),
+        item("graph.pin.add", "Add Navigation pin", json!({"at": point})),
+    ];
+    if let Some(filters) = super::context_menu::filter_rows(app, at) {
+        create.insert(1, filters);
+    }
+
+    rows.push(craft_menu::Node::submenu(crate::i18n::tr("Create"), create));
     rows.extend([
         craft_menu::Node::Separator,
         item("graph.node.edit", "Open reference", Value::Null),

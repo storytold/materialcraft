@@ -1,7 +1,8 @@
 use craft_ui::contract::ShowContainer as _;
 use egui::{Pos2, Ui};
-use materialcraft_engine::core::NodeId;
+use materialcraft_engine::{LibraryItem, core::NodeId};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use crate::MaterialCraftApp;
 
@@ -59,6 +60,7 @@ fn rows(app: &MaterialCraftApp, node: Option<NodeId>, at: Pos2) -> Vec<craft_men
         "Add node",
         super::add_node_menu::rows("graph.node.add", entries, |id| json!({"def": id, "at": point, "snapToGrid": app.ui.prefs.snap_to_grid})),
     ));
+    rows.extend(filter_rows(app, at));
     rows.extend([
         item("graph.comment.add", "Add Comment", json!({"at": point})),
         item("graph.frame.add", "Add Frame", json!({"rect": [at.x, at.y, 400.0, 260.0]})),
@@ -83,6 +85,42 @@ fn rows(app: &MaterialCraftApp, node: Option<NodeId>, at: Pos2) -> Vec<craft_men
         rows.push(row);
     }
     rows
+}
+
+/// The "Add filter" submenu: the library's filters, one submenu per category. `None` without any.
+pub(super) fn filter_rows(app: &MaterialCraftApp, at: Pos2) -> Option<craft_menu::Node> {
+    let point = json!([at.x, at.y]);
+    let snap = app.ui.prefs.snap_to_grid;
+    let mut categories = BTreeMap::<String, Vec<(String, craft_menu::Node)>>::new();
+    let mut uncategorized = Vec::new();
+    for entry in app.session.library_entries().iter().filter(|entry| entry.missing.is_none()) {
+        let (top, category) = entry.category.split_once('/').unwrap_or((&entry.category, ""));
+        if top != "Filters" {
+            continue;
+        }
+
+        let row = match &entry.item {
+            LibraryItem::Instance { package, graph } => {
+                item("graph.instance.add", &entry.label, json!({"package": package, "graph": graph, "at": point, "snapToGrid": snap}))
+            }
+            LibraryItem::Node { def } => item("graph.node.add", &entry.label, json!({"def": def, "at": point, "snapToGrid": snap})),
+            _ => continue,
+        };
+        let rows = if category.is_empty() { &mut uncategorized } else { categories.entry(category.to_string()).or_default() };
+        rows.push((entry.label.to_lowercase(), row));
+    }
+
+    let sorted = |mut rows: Vec<(String, craft_menu::Node)>| {
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>()
+    };
+    let mut children: Vec<_> = categories.into_iter().map(|(category, rows)| submenu(&category, sorted(rows))).collect();
+    if !children.is_empty() && !uncategorized.is_empty() {
+        children.push(craft_menu::Node::Separator);
+    }
+
+    children.extend(sorted(uncategorized));
+    (!children.is_empty()).then(|| submenu("Add filter", children))
 }
 
 pub(super) fn instance_output_rows(app: &MaterialCraftApp, node: NodeId) -> Vec<craft_menu::Node> {
@@ -114,4 +152,38 @@ fn output_rows(app: &MaterialCraftApp, node: Option<NodeId>) -> Vec<craft_menu::
         "View output in 2D view",
         targets.into_iter().map(|(node, port, label)| item("ui.graph.view2d", &label, json!({"node": node.0, "port": port}))).collect(),
     )]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn children<'a>(rows: &'a [craft_menu::Node], title: &str) -> &'a [craft_menu::Node] {
+        rows.iter()
+            .find_map(|row| match row {
+                craft_menu::Node::Submenu { label, children, .. } if label == title => Some(children.as_slice()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no submenu {title}"))
+    }
+
+    /// The canvas menu offers library filters by category, and choosing one places it
+    #[test]
+    fn add_filter_places_a_library_filter_from_its_category() {
+        let mut app = crate::graph::frames::Frames::new(materialcraft_engine::new_session()).app;
+        app.run("file.new", json!({})).unwrap();
+        let rows = rows(&app, None, Pos2::new(40.0, 40.0));
+        let channels = children(children(&rows, "Add filter"), "Channels");
+        let command = channels
+            .iter()
+            .find_map(|row| match row {
+                craft_menu::Node::Item(item) if item.label == "RGBA split" => Some(item.command.clone()),
+                _ => None,
+            })
+            .expect("RGBA split is listed under Channels");
+
+        app.run(command.id.as_str(), command.params.clone()).expect("the menu command runs");
+
+        assert!(app.session.graph().unwrap().nodes.iter().any(|node| node.def == "graph_instance"));
+    }
 }
