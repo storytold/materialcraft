@@ -130,9 +130,11 @@ being inspected.
 GPU in `gpuFilters`, and the current history size in `retainedBytes` and `entries`. Provide a
 setting to update it. For example, `{"cacheMib":512,"gpuFilters":false}` gives CPU cooks a
 512 MiB history. The accepted range is 0–2048 MiB and the default is 256 MiB. Lowering the cap
-evicts the least recently used entries immediately. Zero disables reuse and clears history. The
-active preview still owns its displayed pixels. The cap applies to history separately from undo,
-codecs and driver allocations. Closing the last package releases cook history. The next package
+evicts the least recently used entries immediately. Changing the cap invalidates in-flight
+preview work so the next cook extracts packed channels within the new budget. Zero disables
+reuse and clears history. The active preview still owns its displayed pixels. The cap applies
+to history separately from undo, codecs and driver allocations. Closing the last package
+releases cook history. The next package
 starts with the session's configured limit and GPU preference.
 
 Native sessions also report the following settings under **Edit → Preferences → General → Resources**.
@@ -495,6 +497,10 @@ A false condition hides the preview row, the 2D output menu entry and the unused
 instance socket. A pinned preview stays pinned. Connected sockets stay available
 for disconnection. The Inputs and Outputs sections still
 show every declaration for editing. Visibility changes leave wiring and cooking intact.
+
+Before renaming or deleting an exposed input, update any surviving `visibleIf`
+conditions that refer to it. Renaming a value input port updates references to that
+port automatically, including quoted identifiers such as `input["gate"]`.
 
 Main graphs with outputs can be instanced in other main graphs. Cross-file sources must be saved
 first; the target stores a file reference and connector metadata, not a copy of the source nodes.

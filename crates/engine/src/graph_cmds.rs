@@ -328,10 +328,14 @@ fn exposed_delete(session: &mut Session, parameters: &J) -> Result<J> {
     }
     target.edit(session, "Delete input", |package| {
         let graph = package.graph_mut(target.graph)?;
+        // Only surviving conditions matter. A rejected edit restores the declaration.
+        graph.exposed.retain(|input| input.id != identifier);
+        if crate::graph_property_commands::visibility_depends_on(graph, &identifier) {
+            return Err(bad("graph.exposed.delete", format!("Update the Visible if conditions that use {identifier} before removing it.")));
+        }
         for preset in &mut graph.presets {
             preset.values.remove(&identifier);
         }
-        graph.exposed.retain(|input| input.id != identifier);
         graph.inputs.remove(&identifier);
         for node in &mut graph.nodes {
             node.bindings.retain(|_, input| *input != identifier);

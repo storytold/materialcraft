@@ -878,6 +878,10 @@ impl MaterialCraftApp {
     pub(crate) fn begin_inspection(&mut self) {
         crate::properties::clear_breadcrumb(self);
         self.clear_inspection();
+        // Redo can outlive a released pin, but a new inspection chooses its own history.
+        if self.pinned_properties.is_none() {
+            self.pinned_history = None;
+        }
         self.seen_selection.clone_from(&self.session.selection);
         self.seen_editor = self.embedded_selection().map(|(key, selection)| (key, selection.to_vec()));
     }

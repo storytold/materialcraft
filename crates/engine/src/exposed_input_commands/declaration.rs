@@ -203,7 +203,7 @@ pub(super) fn edit(session: &mut Session, parameters: &Json) -> Result<Json> {
 
         let bound = graph.functions().flat_map(|f| &f.nodes).any(|node| node.op != "set" && crate::function_variables::variable_name(node) == Some(id))
             || graph.nodes.iter().any(|node| node.bindings.values().any(|value| value == id))
-            || graph.exposed.iter().any(|other| other.visible_if.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_').any(|token| token == id));
+            || crate::graph_property_commands::visibility_depends_on(graph, id);
         let owner = target.package(session)?;
         let packages = session.open_packages();
         let path = packages.iter().find(|entry| entry.0 == target.document).and_then(|entry| entry.2);

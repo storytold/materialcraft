@@ -150,8 +150,6 @@ fn configure(session: &mut Session, values: &Value) -> crate::Result<Value> {
         session.clear_preview_results();
         session.release_cook_resources();
         session.acquire_cook_executor();
-        session.dirty = true;
-        session.cook_epoch = session.cook_epoch.wrapping_add(1);
     } else if cache_changed {
         session.cache.lock().unwrap_or_else(PoisonError::into_inner).set_limit((prefs.cache_mib as usize) << 20);
         if std::iter::once(&session.cooked).chain(session.material_cooked.values()).any(|cooked| !cooked.material_planes.is_empty()) {
@@ -161,9 +159,12 @@ fn configure(session: &mut Session, values: &Value) -> crate::Result<Value> {
                 cooked.material_planes.clear();
             }
             session.account_material_planes();
-            session.dirty = true;
-            session.cook_epoch = session.cook_epoch.wrapping_add(1);
         }
+    }
+    if backend_changed || cache_changed {
+        // Even a first cook with no published planes can be using the previous allowance.
+        session.dirty = true;
+        session.cook_epoch = session.cook_epoch.wrapping_add(1);
     }
 
     let cache = session.cache.lock().unwrap_or_else(PoisonError::into_inner);

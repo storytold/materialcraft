@@ -277,7 +277,7 @@ pub fn drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
 
                             app.cooker.held_pictures = None;
                             if let Some(warning) = result.material_warnings().next() {
-                                app.toast(warning, true);
+                                app.toast_only(warning, true);
                             }
                             app.session.accept_preview(result);
                             app.cooker.cancelled_preview_epoch = None;
@@ -493,7 +493,11 @@ fn cook_here(app: &mut MaterialCraftApp) {
     if let Err(msg) = guard("cook", || {
         let image = crate::view2d::pinned_source(app);
         let materials = whole_graphs(app, image);
-        app.session.cook_with_previews(&materials, image);
+        let previews = crate::view3d::cook_previews(app);
+        if let Some(warning) = app.session.cook_with_assignments(&materials, image, &previews) {
+            app.toast_only(warning, true);
+        }
+        app.cooker.cancelled_preview_epoch = None;
         Ok(())
     }) {
         app.session.dirty = false;

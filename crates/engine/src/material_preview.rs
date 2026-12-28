@@ -413,10 +413,15 @@ impl Session {
         self.source_key_at(source, source.port_index(&self.pkg), mask_for(source, &self.pkg, channel))
     }
 
-    fn source_key_at(&self, source: &MaterialSource, port: Option<usize>, mask: &str) -> u64 {
-        let result = self.preview_cooked(source.graph).and_then(|cooked| cooked.nodes.get(&source.node));
+    fn source_key_at(&self, source: &MaterialSource, port: Option<usize>, mask: &'static str) -> u64 {
+        let cooked = self.preview_cooked(source.graph);
+        let result = cooked.and_then(|cooked| cooked.nodes.get(&source.node));
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         (source, port, mask, result.map(|result| result.key)).hash(&mut hash);
+        if mask != "RGBA" {
+            // The same source pixels can have a pending, failed or available plane.
+            cooked.and_then(|cooked| cooked.material_planes.get(&(source.node, mask))).map(Result::is_ok).hash(&mut hash);
+        }
         hash.finish()
     }
 

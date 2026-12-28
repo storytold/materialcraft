@@ -3,6 +3,7 @@ mod port_visibility;
 mod selection_base;
 
 pub(crate) use interface::{check_value_type, rename_port};
+pub(crate) use port_visibility::visibility_depends_on;
 
 use crate::{
     GraphTarget, Result, Session, cmd,

@@ -1,9 +1,10 @@
-// x, y: map size; z: stored layout; w: words per row of the scalar staging buffer
+// x, y: map size; z: stored layout; w: scalar staging row stride, or the base-alpha flag for cutouts
 @group(0) @binding(0) var<uniform> map_info: vec4<u32>;
 @group(0) @binding(1) var<storage, read> pixels: array<u32>;
 @group(0) @binding(2) var map: texture_storage_2d<rgba16float, write>;
 // Two halves per word, rows padded for copy_buffer_to_texture
 @group(0) @binding(3) var<storage, read_write> packed: array<u32>;
+@group(0) @binding(4) var cutout: texture_storage_2d<r32float, write>;
 
 // Must match LUMINANCE in map_texture.rs
 const LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
@@ -47,4 +48,24 @@ fn unpack_scalar_map(@builtin(global_invocation_id) p: vec3<u32>) {
     if (p.x >= map_info.w || p.y >= map_info.y) { return; }
     let x = p.x * 2u;
     packed[p.y * map_info.w + p.x] = pack2x16float(vec2(scalar_value(x, p.y), scalar_value(x + 1u, p.y)));
+}
+
+@compute @workgroup_size(8, 8)
+fn unpack_cutout(@builtin(global_invocation_id) p: vec3<u32>) {
+    if (any(p.xy >= map_info.xy)) { return; }
+    let index = p.y * map_info.x + p.x;
+    var alpha: f32;
+    if (map_info.z == 0u) {
+        alpha = bitcast<f32>(pixels[index]);
+    } else {
+        var rgba: vec4<f32>;
+        if (map_info.z == 2u) {
+            let i = index * 4u;
+            rgba = bitcast<vec4<f32>>(vec4(pixels[i], pixels[i+1u], pixels[i+2u], pixels[i+3u]));
+        } else {
+            rgba = texel(index);
+        }
+        alpha = select(rgba.r * LUMINANCE.r + rgba.g * LUMINANCE.g + rgba.b * LUMINANCE.b, rgba.a, map_info.w != 0u);
+    }
+    textureStore(cutout, vec2<i32>(p.xy), vec4(alpha));
 }

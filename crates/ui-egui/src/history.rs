@@ -102,6 +102,8 @@ mod tests {
         let mut app = MaterialCraftApp::headless(session, crate::UiState::default());
         app.run("file.new", json!({"name": "Canvas", "template": "empty", "newPackage": true})).unwrap();
         let canvas = app.session.document_id;
+        app.session.pkg.resources.push(materialcraft_engine::core::Resource::new("Ink", "ink.svg", Default::default()));
+        app.run("resource.attributes", json!({"document": canvas, "resource": "Ink", "identifier": "Paint"})).unwrap();
         let row = |name: &str| ExplorerTarget::Resource { document: source, name: name.into() };
         select(&mut app, row("Mark"));
         assert!(toggle_pin(&mut app));
@@ -120,6 +122,12 @@ mod tests {
         app.run("edit.redo", json!({})).unwrap();
         assert!(app.session.package(source).unwrap().resource("Stamp").is_some());
         assert_eq!(app.session.document_id, canvas);
+
+        app.run("edit.undo", json!({})).unwrap();
+        select(&mut app, ExplorerTarget::Resource { document: canvas, name: "Paint".into() });
+        app.run("edit.undo", json!({})).unwrap();
+        assert!(app.session.pkg.resource("Ink").is_some());
+        assert!(app.session.package(source).unwrap().resource("Mark").is_some());
     }
 
     #[test]

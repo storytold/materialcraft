@@ -272,10 +272,37 @@ fn bounce(point: vec3<f32>, face: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return accumulated;
 }
 
+// Match sample_stored's repeating texel centres and fixed-point weights. Interpolate
+// differences so a constant plane remains exactly equal to its threshold.
+fn sample_cutout(mask: texture_2d<f32>, uv: vec2<f32>, integer_sampling: bool) -> f32 {
+    let size = vec2<i32>(textureDimensions(mask));
+    let pos = fract(uv) * vec2<f32>(size) - vec2(0.5);
+    let weight = floor(fract(pos) * 256.0 + vec2(0.5)) / 256.0;
+    let lo = (vec2<i32>(floor(pos)) + size) % size;
+    let hi = (lo + vec2(1)) % size;
+    let a = textureLoad(mask, lo, 0).r;
+    let b = textureLoad(mask, vec2(hi.x, lo.y), 0).r;
+    let c = textureLoad(mask, vec2(lo.x, hi.y), 0).r;
+    let d = textureLoad(mask, hi, 0).r;
+    let top = a + (b - a) * weight.x;
+    let bottom = c + (d - c) * weight.x;
+    let value = top + (bottom - top) * weight.y;
+    if (integer_sampling) { return floor(clamp(value, 0.0, 1.0) * 65535.0 + 0.5) / 65535.0; }
+    return value;
+}
+
 fn surface_alpha(base: vec4<f32>, uv: vec2<f32>) -> f32 {
     var alpha = base.a * q[1].z;
+    if (q[20].w > 0.0) {
+        let masks = u32(materials[0].w);
+        if (has_map(6u) && (masks & 2u) != 0u) {
+            alpha = sample_cutout(opacity_cutout, uv, (masks & 8u) != 0u);
+        } else if (has_map(0u) && (masks & 1u) != 0u) {
+            alpha = sample_cutout(base_cutout, uv, (masks & 4u) != 0u) * q[1].z;
+        }
+        return select(1.0, 0.0, alpha < q[20].w);
+    }
     if (has_map(6u)) { alpha = textureSampleLevel(opacity_map, map_sampler, uv, 0.0).r; }
-    if (q[20].w > 0.0) { return select(0.0, 1.0, alpha >= q[20].w); }
     return clamp(alpha, 0.0, 1.0);
 }
 

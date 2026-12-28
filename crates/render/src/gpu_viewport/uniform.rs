@@ -267,7 +267,8 @@ pub(super) fn materials(s: &Settings, maps: u32) -> Vec<[f32; 4]> {
     let groups = if slots == 1 { 0 } else { MATERIAL_GROUPS };
     let table = 1 + slots * LOOK_ROWS;
     let mut rows = Vec::with_capacity(table + groups / 4);
-    rows.push([slots as f32, table as f32, groups as f32, 0.0]);
+    // The high bits name the two full-precision sources and their integer-sampling flags.
+    rows.push([slots as f32, table as f32, groups as f32, (maps >> super::CHANNELS) as f32]);
 
     for look in std::iter::once(&s.look).chain(s.materials.added()) {
         rows.extend(look_rows(look, s, maps));

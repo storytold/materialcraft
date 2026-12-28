@@ -1,5 +1,6 @@
 //! Native ray-traced viewport. The cook and the window share one wgpu device.
 mod geometry;
+mod map_kind;
 mod map_texture;
 mod missing_map;
 mod path_accumulation;
@@ -16,6 +17,7 @@ use wgpu::util::DeviceExt;
 
 use crate::{Lighting, Scene, Settings};
 use geometry::Geometry;
+use map_kind::MapKind;
 use map_texture::MapTexture;
 use path_accumulation::PathAccumulation;
 
@@ -23,6 +25,10 @@ pub use render_error::RenderError;
 pub use viewport_frame::ViewportFrame;
 
 const CHANNELS: usize = 10;
+// Different painted materials can select either source at the same time.
+const BASE_CUTOUT: usize = CHANNELS;
+const OPACITY_CUTOUT: usize = CHANNELS + 1;
+const MAP_SLOTS: usize = CHANNELS + 2;
 // Roughness, metallic, occlusion, opacity, height and scattering: the shader reads one value from each
 const SCALAR_CHANNELS: [usize; 6] = crate::preview::LayerMaps::SCALAR;
 const WORKGROUP_SIDE: u32 = 8;
@@ -30,6 +36,21 @@ const FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 // Software drivers can spend over a minute compiling a cold viewport dispatch
 const SOFTWARE_FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(180);
 const PATH_PIXEL_BYTES: u64 = size_of::<[f32; 4]>() as u64;
+
+fn map_slots<'a>(maps: [Option<MaterialInput<'a>>; CHANNELS], settings: &Settings) -> [Option<MaterialInput<'a>>; MAP_SLOTS] {
+    let mut slots = [None; MAP_SLOTS];
+    slots[..CHANNELS].copy_from_slice(&maps);
+    if settings.transparency || settings.alpha_view {
+        for look in std::iter::once(&settings.look).chain(settings.materials.added()).filter(|look| look.opacity_threshold > 0.0) {
+            if look.opacity_map && settings.layer_maps.at(6).is_none() && maps[6].is_some() {
+                slots[OPACITY_CUTOUT] = maps[6];
+            } else if look.base_color_map && settings.layer_maps.at(0).is_none() {
+                slots[BASE_CUTOUT] = maps[0].filter(|input| input.kind() == craft_texture::Kind::Color);
+            }
+        }
+    }
+    slots
+}
 
 pub struct GpuViewport {
     device: wgpu::Device,
@@ -40,8 +61,9 @@ pub struct GpuViewport {
     pipeline: wgpu::ComputePipeline,
     unpack: wgpu::ComputePipeline,
     unpack_scalar: wgpu::ComputePipeline,
+    unpack_cutout: wgpu::ComputePipeline,
     geometry: Option<Geometry>,
-    maps: [Option<MapTexture>; CHANNELS],
+    maps: [Option<MapTexture>; MAP_SLOTS],
     empty: wgpu::TextureView,
     sampler: wgpu::Sampler,
     environment_sampler: wgpu::Sampler,
@@ -50,7 +72,7 @@ pub struct GpuViewport {
     frames: [Option<ViewportFrame>; 2],
     /// The path tracer's running sum per pixel (RGB and the ray count) and the frame size it is for
     accumulation: Option<PathAccumulation>,
-    /// What binding 19 holds when no path tracer pass runs
+    /// What binding 21 holds when no path tracer pass runs
     no_accumulation: wgpu::Buffer,
 }
 
@@ -74,7 +96,8 @@ impl GpuViewport {
             && adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
             && limits.max_storage_buffers_per_shader_stage >= 5
             && limits.max_storage_textures_per_shader_stage >= 1
-            && limits.max_sampled_textures_per_shader_stage >= (CHANNELS + 2) as u32
+            && limits.max_sampled_textures_per_shader_stage >= (MAP_SLOTS + 2) as u32
+            && limits.max_bindings_per_bind_group >= 23
             && limits.max_samplers_per_shader_stage >= 2
             && limits.max_compute_invocations_per_workgroup >= WORKGROUP_SIDE * WORKGROUP_SIDE
     }
@@ -124,6 +147,7 @@ impl GpuViewport {
             ),
             unpack: pipeline("Viewport resident plane to texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_map", &[]),
             unpack_scalar: pipeline("Viewport resident plane to scalar texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_scalar_map", &[]),
+            unpack_cutout: pipeline("Viewport cutout mask", include_str!("gpu_viewport/convert.wgsl"), "unpack_cutout", &[]),
             geometry: None,
             maps: std::array::from_fn(|_| None),
             empty: map_texture::texture(device, [1; 2], 1).create_view(&Default::default()),
@@ -215,7 +239,8 @@ impl GpuViewport {
 
         // Displayed frames own their output, so release obsolete maps before allocating replacements
         // A replacement of the same size refills the old texture instead of allocating and clearing a new one
-        let mut reusable: [Option<wgpu::Texture>; CHANNELS] = std::array::from_fn(|_| None);
+        let maps = map_slots(maps, settings);
+        let mut reusable: [Option<wgpu::Texture>; MAP_SLOTS] = std::array::from_fn(|_| None);
         for ((old, input), reuse) in self.maps.iter_mut().zip(maps).zip(&mut reusable) {
             if !input.is_some_and(|input| old.as_ref().is_some_and(|map| map.matches(input))) {
                 *reuse = old.take().zip(input).and_then(|(map, input)| map.reusable_for(input));
@@ -227,7 +252,7 @@ impl GpuViewport {
             let input = input?;
             old.is_none().then(|| missing_map::MissingMap {
                 size: input.size(),
-                scalar: SCALAR_CHANNELS.contains(&index),
+                kind: MapKind::for_slot(index),
                 allocate: reuse.is_none(),
                 host: matches!(input, MaterialInput::Host(_)),
             })
@@ -247,14 +272,26 @@ impl GpuViewport {
 
         let geometry = self.geometry.as_ref().ok_or(RenderError::Unsupported)?;
         let mut map_flags = 0;
-        let mut converted = std::array::from_fn::<_, CHANNELS, _>(|_| None);
+        let mut converted = std::array::from_fn::<_, MAP_SLOTS, _>(|_| None);
         for (index, input) in maps.iter().copied().enumerate() {
             if let Some(input) = input {
                 map_flags |= 1 << index;
+                if index >= CHANNELS
+                    && match input {
+                        MaterialInput::Host(image) => image.integer_sampling(),
+                        MaterialInput::Device(image) => crate::compute::maximum_level(image.format).is_some(),
+                    }
+                {
+                    map_flags |= 1 << (index + 2);
+                }
                 if self.maps[index].is_none() {
-                    let scalar = SCALAR_CHANNELS.contains(&index);
-                    let unpack = if scalar { &self.unpack_scalar } else { &self.unpack };
-                    let map = MapTexture::new(&self.device, &mut encoder, unpack, input, scalar, reusable[index].take());
+                    let kind = MapKind::for_slot(index);
+                    let unpack = match kind {
+                        MapKind::Color => &self.unpack,
+                        MapKind::Scalar => &self.unpack_scalar,
+                        MapKind::BaseAlpha | MapKind::Opacity => &self.unpack_cutout,
+                    };
+                    let map = MapTexture::new(&self.device, &mut encoder, unpack, input, kind, reusable[index].take());
                     converted[index] = Some(map.ok_or(RenderError::Unsupported)?);
                 }
             }
@@ -304,7 +341,7 @@ impl GpuViewport {
             usage: wgpu::BufferUsages::UNIFORM,
         });
 
-        // Binding 18, after the maps: each material's look and the material of each mesh part
+        // Binding 20, after the maps: each material's look and the material of each mesh part
         let material_rows = uniform::materials(settings, map_flags);
         let materials = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Viewport materials"),
@@ -352,9 +389,9 @@ impl GpuViewport {
         }
 
         // Queue writes retain their textures until submission, even if a later map fails
-        for (map, input) in converted.iter().zip(maps) {
+        for (index, (map, input)) in converted.iter().zip(maps).enumerate() {
             if let (Some(map), Some(MaterialInput::Host(image))) = (map, input) {
-                map_texture::upload_host(&self.queue, &map.texture, image);
+                map_texture::upload_host(&self.queue, &map.texture, image, MapKind::for_slot(index));
             }
         }
 
@@ -561,7 +598,9 @@ mod tests {
 
     #[test]
     fn gpu_opacity_threshold_and_scattering_switches_apply_to_the_active_material() {
+        use materialcraft_core::OutputFormat;
         use materialcraft_geom::view::{MaterialValue, Shader, View3d};
+        use materialcraft_nodes::atomic::MaterialImage;
 
         let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(device) = compute_device() else { return };
@@ -581,7 +620,10 @@ mod tests {
         assert!(blend != clear && blend != solid);
         view.material.insert("opacityThreshold".into(), MaterialValue::Number(0.5));
         assert!(draw(&view, 0.25) == clear);
+        assert!(draw(&view, 0.5_f32.next_down()) == clear);
         assert!(draw(&view, 0.5) == solid);
+        view.material.insert("opacityThreshold".into(), MaterialValue::Number(0.2));
+        assert!(draw(&view, 0.2) == solid);
         view.material.insert("opacityThreshold".into(), MaterialValue::Number(0.0));
         assert!(draw(&view, 0.5) == blend);
 
@@ -597,6 +639,23 @@ mod tests {
         assert!(draw(&view, 1.0) == shifted);
         view.sss = false;
         assert!(draw(&view, 1.0) == solid);
+
+        // An explicit mask overrides the opposite base alpha, including on resident planes.
+        let mut view = View3d { shader: Shader::OpenPbr, transparency: true, sss: true, ..Default::default() };
+        for (threshold, alpha, expected, opposite) in [(0.2, 0.2, &solid, 0.0), (0.5, 0.5_f32.next_down(), &clear, 1.0)] {
+            view.material.insert("opacityThreshold".into(), MaterialValue::Number(threshold));
+            let base = Image::filled(4, 4, Kind::Color, [0.25, 0.25, 0.25, opposite]);
+            let mask = Image::filled(4, 4, Kind::Gray, [alpha; 4]);
+            let plane = crate::compute::material_device::gray_plane(&device.device, &device.queue, device.health.clone(), [4; 2], mask.data());
+            let resident = MaterialImage::new([4; 2], Kind::Gray, OutputFormat::F32, plane, || None);
+            for input in [MaterialInput::Host(&mask), MaterialInput::Device(&resident)] {
+                let mut maps = [None; CHANNELS];
+                maps[0] = Some(MaterialInput::Host(&base));
+                maps[6] = Some(input);
+                let frame = gpu.render(&scene, maps, &light, &Settings::for_view(&view), [32; 2]).unwrap();
+                assert!(&frame.read_rgba8().unwrap() == expected, "alpha {alpha} at threshold {threshold}");
+            }
+        }
     }
 
     #[test]

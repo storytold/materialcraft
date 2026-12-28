@@ -703,6 +703,18 @@ impl Session {
 
     /// Include whole material graphs and a pinned image when cooking on the window thread.
     pub fn cook_with_previews(&mut self, materials: &BTreeSet<usize>, image: Option<(usize, NodeId)>) -> &Cooked {
+        self.cook_with_assignments(materials, image, &[]);
+        &self.cooked
+    }
+
+    /// Cook active and pinned assignments together, defaulting to the active material alone.
+    /// Return the first preview warning for display and record all warnings in the session.
+    pub fn cook_with_assignments(
+        &mut self,
+        materials: &BTreeSet<usize>,
+        image: Option<(usize, NodeId)>,
+        previews: &[crate::MaterialPreview],
+    ) -> Option<String> {
         if self.cook_resources.cache_mib == 0 {
             self.retire_intermediates(None);
         }
@@ -715,13 +727,15 @@ impl Session {
             options.observer = Some(&observer);
         }
 
-        let targets = crate::PreviewTargets { graph: self.graph, materials, previews: std::slice::from_ref(&self.material_preview), image };
+        let previews = if previews.is_empty() { std::slice::from_ref(&self.material_preview) } else { previews };
+        let targets = crate::PreviewTargets { graph: self.graph, materials, previews, image };
         let cooked = targets.cook(&self.pkg, &options, &self.cache, &self.preview_sampling());
+        let warning = cooked.material_warnings().next();
         self.accept_preview(cooked);
         self.dirty = false;
         self.cook_epoch = self.cook_epoch.wrapping_add(1);
 
-        &self.cooked
+        warning
     }
 
     /// Publish a completed editor and material cook together

@@ -206,8 +206,14 @@ fn manual_packed_outputs_wait_for_the_worker_and_report_budget_failures() {
     execute(&mut session, "view.3d.assign", &json!({"node":packed,"channel":"baseColor"})).unwrap();
     let source = session.material_preview.channels[&MaterialChannel::BaseColor].clone();
     assert!(session.channel_output(MaterialChannel::BaseColor, &source).is_none());
+    let keys = |session: &Session| (session.material_key(), session.material_channel_key(MaterialChannel::BaseColor));
+    let pending = keys(&session);
 
     assert_eq!(color(&mut session, "baseColor"), [0.25, 0.5, 0.75, 1.0]);
+    let available = keys(&session);
+    let raw = session.material_source_key(&source);
+    assert_ne!(pending.0, available.0);
+    assert_ne!(pending.1, available.1);
     let bytes = session.cooked.material_bytes();
     assert!(bytes > 0 && session.cache.lock().unwrap().bytes() >= bytes);
     session.cache.lock().unwrap().set_limit(bytes - 1);
@@ -217,6 +223,15 @@ fn manual_packed_outputs_wait_for_the_worker_and_report_budget_failures() {
     assert!(session.log.iter().any(|line| line.contains("budget")));
     assert!(session.cooked.image(packed, 0).is_some(), "the source remains available outside the material preview");
     assert!(session.cache.lock().unwrap().bytes() < bytes);
+    let failed = keys(&session);
+    assert_ne!(available.0, failed.0);
+    assert_ne!(available.1, failed.1);
+    assert_eq!(session.material_source_key(&source), raw);
+    session.cook();
+    assert_eq!(keys(&session), failed);
+    session.cache.lock().unwrap().set_limit(bytes);
+    session.cook();
+    assert_eq!(keys(&session), available);
 }
 
 #[test]

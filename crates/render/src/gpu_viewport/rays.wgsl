@@ -23,13 +23,16 @@ struct GroundSurface { color: vec3<f32>, shown: f32 }
 @group(0) @binding(15) var height_map: texture_2d<f32>;
 @group(0) @binding(16) var scattering_map: texture_2d<f32>;
 @group(0) @binding(17) var scattering_color_map: texture_2d<f32>;
+// Load-only masks keep f32 precision without requiring a filterable R32Float adapter.
+@group(0) @binding(18) var base_cutout: texture_2d<f32>;
+@group(0) @binding(19) var opacity_cutout: texture_2d<f32>;
 
 // After the header and look rows, uniform.rs packs four group slots per row
-@group(0) @binding(18) var<storage, read> materials: array<vec4<f32>>;
+@group(0) @binding(20) var<storage, read> materials: array<vec4<f32>>;
 
 // The path tracer's running sum per pixel: RGB and the rays in it (a tiny stand-in outside a path tracer pass)
-@group(0) @binding(19) var<storage, read_write> accumulation: array<vec4<f32>>;
-@group(0) @binding(20) var backdrop_map: texture_2d<f32>;
+@group(0) @binding(21) var<storage, read_write> accumulation: array<vec4<f32>>;
+@group(0) @binding(22) var backdrop_map: texture_2d<f32>;
 
 const PI = 3.141592653589793;
 

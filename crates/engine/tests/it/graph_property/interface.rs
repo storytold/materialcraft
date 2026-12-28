@@ -97,6 +97,31 @@ fn port_visibility_tracks_overrides_and_value_defaults_without_hiding_declaratio
 }
 
 #[test]
+fn port_conditions_protect_exposed_inputs_and_rename_quoted_value_ports() {
+    let mut session = materialcraft_engine::new_session();
+    let output = add(&mut session, "output");
+    let gate = add(&mut session, "input_value");
+    execute(&mut session, "graph.exposed.add", &json!({"id":"Gate","default":Value::Bool(false)})).unwrap();
+    let rename = |session: &mut Session, name: &str| execute(session, "graph.node.param", &json!({"id":gate,"param":"identifier","value":name}));
+    rename(&mut session, "[").unwrap();
+    let condition = r#"input [ "[" ] == 0 && input.Gate"#;
+    execute(&mut session, "graph.node.port_settings", &json!({"id":output,"visibleIf":condition})).unwrap();
+    let before = session.pkg.clone();
+    assert!(execute(&mut session, "graph.exposed.edit", &json!({"id":"Gate","identifier":"Enabled"})).is_err());
+    assert_eq!(session.pkg, before);
+    assert!(execute(&mut session, "graph.exposed.delete", &json!({"id":"Gate"})).is_err());
+    assert_eq!(session.pkg, before);
+    rename(&mut session, "level").unwrap();
+    let node = session.graph().unwrap().node(output).unwrap();
+    assert_eq!(node.port_metadata.as_ref().unwrap().visible_if, r#"input [ "level" ] == 0 && input.Gate"#);
+
+    execute(&mut session, "graph.node.port_settings", &json!({"id":output,"visibleIf":""})).unwrap();
+    execute(&mut session, "graph.exposed.edit", &json!({"id":"Gate","visibleIf":"input.Gate"})).unwrap();
+    execute(&mut session, "graph.exposed.delete", &json!({"id":"Gate"})).unwrap();
+    assert!(session.graph().unwrap().exposed.iter().all(|input| input.id != "Gate"));
+}
+
+#[test]
 fn value_port_rename_keeps_visibility_references_and_removal_protects_them() {
     let mut session = materialcraft_engine::new_session();
     let gate = add(&mut session, "input_value");
