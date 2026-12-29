@@ -723,6 +723,21 @@ impl MaterialCraftApp {
             crate::windows::after_open(self);
         }
         graph::psd_exporter::after_history(self, command, params);
+        // Embedded editors publish their selection after this command returns.
+        // A clear still ends inspection, but leaves a released pin's Redo available.
+        match command {
+            "graph.select" => {
+                let picked = match params["ids"].as_array() {
+                    Some(ids) => ids.iter().any(Value::is_u64),
+                    None => params["id"].is_u64() && result["selection"].is_array(),
+                };
+                self.replace_inspection(picked);
+            }
+            "graph.annotation.select" => self.replace_inspection(self.session.annotation_selection.is_some()),
+            "edit.selectAll" | "graph.selectUpstream" | "graph.selectDownstream" => self.replace_inspection(result["selected"].as_u64().is_some_and(|n| n > 0)),
+            "edit.selectNone" => crate::properties::clear_breadcrumb(self),
+            _ => {}
+        }
         self.close_subgraph_after(command);
         graph::view_tabs::after_edit(self, command, before);
 
@@ -732,7 +747,7 @@ impl MaterialCraftApp {
             if self.session.selection.is_empty() {
                 crate::properties::clear_breadcrumb(self);
             } else {
-                self.replace_inspection();
+                self.replace_inspection(true);
             }
             if let Some(editor) = &mut self.function_editor
                 && matches!(editor.target, function::FunctionTarget::Graph)
@@ -812,12 +827,6 @@ impl MaterialCraftApp {
         crate::view2d::refresh_pin(self, command);
         crate::view3d::refresh_pin(self, command);
         graph::view_tabs::reconcile(self, command);
-        if matches!(command, "graph.select" | "graph.annotation.select" | "edit.selectAll" | "graph.selectUpstream" | "graph.selectDownstream") {
-            self.replace_inspection();
-        } else if command == "edit.selectNone" {
-            crate::properties::clear_breadcrumb(self);
-        }
-
         // Closing a background tab must preserve the current editor and view
         let shown = (self.session.document_id, self.session.graph);
         let tab_changed = command.starts_with("graph.tab.") && self.graph.shown_graph != Some(shown);
@@ -878,17 +887,17 @@ impl MaterialCraftApp {
 
     /// A new selection chooses its own history unless Properties is still pinned.
     /// Idle cleanup must preserve Redo after Undo released a pin.
-    pub(crate) fn replace_inspection(&mut self) {
+    pub(crate) fn replace_inspection(&mut self, picked: bool) {
         crate::properties::clear_breadcrumb(self);
         self.clear_inspection();
-        if self.pinned_properties.is_none() {
+        if picked && self.pinned_properties.is_none() {
             self.pinned_history = None;
         }
     }
 
     /// Record existing selections so a pick earlier in this poll does not end the new inspection.
     pub(crate) fn begin_inspection(&mut self) {
-        self.replace_inspection();
+        self.replace_inspection(true);
         self.seen_selection.clone_from(&self.session.selection);
         self.seen_editor = self.embedded_selection().map(|(key, selection)| (key, selection.to_vec()));
     }
@@ -918,7 +927,7 @@ impl MaterialCraftApp {
         }
 
         if !self.session.selection.is_empty() && self.session.selection != self.seen_selection {
-            self.replace_inspection();
+            self.replace_inspection(true);
             return;
         }
 
@@ -931,7 +940,7 @@ impl MaterialCraftApp {
         match self.embedded_selection() {
             Some((key, selection)) if !selection.is_empty() => {
                 if previous != Some((&key, selection)) {
-                    self.replace_inspection();
+                    self.replace_inspection(true);
                 }
             }
             _ => self.seen_editor = None,

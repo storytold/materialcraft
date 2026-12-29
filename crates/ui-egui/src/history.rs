@@ -123,6 +123,16 @@ mod tests {
             app.run("edit.undo", json!({})).unwrap();
             assert!(app.pinned_properties.is_none());
             assert!(app.session.package(source).unwrap().resource("Mark").is_some());
+            if !via_canvas {
+                // An empty drag with the selection modifier keeps the previously selected node.
+                let sweep = (vec![node], Default::default());
+                let pick = crate::graph::node_selection::marquee(Some(&sweep), app.session.selection.iter().copied());
+                crate::graph::node_selection::inspect_pick(&mut app, &[], &Default::default(), pick);
+                app.run("graph.annotation.select", json!({})).unwrap();
+                app.run("graph.select", json!({"ids":[], "add":true})).unwrap();
+                app.run("graph.select", json!({"ids":[]})).unwrap();
+                assert!(app.session.selection.is_empty());
+            }
             assert_eq!(enabled(&app, "edit.redo"), Some(true));
             app.run("edit.redo", json!({})).unwrap();
             assert!(app.session.package(source).unwrap().resource("Stamp").is_some());

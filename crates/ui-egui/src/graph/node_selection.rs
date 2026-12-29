@@ -1,8 +1,31 @@
-/// Direct mouse and keyboard picks are applied locally in all three graph editors.
-pub(crate) fn inspect_pick(app: &mut crate::MaterialCraftApp, response: &craft_ui::graph::NodeGraphResponse<()>, marquee: bool) {
-    use craft_ui::contract::CollectionEvent;
-    if marquee || response.collection.events.iter().any(|event| matches!(event, CollectionEvent::Selection { .. } | CollectionEvent::Picked { .. })) {
-        app.replace_inspection();
+use craft_behavior::{Selection, SelectionModel as _};
+use craft_ui::{
+    contract::CollectionEvent,
+    graph::{NodeEvent, NodeId as Row},
+};
+use materialcraft_engine::core::NodeId;
+
+/// A custom marquee supersedes the widget's events, even if it was cancelled.
+pub(crate) fn marquee(swept: Option<&(Vec<NodeId>, Selection<u64>)>, current: impl Iterator<Item = NodeId>) -> Option<bool> {
+    swept.map(|(nodes, _)| !nodes.is_empty() && nodes.iter().copied().ne(current))
+}
+
+/// A deliberate re-pick takes ownership even when the selected IDs stay the same.
+pub(crate) fn inspect_pick(app: &mut crate::MaterialCraftApp, events: &[CollectionEvent<Row, NodeEvent<()>>], before: &Selection<Row>, marquee: Option<bool>) {
+    if let Some(picked) = marquee {
+        app.replace_inspection(picked);
+        return;
+    }
+    let mut after = None;
+    for event in events {
+        match event {
+            CollectionEvent::Picked { .. } => return app.replace_inspection(true),
+            CollectionEvent::Selection { change, .. } => after.get_or_insert_with(|| before.clone()).apply(change.clone()),
+            _ => {}
+        }
+    }
+    if let Some(after) = after {
+        app.replace_inspection(!after.items.is_empty() && after.items != before.items);
     }
 }
 

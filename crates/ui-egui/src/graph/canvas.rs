@@ -365,7 +365,8 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
         app.graph.pending_views.clear();
         app.graph.port_radius = radius * view.zoom as f32;
         let swept = app.graph.screen_marquee(&ctx, view.zoom, app.session.selection.iter().copied(), None);
-        super::node_selection::inspect_pick(app, &response, swept.is_some());
+        let pick = super::node_selection::marquee(swept.as_ref(), app.session.selection.iter().copied());
+        super::node_selection::inspect_pick(app, &response.collection.events, &selection, pick);
         app.graph.selected_wires = wire_selection;
         publish(app, &mut list, &view, &response.annotation_rects);
         if graphite && app.ui.prefs.display_node_badges && !exporting {

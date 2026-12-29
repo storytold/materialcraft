@@ -248,7 +248,8 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     let Some(shown) = shown else { return };
     editor.view = crate::state::graph_view(shown.output.view.unwrap_or(start_view));
     let Some(Some((response, view, hover, drop, radius))) = shown.inner else { return };
-    crate::graph::node_selection::inspect_pick(app, &response, swept.is_some());
+    let pick = crate::graph::node_selection::marquee(swept.as_ref(), editor.selection.iter().copied().map(graph_id));
+    crate::graph::node_selection::inspect_pick(app, &response.collection.events, &given, pick);
     app.graph.port_radius = radius * view.zoom as f32;
     hover.paint(ui, view.rect);
 
