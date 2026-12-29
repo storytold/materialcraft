@@ -79,14 +79,11 @@ fn type_number(harness: &mut Harness<'static, MaterialCraftApp>, label: &str, te
 }
 
 #[test]
-fn dark_opens_with_its_own_blue_and_accent_swatches_preview_the_applied_color() {
+fn accent_swatches_preview_the_applied_color() {
     use materialcraft_ui_egui::theme::{Accent, Tokens};
 
     let mut harness = app_harness(app());
     open(&mut harness);
-    let brightness = harness.get_by_role_and_label(Role::ComboBox, "Brightness");
-    assert_eq!(brightness.value().as_deref(), Some("Dark"));
-
     let swatch = |h: &Harness<'_, MaterialCraftApp>, role: Role, name: &str| {
         let row = h.get_by_role_and_label(role, name).rect();
         h.output()

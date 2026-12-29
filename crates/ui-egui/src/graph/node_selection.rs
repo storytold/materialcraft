@@ -1,3 +1,11 @@
+/// Direct mouse and keyboard picks are applied locally in all three graph editors.
+pub(crate) fn inspect_pick(app: &mut crate::MaterialCraftApp, response: &craft_ui::graph::NodeGraphResponse<()>, marquee: bool) {
+    use craft_ui::contract::CollectionEvent;
+    if marquee || response.collection.events.iter().any(|event| matches!(event, CollectionEvent::Selection { .. } | CollectionEvent::Picked { .. })) {
+        app.replace_inspection();
+    }
+}
+
 /// The node the Properties panel shows: the one already shown while it stays selected, otherwise the first selected.
 /// Adding nodes to a selection keeps the panel on the node picked first; with nothing selected the last one stays.
 pub(crate) fn inspected<T: Copy + PartialEq>(selection: &[T], previous: Option<T>) -> Option<T> {

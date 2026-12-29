@@ -206,6 +206,16 @@ fn new_run_publish_and_export_through_files() {
 fn export_selects_maps_and_controls_stored_color() {
     let dir = workdir("export-color");
     let source = package(&dir, "source.sbs");
+
+    // A linear midpoint distinguishes raw samples from sRGB encoding.
+    let project = materialcraft_engine::formats::sbs::read_sbs(&std::fs::read(&source).unwrap(), "source", &|_| None).unwrap();
+    let graph = &project.pkg.graphs[0];
+    let base = graph.nodes.iter().find(|node| node.def == "output" && materialcraft_engine::eval::identifier(node) == "basecolor").unwrap();
+    let input = graph.input_of(base.id, "input").unwrap().from;
+    let midpoint = serde_json::json!({"id": input.0, "param": "color", "value": [0.5, 0.5, 0.5, 1.0]}).to_string();
+    let edit = invoke(argv(&[&"run", &source, &"graph.node.param", &midpoint, &"-o", &source, &"--in-place"]));
+    assert_eq!(edit.code, 0, "{}", edit.err);
+
     let all = dir.join("all");
     let one = dir.join("one");
     let override_only = dir.join("override");

@@ -102,32 +102,42 @@ mod tests {
         let mut app = MaterialCraftApp::headless(session, crate::UiState::default());
         app.run("file.new", json!({"name": "Canvas", "template": "empty", "newPackage": true})).unwrap();
         let canvas = app.session.document_id;
+        let node = app.session.graph_mut().unwrap().add_node("uniform", [0.0; 2]);
         app.session.pkg.resources.push(materialcraft_engine::core::Resource::new("Ink", "ink.svg", Default::default()));
-        app.run("resource.attributes", json!({"document": canvas, "resource": "Ink", "identifier": "Paint"})).unwrap();
         let row = |name: &str| ExplorerTarget::Resource { document: source, name: name.into() };
-        select(&mut app, row("Mark"));
-        assert!(toggle_pin(&mut app));
+        for via_canvas in [true, false] {
+            app.run("resource.attributes", json!({"document": canvas, "resource": "Ink", "identifier": "Paint"})).unwrap();
+            select(&mut app, row("Mark"));
+            assert!(toggle_pin(&mut app));
 
-        let params = json!({"document": source, "resource": "Mark", "identifier": "Stamp"});
-        let request = json!({"id":"resource.attributes", "params": params});
-        let reply = crate::control::handle(&mut app, &egui::Context::default(), "command.run", &request);
-        assert_eq!(reply["ok"], true, "{reply}");
-        assert_eq!(app.inspected_resource, Some((source, "Stamp".into())));
-        assert_eq!(app.ui.explorer.selected, Some(row("Stamp")));
-        assert!(matches!(&app.pinned_properties, Some(PinnedProperties::Resource(owner, name)) if *owner == source && name == "Stamp"));
+            let params = json!({"document": source, "resource": "Mark", "identifier": "Stamp"});
+            let request = json!({"id":"resource.attributes", "params": params});
+            let reply = crate::control::handle(&mut app, &egui::Context::default(), "command.run", &request);
+            assert_eq!(reply["ok"], true, "{reply}");
+            assert_eq!(app.inspected_resource, Some((source, "Stamp".into())));
+            assert_eq!(app.ui.explorer.selected, Some(row("Stamp")));
+            assert!(matches!(&app.pinned_properties, Some(PinnedProperties::Resource(owner, name)) if *owner == source && name == "Stamp"));
 
-        app.run("edit.undo", json!({})).unwrap();
-        assert!(app.session.package(source).unwrap().resource("Mark").is_some());
-        assert_eq!(enabled(&app, "edit.redo"), Some(true));
-        app.run("edit.redo", json!({})).unwrap();
-        assert!(app.session.package(source).unwrap().resource("Stamp").is_some());
-        assert_eq!(app.session.document_id, canvas);
+            app.run("graph.select", json!({"ids":[node]})).unwrap();
+            assert_eq!(document(&app), source, "an active pin retains its history");
+            app.run("edit.undo", json!({})).unwrap();
+            assert!(app.pinned_properties.is_none());
+            assert!(app.session.package(source).unwrap().resource("Mark").is_some());
+            assert_eq!(enabled(&app, "edit.redo"), Some(true));
+            app.run("edit.redo", json!({})).unwrap();
+            assert!(app.session.package(source).unwrap().resource("Stamp").is_some());
+            assert_eq!(app.session.document_id, canvas);
 
-        app.run("edit.undo", json!({})).unwrap();
-        select(&mut app, ExplorerTarget::Resource { document: canvas, name: "Paint".into() });
-        app.run("edit.undo", json!({})).unwrap();
-        assert!(app.session.pkg.resource("Ink").is_some());
-        assert!(app.session.package(source).unwrap().resource("Mark").is_some());
+            app.run("edit.undo", json!({})).unwrap();
+            if via_canvas {
+                app.run("graph.select", json!({"ids":[node]})).unwrap();
+            } else {
+                select(&mut app, ExplorerTarget::Resource { document: canvas, name: "Paint".into() });
+            }
+            app.run("edit.undo", json!({})).unwrap();
+            assert!(app.session.pkg.resource("Ink").is_some());
+            assert!(app.session.package(source).unwrap().resource("Mark").is_some());
+        }
     }
 
     #[test]

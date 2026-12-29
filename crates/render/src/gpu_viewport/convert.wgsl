@@ -5,6 +5,7 @@
 // Two halves per word, rows padded for copy_buffer_to_texture
 @group(0) @binding(3) var<storage, read_write> packed: array<u32>;
 @group(0) @binding(4) var cutout: texture_storage_2d<r32float, write>;
+@group(0) @binding(5) var color_cutout: texture_storage_2d<rgba32float, write>;
 
 // Must match LUMINANCE in map_texture.rs
 const LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
@@ -15,8 +16,7 @@ fn texel(index: u32) -> vec4<f32> {
         return vec4(vec3(bitcast<f32>(pixels[index])), 1.0);
     } else if (map_info.z == 2u) {
         let i = index * 4u;
-        let rgba = bitcast<vec4<f32>>(vec4(pixels[i], pixels[i+1u], pixels[i+2u], pixels[i+3u]));
-        return clamp(rgba, vec4(-HALF_MAX), vec4(HALF_MAX));
+        return bitcast<vec4<f32>>(vec4(pixels[i], pixels[i+1u], pixels[i+2u], pixels[i+3u]));
     }
 
     return vec4(unpack2x16unorm(pixels[index * 2u]), unpack2x16unorm(pixels[index * 2u + 1u]));
@@ -25,7 +25,8 @@ fn texel(index: u32) -> vec4<f32> {
 @compute @workgroup_size(8, 8)
 fn unpack_map(@builtin(global_invocation_id) p: vec3<u32>) {
     if (any(p.xy >= map_info.xy)) { return; }
-    textureStore(map, vec2<i32>(p.xy), texel(p.y * map_info.x + p.x));
+    let rgba = texel(p.y * map_info.x + p.x);
+    textureStore(map, vec2<i32>(p.xy), clamp(rgba, vec4(-HALF_MAX), vec4(HALF_MAX)));
 }
 
 // The viewport reads a scalar map's first channel: a gray source keeps its value, a color source gives its luminance
@@ -53,19 +54,12 @@ fn unpack_scalar_map(@builtin(global_invocation_id) p: vec3<u32>) {
 @compute @workgroup_size(8, 8)
 fn unpack_cutout(@builtin(global_invocation_id) p: vec3<u32>) {
     if (any(p.xy >= map_info.xy)) { return; }
-    let index = p.y * map_info.x + p.x;
-    var alpha: f32;
-    if (map_info.z == 0u) {
-        alpha = bitcast<f32>(pixels[index]);
-    } else {
-        var rgba: vec4<f32>;
-        if (map_info.z == 2u) {
-            let i = index * 4u;
-            rgba = bitcast<vec4<f32>>(vec4(pixels[i], pixels[i+1u], pixels[i+2u], pixels[i+3u]));
-        } else {
-            rgba = texel(index);
-        }
-        alpha = select(rgba.r * LUMINANCE.r + rgba.g * LUMINANCE.g + rgba.b * LUMINANCE.b, rgba.a, map_info.w != 0u);
-    }
-    textureStore(cutout, vec2<i32>(p.xy), vec4(alpha));
+    let rgba = texel(p.y * map_info.x + p.x);
+    textureStore(cutout, vec2<i32>(p.xy), vec4(select(rgba.r, rgba.a, map_info.w != 0u)));
+}
+
+@compute @workgroup_size(8, 8)
+fn unpack_color_cutout(@builtin(global_invocation_id) p: vec3<u32>) {
+    if (any(p.xy >= map_info.xy)) { return; }
+    textureStore(color_cutout, vec2<i32>(p.xy), texel(p.y * map_info.x + p.x));
 }

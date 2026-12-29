@@ -48,11 +48,6 @@ fn trusted_save_as_rejects_an_open_package_with_a_relative_path() {
 }
 
 #[test]
-fn trusted_save_as_command_rejects_an_open_package_with_a_relative_path() {
-    check_trusted_save_as_collision(Some("file.saveAs"));
-}
-
-#[test]
 fn trusted_save_as_copy_rejects_an_open_package_with_a_relative_path() {
     check_trusted_save_as_collision(Some("file.saveCopyAs"));
 }

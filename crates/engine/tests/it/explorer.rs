@@ -314,23 +314,32 @@ fn package_metadata_preserves_order_and_references_after_moves_and_project_saves
 }
 
 #[test]
-fn package_metadata_alone_can_bring_a_resource_dependency_into_the_archive() {
+fn package_metadata_alone_resolves_an_adjacent_resource_after_a_project_save() {
     use materialcraft_engine::{
         core::{Resource, ResourceBytes},
+        file_cmds,
         formats::project,
     };
+    let folder = tempfile::tempdir().unwrap();
+    let adjacent = folder.path().join("brushes.sbs");
+    let drawing = folder.path().join("drawing.mcraft");
     let mut source = Package::new("External");
     let content = ResourceBytes::new(br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="6"/>"#.to_vec());
     source.resources.push(Resource::new("Ink", "ink.svg", content.clone()));
-    let mut package = Package::new("Drawing");
-    package.dependencies.insert("brushes.sbs".into(), std::sync::Arc::new(source));
-    let mut session = Session::new(package);
-    run(&mut session, "package.attributes", json!({"metadata":[{"key":"Pigment","type":"url","package":"brushes.sbs","value":"Resources/Ink"}]}));
+    run(&mut Session::new(source), "file.saveAs", json!({"path":adjacent}));
+    let mut session = Session::new(Package::new("Drawing"));
+    run(&mut session, "package.attributes", json!({"metadata":[{"key":"Pigment","type":"url","package":adjacent,"value":"Resources/Ink"}]}));
+    run(&mut session, "file.saveAs", json!({"path":drawing}));
 
-    let archive = project::ProjectFiles::build(&session.pkg, "drawing.mcraft", true).unwrap().zip().unwrap();
-    let reopened = project::read(&archive, "reopened.mcraft").unwrap().pkg;
-    let entry = &reopened.metadata[0];
-    let source = &reopened.dependencies[&entry.package];
+    let archive = project::unpack(&std::fs::read(&drawing).unwrap()).unwrap();
+    assert_eq!(archive.files.len(), 1);
+    assert!(!folder.path().join("resources/packages").exists());
+    let mut reopened = Session::new(Package::new("Initial"));
+    file_cmds::open_file(&mut reopened, drawing.to_str().unwrap()).unwrap();
+    assert!(reopened.load_warnings.is_empty(), "{:?}", reopened.load_warnings);
+    let entry = &reopened.pkg.metadata[0];
+    assert_eq!(std::path::Path::new(&entry.package).canonicalize().unwrap(), adjacent.canonicalize().unwrap());
+    let source = &reopened.pkg.dependencies[&entry.package];
     assert_eq!(source.resource("Ink").unwrap().bytes, content);
     assert_eq!(entry.value, source.resource("Ink").unwrap().sbs_path());
 }

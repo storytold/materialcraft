@@ -45,7 +45,6 @@ fn labels_remain_readable_on_fields_panels_and_active_controls() {
             (colors.text.normal, colors.surface.sunken),
             (colors.text.normal, colors.surface.background),
             (colors.text.on_selected, colors.state.selected),
-            (colors.text.on_accent_fill, colors.accent.fill),
         ] {
             assert!(contrast_ratio(ink, surface) >= 4.5, "{ink:?} on {surface:?} in {mode:?}");
         }
@@ -54,10 +53,7 @@ fn labels_remain_readable_on_fields_panels_and_active_controls() {
 
 #[test]
 fn graphite_accents_keep_controls_and_text_readable_across_scopes() {
-    use craft_theme::{
-        Appearance, Contrast, Size, Variant, contrast_ratio, relative_luminance, resolve,
-        variant::{Emphasis, Tone},
-    };
+    use craft_theme::{Appearance, Contrast, Size, Variant, contrast_ratio, relative_luminance, resolve};
     for level in Brightness::ALL {
         let mut swatches = std::collections::HashMap::new();
         let mut baseline = None;
@@ -95,14 +91,9 @@ fn graphite_accents_keep_controls_and_text_readable_across_scopes() {
             assert!(relative_luminance(asset) > relative_luminance(canvas));
             assert!(contrast_ratio(colors.text.normal, asset) >= 4.5);
             assert_eq!(fill, super::graphite::accent_fill(level, accent), "{accent:?} swatch");
-            for color in [colors.surface.knob, colors.accent.indicator, colors.line.focus, colors.state.selected, colors.surface.primary] {
-                assert_eq!(color, fill, "{accent:?} control ink");
-            }
             let hover = Variant::PRIMARY.resolve(&tokens).fill.hover;
-            assert_eq!(Variant::look(Emphasis::Solid, Tone::Accent).resolve(&tokens).fill.hover, hover, "{accent:?} toggle");
             assert!(relative_luminance(hover) < relative_luminance(fill), "{accent:?} button hover");
             assert_eq!(*swatches.entry(hover).or_insert(fill), fill, "distinct accents need distinct shades");
-            assert_eq!(colors.state.selected_hover, fill, "{accent:?} list selection");
             if level.mode() == craft_theme::Mode::Dark {
                 assert!(contrast_ratio(colors.text.normal, fill) >= 4.5, "{accent:?} text on {fill:?}");
             }

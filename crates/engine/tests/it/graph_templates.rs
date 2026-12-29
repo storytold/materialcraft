@@ -183,28 +183,27 @@ fn function_templates_keep_the_body_without_material_controls() {
 }
 
 #[test]
-fn retired_identifiers_do_not_shadow_user_templates() {
-    for id in ["metal", "filter_channels"] {
-        let mut graph = Graph::new(id);
-        let input = graph.add_node("input_color", [0.0; 2]);
-        graph.primary_input = Some(input);
-        graph.template.enabled = true;
-        let mut package = Package::new("Workshop");
-        package.graphs.push(graph);
-        let mut s = reopened(&package);
+fn user_templates_resolve_by_catalog_id_and_keep_the_primary_input() {
+    let id = "WorkshopFilter";
+    let mut graph = Graph::new(id);
+    let input = graph.add_node("input_color", [0.0; 2]);
+    graph.primary_input = Some(input);
+    graph.template.enabled = true;
+    let mut package = Package::new("Workshop");
+    package.graphs.push(graph);
+    let mut s = reopened(&package);
 
-        let entries = execute(&mut s, "graph.templates", &json!({})).unwrap();
-        let entries = entries.as_array().unwrap();
-        assert!(entries.iter().all(|entry| entry["id"] != id));
+    let entries = execute(&mut s, "graph.templates", &json!({})).unwrap();
+    let entries = entries.as_array().unwrap();
+    assert!(entries.iter().all(|entry| entry["id"] != id));
 
-        let before = s.pkg.graphs.clone();
-        assert!(execute(&mut s, "file.new", &json!({"template":id})).is_err());
-        assert_eq!(s.pkg.graphs, before);
+    let before = s.pkg.graphs.clone();
+    assert!(execute(&mut s, "file.new", &json!({"template":id})).is_err());
+    assert_eq!(s.pkg.graphs, before);
 
-        let local = entries.iter().find(|e| e["source"].is_object()).unwrap();
-        execute(&mut s, "file.new", &json!({"template":local["id"]})).unwrap();
-        assert_ne!(s.graph().unwrap().name, id);
-        assert_eq!(s.pkg.graphs[0].nodes, s.graph().unwrap().nodes);
-        assert_eq!(s.pkg.graphs[0].primary_input, s.graph().unwrap().primary_input);
-    }
+    let local = entries.iter().find(|e| e["source"].is_object()).unwrap();
+    execute(&mut s, "file.new", &json!({"template":local["id"]})).unwrap();
+    assert_ne!(s.graph().unwrap().name, id);
+    assert_eq!(s.pkg.graphs[0].nodes, s.graph().unwrap().nodes);
+    assert_eq!(s.pkg.graphs[0].primary_input, s.graph().unwrap().primary_input);
 }

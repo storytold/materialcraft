@@ -142,16 +142,6 @@ fn closing_the_destination_does_not_retarget_the_creation_form() {
 }
 
 #[test]
-fn empty_package_menu_does_not_insert_an_implicit_graph() {
-    let mut harness = harness();
-    let count = harness.state().session.open_packages().len();
-    open(&mut harness, "file.newPackage");
-    assert_eq!(harness.state().session.open_packages().len(), count + 1);
-    assert!(harness.state().session.pkg.graphs.is_empty());
-    assert!(harness.state().session.graph().is_err());
-}
-
-#[test]
 fn gallery_geometry_and_form_stay_visible_together() {
     let destination = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from);
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());

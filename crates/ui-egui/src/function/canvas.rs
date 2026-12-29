@@ -306,6 +306,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     };
 
     super::warning_banner::show(ui, view.rect, &document, &target, graph);
+    crate::graph::node_selection::inspect_pick(app, &response, swept.is_some());
     app.graph.port_radius = radius * view.zoom as f32;
     hover.paint(ui, view.rect);
     let wire_of = |id: u64| live.iter().zip(&live_ids).find(|(_, live)| **live == id).map(|(wire, _)| wire.wire.clone());

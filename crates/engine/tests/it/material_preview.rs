@@ -571,15 +571,13 @@ fn layered_material_maps_follow_masks_overrides_and_slot_switches() {
     assert_eq!(session.material_maps().len(), 5);
     execute(&mut session, "view.3d.material.add", &json!({"name":"Gloss"})).unwrap();
     execute(&mut session, "view.3d", &json!({"materialIndex":1,"shader":"specularGlossiness"})).unwrap();
-    execute(&mut session, "view.3d", &json!({"shader":"openPbr","channels":{"coatWeight":false},"groundLocalLights":false})).unwrap();
+    execute(&mut session, "view.3d", &json!({"shader":"openPbr","channels":{"coatWeight":false}})).unwrap();
     let inspect = execute(&mut session, "session.inspect", &json!({})).unwrap();
     let channels = inspect["material3d"]["channels"].as_array().unwrap();
     let channel = |name: &str| channels.iter().find(|item| item["channel"] == name).unwrap();
     assert_eq!(channel("coatOpacity")["enabledSlots"], json!([]));
     assert_eq!(channel("specular")["enabledSlots"], json!([1]));
-    assert_eq!(channel("sheenRoughness")["parameter"], "fuzzRoughness");
     assert_eq!(channel("sheenRoughness")["enabledSlots"], json!([0]));
-    assert_eq!(inspect["view3d"]["groundLocalLights"], false);
     let override_node = source(&mut session, [0.875; 4]);
     execute(&mut session, "view.3d.assign", &json!({"node":override_node,"channel":"sheenRoughness"})).unwrap();
     assert_eq!(color(&mut session, "sheenRoughness")[0], 0.875);

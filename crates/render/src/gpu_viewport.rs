@@ -62,6 +62,7 @@ pub struct GpuViewport {
     unpack: wgpu::ComputePipeline,
     unpack_scalar: wgpu::ComputePipeline,
     unpack_cutout: wgpu::ComputePipeline,
+    unpack_color_cutout: wgpu::ComputePipeline,
     geometry: Option<Geometry>,
     maps: [Option<MapTexture>; MAP_SLOTS],
     empty: wgpu::TextureView,
@@ -148,6 +149,7 @@ impl GpuViewport {
             unpack: pipeline("Viewport resident plane to texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_map", &[]),
             unpack_scalar: pipeline("Viewport resident plane to scalar texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_scalar_map", &[]),
             unpack_cutout: pipeline("Viewport cutout mask", include_str!("gpu_viewport/convert.wgsl"), "unpack_cutout", &[]),
+            unpack_color_cutout: pipeline("Viewport color cutout mask", include_str!("gpu_viewport/convert.wgsl"), "unpack_color_cutout", &[]),
             geometry: None,
             maps: std::array::from_fn(|_| None),
             empty: map_texture::texture(device, [1; 2], 1).create_view(&Default::default()),
@@ -241,9 +243,9 @@ impl GpuViewport {
         // A replacement of the same size refills the old texture instead of allocating and clearing a new one
         let maps = map_slots(maps, settings);
         let mut reusable: [Option<wgpu::Texture>; MAP_SLOTS] = std::array::from_fn(|_| None);
-        for ((old, input), reuse) in self.maps.iter_mut().zip(maps).zip(&mut reusable) {
+        for (index, ((old, input), reuse)) in self.maps.iter_mut().zip(maps).zip(&mut reusable).enumerate() {
             if !input.is_some_and(|input| old.as_ref().is_some_and(|map| map.matches(input))) {
-                *reuse = old.take().zip(input).and_then(|(map, input)| map.reusable_for(input));
+                *reuse = old.take().zip(input).and_then(|(map, input)| map.reusable_for(index, input));
             }
         }
 
@@ -252,7 +254,7 @@ impl GpuViewport {
             let input = input?;
             old.is_none().then(|| missing_map::MissingMap {
                 size: input.size(),
-                kind: MapKind::for_slot(index),
+                kind: MapKind::for_slot(index, input.kind()),
                 allocate: reuse.is_none(),
                 host: matches!(input, MaterialInput::Host(_)),
             })
@@ -275,7 +277,11 @@ impl GpuViewport {
         let mut converted = std::array::from_fn::<_, MAP_SLOTS, _>(|_| None);
         for (index, input) in maps.iter().copied().enumerate() {
             if let Some(input) = input {
+                let kind = MapKind::for_slot(index, input.kind());
                 map_flags |= 1 << index;
+                if kind == MapKind::ColorOpacity {
+                    map_flags |= 1 << (CHANNELS + 4);
+                }
                 if index >= CHANNELS
                     && match input {
                         MaterialInput::Host(image) => image.integer_sampling(),
@@ -285,11 +291,11 @@ impl GpuViewport {
                     map_flags |= 1 << (index + 2);
                 }
                 if self.maps[index].is_none() {
-                    let kind = MapKind::for_slot(index);
                     let unpack = match kind {
                         MapKind::Color => &self.unpack,
                         MapKind::Scalar => &self.unpack_scalar,
                         MapKind::BaseAlpha | MapKind::Opacity => &self.unpack_cutout,
+                        MapKind::ColorOpacity => &self.unpack_color_cutout,
                     };
                     let map = MapTexture::new(&self.device, &mut encoder, unpack, input, kind, reusable[index].take());
                     converted[index] = Some(map.ok_or(RenderError::Unsupported)?);
@@ -391,7 +397,7 @@ impl GpuViewport {
         // Queue writes retain their textures until submission, even if a later map fails
         for (index, (map, input)) in converted.iter().zip(maps).enumerate() {
             if let (Some(map), Some(MaterialInput::Host(image))) = (map, input) {
-                map_texture::upload_host(&self.queue, &map.texture, image, MapKind::for_slot(index));
+                map_texture::upload_host(&self.queue, &map.texture, image, MapKind::for_slot(index, image.kind()));
             }
         }
 
@@ -642,18 +648,27 @@ mod tests {
 
         // An explicit mask overrides the opposite base alpha, including on resident planes.
         let mut view = View3d { shader: Shader::OpenPbr, transparency: true, sss: true, ..Default::default() };
-        for (threshold, alpha, expected, opposite) in [(0.2, 0.2, &solid, 0.0), (0.5, 0.5_f32.next_down(), &clear, 1.0)] {
+        let gray = |alpha| Image::filled(4, 4, Kind::Gray, [alpha; 4]);
+        let red = Image::filled(4, 4, Kind::Color, [1.0, 0.0, 0.0, 1.0]).with_integer_sampling(true);
+        let cpu = craft_texture::luminance(red.sample_stored(0.5, 0.5, true));
+        let rounded_luminance = (cpu * 65535.0).round() / 65535.0;
+        let threshold = (cpu + rounded_luminance) * 0.5;
+        assert!(cpu < threshold && threshold < rounded_luminance);
+        for (threshold, mask, format, expected, opposite) in [
+            (0.2, gray(0.2), OutputFormat::F32, &solid, 0.0),
+            (threshold, red, OutputFormat::U16, &clear, 1.0),
+            (0.5, gray(0.5_f32.next_down()), OutputFormat::F32, &clear, 1.0),
+        ] {
             view.material.insert("opacityThreshold".into(), MaterialValue::Number(threshold));
             let base = Image::filled(4, 4, Kind::Color, [0.25, 0.25, 0.25, opposite]);
-            let mask = Image::filled(4, 4, Kind::Gray, [alpha; 4]);
-            let plane = crate::compute::material_device::gray_plane(&device.device, &device.queue, device.health.clone(), [4; 2], mask.data());
-            let resident = MaterialImage::new([4; 2], Kind::Gray, OutputFormat::F32, plane, || None);
+            let plane = crate::compute::material_device::resident_test_plane(&device.device, &device.queue, device.health.clone(), &mask);
+            let resident = MaterialImage::new([4; 2], mask.kind(), format, plane, || None);
             for input in [MaterialInput::Host(&mask), MaterialInput::Device(&resident)] {
                 let mut maps = [None; CHANNELS];
                 maps[0] = Some(MaterialInput::Host(&base));
                 maps[6] = Some(input);
                 let frame = gpu.render(&scene, maps, &light, &Settings::for_view(&view), [32; 2]).unwrap();
-                assert!(&frame.read_rgba8().unwrap() == expected, "alpha {alpha} at threshold {threshold}");
+                assert!(&frame.read_rgba8().unwrap() == expected, "{format:?} mask at threshold {threshold}");
             }
         }
     }

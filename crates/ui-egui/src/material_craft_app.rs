@@ -729,7 +729,11 @@ impl MaterialCraftApp {
         // Embedded searches return matches without changing the parent selection
         if command == "graph.find" && params.get("pattern").is_none() && params.get("function").is_none_or(|target| target["kind"] == "graph") {
             self.graph.selected_wires = Default::default();
-            crate::properties::clear_breadcrumb(self);
+            if self.session.selection.is_empty() {
+                crate::properties::clear_breadcrumb(self);
+            } else {
+                self.replace_inspection();
+            }
             if let Some(editor) = &mut self.function_editor
                 && matches!(editor.target, function::FunctionTarget::Graph)
             {
@@ -809,8 +813,7 @@ impl MaterialCraftApp {
         crate::view3d::refresh_pin(self, command);
         graph::view_tabs::reconcile(self, command);
         if matches!(command, "graph.select" | "graph.annotation.select" | "edit.selectAll" | "graph.selectUpstream" | "graph.selectDownstream") {
-            self.clear_inspection();
-            crate::properties::clear_breadcrumb(self);
+            self.replace_inspection();
         } else if command == "edit.selectNone" {
             crate::properties::clear_breadcrumb(self);
         }
@@ -873,15 +876,19 @@ impl MaterialCraftApp {
         self.seen_editor = None;
     }
 
-    /// Ends any inspection before a new one starts, and takes the current selections as seen, so a selection made
-    /// earlier in the same poll does not end the new inspection.
-    pub(crate) fn begin_inspection(&mut self) {
+    /// A new selection chooses its own history unless Properties is still pinned.
+    /// Idle cleanup must preserve Redo after Undo released a pin.
+    pub(crate) fn replace_inspection(&mut self) {
         crate::properties::clear_breadcrumb(self);
         self.clear_inspection();
-        // Redo can outlive a released pin, but a new inspection chooses its own history.
         if self.pinned_properties.is_none() {
             self.pinned_history = None;
         }
+    }
+
+    /// Record existing selections so a pick earlier in this poll does not end the new inspection.
+    pub(crate) fn begin_inspection(&mut self) {
+        self.replace_inspection();
         self.seen_selection.clone_from(&self.session.selection);
         self.seen_editor = self.embedded_selection().map(|(key, selection)| (key, selection.to_vec()));
     }
@@ -911,7 +918,7 @@ impl MaterialCraftApp {
         }
 
         if !self.session.selection.is_empty() && self.session.selection != self.seen_selection {
-            self.clear_inspection();
+            self.replace_inspection();
             return;
         }
 
@@ -924,7 +931,7 @@ impl MaterialCraftApp {
         match self.embedded_selection() {
             Some((key, selection)) if !selection.is_empty() => {
                 if previous != Some((&key, selection)) {
-                    self.clear_inspection();
+                    self.replace_inspection();
                 }
             }
             _ => self.seen_editor = None,

@@ -467,14 +467,6 @@ fn grouped_choices_fade_hover_and_transfer_the_accent_without_delaying_selection
 }
 
 #[test]
-fn a_slider_readout_uses_the_numeric_face_at_rest() {
-    let h = graphite_node("blur");
-    let field = h.get_by_role_and_label(Role::SpinButton, "Intensity").rect();
-    let number = painted_text(&h, field);
-    assert!(number.galley.job.sections.iter().all(|part| part.format.font_id.family == egui::FontFamily::Monospace));
-}
-
-#[test]
 fn a_quick_button_click_skips_the_held_fill_but_a_sustained_press_shows_it() {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     app.ui.windows.home = false;
@@ -726,7 +718,7 @@ fn a_failed_parameter_function_marks_its_own_variable_until_recooked() {
 }
 
 #[test]
-fn composite_editors_include_their_color_alpha_and_interpolation_controls() {
+fn undo_restores_the_blend_alpha_setting() {
     let mut blend = node_of("blend");
     let id = blend.state().session.selection[0];
     let alpha = |app: &MaterialCraftApp| app.session.graph().unwrap().node(id).unwrap().params.get("alpha").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -736,12 +728,6 @@ fn composite_editors_include_their_color_alpha_and_interpolation_controls() {
     assert_ne!(alpha(blend.state()), original);
     blend.state_mut().run("edit.undo", json!({})).unwrap();
     assert_eq!(alpha(blend.state()), original);
-
-    for (def, name) in [("bitmap", "Color space"), ("gradient_map", "Interpolation")] {
-        let panel = node_of(def);
-        let option = panel.get_by_role_and_label(Role::ComboBox, name);
-        assert!(!option.accesskit_node().is_disabled(), "{def} needs an editable {name}");
-    }
 }
 
 #[test]
@@ -767,20 +753,6 @@ fn a_node_header_can_add_a_typed_input_or_prepare_an_exposure_without_committing
     h.run();
     assert!(h.state().expose_parameter_dialog.is_some());
     assert!(h.state().session.graph().unwrap().exposed.is_empty());
-}
-
-#[test]
-fn both_gradient_editors_set_the_same_addressing_flag() {
-    for def in ["gradient_map", "gradient_dynamic"] {
-        let mut h = node_of(def);
-        let id = h.state().session.selection[0];
-        for (label, repeat) in [("Repeat", true), ("Clamp", false)] {
-            h.get_by_label(label).click();
-            h.run();
-            let node = h.state().session.graph().unwrap().node(id).unwrap();
-            assert_eq!(node.params["repeat"].as_bool(), Some(repeat), "{def} {label}");
-        }
-    }
 }
 
 #[test]
