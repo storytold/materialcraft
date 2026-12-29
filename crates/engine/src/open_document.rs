@@ -6,6 +6,7 @@ pub struct OpenDocument {
     pub id: u64,
     pub pkg: Package,
     pub path: Option<String>,
+    pub(crate) resolved_path: Option<String>,
     recovery_origin: Option<String>,
     pub graph: usize,
     pub modified: bool,
@@ -15,13 +16,20 @@ pub struct OpenDocument {
     view2d: View2d,
     view3d: View3d,
     material_preview: MaterialPreview,
-    load_warnings: Vec<String>,
+    pub(crate) load_warnings: Vec<String>,
     clipboard: Option<Clip>,
     embedded_clipboard: Option<EmbeddedClipboard>,
     pub(crate) history: crate::document_history::DocumentHistory,
 }
 
 impl OpenDocument {
+    pub(crate) fn forget_port(&mut self, id: NodeId) {
+        self.selection.retain(|selected| *selected != id);
+        if self.view2d.node == Some(id) {
+            self.view2d.node = None;
+        }
+    }
+
     fn snapshot(&self, label: &str) -> Snapshot {
         Snapshot {
             pkg: self.pkg.clone(),
@@ -36,6 +44,11 @@ impl OpenDocument {
             dirty: true,
             cook_epoch: 0,
         }
+    }
+
+    fn restore_history(&mut self, mut snapshot: Snapshot) {
+        snapshot.pkg.format_version = self.pkg.format_version.take();
+        self.restore(snapshot);
     }
 
     fn restore(&mut self, snapshot: Snapshot) {
@@ -62,6 +75,13 @@ impl OpenDocument {
         Ok(result)
     }
 
+    /// Rolls back the gesture still open on this document; false when none is.
+    pub(crate) fn cancel_edit(&mut self) -> bool {
+        let Some(snapshot) = self.history.cancel() else { return false };
+        self.restore_history(snapshot);
+        true
+    }
+
     pub(crate) fn undo(&mut self, limit: usize) -> Option<String> {
         if !self.history.can_undo() {
             return None;
@@ -69,7 +89,7 @@ impl OpenDocument {
 
         let snapshot = self.history.undo(self.snapshot(""), limit)?;
         let label = snapshot.label.clone();
-        self.restore(snapshot);
+        self.restore_history(snapshot);
         Some(label)
     }
 
@@ -80,7 +100,7 @@ impl OpenDocument {
 
         let snapshot = self.history.redo(self.snapshot(""), limit)?;
         let label = snapshot.label.clone();
-        self.restore(snapshot);
+        self.restore_history(snapshot);
         Some(label)
     }
 
@@ -91,6 +111,7 @@ impl OpenDocument {
             material_preview: if show_outputs { MaterialPreview::for_graph(&pkg, 0) } else { MaterialPreview::default() },
             pkg,
             path,
+            resolved_path: None,
             recovery_origin: None,
             graph: 0,
             modified: false,
@@ -117,6 +138,7 @@ impl OpenDocument {
         exchange!(
             pkg,
             path,
+            resolved_path,
             recovery_origin,
             graph,
             modified,
@@ -135,8 +157,10 @@ impl OpenDocument {
         // A worker from the previous document must never publish into this one
         session.cook_epoch = session.cook_epoch.wrapping_add(1);
         session.clear_preview_results();
-        session.cooked = Default::default();
         session.clear_decoded();
         session.dirty = true;
+        // The library entries resolve against the active package's dependencies
+        session.library_installed();
+        session.document_switched();
     }
 }

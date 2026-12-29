@@ -1,228 +1,337 @@
-//! File ▸ New ▸ Graph: template cards by category on the left; the graph's name, size and the
-//! package it goes in on the right
+//! Graph creation. Only the template gallery scrolls. The editing form and
+//! actions keep their positions as sections expand or filters change.
+mod gallery;
 
-use egui::{RichText, Ui, vec2};
-use egui_phosphor::regular as icon;
-use materialcraft_engine::core::GraphKind;
+use crate::{MaterialCraftApp, UiState, app_icons::link_toggle, i18n::tr, toolbar::dropdown::Picker as _};
+use craft_ui::{
+    buttons::Button,
+    contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing},
+    dialog::Dialog,
+    display::Text,
+    pickers::Select,
+    runtime::env::Env,
+    style::TypeRole,
+    text::TextField,
+};
+use egui::{Rect, Ui, pos2, vec2};
+use materialcraft_engine::{
+    core::GraphKind,
+    samples::{CatalogEntry, Starter, catalog, starter, valid_name},
+};
 use serde_json::json;
 
-use crate::MaterialCraftApp;
-use crate::i18n::tr;
-use crate::template_card::{CARD_SIZE, FUNCTION_TEMPLATE, TemplateCard};
-use crate::theme::Tokens;
+/// An accepted draft is restored if the window is dismissed by any route.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct NewGraph {
+    kind: GraphKind,
+    template: String,
+    name: String,
+    width: u32,
+    height: u32,
+    linked: bool,
+    package: Option<u64>,
+    category: Option<String>,
+    source: Option<&'static str>,
+    list: bool,
+    grouping: Option<&'static str>,
+}
 
-const WINDOW_SIZE: egui::Vec2 = vec2(1000.0, 640.0);
-const SETTINGS_WIDTH: f32 = 340.0;
-const CARD_GAP: f32 = 14.0;
-const BUTTON_WIDTH: f32 = 120.0;
-const ACTION_BAR_HEIGHT: f32 = 36.0;
-const COLUMN_GAP: f32 = 24.0;
-/// The sides a new graph can have, in pixels
-const SIDES: [u32; 6] = [256, 512, 1024, 2048, 4096, 8192];
-/// The categories the dialog lists: every template, or the templates of one kind of graph
-const CATEGORIES: [(Option<GraphKind>, &str); 3] =
-    [(None, "All templates"), (Some(GraphKind::Material), "Material graph"), (Some(GraphKind::Function), "Function graph")];
+const MIN_SIDE: u32 = 16;
+const MAX_SIDE: u32 = 1 << materialcraft_engine::core::MAX_SIZE_LOG2;
 
-/// Open the dialog for a kind of graph, aimed at the active package (or a new one when none is open)
-pub(crate) fn open(app: &mut MaterialCraftApp, kind: GraphKind) {
-    app.ui.new_graph_kind = kind;
-    app.ui.new_graph_category = Some(kind);
-    if kind == GraphKind::Function {
-        app.ui.new_graph_template = FUNCTION_TEMPLATE.into();
-    } else if app.ui.new_graph_template == FUNCTION_TEMPLATE {
-        app.ui.new_graph_template = "pbr".into();
+impl NewGraph {
+    fn draft(ui: &UiState) -> Self {
+        Self {
+            kind: ui.new_graph_kind,
+            template: ui.new_graph_template.clone(),
+            name: ui.new_graph_name.clone(),
+            width: ui.new_graph_size,
+            height: ui.new_graph_height,
+            linked: ui.new_graph_linked,
+            package: ui.new_graph_package,
+            category: ui.new_graph_category.clone(),
+            source: ui.new_graph_source,
+            list: ui.new_graph_list,
+            grouping: ui.new_graph_grouping,
+        }
     }
-    app.ui.new_graph_package = app.session.has_package().then_some(app.session.document_id);
+
+    fn store(self, ui: &mut UiState) {
+        ui.new_graph_kind = self.kind;
+        ui.new_graph_template = self.template;
+        ui.new_graph_name = self.name;
+        ui.new_graph_size = self.width;
+        ui.new_graph_height = self.height;
+        ui.new_graph_linked = self.linked;
+        ui.new_graph_package = self.package;
+        ui.new_graph_category = self.category;
+        ui.new_graph_source = self.source;
+        ui.new_graph_list = self.list;
+        ui.new_graph_grouping = self.grouping;
+    }
+
+    fn visible(&self, card: &CatalogEntry) -> bool {
+        self.category.as_deref().is_none_or(|category| category == card.category)
+            && self.source.is_none_or(|source| (source == "personal") == card.source.is_some())
+    }
+
+    fn choose(&mut self, card: &CatalogEntry) {
+        if let Some([w, h]) = card.source.as_ref().and_then(|source| source.size) {
+            self.width = w.clamp(MIN_SIDE, MAX_SIDE);
+            self.height = h.clamp(MIN_SIDE, MAX_SIDE);
+        }
+        self.template.clone_from(&card.id);
+        self.sync_size(card);
+    }
+
+    fn sync_size(&mut self, card: &CatalogEntry) {
+        if self.linked
+            && let Some([w, h]) = card.aspect
+        {
+            if w.max(h) > MAX_SIDE / MIN_SIDE {
+                self.linked = false;
+                return;
+            }
+            self.width = self.width.clamp(MIN_SIDE * w, MAX_SIDE / h);
+            self.height = card.linked_height(self.width);
+        }
+    }
+
+    fn problem(&self, app: &MaterialCraftApp, cards: &[CatalogEntry]) -> Option<&'static str> {
+        if !cards.iter().any(|card| card.id == self.template && self.visible(card)) {
+            return Some("Choose a visible template or change the filters to continue");
+        }
+        if !self.name.trim().is_empty() && !valid_name(&self.name) {
+            return Some("Use up to 256 bytes. Avoid path separators, control characters and reserved dot names.");
+        }
+        if self.package.is_some_and(|id| app.session.package(id).is_err()) {
+            return Some("The selected package is closed. Choose another destination.");
+        }
+        None
+    }
+
+    fn create(&self, app: &mut MaterialCraftApp, cards: &[CatalogEntry]) -> bool {
+        if let Some(problem) = self.problem(app, cards) {
+            app.toast(tr(problem), true);
+            return false;
+        }
+        let mut args = json!({"template":self.template,"document":self.package,"newPackage":self.package.is_none()});
+        if !self.name.trim().is_empty() {
+            args["name"] = json!(self.name.trim());
+        }
+        if self.kind == GraphKind::Material {
+            args["size"] = json!(self.width);
+            args["height"] = json!(self.height);
+        }
+        if app.run("file.new", args).is_some() {
+            app.ui.frame_all = true;
+            return true;
+        }
+        false
+    }
+}
+
+pub(crate) fn open(app: &mut MaterialCraftApp, kind: GraphKind) {
+    if let Some(card) = starter(if kind == GraphKind::Material { "layered" } else { "function" }) {
+        open_with(app, card);
+    }
+}
+
+pub(crate) fn open_with(app: &mut MaterialCraftApp, card: &Starter) {
+    let old = NewGraph::draft(&app.ui);
+    let mut draft = NewGraph {
+        kind: if card.kind == "function" { GraphKind::Function } else { GraphKind::Material },
+        name: String::new(),
+        template: card.id.into(),
+        width: 128,
+        height: 128,
+        linked: true,
+        package: None,
+        category: None,
+        source: None,
+        list: false,
+        grouping: None,
+    };
+    draft.choose(&card.into());
+    app.ui.new_graph_before = Some(old);
+    draft.store(&mut app.ui);
+    app.ui.new_graph_initial_focus = true;
     app.ui.windows.new_graph = true;
 }
 
-/// Pick a card: its kind decides the graph's kind
-fn choose(app: &mut MaterialCraftApp, card: &TemplateCard) {
-    app.ui.new_graph_kind = card.kind;
-    app.ui.new_graph_template = card.id.to_string();
-}
+pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let mut draft = NewGraph::draft(&app.ui);
+    let function = draft.kind == GraphKind::Function;
+    let mut cards = catalog(&app.session);
+    cards.retain(|card| (card.kind == "function") == function);
+    if function && let Some(blank) = starter("function") {
+        cards.insert(0, blank.into());
+    }
 
-pub(crate) fn show(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-    let size = crate::windows::dialog_size(ctx, WINDOW_SIZE);
     let mut open = true;
-    let mut create = false;
-    let title = if app.ui.new_graph_kind == GraphKind::Function { tr("New function graph") } else { tr("New graph") };
-    crate::windows::modal(ctx, "new-graph", title, &mut open, size, |ui| {
-        ui.set_min_size(size);
-        let whole = ui.available_rect_before_wrap();
-        let settings_left = whole.right() - SETTINGS_WIDTH.min(size.x * 0.52);
-        let cards = egui::Rect::from_min_max(whole.min, egui::pos2(settings_left - COLUMN_GAP, whole.bottom()));
-        let settings = egui::Rect::from_min_max(egui::pos2(settings_left, whole.top()), whole.max);
-
-        card_grid(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(cards)));
-        let bar = settings.with_min_y(settings.bottom() - ACTION_BAR_HEIGHT);
-        let form = settings.with_max_y(bar.top());
-        let mut form_ui = ui.new_child(egui::UiBuilder::new().max_rect(form));
-        let destination_available = egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut form_ui, |ui| graph_settings(app, ui)).inner;
-        create = graph_actions(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(bar)), destination_available);
-
-        ui.advance_cursor_after_rect(whole);
-    });
-
-    if create {
-        open = !run(app);
-    }
-    if !open {
-        app.ui.windows.new_graph = false;
-    }
-}
-
-/// Create the graph. Returns true when it was created
-fn run(app: &mut MaterialCraftApp) -> bool {
-    let target = app.ui.new_graph_package;
-    let kind = if app.ui.new_graph_kind == GraphKind::Function { "function" } else { "material" };
-    let height = if app.ui.new_graph_linked { app.ui.new_graph_size } else { app.ui.new_graph_height };
-    let parameters = json!({
-        "kind": kind,
-        "template": app.ui.new_graph_template,
-        "name": app.ui.new_graph_name,
-        "size": app.ui.new_graph_size,
-        "height": height,
-        "document": target,
-        "newPackage": target.is_none(),
-    });
-    let created = app.run("file.new", parameters).is_some();
-    if created {
-        app.ui.frame_all = true;
-    }
-    created
-}
-
-/// The category list and the cards of the chosen category
-fn card_grid(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let tokens = Tokens::get(ui.ctx());
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(tr("Category")).strong());
-        let current = CATEGORIES.iter().find(|(kind, _)| *kind == app.ui.new_graph_category).map_or("", |(_, label)| label);
-        let combo = egui::ComboBox::from_id_salt("new-graph-category").width(ui.available_width().min(220.0)).selected_text(tr(current)).show_ui(ui, |ui| {
-            for (kind, label) in CATEGORIES {
-                ui.selectable_value(&mut app.ui.new_graph_category, kind, tr(label));
-            }
-        });
-        crate::widgets::name(&combo.response, egui::Role::ComboBox, "Category");
-    });
-    ui.add_space(10.0);
-
-    let cards: Vec<TemplateCard> =
-        crate::template_card::cards().into_iter().filter(|card| app.ui.new_graph_category.is_none_or(|kind| card.kind == kind)).collect();
-    egui::ScrollArea::vertical().id_salt("new-graph-cards").auto_shrink([false, false]).show(ui, |ui| {
-        for kind in [GraphKind::Material, GraphKind::Function] {
-            let group: Vec<&TemplateCard> = cards.iter().filter(|card| card.kind == kind).collect();
-            let Some(first) = group.first() else { continue };
-
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(tr(first.kind_label())).size(16.0).color(tokens.text_dim));
-                let line = ui.available_rect_before_wrap();
-                ui.painter().hline(line.left() + 8.0..=line.right(), line.center().y, egui::Stroke::new(1.0, tokens.separator));
-            });
-            ui.add_space(6.0);
-            let columns = ((ui.available_width() + CARD_GAP) / (CARD_SIZE.x + CARD_GAP)).floor().max(1.0) as usize;
-            for row in group.chunks(columns) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = CARD_GAP;
-                    for card in row {
-                        let chosen = app.ui.new_graph_kind == card.kind && app.ui.new_graph_template == card.id;
-                        let preview = crate::windows::template_preview(app, ui.ctx(), card.id);
-                        let response = crate::template_card::show(ui, card, chosen, preview);
-                        if response.clicked() {
-                            choose(app, card);
-                        }
-                        if response.double_clicked() {
-                            choose(app, card);
-                            app.ui.new_graph_create_now = true;
-                        }
-                    }
-                });
-                ui.add_space(CARD_GAP);
-            }
-        }
-    });
-}
-
-/// The graph's name, size and package. Returns whether the chosen package is available.
-fn graph_settings(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
-    let tokens = Tokens::get(ui.ctx());
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(tr("Graph name")).strong());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new(icon::QUESTION).color(tokens.text_dim))
-                .on_hover_text(tr("A graph's name is unique in its package; a taken name gets a number"));
-        });
-    });
-    let name = ui.add(egui::TextEdit::singleline(&mut app.ui.new_graph_name).desired_width(f32::INFINITY));
-    crate::widgets::name(&name, egui::Role::TextInput, "Graph name");
-    ui.add_space(14.0);
-
-    if app.ui.new_graph_kind == GraphKind::Material {
-        ui.label(RichText::new(tr("Size")).strong());
-        ui.horizontal(|ui| {
-            let side_width = (ui.available_width() - 40.0) * 0.5;
-            side_combo(ui, "new-graph-width", "Width", &mut app.ui.new_graph_size, side_width);
-            let link = crate::widgets::icon_button(ui, icon::LINK, tr("Keep the width and height the same"), app.ui.new_graph_linked, 24.0);
-            if link.clicked() {
-                app.ui.new_graph_linked = !app.ui.new_graph_linked;
-            }
-            if app.ui.new_graph_linked {
-                app.ui.new_graph_height = app.ui.new_graph_size;
-            }
-            ui.add_enabled_ui(!app.ui.new_graph_linked, |ui| side_combo(ui, "new-graph-height", "Height", &mut app.ui.new_graph_height, side_width));
-        });
-        ui.add_space(14.0);
-    }
-
-    ui.label(RichText::new(tr("Create graph in")).strong());
-    let packages = app.session.open_packages();
-    let package_label = |id, name: &str, path: Option<&str>| match path {
-        Some(path) => format!("{name} — {path}"),
-        None => format!("{name} (#{id})"),
+    let (size, minimum) = if !function {
+        (vec2(984.0, 671.0), vec2(480.0, 360.0))
+    } else if cards.len() > 1 {
+        (vec2(380.0, 355.0), vec2(280.0, 340.0))
+    } else {
+        (vec2(380.0, 286.0), vec2(280.0, 278.0))
     };
-    let destination_available = app.ui.new_graph_package.is_none_or(|target| packages.iter().any(|(id, ..)| *id == target));
-    let current = app.ui.new_graph_package.map_or_else(
-        || tr("New package").to_string(),
-        |target| {
-            packages
-                .iter()
-                .find(|(id, ..)| *id == target)
-                .map_or_else(|| tr("Choose a package").to_string(), |(id, package, path, _)| package_label(*id, &package.name, *path))
-        },
-    );
-    let combo = egui::ComboBox::from_id_salt("new-graph-package").width(ui.available_width()).selected_text(current).show_ui(ui, |ui| {
-        ui.selectable_value(&mut app.ui.new_graph_package, None, tr("New package"));
-        for (id, package, path, _) in &packages {
-            ui.selectable_value(&mut app.ui.new_graph_package, Some(*id), package_label(*id, &package.name, *path));
-        }
-    });
-    crate::widgets::name(&combo.response, egui::Role::ComboBox, "Create graph in");
+    let room = ui.ctx().content_rect().shrink(Env::of(ui).tokens.space.pad.regular).size();
+    let title = if function { "New function graph" } else { "New graph" };
+    let shown = Dialog::new(tr(title))
+        .id_salt(("project-creation", function))
+        .opened(Bind::bound(&mut open))
+        .resizable(true)
+        .overlay(|window| window.body_scroll(false).min_size(minimum.min(room)).size(size.min(room)))
+        .show(ui, |ui, _| {
+            let body = ui.available_rect_before_wrap();
+            // The body fills the dialog. Register each interactive surface only
+            // on the real pass, once its final position has been established.
+            if craft_ui::runtime::measure::active(ui.ctx()) || ui.is_sizing_pass() {
+                return (false, false);
+            }
+            let tokens = &Env::of(ui).tokens;
+            let pad = tokens.space.pad.regular;
+            let inset = if body.width() < 580.0 { pad } else { pad + tokens.space.gap.section };
+            let width = if function { body.width() - 2.0 * inset } else { 285.0_f32.min(body.width() * 0.42) };
+            let right = Rect::from_min_max(pos2(body.right() - width - inset, body.top() + pad), body.max - vec2(inset, pad));
+            let (activated, details) = if function {
+                (false, None)
+            } else {
+                let left = Rect::from_min_max(body.min + vec2(inset, pad), pos2(right.left() - 2.0 * inset, body.bottom() - pad));
+                gallery::show(app, ui, left, &mut draft, &cards)
+            };
+            let (create, cancel) = form(app, ui, right, &mut draft, &cards, details);
+            (activated || create, cancel)
+        });
 
-    destination_available
+    let (create, cancel) = shown.inner.unwrap_or_default();
+    if !open || cancel {
+        open = false;
+        if let Some(before) = app.ui.new_graph_before.take() {
+            before.store(&mut app.ui);
+        }
+    } else {
+        if create && draft.create(app, &cards) {
+            open = false;
+            app.ui.new_graph_before = None;
+        }
+        draft.store(&mut app.ui);
+    }
+    app.ui.windows.new_graph = open;
 }
 
-fn graph_actions(app: &mut MaterialCraftApp, ui: &mut Ui, destination_available: bool) -> bool {
-    let mut create = std::mem::take(&mut app.ui.new_graph_create_now);
-    let button_width = BUTTON_WIDTH.min((ui.available_width() * 0.5 - ui.spacing().item_spacing.x).max(0.0));
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if ui.add_sized([button_width, 28.0], egui::Button::new(tr("Cancel"))).clicked() {
-            app.ui.windows.new_graph = false;
-        }
+fn form(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    rect: Rect,
+    draft: &mut NewGraph,
+    cards: &[CatalogEntry],
+    details: Option<gallery::Details<'_>>,
+) -> (bool, bool) {
+    let tokens = &Env::of(ui).tokens;
+    let control = tokens.size.control.sm.max(19.0);
+    let rows = if draft.kind == GraphKind::Function && cards.len() == 1 { 3.0 } else { 4.0 };
+    let step = 71.0_f32.min(rect.height() / rows).max(2.0 * control + tokens.space.gap.section);
+    let slot = |row: usize| Rect::from_min_size(rect.min + vec2(0.0, step * row as f32), vec2(rect.width(), control));
+    let field = |row: usize| slot(row).translate(vec2(0.0, control + tokens.space.gap.section));
 
-        let create_button = crate::widgets::primary_button(ui, tr("Create"));
-        create |= ui.add_enabled_ui(destination_available, |ui| ui.add_sized([button_width, 28.0], create_button)).inner.clicked();
+    Text::new(tr("Graph name")).role(TypeRole::BodyStrong).show_at(ui, slot(0));
+    gallery::show_help(ui, slot(0), app, details, |ui| {
+        Text::new(tr("Leave the name empty to generate one. A name already used in the package gets a number.")).show(ui);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            if craft_ui::buttons::Button::new(tr("Learn more")).show(ui).clicked()
+                && let Some(url) = crate::help_links::url("ui.help.docs")
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+        });
     });
+    let field_name = TextField::new(tr("Graph name"), Bind::bound(&mut draft.name)).sizing(Sizing::FillWidth).select_on_focus().submits().show_at(ui, field(0));
+    if app.ui.new_graph_initial_focus {
+        field_name.response.request_focus();
+        app.ui.new_graph_initial_focus = false;
+    }
 
-    create && destination_available && app.ui.windows.new_graph
+    let selected = cards.iter().find(|card| card.id == draft.template);
+    let destination = if draft.kind == GraphKind::Material {
+        Text::new(tr("Size")).role(TypeRole::BodyStrong).show_at(ui, slot(1));
+        dimensions(ui, field(1), draft, selected);
+        2
+    } else if cards.len() > 1 {
+        Text::new(tr("Template")).role(TypeRole::BodyStrong).show_at(ui, slot(1));
+        let choices: Vec<_> = cards
+            .iter()
+            .map(|card| {
+                Entry::new(card.id.clone(), if card.source.is_none() { tr("Blank function").to_string() } else { format!("{} · {}", card.label, card.section) })
+            })
+            .collect();
+        let _ = Select::new(tr("Template"), Bind::bound(&mut draft.template), &choices).show_picker_at(ui, field(1));
+        2
+    } else {
+        1
+    };
+
+    let mut entries = vec![Entry::new(None, tr("New package"))];
+    for (id, package, path, _) in app.session.open_packages() {
+        let label = match path {
+            Some(path) => format!("{} (#{id}) · {path}", package.name),
+            None => format!("{} (#{id})", package.name),
+        };
+        entries.push(Entry::new(Some(id), label));
+    }
+    Text::new(tr("Create graph in")).role(TypeRole::BodyStrong).show_at(ui, slot(destination));
+    let _ = Select::new(tr("Create graph in"), Bind::bound(&mut draft.package), &entries)
+        .placeholder(tr("Choose a package"))
+        .show_picker_at(ui, field(destination));
+    let issue = draft.problem(app, cards);
+    // Keeping the buttons in this column leaves the gallery its full height.
+    let gap = tokens.space.gap.section;
+    let button = vec2(111.0_f32.min((rect.width() - gap) / 2.0), 26.0_f32.max(control));
+    let cancel = Rect::from_min_size(rect.max - button, button);
+    let create = cancel.translate(vec2(-gap - button.x, 0.0));
+    if let Some(problem) = issue {
+        let start = field(destination).left_bottom() + vec2(0.0, tokens.space.gap.item);
+        let bounds = Rect::from_min_max(start, pos2(rect.right(), create.top() - tokens.space.gap.item));
+        let message = Text::new(tr(problem)).show_at(ui, Rect::from_min_size(start, vec2(rect.width(), bounds.height().clamp(0.0, step))));
+        ui.ctx().accesskit_node_builder(message.id, |node| node.set_live(egui::accesskit::Live::Polite));
+    }
+    let accept = Button::new(tr("Create")).variant(craft_theme::Variant::PRIMARY).enabled(issue.is_none()).show_at(ui, create);
+    let cancel = Button::new(tr("Cancel")).show_at(ui, cancel);
+    (accept.clicked() || (field_name.submitted && issue.is_none()), cancel.clicked())
 }
 
-/// A list of the sides a graph can have
-fn side_combo(ui: &mut Ui, id: &str, label: &str, side: &mut u32, width: f32) {
-    let combo = egui::ComboBox::from_id_salt(id).width(width).selected_text(format!("{side} px")).show_ui(ui, |ui| {
-        for option in SIDES {
-            ui.selectable_value(side, option, format!("{option} px"));
+fn dimensions(ui: &mut Ui, rect: Rect, draft: &mut NewGraph, card: Option<&CatalogEntry>) {
+    let [w, h] = card.and_then(|card| card.aspect).unwrap_or([1, 1]);
+    let options = |low: u32, high: u32| {
+        (MIN_SIDE.ilog2()..=MAX_SIDE.ilog2())
+            .map(|power| 1_u32 << power)
+            .filter(|side| (low..=high).contains(side))
+            .map(|side| Entry::new(side, format!("{side} px")))
+            .collect::<Vec<_>>()
+    };
+    let heights = if draft.linked { options(MIN_SIDE * h, MAX_SIDE / w) } else { options(MIN_SIDE, MAX_SIDE) };
+    let widths = if draft.linked { options(MIN_SIDE * w, MAX_SIDE / h) } else { options(MIN_SIDE, MAX_SIDE) };
+    let center = Rect::from_center_size(rect.center(), egui::Vec2::splat(rect.height()));
+    let gap = Env::of(ui).tokens.space.gap.item;
+    let width = Rect::from_min_max(rect.min, pos2(center.left() - gap, rect.bottom()));
+    let height = Rect::from_min_max(pos2(center.right() + gap, rect.top()), rect.max);
+    let _ = Select::new(tr("Width"), Bind::bound(&mut draft.width), &widths).show_picker_at(ui, width);
+    let label = match [w, h] {
+        [1, 1] => tr("Keep the width and height the same"),
+        [2, 1] => tr("Keep a 2:1 aspect ratio"),
+        _ => tr("Keep the template aspect ratio"),
+    };
+    let _ = link_toggle(label, Bind::bound(&mut draft.linked)).tooltip(label).show_at(ui, center);
+    if let Some(card) = card {
+        draft.sync_size(card);
+    }
+    let before = draft.height;
+    let _ = Select::new(tr("Height"), Bind::bound(&mut draft.height), &heights).show_picker_at(ui, height);
+    if draft.linked && before != draft.height {
+        draft.width = (draft.height * w / h).clamp(MIN_SIDE, MAX_SIDE);
+        if let Some(card) = card {
+            draft.sync_size(card);
         }
-    });
-    crate::widgets::name(&combo.response, egui::Role::ComboBox, label);
+    }
 }

@@ -9,7 +9,15 @@ use crate::{Result, Session, cmd};
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!("graph.open", "Open graph", [], None, "{graph: index or name}", always, open),
+        cmd!(
+            "graph.open",
+            "Open graph",
+            [],
+            None,
+            "{graph: index or name, document?} opens the graph in its tab, giving it a tab when it has none; with document, in that open package",
+            always,
+            open
+        ),
         cmd!("graph.delete", "Delete graph", [], None, "{graph?}", has_graph, delete),
         cmd!("graph.duplicate", "Duplicate graph", [], None, "{graph?}", has_graph, duplicate),
         cmd!(
@@ -21,8 +29,17 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             always,
             size
         ),
+        cmd!(
+            "graph.outputSize",
+            "Output size",
+            [],
+            None,
+            "{graph?, document?, value: [width, height], inheritance?: absolute|relativeToParent|relativeToInput} sets log2 dimensions or signed offsets from the parent",
+            always,
+            output_size
+        ),
         cmd!("graph.seed", "Random seed", [], None, "{seed?, inheritance?: absolute|relativeToParent|relativeToInput, graph?, document?}", always, seed),
-        cmd!("graph.format", "Output format", [], None, "{format: u8|u16|f16|f32, graph?, document?}", always, format),
+        cmd!("graph.format", "Output format", [], None, "{format: inherit|u8|u16|f16|f32, graph?, document?}", always, format),
         cmd!(
             "graph.cook",
             "Compute graph",
@@ -32,19 +49,19 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             has_graph,
             cook
         ),
-        cmd!("graph.exposed.set", "Set input value", [], None, "{id, value}", has_graph, exposed_set),
-        cmd!("graph.exposed.delete", "Delete input", [], None, "{id}", has_graph, exposed_delete),
+        cmd!("graph.exposed.set", "Set input value", [], None, "{id, value, document?, graph?}", always, exposed_set),
+        cmd!("graph.exposed.delete", "Delete input", [], None, "{id, document?, graph?}", always, exposed_delete),
         cmd!(
             "graph.preset.save",
             "Save preset",
             [],
             None,
-            "{name} stores the current input values as a preset (replacing one of that name)",
-            has_graph,
+            "{name, ids?, document?, graph?} stores the current input values as a preset (replacing one of that name)",
+            always,
             preset_save
         ),
-        cmd!("graph.preset.apply", "Apply preset", [], None, "{name}", has_graph, preset_apply),
-        cmd!("graph.preset.delete", "Delete preset", [], None, "{name}", has_graph, preset_delete),
+        cmd!("graph.preset.apply", "Apply preset", [], None, "{name, document?, graph?}", always, preset_apply),
+        cmd!("graph.preset.delete", "Delete preset", [], None, "{name, document?, graph?}", always, preset_delete),
         cmd!("graph.select", "Select nodes", [], None, "{ids, add?: bool}", has_graph, select),
         cmd!("graph.selectUpstream", "Select upstream nodes", [], None, "{ids?}", has_selection, |s, p| select_stream(s, p, true)),
         cmd!("graph.selectDownstream", "Select downstream nodes", [], None, "{ids?}", has_selection, |s, p| select_stream(s, p, false)),
@@ -101,15 +118,20 @@ fn seed(session: &mut Session, parameters: &J) -> Result<J> {
     })
 }
 
-fn open(s: &mut Session, p: &J) -> Result<J> {
-    let i = graph_index(s, p)?;
-    s.graph = i;
-    s.open_material_preview();
-    s.selection.clear();
-    s.annotation_selection = None;
-    s.view2d.node = None;
-    s.dirty = true;
-    Ok(json!({"graph": i, "name": s.pkg.graphs.get(i).map(|g| g.name.clone())}))
+fn open(session: &mut Session, parameters: &J) -> Result<J> {
+    let index = match parameters.get("document") {
+        None | Some(J::Null) => graph_index(session, parameters)?,
+        Some(_) => {
+            let target = crate::GraphTarget::resolve(session, parameters)?;
+            session.switch_document(target.document)?;
+            target.graph
+        }
+    };
+
+    session.open_graph_index(index);
+    session.add_graph_tab();
+
+    Ok(json!({"document": session.document_id, "graph": index, "name": session.pkg.graphs.get(index).map(|graph| graph.name.clone())}))
 }
 
 fn delete(s: &mut Session, p: &J) -> Result<J> {
@@ -156,20 +178,65 @@ fn size(s: &mut Session, p: &J) -> Result<J> {
         (Graph::parent_size_log2(w), Graph::parent_size_log2(u64p(p, "height").unwrap_or(w)))
     };
 
-    target.edit(s, "Graph size", |package| {
+    target.edit_merged(s, &format!("graph.size:{}:{}", target.document, target.graph), "Graph size", |package| {
         package.graph_mut(target.graph)?.size = [w, h];
         Ok(json!({"width": 1u32 << w, "height": 1u32 << h}))
     })
 }
 
+fn output_size(session: &mut Session, parameters: &J) -> Result<J> {
+    use materialcraft_core::{GraphSizeOffset, MIN_SIZE_LOG2, SizeMode};
+
+    const COMMAND: &str = "graph.outputSize";
+    const MIN_OFFSET: i32 = -12;
+    let target = crate::GraphTarget::resolve(session, parameters)?;
+    let graph = target.get(session)?;
+    if graph.function.is_some() || graph.output_size_function.is_some() {
+        return Err(bad(COMMAND, "a function supplies the output size"));
+    }
+
+    // A value-only edit retains the file's inheritance mode, including an implicit input mode
+    let current = graph.output_size_setting();
+    let mode = match parameters.get("inheritance") {
+        None => current.0,
+        Some(value) if value == "absolute" => SizeMode::Absolute,
+        Some(value) if value == "relativeToParent" => SizeMode::RelativeToParent,
+        Some(value) if value == "relativeToInput" => SizeMode::RelativeToInput,
+        Some(_) => return Err(bad(COMMAND, "expected absolute, relativeToInput or relativeToParent")),
+    };
+    let value: [i32; 2] = serde_json::from_value(parameters["value"].clone()).map_err(|_| bad(COMMAND, "expected two integer exponents"))?;
+    let minimum = if mode == SizeMode::Absolute { MIN_SIZE_LOG2 as i32 } else { MIN_OFFSET };
+    if value.iter().any(|axis| !(minimum..=MAX_SIZE_LOG2 as i32).contains(axis)) {
+        return Err(bad(COMMAND, "output size exponent out of range"));
+    }
+
+    if current != (mode, value) {
+        let key = format!("{COMMAND}:{}:{}", target.document, target.graph);
+        target.edit_merged(session, &key, "Output size", |package| {
+            let graph = package.graph_mut(target.graph)?;
+            graph.absolute_output_size = (mode == SizeMode::Absolute).then_some(value);
+            graph.relative_output_size = match mode {
+                SizeMode::Absolute => None,
+                SizeMode::RelativeToParent => Some(GraphSizeOffset::Parent(value)),
+                SizeMode::RelativeToInput if value == [0; 2] => None,
+                SizeMode::RelativeToInput => Some(GraphSizeOffset::Input(value)),
+            };
+            Ok(())
+        })?;
+    }
+
+    Ok(json!({"inheritance": mode, "value": value}))
+}
+
 fn format(s: &mut Session, p: &J) -> Result<J> {
     let target = crate::GraphTarget::resolve(s, p)?;
     let f = match strp(p, "format") {
+        Some("inherit") => OutputFormat::Inherit,
         Some("u8" | "8") => OutputFormat::U8,
         Some("u16" | "16") => OutputFormat::U16,
         Some("f16") => OutputFormat::F16,
         Some("f32" | "32") => OutputFormat::F32,
-        _ => return Err(bad("graph.format", "`format` is u8, u16, f16 or f32")),
+        _ => return Err(bad("graph.format", "`format` is inherit, u8, u16, f16 or f32")),
     };
 
     target.edit(s, "Output format", |package| {
@@ -191,14 +258,30 @@ fn cook(session: &mut Session, parameters: &J) -> Result<J> {
             index
         }
     };
-    let cooked = if index != session.graph || boolp(parameters, "full") == Some(true) { session.cook_full(index) } else { session.cook().clone() };
-    let graph = session.pkg.graph(index)?;
+    let full = if index != session.graph || boolp(parameters, "full") == Some(true) {
+        Some(session.cook_full(index))
+    } else {
+        session.cook();
+        None
+    };
+    let cooked = full.as_ref().unwrap_or(&session.cooked);
+    let mut definitions = std::collections::HashMap::with_capacity(cooked.nodes.len());
+    for node in &session.pkg.graph(index)?.nodes {
+        definitions.entry(node.id).or_insert(node.def.as_str());
+    }
     Ok(json!({
         "ms": cooked.ms,
+        "gpuOperations": cooked.gpu_work.operations,
+        "gpuDispatches": cooked.gpu_work.dispatches,
+        "gpuTransfers": {
+            "inputUploadBytes": cooked.gpu_work.input_upload_bytes,
+            "reusedInputBytes": cooked.gpu_work.reused_input_bytes,
+            "deviceCopyBytes": cooked.gpu_work.device_copy_bytes,
+            "readbackBytes": cooked.gpu_work.readback_bytes,
+        },
         "nodes": cooked.nodes.iter().map(|(id, result)| {
-            let node = graph.node(*id).ok();
-            json!({"id": id.0, "def": node.map(|node| node.def.clone()), "ms": result.ms, "cached": result.cached, "error": result.error,
-                   "size": result.outputs.first().and_then(materialcraft_eval::NodeOutput::as_image).map(|image| [image.width(), image.height()])})
+            json!({"id": id.0, "def": definitions.get(id), "ms": result.ms, "cached": result.cached, "backend": result.backend(), "gpu": result.gpu.as_deref(), "error": result.error,
+                   "size": result.outputs.first().and_then(materialcraft_eval::NodeOutput::image_info).map(|(size, _)| size)})
         }).collect::<Vec<_>>(),
     }))
 }
@@ -216,19 +299,43 @@ pub fn nodes_rect(s: &Session, ids: &[NodeId]) -> Option<[f32; 4]> {
 fn exposed_set(s: &mut Session, p: &J) -> Result<J> {
     let id = strp(p, "id").ok_or_else(|| bad("graph.exposed.set", "`id` is required"))?.to_string();
     let v = p.get("value").ok_or_else(|| bad("graph.exposed.set", "`value` is required"))?;
-    let cur = s.graph()?.exposed.iter().find(|e| e.id == id).map(|e| e.default.clone()).ok_or_else(|| bad("graph.exposed.set", format!("no input `{id}`")))?;
-    let val = cur.coerce_json(v).ok_or_else(|| bad("graph.exposed.set", format!("`{id}` takes a {}", cur.type_name())))?;
-    s.edit_merged(&format!("exposed:{id}"), "Set input", |s| {
-        s.graph_mut()?.inputs.insert(id.clone(), val);
+    let target = crate::GraphTarget::resolve(s, p)?;
+    let input = target.get(s)?.exposed.iter().find(|e| e.id == id).ok_or_else(|| bad("graph.exposed.set", format!("no input `{id}`")))?;
+    let mut value = input.default.coerce_json(v).ok_or_else(|| bad("graph.exposed.set", format!("`{id}` takes a {}", input.default.type_name())))?;
+    input.clamp_value(&mut value);
+    target.edit_merged(s, &format!("exposed:{}:{id}", target.graph), "Set input", |pkg| {
+        pkg.graph_mut(target.graph)?.inputs.insert(id.clone(), value);
         Ok(J::Null)
     })
 }
 
 fn exposed_delete(session: &mut Session, parameters: &J) -> Result<J> {
     let identifier = strp(parameters, "id").ok_or_else(|| bad("graph.exposed.delete", "`id` is required"))?.to_string();
-    session.edit("Delete input", |session| {
-        let graph = session.graph_mut()?;
+    let target = crate::GraphTarget::resolve(session, parameters)?;
+    let graph = target.get(session)?;
+    if graph.exposed.iter().filter(|entry| entry.id == identifier).count() != 1 {
+        return Err(bad("graph.exposed.delete", "expected one matching declaration"));
+    }
+    for (driver, label) in [(&graph.output_size_function, "output size"), (&graph.seed_function, "random seed")] {
+        if let Some(function) = driver
+            && function.nodes.iter().any(|node| node.op.starts_with("get_") && crate::function_variables::variable_name(node) == Some(identifier.as_str()))
+        {
+            return Err(bad(
+                "graph.exposed.delete",
+                format!("The graph {label} function still reads `{identifier}`. Edit the function before deleting its input."),
+            ));
+        }
+    }
+    target.edit(session, "Delete input", |package| {
+        let graph = package.graph_mut(target.graph)?;
+        // Only surviving conditions matter. A rejected edit restores the declaration.
         graph.exposed.retain(|input| input.id != identifier);
+        if crate::graph_property_commands::visibility_depends_on(graph, &identifier) {
+            return Err(bad("graph.exposed.delete", format!("Update the Visible if conditions that use {identifier} before removing it.")));
+        }
+        for preset in &mut graph.presets {
+            preset.values.remove(&identifier);
+        }
         graph.inputs.remove(&identifier);
         for node in &mut graph.nodes {
             node.bindings.retain(|_, input| *input != identifier);
@@ -248,19 +355,36 @@ fn preset_name(p: &J, cmd: &str) -> Result<String> {
 
 fn preset_save(s: &mut Session, p: &J) -> Result<J> {
     let name = preset_name(p, "graph.preset.save")?;
-    s.edit("Save preset", |s| {
-        let g = s.graph_mut()?;
-        let values = g.exposed.iter().filter_map(|e| g.input_value(&e.id).map(|v| (e.id.clone(), v.clone()))).collect();
-        g.presets.retain(|x| x.name != name);
-        g.presets.push(materialcraft_core::Preset { name: name.clone(), values });
+    let target = crate::GraphTarget::resolve(s, p)?;
+    let ids = p
+        .get("ids")
+        .map(|v| serde_json::from_value::<std::collections::HashSet<String>>(v.clone()).map_err(|_| bad("graph.preset.save", "expected a list of input names")))
+        .transpose()?;
+    target.edit(s, "Save preset", |package| {
+        let g = package.graph_mut(target.graph)?;
+        let values = g
+            .exposed
+            .iter()
+            .filter(|input| ids.as_ref().is_none_or(|ids| ids.contains(&input.id)))
+            .filter_map(|e| g.input_value(&e.id).map(|v| (e.id.clone(), v.clone())))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        if ids.as_ref().is_some_and(|ids| ids.is_empty() || ids.len() != values.len()) {
+            return Err(bad("graph.preset.save", "select at least one valid input"));
+        }
+        if let Some(existing) = g.presets.iter_mut().find(|preset| preset.name == name) {
+            existing.values = values;
+        } else {
+            g.presets.push(materialcraft_core::Preset { name: name.clone(), values });
+        }
         Ok(json!({"presets": g.presets.len()}))
     })
 }
 
 fn preset_apply(s: &mut Session, p: &J) -> Result<J> {
     let name = preset_name(p, "graph.preset.apply")?;
-    s.edit("Apply preset", |s| {
-        let g = s.graph_mut()?;
+    let target = crate::GraphTarget::resolve(s, p)?;
+    target.edit(s, "Apply preset", |package| {
+        let g = package.graph_mut(target.graph)?;
         let preset = g.presets.iter().find(|x| x.name == name).cloned().ok_or_else(|| bad("graph.preset.apply", format!("no preset `{name}`")))?;
         for (identifier, value) in preset.values {
             if preset_value_matches(g, &identifier, &value) {
@@ -277,8 +401,11 @@ pub(crate) fn preset_value_matches(graph: &Graph, identifier: &str, value: &Valu
 
 fn preset_delete(s: &mut Session, p: &J) -> Result<J> {
     let name = preset_name(p, "graph.preset.delete")?;
-    s.edit("Delete preset", |s| {
-        s.graph_mut()?.presets.retain(|x| x.name != name);
+    let target = crate::GraphTarget::resolve(s, p)?;
+    target.edit(s, "Delete preset", |package| {
+        let graph = package.graph_mut(target.graph)?;
+        let index = graph.presets.iter().position(|preset| preset.name == name).ok_or_else(|| bad("graph.preset.delete", "no matching preset"))?;
+        graph.presets.remove(index);
         Ok(J::Null)
     })
 }

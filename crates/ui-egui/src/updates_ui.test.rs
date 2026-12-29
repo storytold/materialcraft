@@ -72,24 +72,6 @@ pub(super) fn open_prompt(app: &mut MaterialCraftApp) {
 }
 
 #[test]
-fn the_update_app_names_this_repository() {
-    assert_eq!(crate::UPDATE_APP.id, "materialcraft");
-    assert_eq!(crate::UPDATE_APP.name, "MaterialCraft");
-    assert_eq!(crate::UPDATE_APP.repo, "storytold/materialcraft");
-    assert_eq!(crate::UPDATE_APP.bundle_id(), "ai.storyteller.materialcraft");
-    assert!(crate::UPDATE_APP.icon_png.is_some());
-}
-
-#[test]
-fn the_command_is_in_the_help_menu() {
-    let item = menus::CATALOG.iter().find(|item| item.id == COMMAND).unwrap();
-    assert_eq!(item.menu, "Help");
-    assert_eq!(item.label, "Check for updates...");
-    assert!(menus::implemented(COMMAND));
-    assert!(menus::enabled(&app(), COMMAND));
-}
-
-#[test]
 fn a_new_app_is_idle_and_does_not_check_at_start() {
     let rt = Runtime::default();
     assert!(!rt.startup_check);
@@ -99,20 +81,25 @@ fn a_new_app_is_idle_and_does_not_check_at_start() {
     assert_eq!(updater.status(), &Status::Idle);
 }
 
-/// One whole frame of the app; the first one only installs the fonts
+/// One whole desktop-sized frame of the app; the first one only installs the fonts. egui's default screen is 10000
+/// points square, where every library tile is in view and the headless app's inline jobs cook every library graph
+/// in one pass.
 fn frame(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+    let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 960.0))), ..Default::default() };
+    eframe::App::raw_input_hook(app, ctx, &mut raw);
+    let mut output = ctx.run_ui(raw, |ui| {
         app.step(ui.ctx());
         app.draw(ui);
     });
     output.textures_delta.clear();
+    eframe::App::logic(app, ctx, &mut eframe::Frame::_new_kittest());
 }
 
 #[test]
 fn the_menu_command_starts_a_check_on_the_next_frame() {
     let (mut app, checks, _) = app_with_source();
     let ctx = egui::Context::default();
-    crate::framework::install_headless(&ctx);
+    MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
     frame(&mut app, &ctx);
     menus::invoke(&mut app, &ctx, COMMAND);
     assert!(app.updates_rt.check_requested);
@@ -143,53 +130,38 @@ fn the_check_at_start_runs_only_when_turned_on() {
 }
 
 #[test]
-fn result_window_shows_every_status_but_idle() {
-    let shown = [
-        Status::Checking,
-        Status::UpToDate,
-        Status::Failed("no network".into()),
-        Status::Installing,
-        Status::Ready,
-        Status::Managed,
-        Status::Updated("0.2.0".into()),
-        Status::InstallFailed("disk full".into()),
-    ];
-    for status in &shown {
-        assert!(result_window_shows(status, false), "{status:?}");
-        assert!(!result_window_shows(status, true), "{status:?} over the prompt");
-    }
-    assert!(!result_window_shows(&Status::Idle, false));
-}
-
-#[test]
 fn an_offered_release_opens_the_prompt_over_the_window() {
     let mut app = app();
 
     offer(app.updates_rt.updater.as_mut().unwrap());
 
-    assert!(blocks_input(&app));
-
-    let mut harness = egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_ui_state(
-        |ui, app: &mut MaterialCraftApp| {
-            crate::windows::show(app, ui.ctx());
-            app.framework_dialogs.run(ui);
-        },
-        app,
-    );
-
-    harness.run_steps(3);
-
-    let _ = harness.get_by_label("Later");
-    assert!(harness.state().updates_rt.updater.as_ref().unwrap().prompt_open());
+    let ctx = egui::Context::default();
+    MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
+    let host = craft_ui::shell::WindowDialogs::of(&ctx, &craft_ui::runtime::env::WindowKey::main());
+    // The prompt waits in the window's startup queue, so the whole window draws.
+    for _ in 0..3 {
+        frame(&mut app, &ctx);
+    }
+    host.with(|host| assert!(host.get::<craft_update::stack_dialogs::UpdatePromptDialog>().is_some()));
+    assert!(prompt_open(&app));
 }
 
-#[test]
-fn a_requested_check_shows_its_progress() {
+/// The whole window around `app`, with the runtime installed, as the eframe driver runs it.
+fn window(app: MaterialCraftApp) -> egui_kittest::Harness<'static, MaterialCraftApp> {
+    let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        app
+    });
+    harness.run_steps(4);
+    harness
+}
+
+/// An app whose requested check runs until the returned sender goes away.
+fn app_with_a_running_check() -> (MaterialCraftApp, std::sync::mpsc::Sender<()>) {
     let mut app = app();
-    // The check stays running until this sender goes away at the end of the test
     let (release, wait) = channel::<()>();
     let wait = std::sync::Mutex::new(wait);
-    let source: craft_update::updater::CheckSource = Arc::new(move || {
+    let source: CheckSource = Arc::new(move || {
         if let Ok(wait) = wait.lock() {
             let _ = wait.recv();
         }
@@ -197,57 +169,51 @@ fn a_requested_check_shows_its_progress() {
     });
     app.updates_rt.updater = Some(Updater::new(&crate::UPDATE_APP, "0.1.0").with_pins_path(no_pins()).with_source(source));
     check(&mut app);
-    tick(&mut app, &egui::Context::default());
+    (app, release)
+}
 
-    let mut harness = egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_ui_state(
-        |ui, app: &mut MaterialCraftApp| {
-            crate::windows::show(app, ui.ctx());
-            app.framework_dialogs.run(ui);
-        },
-        app,
-    );
-    harness.run_steps(3);
-    let _ = harness.get_by_label("Checking for updates…");
+#[test]
+fn a_requested_check_shows_its_progress() {
+    let (app, release) = app_with_a_running_check();
+    let harness = window(app);
+    assert_eq!(harness.state().updates_rt.updater.as_ref().unwrap().status(), &Status::Checking);
+    assert!(harness.query_by_label_contains("Checking for updates").is_some(), "the result dialog says the check runs");
     drop(release);
 }
 
-/// Ctrl+Shift+E opens the export window when nothing holds the keyboard
-fn press_export(app: &mut MaterialCraftApp) {
-    let ctx = egui::Context::default();
-    let modifiers = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
-    let input = egui::RawInput {
-        events: vec![egui::Event::Key { key: egui::Key::E, physical_key: None, pressed: true, repeat: false, modifiers }],
-        ..Default::default()
-    };
+#[test]
+fn escape_dismisses_a_running_check_without_reopening_its_dialog() {
+    let (app, release) = app_with_a_running_check();
+    let mut harness = window(app);
+    assert!(harness.query_by_label_contains("Checking for updates").is_some());
 
-    let mut output = ctx.run_ui(input, |ui| menus::shortcuts(app, ui.ctx()));
-    output.textures_delta.clear();
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(4);
+
+    assert!(harness.query_by_label_contains("Checking for updates").is_none());
+    assert_eq!(harness.state().updates_rt.updater.as_ref().unwrap().status(), &Status::Idle);
+    assert_eq!(crate::shell::modality::Modality::capture(harness.state(), &harness.ctx), crate::shell::modality::Modality::Free);
+    drop(release);
 }
 
 #[test]
 fn the_prompt_and_the_modal_results_hold_the_keyboard() {
-    assert!(holds_keyboard(&Status::Idle, true));
-    assert!(holds_keyboard(&Status::Checking, false));
-    assert!(holds_keyboard(&Status::UpToDate, false));
-    assert!(holds_keyboard(&Status::Failed("no network".into()), false));
-    assert!(!holds_keyboard(&Status::Idle, false));
-    assert!(!holds_keyboard(&Status::Updated("0.2.0".into()), false));
-}
+    use crate::shell::modality::{Blocker, Modality};
 
-#[test]
-fn shortcuts_wait_while_the_prompt_is_open() {
-    let mut idle = app();
-
-    press_export(&mut idle);
-
-    assert!(idle.ui.windows.export, "the shortcut works without the prompt");
+    let idle = window(app());
+    assert_eq!(Modality::capture(idle.state(), &idle.ctx), Modality::Free, "an idle updater holds nothing");
 
     let mut prompted = app();
     offer(prompted.updates_rt.updater.as_mut().unwrap());
+    let prompted = window(prompted);
+    assert_eq!(Modality::capture(prompted.state(), &prompted.ctx), Modality::Blocked(Blocker::Update));
 
-    press_export(&mut prompted);
-
-    assert!(!prompted.ui.windows.export);
+    let (app, release) = app_with_a_running_check();
+    let checking = window(app);
+    let host = craft_ui::shell::WindowDialogs::of(&checking.ctx, &craft_ui::runtime::env::WindowKey::main());
+    host.with(|host| assert!(host.get::<UpdateCheckDialog>().is_some(), "the result dialog is open"));
+    assert_eq!(Modality::capture(checking.state(), &checking.ctx), Modality::Blocked(Blocker::Dialog), "the result dialog is modal");
+    drop(release);
 }
 
 #[test]

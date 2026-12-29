@@ -46,6 +46,7 @@ jobs:
       - id: rust
         uses: storytold/craft-common-actions/actions/rust-channel@main
         with:
+          toolchain: "1.100.1"
           targets: x86_64-pc-windows-msvc
       - uses: step-security/dtolnay-rust-toolchain@v1.0.0
         with:

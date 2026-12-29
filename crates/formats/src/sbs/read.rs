@@ -1,4 +1,4 @@
-use super::{constant::MAX_GRAPHS, placeholder::report_placeholders, sbs_read::SbsRead, sbs_reader::SbsReader, warnings::Warnings, xml::child_value};
+use super::{placeholder::report_placeholders, sbs_read::SbsRead, sbs_reader::SbsReader, warnings::Warnings, xml::child_value};
 use crate::Result;
 use materialcraft_core::Package;
 use roxmltree::Node as XmlNode;
@@ -26,13 +26,12 @@ pub(super) fn read_document(
         text,
         warnings: &mut warnings,
         dependencies: HashMap::new(),
-        graph_names: HashMap::new(),
+        graph_names: HashSet::new(),
+        unique_materials: HashMap::new(),
         resource_names: HashMap::new(),
         external_resource_names: HashMap::new(),
         direct_resource_names: HashMap::new(),
         used_resource_names: HashSet::new(),
-        node_count: 0,
-        wire_count: 0,
     };
 
     for (uid, file) in doc.dependencies() {
@@ -42,25 +41,26 @@ pub(super) fn read_document(
     // Load resources before resolving graph references
     let content = doc.content();
     let mut pkg = Package::new(&package_name);
+    pkg.description = child_value(doc.root(), "desc").unwrap_or_default().into();
+    pkg.metadata = super::port_metadata::read_entries(doc.root(), &reader.dependencies);
     pkg.format_version = doc.format_version().filter(|version| !version.trim().is_empty()).map(str::to_string);
     let mut graph_elements: Vec<(String, XmlNode)> = Vec::new();
     if let Some(content) = content {
-        reader.collect_items(content, "", &mut pkg, &mut graph_elements, linked);
+        reader.collect_items(content, "", &mut pkg, &mut graph_elements, linked)?;
         super::linked_resources::read(&mut reader, content, &mut pkg, linked);
         super::resource_replacement::read_direct(&mut reader, content, &mut pkg, linked);
     }
 
     // Name every graph first so instances can refer to graphs defined later in the file
     let mut names: Vec<String> = Vec::new();
-    for (path, graph) in graph_elements.iter().take(MAX_GRAPHS) {
+    for (path, graph) in &graph_elements {
         let identifier = child_value(*graph, "identifier").unwrap_or("").trim();
         let name = if identifier.is_empty() { "Graph" } else { identifier }.to_string();
-        reader.graph_names.insert(path.clone(), path.clone());
+        reader.graph_names.insert(path.clone());
+        if !graph.has_tag_name("function") {
+            reader.unique_materials.entry(name.clone()).and_modify(|unique| *unique = None).or_insert_with(|| Some(path.clone()));
+        }
         names.push(name);
-    }
-
-    if graph_elements.len() > MAX_GRAPHS {
-        reader.warnings.add(format!("only the first {MAX_GRAPHS} graphs were read"));
     }
 
     for ((path, graph), name) in graph_elements.iter().zip(names) {
