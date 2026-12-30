@@ -1,175 +1,115 @@
-//! UI text lookup. Keys are the English strings, so English needs no table and a missing
-//! translation falls back to English. Every user-visible literal goes through [`tr`] (or [`trf`]
-//! for text with `{name}` placeholders); each language is a static `(English, translation)`
-//! table, indexed into a hash map the first time the language is used. `Prefs::language` picks it.
+//! UI text lookup. Keys are the English strings, so English needs no catalog and a missing translation shows in
+//! English. Every user-visible literal goes through [`tr`] (or [`trf`] for text with `{name}` placeholders). The
+//! catalogs are the app's own in `locales/`, merged with craft-i18n's when `CRAFT_I18N_DIR` names a checkout, embedded
+//! at build time (`build.rs`). `Prefs::language` picks the language.
 
-use std::collections::HashMap;
 use std::fmt::Display;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
-mod ar;
-mod ru;
+use craft_i18n::{I18n, Lang};
 
+include!(concat!(env!("OUT_DIR"), "/craft_i18n.rs"));
+
+/// A language the interface offers.
 pub struct Language {
     /// BCP 47 code ("en", "ar").
     pub code: &'static str,
     /// The language's own name, for the picker.
     pub name: &'static str,
-    /// Its English name (the picker's fallback when no font can draw `name`).
-    pub english: &'static str,
-    /// `(English, translation)` pairs, in any order.
-    pub table: &'static [(&'static str, &'static str)],
 }
 
-const COUNT: usize = 3;
+/// The languages the interface offers; the first is the fallback.
+pub static LANGUAGES: [Language; 3] =
+    [Language { code: "en", name: "English" }, Language { code: "ar", name: "العربية" }, Language { code: "ru", name: "Русский" }];
 
-pub static LANGUAGES: [Language; COUNT] = [
-    Language { code: "en", name: "English", english: "English", table: &[] },
-    Language { code: "ar", name: "العربية", english: "Arabic", table: ar::TABLE },
-    Language { code: "ru", name: "Русский", english: "Russian", table: ru::TABLE },
-];
+/// The embedded catalogs, offering only [`LANGUAGES`].
+static I18N: LazyLock<Arc<I18n>> = LazyLock::new(|| {
+    let offered: Vec<&str> = LANGUAGES.iter().map(|language| language.code).collect();
+    let (i18n, problems) = I18n::new(CRAFT_I18N, &offered);
+    for problem in problems {
+        log::warn!("translation catalog: {problem}");
+    }
+    Arc::new(i18n)
+});
 
-static MAPS: [OnceLock<HashMap<&'static str, &'static str>>; COUNT] = [const { OnceLock::new() }; COUNT];
-static CURRENT: AtomicUsize = AtomicUsize::new(0);
+/// The UI language, process-wide: every thread draws and formats in the same language.
+static CURRENT: RwLock<Lang> = RwLock::new(Lang::EN);
 
-/// Switch the UI language (unknown codes fall back to English).
+/// The catalogs the Host carries: English keys and the translated tables.
+pub(crate) fn host_i18n() -> Arc<I18n> {
+    Arc::clone(&*I18N)
+}
+
+/// The current UI language as the catalogs name it.
+pub(crate) fn lang() -> Lang {
+    *CURRENT.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The [`LANGUAGES`] the interface fonts, the system's included, can draw; the fallback is always offered.
+pub fn offered() -> &'static [&'static Language] {
+    static OFFERED: LazyLock<Vec<&'static Language>> = LazyLock::new(|| {
+        let stack = crate::appearance::ui_font_stack();
+        LANGUAGES.iter().enumerate().filter(|(at, language)| *at == 0 || stack.covers_language(language.code, true)).map(|(_, language)| language).collect()
+    });
+    &OFFERED
+}
+
+/// Switch the UI language (a code the catalogs or the fonts don't offer falls back to English).
 pub fn set_language(code: &str) {
-    CURRENT.store(LANGUAGES.iter().position(|l| l.code == code).unwrap_or(0), Ordering::Relaxed);
+    let shown = offered().iter().any(|language| language.code.eq_ignore_ascii_case(code));
+    let lang = I18N.from_code(code).filter(|_| shown).unwrap_or(Lang::EN);
+    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = lang;
 }
 
 /// The current UI language.
 pub fn current() -> &'static Language {
-    LANGUAGES.get(CURRENT.load(Ordering::Relaxed)).unwrap_or(&LANGUAGES[0])
-}
-
-/// Returns true if `code` is a right-to-left language (e.g. Arabic `"ar"`).
-pub fn is_rtl_code(code: &str) -> bool {
-    craft_ui::direction::resolve(code, craft_ui::direction::Setting::Language) == craft_ui::direction::Direction::Rtl
-}
-
-/// Returns true if the current UI language is right-to-left.
-pub fn is_rtl() -> bool {
-    is_rtl_code(current().code)
+    let code = I18N.code(lang());
+    LANGUAGES.iter().find(|language| language.code.eq_ignore_ascii_case(code)).unwrap_or(&LANGUAGES[0])
 }
 
 /// `text` in the current language (unchanged when it has no translation).
 pub fn tr(text: &str) -> &str {
-    let i = CURRENT.load(Ordering::Relaxed);
-    let (Some(lang), Some(map)) = (LANGUAGES.get(i), MAPS.get(i)) else { return text };
-    if lang.table.is_empty() {
-        return text;
+    I18N.t(lang(), text)
+}
+
+/// Use an existing sentence-case translation until the catalog has the new window title.
+pub(crate) fn dialog_title(title: &'static str, sentence: &'static str) -> &'static str {
+    let translated = tr(title);
+    if translated != title || lang() == Lang::EN {
+        return translated;
     }
-    map.get_or_init(|| lang.table.iter().copied().collect()).get(text).copied().unwrap_or(text)
+
+    let existing = tr(sentence);
+    if existing == sentence { title } else { existing }
 }
 
-/// Marks a static string for translation where it is defined (gettext's `N_`); it is translated
-/// with [`tr`] where it is shown. The key test collects both.
-pub const fn n_(text: &'static str) -> &'static str {
-    text
-}
-
-/// `template` translated, with each `{name}` replaced by its value in `args`.
+/// `template` translated, with each `{name}` replaced by its value in `args`. Values are isolated in right-to-left
+/// text, so a Latin name in an Arabic sentence stays where the translator put it.
 pub fn trf(template: &str, args: &[(&str, &dyn Display)]) -> String {
-    let mut out = String::with_capacity(template.len() + 16);
-    let mut rest = tr(template);
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let after = &rest[open + 1..];
-        match after.find('}').and_then(|close| args.iter().find(|(k, _)| *k == &after[..close]).map(|(_, v)| (close, v))) {
-            Some((close, v)) => {
-                use std::fmt::Write as _;
-                let _ = write!(out, "{v}");
-                rest = &after[close + 1..];
-            }
-            None => {
-                out.push('{');
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
+    let values: Vec<String> = args.iter().map(|(_, value)| value.to_string()).collect();
+    let pairs: Vec<(&str, &str)> = args.iter().zip(&values).map(|((name, _), value)| (*name, value.as_str())).collect();
+    craft_i18n::fmt(tr(template), &pairs)
 }
 
-/// The supported language for a locale such as "ar-EG", "ar-SA" ("en" when none matches).
-pub fn language_for_locale(locale: &str) -> &'static str {
-    let lang = locale.split(['-', '_', '.', '@']).next().unwrap_or("").to_ascii_lowercase();
-    match lang.as_str() {
-        "ar" => "ar",
-        "ru" => "ru",
-        l => LANGUAGES.iter().find(|x| x.code == l).map_or("en", |x| x.code),
-    }
-}
-
-/// The operating system's (or browser's) UI language, for the first run.
+/// The operating system's (or browser's) UI language among the offered ones, for the first run; English when none
+/// fits.
 pub fn os_language() -> &'static str {
-    #[cfg(not(target_arch = "wasm32"))]
-    let locale = sys_locale::get_locale();
-    #[cfg(target_arch = "wasm32")]
-    let locale = web_sys::window().and_then(|w| w.navigator().language());
-    locale.map_or("en", |l| language_for_locale(&l))
+    I18N.code(I18N.system_lang())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    /// A plain source build, with no craft-i18n checkout, still carries the Arabic catalog.
     #[test]
-    fn locale_detection() {
-        assert_eq!(language_for_locale("ar"), "ar");
-        assert_eq!(language_for_locale("ar-EG"), "ar");
-        assert_eq!(language_for_locale("ar_SA.UTF-8"), "ar");
-        assert_eq!(language_for_locale("ru"), "ru");
-        assert_eq!(language_for_locale("ru-RU"), "ru");
-        assert_eq!(language_for_locale("ru_RU.UTF-8"), "ru");
-        assert_eq!(language_for_locale("en-US"), "en");
-        assert_eq!(language_for_locale("fr-FR"), "en");
+    fn arabic_is_embedded_without_a_checkout() {
+        let arabic = super::I18N.from_code("ar").filter(|lang| super::I18N.code(*lang) == "ar");
+        assert!(arabic.is_some_and(|lang| super::I18N.t(lang, "2D View") == "عرض ثنائي الأبعاد"));
     }
 
+    /// A plain source build, with no craft-i18n checkout, also carries the Russian catalog.
     #[test]
-    fn arabic_table_has_no_duplicate_keys() {
-        let mut seen = std::collections::HashSet::new();
-        for (k, _) in ar::TABLE {
-            assert!(seen.insert(*k), "duplicate key in ar::TABLE: {k:?}");
-        }
-    }
-
-    #[test]
-    fn placeholders_match_between_key_and_arabic_translation() {
-        for (k, v) in ar::TABLE {
-            let mut kp: Vec<&str> = k.split('{').skip(1).filter_map(|s| s.split_once('}').map(|(p, _)| p)).collect();
-            let mut vp: Vec<&str> = v.split('{').skip(1).filter_map(|s| s.split_once('}').map(|(p, _)| p)).collect();
-            kp.sort();
-            vp.sort();
-            assert_eq!(kp, vp, "mismatched placeholders in {k:?} vs {v:?}");
-        }
-    }
-
-    #[test]
-    fn russian_table_has_no_duplicate_keys() {
-        let mut seen = std::collections::HashSet::new();
-        for (k, _) in ru::TABLE {
-            assert!(seen.insert(*k), "duplicate key in ru::TABLE: {k:?}");
-        }
-    }
-
-    #[test]
-    fn placeholders_match_between_key_and_russian_translation() {
-        for (k, v) in ru::TABLE {
-            let mut kp: Vec<&str> = k.split('{').skip(1).filter_map(|s| s.split_once('}').map(|(p, _)| p)).collect();
-            let mut vp: Vec<&str> = v.split('{').skip(1).filter_map(|s| s.split_once('}').map(|(p, _)| p)).collect();
-            kp.sort();
-            vp.sort();
-            assert_eq!(kp, vp, "mismatched placeholders in {k:?} vs {v:?}");
-        }
-    }
-
-    #[test]
-    fn russian_table_covers_every_arabic_key() {
-        let ar: std::collections::HashSet<&str> = ar::TABLE.iter().map(|(k, _)| *k).collect();
-        let ru: std::collections::HashSet<&str> = ru::TABLE.iter().map(|(k, _)| *k).collect();
-        let missing: Vec<&str> = ar.difference(&ru).copied().collect();
-        assert!(missing.is_empty(), "ru::TABLE missing keys present in ar::TABLE: {missing:?}");
+    fn russian_is_embedded_without_a_checkout() {
+        let russian = super::I18N.from_code("ru").filter(|lang| super::I18N.code(*lang) == "ru");
+        assert!(russian.is_some_and(|lang| super::I18N.t(lang, "2D View") != "2D View"));
     }
 }

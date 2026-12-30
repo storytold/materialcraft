@@ -51,18 +51,35 @@ fn standalone_get_suggestions_match_each_type_and_order() {
 }
 
 #[test]
-fn pixel_processor_suggestions_add_position_without_fx_variables() {
-    let mut graph = Graph::new("Pixels");
-    let owner = graph.add_node("pixel_processor", [0.0; 2]);
-    graph.node_mut(owner).unwrap().params.insert("function".into(), Value::Function(Box::new(getter("get_float2", ""))));
-    let mut package = Package::new("Pixels");
-    package.graphs.push(graph);
-    let session = Session::new(package);
-    let target = FunctionGraphTarget::Parameter { node: owner, parameter: "function".into() };
+fn pixel_and_value_processor_suggestions_include_position() {
+    for processor in ["pixel_processor", "value_processor"] {
+        let mut graph = Graph::new("Position");
+        let owner = graph.add_node(processor, [0.0; 2]);
+        graph.node_mut(owner).unwrap().params.insert("function".into(), Value::Function(Box::new(getter("get_float2", ""))));
+        let mut package = Package::new("Position");
+        package.graphs.push(graph);
+        let session = Session::new(package);
+        let target = FunctionGraphTarget::Parameter { node: owner, parameter: "function".into() };
+        let variables = target.variables(&session, 1).unwrap();
 
-    let variables = target.variables(&session, 1).unwrap();
+        assert_eq!(variables.iter().map(|variable| variable.name.as_str()).collect::<Vec<_>>(), ["$size", "$sizelog2", "$pos"]);
+    }
+}
 
-    assert_eq!(variables.iter().map(|variable| variable.name.as_str()).collect::<Vec<_>>(), ["$size", "$sizelog2", "$pos"]);
+#[test]
+fn a_set_node_suggests_local_names_of_its_connected_type() {
+    let mut function = FunctionGraph::default();
+    let number = function.add("get_float1", &[], Some(Value::Text("gain".into())));
+    function.add("get_integer1", &[], Some(Value::Text("count".into())));
+    function.add("set", &[number], Some(Value::Text("$time".into())));
+    let set = function.add("set", &[number], Some(Value::Text("local".into())));
+    function.output = Some(set);
+    let mut session = new_session();
+    execute(&mut session, "file.new", &json!({"kind":"function","name":"Variables"})).unwrap();
+    execute(&mut session, "graph.function.set", &json!({"function":function})).unwrap();
+    let names = FunctionGraphTarget::Graph.variables(&session, set).unwrap();
+
+    assert_eq!(names.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["$time", "gain", "local"]);
 }
 
 #[test]
@@ -78,6 +95,14 @@ fn graph_metadata_and_host_values_cook_and_round_trip_as_native_get_nodes() {
         ("get_float3", "$physicalsize", Value::Float3([20.0, 10.0, 0.5])),
         ("get_float2", "$size", Value::Float2([32.0, 16.0])),
         ("get_float2", "$sizelog2", Value::Float2([5.0, 4.0])),
+        ("get_float2", "$pos", Value::Float2([0.0; 2])),
+        ("get_float1", "$depth", Value::Float(0.0)),
+        ("get_float1", "$depthpow2", Value::Float(0.0)),
+        ("get_float1", "$number", Value::Float(0.0)),
+        ("isdefined", "$pos", Value::Bool(true)),
+        ("isdefined", "$depthpow2", Value::Bool(true)),
+        ("isdefined", "$absent", Value::Bool(false)),
+        ("get_integer3", "$absent", Value::Int3([0; 3])),
     ];
     let ids: Vec<_> = cases.iter().map(|(operation, name, _)| processor(&mut graph, operation, name)).collect();
     let mut package = Package::new("Context");
@@ -135,7 +160,7 @@ fn pixel_ratio_and_tiling_inherit_and_preserve_native_relative_modes() {
     let mut session = Session::new(package);
     session.selection = vec![pixel];
 
-    for (mode, expected) in [("relativeToInput", 2.0), ("relativeToParent", 3.0), ("absolute", 0.0)] {
+    for (mode, expected) in [("relativeToInput", 2.0), ("relativeToParent", 4.0), ("absolute", 0.0)] {
         execute(&mut session, "graph.node.base", &json!({"pixelRatio": 0, "tiling": false, "pixelRatioMode": mode, "tilingMode": mode})).unwrap();
         let bytes = write_sbs(&session.pkg).unwrap();
         let read = read_sbs(&bytes, "inheritance.sbs", &|_| None).unwrap();
@@ -279,13 +304,44 @@ fn nested_function_instances_use_the_processing_callers_variable_scope() {
         let cooked = session.cook();
 
         assert_eq!(cooked.nodes[&pixel].error, None);
-        assert!(cooked.nodes[&value].error.as_deref().unwrap().contains("undefined variable `$pos`"));
+        assert_eq!(cooked.nodes[&value].error, None);
+        assert_eq!(cooked.nodes[&value].outputs[0].as_value(), Some(&Value::Float2([0.0; 2])));
 
         let image = cooked.image(pixel, 0).unwrap();
 
         assert_eq!(&image.get(0, 0, false)[..2], &[0.03125; 2]);
         assert_eq!(&image.get(15, 15, false)[..2], &[0.96875; 2]);
     }
+}
+
+#[test]
+fn graph_pixel_size_changes_the_filtered_image_and_round_trips_without_resizing() {
+    let mut package = materialcraft_engine::atomic_sample().unwrap();
+    let graph = &mut package.graphs[0];
+    graph.size = [6; 2];
+    graph.nodes.iter_mut().find(|node| node.def == "blur").unwrap().base.pixel_size_mode = ParameterInheritance::RelativeToParent;
+    let mut session = Session::new(package);
+    let filtered = |session: &mut Session| {
+        let id = session.graph().unwrap().nodes.iter().find(|node| node.def == "blur").unwrap().id;
+        let cooked = session.cook();
+        (cooked.nodes[&id].base.pixel_size, cooked.image(id, 0).unwrap().data().to_vec())
+    };
+    let parent_size = session.graph().unwrap().size_px();
+    let initial = filtered(&mut session);
+    let factor = [32.0, 0.5];
+    execute(&mut session, "graph.context", &json!({"pixelSize":factor,"pixelSizeMode":"relativeToParent"})).unwrap();
+
+    let altered = filtered(&mut session);
+    assert_eq!(altered.0, factor);
+    assert_ne!(altered.1, initial.1);
+    assert_eq!(session.graph().unwrap().size_px(), parent_size);
+
+    let bytes = write_sbs(&session.pkg).unwrap();
+    let mut reopened = Session::new(read_sbs(&bytes, "sampling.sbs", &|_| None).unwrap().pkg);
+    assert_eq!(reopened.graph().unwrap().pixel_size_mode, ParameterInheritance::RelativeToParent);
+    assert_eq!(filtered(&mut reopened), altered);
+    session.undo().unwrap();
+    assert_eq!(filtered(&mut session), initial);
 }
 
 #[test]
@@ -299,7 +355,14 @@ fn environment_errors_are_atomic_and_graph_context_is_undoable() {
         assert_eq!(session.environment, original_environment);
         assert_eq!(session.pkg, original_package);
     }
-    for parameters in [json!({"physicalSize": [1, 2]}), json!({"physicalSize": [-1, 2, 3]}), json!({"pixelRatio": 3}), json!({"tiling": [true]})] {
+    for parameters in [
+        json!({"physicalSize": [1, 2]}),
+        json!({"physicalSize": [-1, 2, 3]}),
+        json!({"pixelRatio": 3}),
+        json!({"pixelSize": [0.3, 1e100], "tiling": [true, false]}),
+        json!({"pixelSizeMode":"relativeToInput","pixelSize":[1,1]}),
+        json!({"tiling": [true]}),
+    ] {
         assert!(execute(&mut session, "graph.context", &parameters).is_err());
         assert_eq!(session.pkg, original_package);
     }
@@ -323,4 +386,26 @@ fn reusable_functions_cannot_author_context_that_belongs_to_their_caller() {
 
     assert!(error.to_string().contains("caller's evaluation context"));
     assert_eq!(session.pkg, original);
+}
+
+#[test]
+fn separate_graph_context_requests_have_separate_undo_steps() {
+    use materialcraft_engine::commands::execute_request;
+
+    let mut session = new_session();
+    let initial = session.graph().unwrap().physical_size;
+    let first = [initial[0] + 1.0, initial[1], initial[2]];
+    let second = [first[0] + 1.0, first[1], first[2]];
+
+    for size in [first, second] {
+        execute_request(&mut session, "graph.context", &json!({"physicalSize": size})).unwrap();
+
+        assert_eq!(session.graph().unwrap().physical_size, size);
+    }
+
+    for expected in [first, initial] {
+        execute_request(&mut session, "edit.undo", &json!({})).unwrap();
+
+        assert_eq!(session.graph().unwrap().physical_size, expected);
+    }
 }

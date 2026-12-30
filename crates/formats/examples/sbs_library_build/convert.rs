@@ -2,6 +2,15 @@ use super::{Result, converted_package::ConvertedPackage, layout, resources, xml,
 use roxmltree::Node;
 use std::collections::{BTreeMap, BTreeSet};
 
+// Use these terms only in descriptions. Input identifiers and labels stay verbatim
+fn weathering_description(id: &str) -> Option<(&'static str, &'static str)> {
+    match id {
+        "Substance_Normal_Intensity" => Some(("Normal map intensity", "Sets the strength of the generated normal map.")),
+        "Substance_AO_Intensity" => Some(("Ambient occlusion intensity", "Adjusts how much ambient occlusion is blended into the material.")),
+        _ => None,
+    }
+}
+
 fn presentation(node: Node<'_, '_>) -> bool {
     matches!(node.tag_name().name(), "GUILayout" | "GUIObjects" | "GUIName" | "desc")
         || (node.parent().is_some_and(|p| p.has_tag_name("attributes"))
@@ -52,6 +61,12 @@ pub fn semantics(document: &roxmltree::Document<'_>) -> String {
 
 fn description(owner: Node<'_, '_>) -> String {
     let identifier = xml::value(owner, "identifier").or_else(|| xml::value(owner, "name")).unwrap_or("value");
+    if owner.has_tag_name("paraminput")
+        && let Some((_, help)) = weathering_description(identifier)
+    {
+        return help.to_string();
+    }
+
     let name = xml::title(identifier);
     if matches!(owner.tag_name().name(), "graph" | "function") {
         let inputs: Vec<_> = xml::child(owner, "paraminputs")
@@ -59,6 +74,7 @@ fn description(owner: Node<'_, '_>) -> String {
             .flat_map(|n| n.children())
             .filter(Node::is_element)
             .filter_map(|n| xml::value(n, "identifier"))
+            .map(|id| weathering_description(id).map_or(id, |(name, _)| name))
             .collect();
         let outputs: Vec<_> = xml::child(owner, "graphOutputs")
             .into_iter()
@@ -98,10 +114,11 @@ pub fn package(text: &str, name: &str, identities: &BTreeMap<String, String>) ->
 
     let before = semantics(&document);
     let mut edits = Vec::new();
-    for tag in ["formatVersion", "updaterVersion"] {
+    let format_version = materialcraft_formats::sbs::output_format_version(xml::value(root, "formatVersion"));
+    for (tag, version) in [("formatVersion", format_version), ("updaterVersion", env!("CARGO_PKG_VERSION"))] {
         if xml::child(root, tag).is_none() {
             let offset = root.first_element_child().ok_or("package has no content")?.range().start;
-            edits.push(XmlEdit { range: offset..offset, replacement: xml::leaf(tag, env!("CARGO_PKG_VERSION")) });
+            edits.push(XmlEdit { range: offset..offset, replacement: xml::leaf(tag, version) });
         }
     }
 
@@ -137,7 +154,10 @@ pub fn package(text: &str, name: &str, identities: &BTreeMap<String, String>) ->
             "fileUID" if node.parent().is_some_and(|p| p.has_tag_name("package")) => {
                 xml::set(&mut edits, node, identities.get(name).ok_or("missing package identity")?);
             }
-            "formatVersion" | "updaterVersion" if node.parent().is_some_and(|p| p.has_tag_name("package")) => {
+            "formatVersion" if node.parent().is_some_and(|p| p.has_tag_name("package")) => {
+                xml::set(&mut edits, node, format_version);
+            }
+            "updaterVersion" if node.parent().is_some_and(|p| p.has_tag_name("package")) => {
                 xml::set(&mut edits, node, env!("CARGO_PKG_VERSION"));
             }
             "dependency" => {

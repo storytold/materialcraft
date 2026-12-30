@@ -12,6 +12,10 @@ fn function_session(kind: &str) -> (Session, FunctionGraphTarget) {
             execute(&mut session, "file.new", &json!({"kind": "function"})).unwrap();
             FunctionGraphTarget::Graph
         }
+        "value_processor" => {
+            let node = session.graph_mut().unwrap().add_node("value_processor", [0.0; 2]);
+            FunctionGraphTarget::Parameter { node, parameter: "function".into() }
+        }
         "pattern" => {
             let owner = NodeId(execute(&mut session, "graph.node.add", &json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap());
             let mut graph = PatternGraph::with_root(PatternNodeKind::Quadrant);
@@ -40,6 +44,159 @@ fn function_session(kind: &str) -> (Session, FunctionGraphTarget) {
     execute(&mut session, "graph.function.set", &json!({"target": target, "function": FunctionGraph::default()})).unwrap();
     session.reset_history();
     (session, target)
+}
+
+#[test]
+fn remove_unused_follows_function_evaluation_and_leaves_the_parent_graph_alone() {
+    for kind in ["graph", "parameter", "value_processor", "dynamic", "pattern"] {
+        let (mut session, target) = function_session(kind);
+        let mut function = FunctionGraph::default();
+        let name = Some(Value::Text("tone".into()));
+        let source = function.add_constant(Value::Float(0.5));
+        let set = function.add("set", &[source], name.clone());
+        let get = function.add("get_float1", &[], name.clone());
+        let output = function.add("sequence", &[set, get], None);
+        function.output = Some(output);
+        let expected = function.clone();
+        let disconnected = function.add("set", &[source], name);
+        function.add("neg", &[disconnected], None);
+        execute(&mut session, "graph.function.set", &json!({"target": target, "function": function})).unwrap();
+        let before = session.pkg.clone();
+        let selected = target.owner().unwrap_or(NodeId(u64::from(output)));
+        session.selection = vec![selected];
+        let parameters = if kind == "graph" {
+            session.selection.push(NodeId(u64::from(disconnected)));
+            json!({})
+        } else {
+            json!({"function": target})
+        };
+
+        let removed = execute(&mut session, "graph.removeUnused", &parameters).unwrap();
+
+        assert_eq!(removed, json!({"nodes": 0, "functionNodes": 2}), "{kind}");
+        assert_eq!(target.current(&session).unwrap(), &expected, "{kind}");
+        assert_eq!(session.selection, [selected]);
+        execute(&mut session, "graph.removeUnused", &parameters).unwrap();
+        session.undo().unwrap();
+
+        assert_eq!(session.pkg, before, "{kind}");
+    }
+}
+
+#[test]
+fn remove_unused_keeps_shared_fx_map_children_and_their_parameter_functions() {
+    let mut session = new_session();
+    let owner = session.graph_mut().unwrap().add_node("fx_map", [0.0; 2]);
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Switch);
+    let dot = pattern.add(PatternNodeKind::Dot).unwrap();
+    let child = pattern.add(PatternNodeKind::Quadrant).unwrap();
+    pattern.nodes[0].children = vec![Some(dot), Some(child)];
+    pattern.nodes[1].children[0] = Some(child);
+    let mut function = FunctionGraph::constant(Value::Float(1.0));
+    function.add_constant(Value::Float(0.5));
+    pattern.nodes[2].parameters.insert("patternrotation".into(), Value::Function(Box::new(function)));
+    let expected = pattern.clone();
+    pattern.add(PatternNodeKind::Iterate).unwrap();
+    pattern.nodes.last_mut().unwrap().children[0] = Some(child);
+    execute(&mut session, "graph.pattern.set", &json!({"id": owner, "pattern": pattern})).unwrap();
+    session.selection = vec![owner];
+    let before = session.pkg.clone();
+
+    let removed = execute(&mut session, "graph.removeUnused", &json!({"pattern": owner, "functions": true})).unwrap();
+
+    assert_eq!(removed, json!({"nodes": 1, "functionNodes": 0}));
+    assert_eq!(session.graph().unwrap().node(owner).unwrap().params["pattern"], Value::PatternGraph(Box::new(expected)));
+    assert_eq!(session.selection, [owner]);
+    session.undo().unwrap();
+
+    assert_eq!(session.pkg, before);
+}
+
+#[test]
+fn remove_unused_in_a_material_graph_only_cleans_functions_on_request() {
+    let mut session = new_session();
+    let graph = session.graph_mut().unwrap();
+    let output = graph.add_node("output", [0.0; 2]);
+    let source = graph.add_node("pixel_processor", [0.0; 2]);
+    graph.connect(source, "output", output, "input").unwrap();
+    graph.add_node("blur", [0.0; 2]);
+    let mut function = FunctionGraph::constant(Value::Float(0.5));
+    let expected = function.clone();
+    function.add_constant(Value::Float(1.0));
+    graph.node_mut(source).unwrap().params.insert("function".into(), Value::Function(Box::new(function.clone())));
+    let target = FunctionGraphTarget::Parameter { node: source, parameter: "function".into() };
+
+    let removed = execute(&mut session, "graph.removeUnused", &json!({})).unwrap();
+
+    assert_eq!(removed, json!({"nodes": 1, "functionNodes": 0}));
+    assert_eq!(target.current(&session).unwrap(), &function);
+
+    let removed = execute(&mut session, "graph.removeUnused", &json!({"functions": true})).unwrap();
+
+    assert_eq!(removed, json!({"nodes": 0, "functionNodes": 1}));
+    assert_eq!(target.current(&session).unwrap(), &expected);
+}
+
+#[test]
+fn recursive_cleanup_counts_only_functions_on_retained_nodes() {
+    let mut session = new_session();
+    let graph = session.graph_mut().unwrap();
+    graph.add_node("output", [0.0; 2]);
+    let discarded = graph.add_node("pixel_processor", [0.0; 2]);
+    let mut function = FunctionGraph::constant(Value::Float(0.5));
+    function.add_constant(Value::Float(1.0));
+    graph.node_mut(discarded).unwrap().params.insert("function".into(), Value::Function(Box::new(function)));
+
+    let removed = execute(&mut session, "graph.removeUnused", &json!({"functions": true})).unwrap();
+
+    assert!(session.graph().unwrap().node(discarded).is_err());
+    assert_eq!(removed, json!({"nodes": 1, "functionNodes": 0}));
+}
+
+#[test]
+fn remove_unused_without_a_function_output_or_pattern_root_preserves_work_and_history() {
+    let (mut session, target) = function_session("pattern");
+    let owner = target.owner().unwrap();
+    let mut function = FunctionGraph::default();
+    function.add_constant(Value::Float(1.0));
+    execute(&mut session, "graph.function.set", &json!({"target": target, "function": function})).unwrap();
+    let Some(Value::PatternGraph(pattern)) = session.graph_mut().unwrap().node_mut(owner).unwrap().params.get_mut("pattern") else { panic!("expected FX-Map") };
+    pattern.root = None;
+    let before = session.pkg.clone();
+    let history = session.history();
+
+    for parameters in [json!({"function": target}), json!({"pattern": owner})] {
+        let error = execute(&mut session, "graph.removeUnused", &parameters).unwrap_err();
+
+        assert!(error.to_string().contains("no output") || error.to_string().contains("no root"));
+        assert_eq!(session.pkg, before);
+        assert_eq!(session.history(), history);
+    }
+}
+
+#[test]
+fn cleanup_refuses_duplicate_ids_and_dangling_roots_without_mutating_the_graph() {
+    for duplicate in [true, false] {
+        let (mut session, target) = function_session("pattern");
+        let owner = target.owner().unwrap();
+        let Some(Value::PatternGraph(pattern)) = session.graph_mut().unwrap().node_mut(owner).unwrap().params.get_mut("pattern") else {
+            panic!("expected FX-Map")
+        };
+
+        if duplicate {
+            pattern.nodes.push(pattern.nodes[0].clone());
+        } else {
+            pattern.root = Some(u32::MAX);
+        }
+        let before = session.pkg.clone();
+        let history = session.history();
+
+        let error = execute(&mut session, "graph.removeUnused", &json!({"pattern":owner})).unwrap_err();
+
+        assert!(error.to_string().contains(if duplicate { "duplicate" } else { "missing root" }));
+        assert_eq!(session.pkg, before);
+        assert_eq!(session.history(), history);
+    }
 }
 
 #[test]
@@ -247,6 +404,18 @@ fn function_link_swap_rejects_cycles_and_invalid_selections_atomically() {
     assert_eq!(session.history(), history);
 }
 
+/// Guards the grid snap size in Function graphs (review on #347): an add snaps to `graph.grid.size`.
+#[test]
+fn function_nodes_snap_to_the_grid_size() {
+    for kind in ["graph", "parameter", "dynamic", "pattern"] {
+        let (mut session, target) = function_session(kind);
+        execute(&mut session, "graph.grid.size", &json!({"size": 10})).unwrap();
+        let edit = json!({"target": target, "edit": {"action": "add", "operation": "const_float1", "at": [44, -46], "snap": true}});
+        let id = execute(&mut session, "graph.function.edit", &edit).unwrap()["id"].as_u64().unwrap() as u32;
+        assert_eq!(target.current(&session).unwrap().node(id).unwrap().pos, [40.0, -50.0], "{kind}");
+    }
+}
+
 #[test]
 fn creation_and_connections_use_the_same_rules_for_every_function_target() {
     for kind in ["graph", "parameter", "dynamic", "pattern"] {
@@ -426,6 +595,7 @@ fn pattern_value_gestures_and_invalid_connections_are_atomic() {
         )
         .unwrap();
     }
+
     assert_eq!(session.history().len(), 1);
     execute(&mut session, "edit.finish", &json!({})).unwrap();
     execute(
@@ -438,6 +608,14 @@ fn pattern_value_gestures_and_invalid_connections_are_atomic() {
     let before = session.pkg.clone();
     assert!(execute(&mut session, "graph.pattern.edit", &json!({"id": owner, "edit": {"action": "connect", "parent": id, "slot": 0, "child": id}})).is_err());
     assert_eq!(session.pkg, before);
+    let history = session.history();
+    for port in [json!({"direction": "input", "node": u32::MAX}), json!({"direction": "output", "node": id, "slot": 99})] {
+        let edit = json!({"action": "add", "kind": "markov2", "at": [0, 0], "connect": port});
+        assert!(execute(&mut session, "graph.pattern.edit", &json!({"id": owner, "edit": edit})).is_err());
+        assert_eq!(session.pkg, before);
+        assert_eq!(session.history(), history);
+    }
+
     assert!(execute(&mut session, "graph.function.edit", &json!({"target": {"kind": "pattern", "owner": owner, "node": id, "parameter": "absent"}, "edit": {"action": "add", "operation": "mul", "at": [0, 0]}})).is_err());
     assert_eq!(session.pkg, before);
 }
@@ -475,7 +653,7 @@ fn selection_commands_work_without_a_ui_for_every_function_target() {
 }
 
 #[test]
-fn rejected_function_duplicate_preserves_document_selection_clipboard_and_history() {
+fn large_function_duplicate_undo_and_rejected_paste_preserve_the_document_and_history() {
     let (mut session, target) = function_session("graph");
     let mut graph = FunctionGraph::default();
     for _ in 0..2049 {
@@ -487,8 +665,17 @@ fn rejected_function_duplicate_preserves_document_selection_clipboard_and_histor
     let before = session.pkg.clone();
     let selection = session.selection.clone();
     let clipboard = serde_json::to_value(&session.embedded_clipboard).unwrap();
+    execute(&mut session, "edit.duplicate", &json!({})).unwrap();
+    assert_eq!(target.current(&session).unwrap().nodes.len(), 2 * selection.len());
+    assert_eq!(serde_json::to_value(&session.embedded_clipboard).unwrap(), clipboard);
+    execute(&mut session, "edit.undo", &json!({})).unwrap();
+    assert_eq!(session.pkg, before);
+    execute(&mut session, "edit.selectAll", &json!({})).unwrap();
+    let Some(materialcraft_engine::EmbeddedClipboard::Function { nodes, .. }) = &mut session.embedded_clipboard else { panic!("expected function clipboard") };
+    nodes[1].id = nodes[0].id;
+    let clipboard = serde_json::to_value(&session.embedded_clipboard).unwrap();
     let history = session.history();
-    assert!(execute(&mut session, "edit.duplicate", &json!({})).is_err());
+    assert!(execute(&mut session, "edit.paste", &json!({})).is_err());
     assert_eq!(session.pkg, before);
     assert_eq!(session.selection, selection);
     assert_eq!(serde_json::to_value(&session.embedded_clipboard).unwrap(), clipboard);
@@ -625,7 +812,7 @@ fn library_samplers_read_image_inputs_in_both_processors() {
         for sampler in ["samplelum", "samplecol"] {
             let mut session = new_session();
             session.graph_mut().unwrap().format = materialcraft_engine::core::OutputFormat::F32;
-            session.preview_size = Some(16);
+            session.graph_mut().unwrap().size = [4; 2];
             let color = [0.25, 0.5, 0.75, 1.0];
             let image = NodeId(
                 execute(&mut session, "graph.node.add", &json!({"def": "uniform", "params": {"color_mode": true, "color": color}})).unwrap()["id"]
@@ -648,14 +835,73 @@ fn library_samplers_read_image_inputs_in_both_processors() {
             session.cook();
 
             if definition == "value_processor" {
-                let expected = if sampler == "samplecol" { Value::Float4(color) } else { Value::Float(color[0]) };
+                let expected = if sampler == "samplecol" { Value::Float4(color) } else { Value::Float(0.5) };
 
                 assert_eq!(session.cooked.value(owner, 0), Some(&expected));
             } else {
-                let expected = if sampler == "samplecol" { color } else { [color[0], color[0], color[0], 1.0] };
+                let expected = if sampler == "samplecol" { color } else { [0.5, 0.5, 0.5, 1.0] };
 
                 assert_eq!(session.cooked.image(owner, 0).unwrap().get(0, 0, false), expected);
             }
         }
     }
+}
+
+#[test]
+fn a_stale_node_in_a_mixed_delete_preserves_the_wire_and_undo_history() {
+    let mut session = new_session();
+    let a = execute(&mut session, "graph.node.add", &json!({"def": "uniform"})).unwrap()["id"].clone();
+    let b = execute(&mut session, "graph.node.add", &json!({"def": "blur"})).unwrap()["id"].clone();
+    execute(&mut session, "graph.connect", &json!({"from": a, "to": b})).unwrap();
+    let before = session.pkg.clone();
+    let history = session.history();
+    for ids in [json!([u64::MAX]), json!(["invalid"])] {
+        assert!(execute(&mut session, "edit.delete", &json!({"ids": ids, "wires": [{"to": b, "toPort": "input"}]})).is_err());
+        assert_eq!(session.pkg, before);
+        assert_eq!(session.history(), history);
+    }
+}
+
+#[test]
+fn inspection_reports_unwired_sampler_slots_without_counting_background_or_value_ports() {
+    for (kind, slot) in [("pattern", "pattern2"), ("pixel_processor", "input2"), ("value_processor", "input2")] {
+        let (mut session, target) = function_session(kind);
+        let owner = target.owner().unwrap();
+        let mut function = FunctionGraph::constant(Value::Float(0.5));
+        function.add("samplelum", &[], Some(Value::Int2([2, 0])));
+        execute(&mut session, "graph.function.set", &json!({"target":target, "function":function})).unwrap();
+        let graph = session.graph_mut().unwrap();
+        let source = graph.add_node("uniform", [0.0; 2]);
+        graph.node_mut(owner).unwrap().input_values.insert("weight".into(), materialcraft_engine::core::ValueType::Float);
+        if kind == "pattern" {
+            graph.connect(source, "output", owner, "background").unwrap();
+        }
+
+        let warnings = |session: &Session| materialcraft_engine::inspect::session(session, None)["graph"]["functionWarnings"].to_string();
+        let disconnected = warnings(&session);
+        session.graph_mut().unwrap().connect(source, "output", owner, slot).unwrap();
+        let connected = warnings(&session);
+
+        assert!(disconnected.contains("Image input 2"), "{kind}: {disconnected}");
+        assert!(!connected.contains("Image input 2"), "{kind}: {connected}");
+    }
+}
+
+#[test]
+fn invalid_retained_function_rolls_back_material_cleanup() {
+    let mut session = new_session();
+    let graph = session.graph_mut().unwrap();
+    let output = graph.add_node("output", [0.0; 2]);
+    graph.add_node("blur", [0.0; 2]);
+    let mut function = FunctionGraph::constant(Value::Float(0.5));
+    function.output = Some(u32::MAX);
+    graph.node_mut(output).unwrap().functions.insert("test".into(), function);
+    let original = session.pkg.clone();
+    let history = session.history();
+
+    let error = execute(&mut session, "graph.removeUnused", &json!({"functions":true})).unwrap_err();
+
+    assert!(error.to_string().contains("invalid function output"));
+    assert_eq!(session.pkg, original);
+    assert_eq!(session.history(), history);
 }

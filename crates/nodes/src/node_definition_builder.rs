@@ -16,6 +16,7 @@ pub(crate) fn node(id: &'static str, label: &'static str, category: &'static str
         description: "",
         inputs: Vec::new(),
         primary_input: None,
+        bypass_input: None,
         outputs: Vec::new(),
         params: Vec::new(),
         generator: false,
@@ -46,6 +47,11 @@ impl NodeDefinitionBuilder {
     }
 
     pub fn primary_input(mut self, identifier: &'static str) -> Self {
+        self.0.bypass_input = Some(identifier);
+        self.inherit_from(identifier)
+    }
+
+    pub fn inherit_from(mut self, identifier: &'static str) -> Self {
         self.0.primary_input = Some(identifier);
         self
     }
@@ -78,12 +84,44 @@ impl NodeDefinitionBuilder {
     pub fn any_out(self) -> NodeDefinitionBuilder {
         self.output("output", "Output", PortKind::Any)
     }
+
     fn push(mut self, id: &'static str, label: &'static str, default: Value, min: f32, max: f32) -> NodeDefinitionBuilder {
-        self.0.params.push(ParameterDefinition { id, label, default, min, max, options: &[], group: "", angle: false, resource: false });
+        let margin = crate::parameter::HARD_SPAN * (max - min);
+        let numeric_bounds = (min - margin, max + margin);
+        self.0.params.push(ParameterDefinition {
+            id,
+            label,
+            default,
+            min,
+            max,
+            numeric_bounds,
+            modes: None,
+            options: &[],
+            group: "",
+            angle: false,
+            resource: false,
+        });
         self
     }
+
     fn last(&mut self) -> Option<&mut ParameterDefinition> {
         self.0.params.last_mut()
+    }
+
+    /// Change the initial slider track independently of the engine's accepted value range.
+    pub fn slider_range(mut self, min: f32, max: f32) -> Self {
+        if let Some(parameter) = self.last() {
+            parameter.min = min;
+            parameter.max = max;
+        }
+        self
+    }
+
+    pub fn modes(mut self, choices: [&'static str; 2]) -> Self {
+        if let Some(parameter) = self.last() {
+            parameter.modes = Some(choices);
+        }
+        self
     }
 
     pub fn float(self, id: &'static str, label: &'static str, d: f32, min: f32, max: f32) -> NodeDefinitionBuilder {

@@ -1,156 +1,249 @@
 //! Help ▸ Home screen, also shown at startup: start a graph from a template, open a package or a
 //! recent one, and find the tutorials, documentation and community
 
-use egui::{RichText, Ui, vec2};
-use egui_phosphor::regular as icon;
+use craft_theme::Variant;
+use craft_ui::buttons::{Button, Link};
+use craft_ui::contract::{Bind, Gap, Props as _, RowAlign, Scroll, Show as _, ShowContainer as _, Sizing};
+use craft_ui::dialog::Dialog;
+use craft_ui::display::{Shade, Text};
+use craft_ui::layout_components::{Row, Stack};
+use craft_ui::primitives::HAlign;
+use craft_ui::runtime::commands::{self, CommandRef, FireSource};
+use craft_ui::runtime::env::Env;
+use craft_ui::shell::StartAction;
+use craft_ui::style::{TypeRole, rgba_color};
+use egui::{Rect, Ui, vec2};
 
 use crate::MaterialCraftApp;
+use crate::appearance::dialog;
 use crate::i18n::tr;
-use crate::shell::modality::Modality;
-use crate::template_card::{CARD_SIZE, TemplateCard};
-use crate::theme::Tokens;
+use crate::template_card::TemplateCard;
 
-const WINDOW_SIZE: egui::Vec2 = vec2(1000.0, 620.0);
-const RAIL_WIDTH: f32 = 220.0;
-const CARD_GAP: f32 = 14.0;
-const RAIL_PADDING: f32 = 12.0;
-const STARTUP_BAR_HEIGHT: f32 = 32.0;
 /// The links down the left side, under their headings: (heading, [(label, Help menu id)])
 const LINKS: [(&str, &[(&str, &str)]); 2] = [
     ("Learn", &[("Tutorials", "ui.help.tutorials"), ("Documentation", "ui.help.docs"), ("What's new", "ui.help.news")]),
     ("Community", &[("Community (Discord)", "ui.help.discord"), ("Report a bug", "ui.help.bug"), ("All Craft apps", "ui.help.apps")]),
 ];
 
-pub(crate) fn show(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-    let size = crate::windows::dialog_size(ctx, WINDOW_SIZE);
-    let mut open = true;
-    crate::windows::modal(ctx, "home", tr("Home"), &mut open, size, |ui| {
-        ui.set_min_size(size);
-        let whole = ui.available_rect_before_wrap();
-        let rail = egui::Rect::from_min_max(whole.min, egui::pos2(whole.left() + RAIL_WIDTH.min(size.x * 0.4), whole.bottom()));
-        let content = egui::Rect::from_min_max(egui::pos2(rail.right() + 24.0, whole.top()), whole.max);
+/// Home is modeless. Only a package or graph action closes the window.
+pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let mut open = app.ui.windows.home;
+    let mut startup = app.ui.prefs.show_home;
+    let room = dialog::room(ui);
+    let shown = Dialog::new(tr("Home"))
+        .id_salt("home")
+        .modeless()
+        .resizable(true)
+        .overlay(|overlay| overlay.body_scroll(false).min_size(vec2(460.0, 320.0).min(room)).size(vec2(880.0, 540.0).min(room)))
+        .opened(Bind::bound(&mut open))
+        .footer(|ui, cx| {
+            dialog::actions::inset(ui, cx.dialog().rect, |ui| {
+                Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
+                    crate::toolbar::checkbox::bound(ui, tr("Show at startup"), &mut startup);
+                });
+            });
+        })
+        .show(ui, |ui, _| {
+            if ui.is_sizing_pass() || craft_ui::runtime::measure::active(ui.ctx()) {
+                return None;
+            }
 
-        let mut rail_ui = ui.new_child(egui::UiBuilder::new().max_rect(rail.with_max_y(rail.bottom() - STARTUP_BAR_HEIGHT)));
-        egui::ScrollArea::vertical().id_salt("home-links").auto_shrink([false, false]).show(&mut rail_ui, |ui| left_rail(app, ui));
-        let checkbox = rail.with_min_y(rail.bottom() - STARTUP_BAR_HEIGHT).with_min_x(rail.left() + RAIL_PADDING);
-        ui.new_child(egui::UiBuilder::new().max_rect(checkbox)).checkbox(&mut app.ui.prefs.show_home, tr("Show at startup"));
+            let body = ui.available_rect_before_wrap();
+            let env = Env::of(ui);
+            let tokens = &env.tokens;
+            let edge = tokens.stroke.thin;
+            let inset = tokens.space.gap.section;
+            let split = body.left() + (body.width() * 0.36).min(184.0);
+            let rail = dialog::rail(&env, body, split, true);
+            let painter = ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(rail.intersect(ui.ctx().content_rect()));
+            painter.rect_filled(rail, 0, rgba_color(tokens.color.surface.canvas));
+            painter.rect_filled(rail.with_min_x(split - edge), 0, crate::appearance::panel_divider(&env));
 
-        let mut content_ui = ui.new_child(egui::UiBuilder::new().max_rect(content));
-        egui::ScrollArea::vertical().id_salt("home-content").auto_shrink([false, false]).show(&mut content_ui, |ui| start(app, ui));
+            // Keep both scroll areas and the footer independent when the window is shortened
+            let pane = dialog::pane(&env, body);
+            let left = pane.with_max_x(split - inset);
+            let right = pane.with_min_x(split + inset);
+            let mut action = None;
+            scroll_pane(ui, left, "home-rail", |ui| rail_actions(ui, &mut action));
+            scroll_pane(ui, right, "home-page", |ui| page(ui, app, &mut action));
+            dialog::footer_rule(ui, body);
+            action
+        });
 
-        ui.advance_cursor_after_rect(whole);
-    });
-    if !open {
-        app.ui.windows.home = false;
+    app.ui.windows.home = open;
+    app.ui.prefs.show_home = startup;
+    if let Some(action) = shown.inner.flatten() {
+        run_action(app, ui.ctx(), action);
     }
 }
 
-/// The app's name, the two ways to begin, the links and the startup switch
-fn left_rail(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let tokens = Tokens::get(ui.ctx());
-    let modality = Modality::capture(app, ui.ctx());
-    ui.painter().rect_filled(ui.max_rect(), 6.0, tokens.row);
-    ui.add_space(RAIL_PADDING);
-
-    ui.horizontal(|ui| {
-        ui.add_space(RAIL_PADDING);
-        ui.vertical(|ui| {
-            ui.label(RichText::new("MaterialCraft").size(22.0).strong().color(tokens.accent));
-            ui.label(RichText::new(format!("{} {}", tr("Version"), materialcraft_engine::VERSION)).small().color(tokens.text_dim));
-            ui.add_space(16.0);
-
-            let width = (ui.available_width() - RAIL_PADDING).max(0.0);
-            let new_graph = crate::widgets::primary_button(ui, &format!("{}  {}", icon::FILE_PLUS, tr("New graph...")));
-            if ui.add_enabled_ui(!modality.is_blocked(), |ui| ui.add_sized([width, 30.0], new_graph)).inner.clicked() {
-                app.ui.windows.home = false;
-                crate::new_graph_dialog::open(app, materialcraft_engine::core::GraphKind::Material);
-            }
-            let open_package = egui::Button::new(format!("{}  {}", icon::FOLDER_OPEN, tr("Open package...")));
-            if ui.add_enabled_ui(modality.allows("file.open"), |ui| ui.add_sized([width, 30.0], open_package)).inner.clicked() {
-                app.ui.windows.home = false;
-                crate::menus::invoke(app, ui.ctx(), "file.open");
-            }
-
-            for (heading, links) in LINKS {
-                ui.add_space(18.0);
-                ui.label(RichText::new(tr(heading).to_uppercase()).small().strong().color(tokens.text_dim));
-                for (label, id) in links {
-                    if let Some(url) = crate::help_links::url(id) {
-                        ui.hyperlink_to(tr(label), url);
-                    }
-                }
-            }
-        });
+fn scroll_pane(ui: &mut Ui, area: Rect, id: &'static str, mut contents: impl FnMut(&mut Ui)) {
+    Stack::new().fill().scroll(Scroll::vertical()).id_salt(id).show_at(ui, area, |ui, _| {
+        // Keep the padding between the scrollbar and the contents, even on narrow screens
+        dialog::inset_sides().show(ui, |ui, _| contents(ui));
     });
 }
 
-/// The welcome, the template cards and the recent packages
-fn start(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let tokens = Tokens::get(ui.ctx());
-    let free = !Modality::capture(app, ui.ctx()).is_blocked();
-    ui.label(RichText::new(tr("Welcome to MaterialCraft")).size(20.0).strong().color(tokens.text_strong));
-    ui.label(
-        RichText::new(tr("Build tileable materials from noises, patterns and filters, see them live in 2D and 3D, and export the maps for any engine."))
-            .color(tokens.text_dim),
-    );
-    ui.add_space(14.0);
+fn heading(ui: &mut Ui, label: &'static str, role: TypeRole) {
+    let text = Text::new(tr(label)).role(role).show(ui);
+    ui.ctx().accesskit_node_builder(text.id, |node| node.set_role(egui::accesskit::Role::Heading));
+}
 
-    ui.label(RichText::new(tr("Start from a template")).size(15.0).strong());
-    ui.add_space(6.0);
-    let cards = crate::template_card::cards();
-    let columns = ((ui.available_width() + CARD_GAP) / (CARD_SIZE.x + CARD_GAP)).floor().max(1.0) as usize;
-    for row in cards.chunks(columns) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = CARD_GAP;
-            if !free {
-                ui.disable();
-            }
-            for card in row {
-                let preview = crate::windows::template_preview(app, ui.ctx(), card.id);
-                if crate::template_card::show(ui, card, false, preview).clicked() && free {
-                    begin_with(app, card);
+fn rail_actions(ui: &mut Ui, action: &mut Option<StartAction>) {
+    dialog::fields().fill_width().show(ui, |ui, _| {
+        if Button::new(tr("New Graph...")).variant(Variant::PRIMARY).sizing(Sizing::FillWidth).show(ui).clicked() {
+            *action = Some(StartAction::New);
+        }
+        if Button::new(tr("Open Package...")).variant(Variant::SECONDARY).sizing(Sizing::FillWidth).show(ui).clicked() {
+            *action = Some(StartAction::Open);
+        }
+    });
+    for (title, links) in LINKS {
+        dialog::separator(ui);
+        Stack::new().fill_width().gap(Gap::None).show(ui, |ui, _| {
+            heading(ui, title, TypeRole::BodyStrong);
+            for &(label, id) in links {
+                let button = Button::new(tr(label)).variant(Variant::GHOST).align(HAlign::Start).sizing(Sizing::FillWidth);
+                if button.show(ui).clicked() {
+                    let _ = commands::fire(ui.ctx(), CommandRef::new(id), FireSource::Pointer);
                 }
             }
         });
-        ui.add_space(CARD_GAP);
+    }
+}
+
+fn page(ui: &mut Ui, app: &MaterialCraftApp, action: &mut Option<StartAction>) {
+    let header = || Row::new().fill_width().wrap(true).align(RowAlign::SpaceBetween);
+    dialog::fields().fill_width().show(ui, |ui, _| {
+        header().show(ui, |ui, _| {
+            heading(ui, "Welcome to MaterialCraft", TypeRole::Heading);
+            Text::new(format!("{} {}", tr("Version"), materialcraft_engine::VERSION)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+        });
+        Text::new(tr("Build tileable materials, preview them in 2D and 3D, and export maps for your engine.")).shade(Shade::Muted).show(ui);
+    });
+    dialog::separator(ui);
+    header().show(ui, |ui, _| {
+        heading(ui, "Start from a template", TypeRole::BodyStrong);
+        if Link::new(tr("Browse all templates")).show(ui).clicked() {
+            *action = Some(StartAction::MoreTemplates);
+        }
+    });
+    if let Some(id) = crate::template_card::show(ui, &app.thumbs) {
+        *action = Some(StartAction::UseTemplate(id));
     }
 
-    ui.add_space(6.0);
-    ui.label(RichText::new(tr("Recent packages")).size(15.0).strong());
-    recent(app, ui);
+    // Browser packages have no path that can be reopened
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use craft_ui::contract::{ActivateOn, CollectionEvent, SelectMode, ShowCollection as _};
+        use craft_ui::list::{List, ListRow};
+
+        dialog::separator(ui);
+        heading(ui, "Recent packages", TypeRole::BodyStrong);
+        if app.ui.recent.is_empty() {
+            Text::new(tr("No recent packages")).shade(Shade::Muted).show(ui);
+            return;
+        }
+
+        let source = craft_behavior::keyed(&app.ui.recent, |path| path.clone());
+        let list = List::new(tr("Recent packages")).natural_height(true).select(SelectMode::Single).activate(ActivateOn::Click);
+        let out = list.show_items(ui, &source, &mut |path, _| {
+            let folder = std::path::Path::new(path).parent().map_or_else(String::new, |p| p.to_string_lossy().into_owned());
+            ListRow::new(file_name(path)).detail(folder).detail_after().tooltip(path.clone())
+        });
+        for event in out.events {
+            if let CollectionEvent::Activate(path) = event {
+                *action = Some(StartAction::OpenRecent(path.into()));
+            }
+        }
+    }
+}
+
+/// Run what the user did on the start screen. A recent package or a template waits while a file dialog is open, and
+/// Home stays open then; the start screen reads no command state, so its cards look enabled.
+fn run_action(app: &mut MaterialCraftApp, ctx: &egui::Context, action: StartAction) {
+    let waits = crate::native_dialogs::pending(app);
+    match action {
+        StartAction::New | StartAction::MoreTemplates => {
+            app.ui.windows.home = false;
+            crate::new_graph_dialog::open(app, materialcraft_engine::core::GraphKind::Material);
+        }
+        StartAction::Open => {
+            app.ui.windows.home = false;
+            crate::menus::invoke(app, ctx, "file.open");
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        StartAction::OpenRecent(path) if !waits => {
+            crate::windows::open_path(app, &path.to_string_lossy());
+            app.ui.windows.home = false;
+        }
+        StartAction::UseTemplate(id) if !waits => {
+            if let Some(card) = materialcraft_engine::samples::starter(&id) {
+                begin_with(app, card);
+            }
+        }
+        // Home offers no actions for pinned folders or removing files
+        _ => {}
+    }
 }
 
 /// A card opens the New graph dialog with its template chosen
 fn begin_with(app: &mut MaterialCraftApp, card: &TemplateCard) {
     app.ui.windows.home = false;
-    crate::new_graph_dialog::open(app, card.kind);
-    app.ui.new_graph_template = card.id.to_string();
+    crate::new_graph_dialog::open_with(app, card);
 }
 
-/// The recently opened packages, newest first: the file's name, then where it is
-fn recent(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let tokens = Tokens::get(ui.ctx());
-    if app.ui.recent.is_empty() {
-        ui.label(RichText::new(tr("No recent packages")).color(tokens.text_dim));
-        return;
+/// The name a recent package is listed by: its file name, else the whole path
+#[cfg(not(target_arch = "wasm32"))]
+fn file_name(path: &str) -> String {
+    std::path::Path::new(path).file_name().map_or_else(|| path.to_owned(), |name| name.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use crate::{MaterialCraftApp, UiState};
+
+    fn home(recent: &[&str]) -> Harness<'static, MaterialCraftApp> {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+        app.ui.recent = recent.iter().map(|path| (*path).to_owned()).collect();
+        app.ui.windows.home = true;
+        let mut harness = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+            app
+        });
+        harness.run_steps(6);
+        harness
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let free = !Modality::capture(app, ui.ctx()).is_blocked();
-        let mut selected = None;
-        for path in &app.ui.recent {
-            let file = std::path::Path::new(path).file_name().map_or_else(|| std::borrow::Cow::Borrowed(path.as_str()), |name| name.to_string_lossy());
-            let text = egui::text::LayoutJob::simple_singleline(format!("{}  {file}", icon::PACKAGE), egui::FontId::proportional(13.0), tokens.text);
-            let row = ui.add_enabled(free, egui::Button::new(text).frame_when_inactive(false)).on_hover_text(path.as_str());
-            ui.label(RichText::new(path.as_str()).small().color(tokens.text_dim));
-            if row.clicked() {
-                selected = Some(path.clone());
-            }
+    /// Home lists each recent package by its file name, inside the window, with Show at startup below.
+    #[test]
+    fn recent_packages_and_show_at_startup_are_in_view() {
+        let harness = home(&["/tmp/a.sbs", "/projects/Materials/brick wall variations final.sbs"]);
+        let window = harness.query_all_by_label("Home").map(|node| node.rect()).max_by(|a, b| a.area().total_cmp(&b.area())).expect("the Home window");
+        for name in ["a.sbs", "brick wall variations final.sbs", "Show at startup"] {
+            let found = harness.query_all_by_label_contains(name).next().unwrap_or_else(|| panic!("{name} is listed"));
+            let rect = found.rect();
+            assert!(rect.height() > 1.0 && window.contains_rect(rect), "{name} shows inside the window: {rect:?}");
         }
-        if let Some(path) = selected {
-            crate::windows::open_path(app, &path);
-            app.ui.windows.home = false;
-        }
+    }
+
+    #[test]
+    fn home_chooses_a_starter_with_the_keyboard() {
+        let mut h = home(&[]);
+        let first = h.get_by_role_and_label(egui::accesskit::Role::ListBox, "Templates");
+        first.focus();
+        h.run_steps(3);
+        h.key_press(egui::Key::Home);
+        h.run_steps(3);
+        h.key_press(egui::Key::ArrowRight);
+        h.run_steps(3);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(5);
+
+        assert!(!h.state().ui.windows.home && h.state().ui.windows.new_graph);
+        assert_eq!(h.state().ui.new_graph_template, "layered_direction");
     }
 }

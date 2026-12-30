@@ -39,17 +39,54 @@ fn flat_package_inventory_enforces_the_total_file_limit() {
 }
 
 #[test]
-fn conversion_starts_both_versions_at_the_workspace_release() {
-    let saved = materialcraft_formats::sbs::write_sbs(&materialcraft_core::Package::new("Version check")).unwrap();
-    let saved = xml::parse(std::str::from_utf8(&saved).unwrap()).unwrap();
-    let expected = xml::value(saved.root_element(), "updaterVersion").unwrap();
-    for source in [PACKAGE.to_string(), PACKAGE.replacen("<content>", "<updaterVersion v=\"1.1.0.202502\"/><content>", 1)] {
+fn conversion_preserves_the_schema_and_records_the_saving_release() {
+    for (source, schema) in [
+        (PACKAGE.to_string(), "1.1.0.202502"),
+        (PACKAGE.replacen("<content>", "<updaterVersion v=\"0.1.3\"/><content>", 1), "1.1.0.202502"),
+        (PACKAGE.replace("<formatVersion v=\"1.1.0.202502\"/>", ""), "1.1.0.202401"),
+        (PACKAGE.replace("1.1.0.202502", "0.1.3"), "1.1.0.202401"),
+    ] {
         let converted = convert::package(&source, "example.sbs", &identities("example.sbs")).unwrap();
         let converted = xml::parse(&converted.xml).unwrap();
 
-        assert_eq!(xml::value(converted.root_element(), "updaterVersion"), Some(expected));
-        assert_eq!(xml::value(converted.root_element(), "formatVersion"), Some(expected));
+        assert_eq!(xml::value(converted.root_element(), "updaterVersion"), Some(env!("CARGO_PKG_VERSION")));
+        assert_eq!(xml::value(converted.root_element(), "formatVersion"), Some(schema));
+        assert_eq!(converted.root_element().children().filter(|n| n.has_tag_name("formatVersion")).count(), 1);
         assert_eq!(converted.root_element().children().filter(|n| n.has_tag_name("updaterVersion")).count(), 1);
+    }
+}
+
+#[test]
+fn library_descriptions_preserve_input_labels_references_and_graph_options() {
+    let source = r#"<package><content><graph><identifier v="weather"/>
+    <options>
+    <option><name v="exportOutputsDialogState"/><value v="private-destination"/></option>
+    <option><name v="export/fromGraph/destination"/><value v="local-directory"/></option>
+    <option><name v="export/fromGraph/extension"/><value v="png"/></option>
+    <option><name v="defaultParentSize"/><value v="8x9"/></option>
+    </options>
+    <attributes/><paraminputs>
+    <paraminput><identifier v="Substance_Normal_Intensity"/><attributes><label v="Legacy label"/></attributes></paraminput>
+    <paraminput><identifier v="Substance_AO_Intensity"/><attributes><label v="Original AO"/></attributes></paraminput>
+    <paraminput><identifier v="custom"/><attributes><label v="My preserved label"/></attributes></paraminput>
+    </paraminputs><parameters><parameter><name v="source"/><paramValue><constantValueString v="Substance_Normal_Intensity"/></paramValue></parameter></parameters>
+    </graph></content></package>"#;
+
+    let result = convert::package(source, "example.sbs", &identities("example.sbs")).unwrap();
+    let doc = xml::parse(&result.xml).unwrap();
+
+    let original = xml::parse(source).unwrap();
+    let options = original.descendants().find(|n| n.has_tag_name("options")).unwrap();
+    assert!(result.xml.contains(&source[options.range()]));
+    let inputs = doc.descendants().filter(|n| n.has_tag_name("paraminput")).map(|input| {
+        let attributes = xml::child(input, "attributes").unwrap();
+        (xml::value(input, "identifier").unwrap(), xml::value(attributes, "label").unwrap())
+    });
+    assert!(inputs.eq([("Substance_Normal_Intensity", "Legacy label"), ("Substance_AO_Intensity", "Original AO"), ("custom", "My preserved label")]));
+    let reference = doc.descendants().find(|n| n.has_tag_name("constantValueString")).unwrap();
+    assert_eq!(reference.attribute("v"), Some("Substance_Normal_Intensity"));
+    for attrs in doc.descendants().filter(|n| n.has_tag_name("attributes")) {
+        assert!(!xml::value(attrs, "description").unwrap().contains("Substance"));
     }
 }
 
