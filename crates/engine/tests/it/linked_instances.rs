@@ -1024,7 +1024,7 @@ fn incomplete_archive_opens_with_a_warning_and_keeps_the_wired_instance_disconne
 }
 
 #[test]
-fn older_link_loads_quietly_and_is_upgraded_only_when_saved_separately() {
+fn older_link_keeps_its_first_version_and_updates_only_when_saved_separately() {
     let directory = tempfile::tempdir().unwrap();
     let linked = directory.path().join("source.sbs");
     let caller = directory.path().join("caller.sbs");
@@ -1038,8 +1038,8 @@ fn older_link_loads_quietly_and_is_upgraded_only_when_saved_separately() {
     session.graph_mut().unwrap().size = [4; 2];
     execute(&mut session, "graph.instance.add", &json!({"document": 0, "graph": "Source"})).unwrap();
     execute(&mut session, "file.save", &json!({})).unwrap();
-    let schema = formats::sbs::output_format_version(None);
-    let old = std::fs::read_to_string(&linked).unwrap().replacen(schema, "0.1.3", 1);
+    let current = std::fs::read_to_string(&linked).unwrap();
+    let old = current.replacen(materialcraft_engine::VERSION, "0.1.3", 2);
     std::fs::write(&linked, &old).unwrap();
     let mut denied = Session::new(Package::new("Initial"));
     file_cmds::open_bytes_scoped(&mut denied, &std::fs::read(&caller).unwrap(), caller.to_str().unwrap(), &|_| None).unwrap();
@@ -1081,6 +1081,8 @@ fn older_link_loads_quietly_and_is_upgraded_only_when_saved_separately() {
 
     file_cmds::open_file(&mut loaded, linked.to_str().unwrap()).unwrap();
     execute(&mut loaded, "file.save", &json!({})).unwrap();
+    let saved = std::fs::read_to_string(&linked).unwrap();
+    assert!(saved.contains(&format!(r#"<updaterVersion v="{}""#, materialcraft_engine::VERSION)));
     loaded.activate_document(caller_id).unwrap();
 
     assert!(loaded.load_warnings.is_empty());
@@ -1093,7 +1095,7 @@ fn older_link_loads_quietly_and_is_upgraded_only_when_saved_separately() {
 
     assert_eq!(std::fs::read(&caller).unwrap(), before);
     assert!(migrated.load_warnings.is_empty(), "{:?}", migrated.load_warnings);
-    assert_eq!(migrated.pkg.dependencies[&linked_key].format_version.as_deref(), Some(schema));
+    assert_eq!(migrated.pkg.dependencies[&linked_key].format_version.as_deref(), Some("0.1.3"));
 
     let instance = migrated.graph().unwrap().nodes.iter().find(|node| node.def == "graph_instance").unwrap().id;
     let original = [0.25, 0.5, 0.75, 1.0];
@@ -1108,24 +1110,25 @@ fn older_link_loads_quietly_and_is_upgraded_only_when_saved_separately() {
 }
 
 #[test]
-fn undo_in_active_and_inactive_documents_preserves_the_saved_schema() {
+fn undo_in_active_and_inactive_documents_preserves_the_first_save_version() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("source.sbs");
-    let schema = formats::sbs::output_format_version(None);
     let (mut package, id) = source();
-    package.format_version = Some("0.1.3".into());
-    for inactive in [false, true] {
-        let mut session = Session::new(package.clone());
-        execute(&mut session, "graph.node.param", &json!({"id": id, "param": "color", "value": [0.2, 0.3, 0.4, 1.0]})).unwrap();
-        execute(&mut session, "file.save", &json!({"path":file})).unwrap();
-        if inactive {
-            open(&mut session, &package, dir.path().join("other.sbs").to_str().unwrap());
-        }
+    for (filename, original) in [("source.sbs", Some("0.1.3")), ("source.mcraft", None)] {
+        package.format_version = original.map(str::to_owned);
+        let expected = original.or(Some(materialcraft_engine::VERSION));
+        for inactive in [false, true] {
+            let mut session = Session::new(package.clone());
+            execute(&mut session, "graph.node.param", &json!({"id": id, "param": "color", "value": [0.2, 0.3, 0.4, 1.0]})).unwrap();
+            execute(&mut session, "file.save", &json!({"path":dir.path().join(filename)})).unwrap();
+            if inactive {
+                open(&mut session, &package, dir.path().join("other.sbs").to_str().unwrap());
+            }
 
-        assert!(session.undo_document(0).unwrap().is_some());
-        assert_eq!(session.package(0).unwrap().format_version.as_deref(), Some(schema));
-        assert!(session.redo_document(0).unwrap().is_some());
-        assert_eq!(session.package(0).unwrap().format_version.as_deref(), Some(schema));
+            assert!(session.undo_document(0).unwrap().is_some());
+            assert_eq!(session.package(0).unwrap().format_version.as_deref(), expected);
+            assert!(session.redo_document(0).unwrap().is_some());
+            assert_eq!(session.package(0).unwrap().format_version.as_deref(), expected);
+        }
     }
 }
 

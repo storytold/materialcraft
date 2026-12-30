@@ -332,13 +332,17 @@ cannot compile instead of substituting empty graphs. The source graph bodies are
 rewritten metadata does not establish redistribution rights.
 Local tests compare every converted body and evaluate all 171 functions against the supplied
 package with valid inputs and caller context. External runtime import and numerical compatibility
-still require validation. New SBS files use schema revision `1.1.0.202401`. Saving a package
-with a three-part numeric app release in `formatVersion` writes that schema revision too.
-Other imported format headers carry through subsequent saves. `updaterVersion` records the
-workspace release that wrote the file.
+still require validation.
 
-A release number in a linked SBS header opens quietly. Saving the source itself
-corrects the header. Opening or saving a caller leaves external files untouched.
+The first save of a new or unversioned project writes the MaterialCraft release to both
+`formatVersion` and `updaterVersion`. Subsequent saves preserve the original `formatVersion`,
+including imported SBS schema revisions, and record the writing release in `updaterVersion`.
+This applies to both plain `.sbs` and the `package.sbs` inside `.mcraft`, even across Save As.
+Projects created from starters begin their own version history. Opening or saving a caller
+leaves its external files untouched.
+
+Some external SBS readers [reject three-part release numbers](parity-fixes.md#reopening-sbs-files-with-release-number-headers)
+in `formatVersion`. Keep this limitation in mind when sharing standalone SBS files.
 
 For ordinary paths the loader tries the saved path first. For a missing external package it tries
 the same filename beside the referring file, then the same stem with the other

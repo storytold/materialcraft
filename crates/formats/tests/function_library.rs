@@ -225,12 +225,14 @@ fn bundled_library_has_complete_bodies_and_current_export_metadata() {
     let read = read_sbs(bytes, "functions.sbs", &|_| None).unwrap();
     let xml = roxmltree::Document::parse(std::str::from_utf8(bytes).unwrap()).unwrap();
 
-    // The SBS schema version is independent of the MaterialCraft release version
-    for (field, expected) in [("formatVersion", "1.1.0.202401"), ("updaterVersion", env!("CARGO_PKG_VERSION"))] {
-        let version = xml.root_element().children().find(|element| element.has_tag_name(field)).unwrap().attribute("v").unwrap();
-
-        assert_eq!(version, expected, "bundled functions {field}");
-    }
+    // The archive first shipped in 0.5.1 and a release bump alone does not edit it
+    let check_versions = |document: &roxmltree::Document<'_>, updater: &str| {
+        for (field, expected) in [("formatVersion", "0.5.1"), ("updaterVersion", updater)] {
+            let version = document.root_element().children().find(|element| element.has_tag_name(field)).unwrap().attribute("v").unwrap();
+            assert_eq!(version, expected, "bundled functions {field}");
+        }
+    };
+    check_versions(&xml, "0.5.1");
 
     assert!(read.warnings.is_empty(), "{:?}", read.warnings);
     assert_eq!(read.pkg.graphs.len(), 171);
@@ -251,6 +253,8 @@ fn bundled_library_has_complete_bodies_and_current_export_metadata() {
     assert_eq!(pi.tags, "Constant");
 
     let saved = write_sbs(&read.pkg).unwrap();
+    let exported = roxmltree::Document::parse(std::str::from_utf8(&saved).unwrap()).unwrap();
+    check_versions(&exported, env!("CARGO_PKG_VERSION"));
     let reopened = read_sbs(&saved, "functions.sbs", &|_| None).unwrap();
     for graph in &read.pkg.graphs {
         let reloaded = reopened.pkg.graph_by_name(&graph.sbs_path()).unwrap().1;

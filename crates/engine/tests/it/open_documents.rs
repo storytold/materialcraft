@@ -136,6 +136,23 @@ fn saving_a_new_file_preserves_its_identity_across_path_aliases() {
 }
 
 #[test]
+fn a_starter_gets_its_own_first_save_version_when_a_download_finishes() {
+    let mut session = materialcraft_engine::new_session();
+    execute(&mut session, "file.newPackage", &json!({})).unwrap();
+    let written = session.pkg.clone();
+    assert!(written.format_version.is_none());
+
+    execute(&mut session, "folder.create", &json!({"name":"Later"})).unwrap();
+    session.record_download("starter.mcraft", &written);
+
+    assert!(session.modified);
+    assert_eq!(session.pkg.format_version.as_deref(), Some(materialcraft_engine::VERSION));
+    session.undo().unwrap();
+    assert!(!session.modified);
+    assert_eq!(session.pkg.format_version.as_deref(), Some(materialcraft_engine::VERSION));
+}
+
+#[test]
 fn undo_and_redo_use_the_latest_save_point_even_in_a_background_package() {
     let folder = tempfile::tempdir().unwrap();
     for background in [false, true] {

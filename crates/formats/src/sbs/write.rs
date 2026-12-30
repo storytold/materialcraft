@@ -6,14 +6,9 @@ use crate::Result;
 use materialcraft_core::Package;
 use std::collections::BTreeMap;
 
-/// Schema revision to declare when writing a package, including packages with older app-release headers.
+/// Both project formats keep the first saved version, including imported SBS schema revisions.
 pub fn output_format_version(imported: Option<&str>) -> &str {
-    const SCHEMA: &str = "1.1.0.202401";
-    let Some(version) = imported.filter(|v| !v.trim().is_empty()) else { return SCHEMA };
-    // Earlier saves put the three-part app release in this field. Readers use it to select the XML grammar.
-    let mut parts = version.split('.');
-    let is_release = (0..3).all(|_| parts.next().is_some_and(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))) && parts.next().is_none();
-    if is_release { SCHEMA } else { version }
+    imported.filter(|version| !version.trim().is_empty()).unwrap_or(UPDATER_VERSION)
 }
 
 pub fn write_sbs(pkg: &Package) -> Result<Vec<u8>> {

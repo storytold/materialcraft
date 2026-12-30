@@ -15,6 +15,15 @@ use std::{
 
 type DependencyRead<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
 
+/// Remember the header only after the write succeeds, including for copies in the link registry.
+pub(crate) fn record_saved_version(package: &mut Package) {
+    let original = package.format_version.as_deref();
+    let saved = materialcraft_formats::sbs::output_format_version(original);
+    if original != Some(saved) {
+        package.format_version = Some(saved.to_owned());
+    }
+}
+
 pub(crate) fn normalize_references(package: &mut Package, path: &str) {
     for resource in &mut package.resources {
         if !resource.source.is_empty() {
@@ -149,7 +158,7 @@ impl crate::Session {
     /// Record a successful save at its resolved destination. Confined callers must
     /// not trigger catalog reads or use the workspace-relative name as a cache key.
     pub fn record_saved_header(&mut self, path: &str) {
-        self.update_saved_header(path);
+        record_saved_version(&mut self.pkg);
         if self.linked_sources.contains_key(path) {
             self.refresh_saved_snapshot(path, None, BTreeSet::new());
         }
@@ -163,7 +172,7 @@ impl crate::Session {
         }
 
         let changed = self.remap_saved_sbs(path, &mut dependency_paths);
-        self.update_saved_header(path);
+        record_saved_version(&mut self.pkg);
         self.refresh_saved_snapshot(path, None, changed);
     }
 
@@ -200,7 +209,7 @@ impl crate::Session {
                 let mut snapshot = source.as_ref().clone();
                 snapshot.dependencies.clear();
                 remap_package_references(&mut snapshot, dependency_paths);
-                snapshot.format_version = Some(materialcraft_formats::sbs::output_format_version(snapshot.format_version.as_deref()).to_owned());
+                record_saved_version(&mut snapshot);
                 if self.linked_sources.get(destination).is_none_or(|previous| previous.as_ref() != &snapshot) {
                     self.linked_sources.insert(destination.clone(), Arc::new(snapshot));
                     changed.insert(destination.clone());
@@ -209,14 +218,6 @@ impl crate::Session {
         }
 
         changed
-    }
-
-    fn update_saved_header(&mut self, path: &str) {
-        if let Some(version) = self.pkg.format_version.as_deref()
-            && path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(materialcraft_formats::sbs::SBS_EXT))
-        {
-            self.pkg.format_version = Some(materialcraft_formats::sbs::output_format_version(Some(version)).to_owned());
-        }
     }
 
     /// Publish the package we just wrote. A second read can fail even after a successful write.
@@ -228,9 +229,7 @@ impl crate::Session {
         if let Some(previous) = self.linked_sources.get_mut(path) {
             let mut source = snapshot.unwrap_or_else(|| self.pkg.clone());
             source.dependencies.clear();
-            if !crate::file_cmds::is_mcraft(path) {
-                source.format_version = Some(materialcraft_formats::sbs::output_format_version(source.format_version.as_deref()).to_owned());
-            }
+            record_saved_version(&mut source);
             if previous.graphs != source.graphs || previous.resources != source.resources || previous.name != source.name {
                 changed.insert(path.to_owned());
             }
@@ -309,7 +308,7 @@ impl crate::Session {
             self.library_installed();
         }
 
-        self.update_saved_header(path);
+        record_saved_version(&mut self.pkg);
         let file = Path::new(path);
         changed.extend(self.replace_saved_link(path, None));
         if let Ok(root) = library::root().canonicalize()
@@ -651,13 +650,13 @@ mod tests {
     }
 
     #[test]
-    fn saving_corrects_release_headers_and_preserves_other_schema_revisions() {
+    fn first_save_records_the_version_and_preserves_imported_headers() {
         let mut session = crate::Session::new(Package::new("Source"));
-        for version in ["1.2.3.4", "a.b.c", "99.0.0"] {
-            session.pkg.format_version = Some(version.into());
+        for original in [None, Some("1.2.3.4"), Some("a.b.c"), Some("99.0.0")] {
+            session.pkg.format_version = original.map(str::to_owned);
             session.record_saved_header("source.SBS");
 
-            assert_eq!(session.pkg.format_version.as_deref(), Some(materialcraft_formats::sbs::output_format_version(Some(version))));
+            assert_eq!(session.pkg.format_version.as_deref(), original.or(Some(crate::VERSION)));
         }
     }
 

@@ -46,7 +46,23 @@ cargo xtask version set 0.2.0       # or 0.2.0-rc.1 for a pre-release
 ```
 
 `set` rewrites `[workspace.package] version` in the root `Cargo.toml` (the single source of truth)
-and refreshes `Cargo.lock`. Commit, push, and wait for CI on `main` to pass.
+and refreshes `Cargo.lock`. A release bump by itself leaves bundled projects unchanged.
+
+Compare bundled projects with the preceding release tag. For `.mcraft`, inspect `package.sbs`
+and the resource contents. Ignore ZIP compression, timestamps and the two version fields when
+deciding whether a project changed.
+
+| Project in this release | `formatVersion` | `updaterVersion` |
+| --- | --- | --- |
+| New bundled project | First shipping release | First shipping release |
+| Existing project with edited content | Keep original | Release shipping the edit |
+| Unchanged project | Keep original | Keep previous |
+
+The first bundled `.mcraft` archives shipped in `0.5.1`. This includes `functions.mcraft`,
+which the library references as `sbs://functions.sbs`. Its saved headers can be older than
+the workspace version. Check a fresh export separately from the bundled file.
+
+Commit, push, and wait for CI on `main` to pass.
 
 ### 3. Review the release trust boundary, then cut the release
 
