@@ -32,6 +32,49 @@ fn packed_height(app: &mut MaterialCraftApp) -> materialcraft_engine::Result<mat
     Ok(materialcraft_engine::MaterialSource { graph: app.session.graph, node, port: "output".into() })
 }
 
+/// Whether a cook that runs until it is canceled has ended once `leave` returns.
+fn cook_ends_with(leave: impl FnOnce(MaterialCraftApp)) -> std::io::Result<bool> {
+    let (app, _tx, canceled) = waiting();
+    let ended = Arc::new(AtomicBool::new(false));
+    let flag = ended.clone();
+    let (release, released) = mpsc::channel::<()>();
+    let cook = move || {
+        while !canceled.load(Ordering::Relaxed) {
+            if released.try_recv() == Err(TryRecvError::Disconnected) {
+                return;
+            }
+            std::thread::yield_now();
+        }
+        flag.store(true, Ordering::Relaxed);
+    };
+    app.workers.spawn("cook", cook)?;
+
+    leave(app);
+    let ended = ended.load(Ordering::Relaxed);
+    drop(release);
+    Ok(ended)
+}
+
+/// A cook that still runs when the process ends can call a graphics driver that is being unloaded. eframe calls
+/// `on_exit` and then drops the app.
+#[test]
+fn on_exit_cancels_the_cook_and_waits_for_its_thread() {
+    assert!(
+        cook_ends_with(|mut app| {
+            eframe::App::on_exit(&mut app);
+
+            // Dropping the app waits too, so this checks `on_exit` alone
+            std::mem::forget(app);
+        })
+        .unwrap()
+    );
+}
+
+#[test]
+fn dropping_the_app_cancels_the_cook_and_waits_for_its_thread() {
+    assert!(cook_ends_with(drop).unwrap());
+}
+
 #[test]
 fn changing_the_cache_allowance_rejects_the_first_in_flight_packed_preview() {
     let (mut app, tx, flag) = waiting();

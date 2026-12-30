@@ -46,5 +46,6 @@ impl Drop for DisplayRecoveryApp {
     fn drop(&mut self) {
         // A drawing error can unwind before eframe calls on_exit
         self.app.recover_display_loss();
+        crate::worker_threads::finish_graphics_work(&mut self.app);
     }
 }

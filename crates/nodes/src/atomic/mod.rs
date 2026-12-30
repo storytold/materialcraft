@@ -64,6 +64,8 @@ pub use gray_filter::GrayFilter;
 pub use levels::{LevelsCurve, levels_fn};
 pub use material_pass::MaterialPass;
 pub use material_plane::{ComputedImage, MaterialImage, MaterialInput, MaterialPlane};
+#[cfg(not(target_arch = "wasm32"))]
+pub use material_plane::{READBACKS, ReadbackThreads};
 pub use normal::height_to_normal;
 pub use output::{EXPORT_FORMAT_CODES, MIPMAPS, output_kind};
 pub use text::{BUILTIN_STROKE_FONT, uses_builtin_font};

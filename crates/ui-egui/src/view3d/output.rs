@@ -40,7 +40,7 @@ fn export(app: &mut MaterialCraftApp, ctx: &egui::Context, destination: Destinat
         if let Some(frame) = app.view3d.gpu.as_ref().and_then(super::gpu_view::GpuView::displayed_frame).cloned() {
             let (send, result) = std::sync::mpsc::channel();
             let (wake, viewport) = (ctx.clone(), ctx.viewport_id());
-            let worker = std::thread::Builder::new().name("materialcraft-render-export".into()).spawn(move || {
+            let worker = app.workers.spawn("materialcraft-render-export", move || {
                 let _ = send.send(read_gpu(&frame));
                 wake.request_repaint_of(viewport);
             });

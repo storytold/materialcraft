@@ -66,9 +66,8 @@ impl PreviewMemory {
             state.requested = Some(now);
             let shared = Arc::clone(shared);
             let allocator = gpu.device.clone();
-            state.running = std::thread::Builder::new()
-                .name("preview-memory".into())
-                .spawn(move || {
+            state.running = materialcraft_nodes::atomic::READBACKS
+                .spawn("preview-memory", move || {
                     // Only give credit for reservations observed on both sides of the driver query
                     let reserved = || allocator.generate_allocator_report().map_or(0, |report| report.total_reserved_bytes);
                     let before = reserved();

@@ -203,10 +203,22 @@ impl View3dState {
         false
     }
 
+    /// Replaces the GPU view with one for `display` that runs its jobs on `workers`, and returns the health of its
+    /// device. Without support on that device there is no GPU view.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn attach_gpu(&mut self, display: &eframe::egui_wgpu::RenderState) -> Option<materialcraft_render::DeviceHealth> {
-        self.gpu = super::gpu_view::GpuView::new(display);
+    pub(crate) fn attach_gpu(
+        &mut self,
+        display: &eframe::egui_wgpu::RenderState,
+        workers: &Arc<crate::worker_threads::WorkerThreads>,
+    ) -> Option<materialcraft_render::DeviceHealth> {
+        self.gpu = super::gpu_view::GpuView::new(display, workers);
         self.gpu.as_ref().map(|gpu| gpu.health.clone())
+    }
+
+    /// Cancels the full-quality frame a worker is rendering
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn cancel_frame(&mut self) {
+        self.job = None;
     }
 
     /// Start compiling the GPU viewport's pipelines ahead of its first frame
@@ -289,5 +301,18 @@ mod tests {
 
         state.path_progress = Some((1, 64, 0.0));
         assert_eq!(state.render_progress(), None);
+    }
+
+    #[test]
+    fn leaving_the_app_cancels_the_full_quality_frame() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (_frame, rx) = std::sync::mpsc::channel();
+        app.view3d.job = Some(FrameJob { key: 1, size: (16, 16), cancel: cancel.clone(), rx });
+
+        eframe::App::on_exit(&mut app);
+        assert!(cancel.load(Ordering::Relaxed));
     }
 }

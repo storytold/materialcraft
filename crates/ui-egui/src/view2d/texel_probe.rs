@@ -22,6 +22,9 @@ const SLOTS: usize = 2;
 #[derive(Default)]
 pub(crate) struct TexelProbe {
     shared: Arc<Mutex<Probed>>,
+    /// Runs the reads. The app shares its own, so it can wait for a read when it exits
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) workers: Arc<crate::worker_threads::WorkerThreads>,
 }
 
 impl TexelProbe {
@@ -48,7 +51,7 @@ impl TexelProbe {
 
         probed.pending[slot] = Some(texel);
         drop(probed);
-        if !Self::spawn(Arc::clone(&self.shared), Arc::clone(image), texel, slot, wake) {
+        if !self.spawn(Arc::clone(image), texel, slot, wake) {
             self.shared.lock().unwrap_or_else(PoisonError::into_inner).pending[slot] = None;
             return TexelRead::Unavailable;
         }
@@ -58,12 +61,12 @@ impl TexelProbe {
 
     /// Reads `texel` for the readout `slot` on a worker thread; false when no thread could start
     #[cfg(not(target_arch = "wasm32"))]
-    fn spawn(shared: Arc<Mutex<Probed>>, image: Arc<MaterialImage>, texel: [u32; 2], slot: usize, wake: impl FnOnce() + Send + 'static) -> bool {
-        std::thread::Builder::new()
-            .name("material-texel-probe".into())
-            .spawn(move || {
+    fn spawn(&self, image: Arc<MaterialImage>, texel: [u32; 2], slot: usize, wake: impl FnOnce() + Send + 'static) -> bool {
+        let (shared, closing) = (Arc::clone(&self.shared), self.workers.closing());
+        self.workers
+            .spawn("material-texel-probe", move || {
                 let mut pixel = [[0.0; 4]];
-                let read = image.plane.read_texels(&[texel], &mut pixel, None);
+                let read = image.plane.read_texels(&[texel], &mut pixel, Some(&closing));
                 let mut probed = shared.lock().unwrap_or_else(PoisonError::into_inner);
 
                 // Discard stale results after switching images
@@ -79,7 +82,7 @@ impl TexelProbe {
 
     /// The browser has no worker threads here; its images are never resident on a device
     #[cfg(target_arch = "wasm32")]
-    fn spawn(_: Arc<Mutex<Probed>>, _: Arc<MaterialImage>, _: [u32; 2], _: usize, _: impl FnOnce() + Send + 'static) -> bool {
+    fn spawn(&self, _: Arc<MaterialImage>, _: [u32; 2], _: usize, _: impl FnOnce() + Send + 'static) -> bool {
         false
     }
 

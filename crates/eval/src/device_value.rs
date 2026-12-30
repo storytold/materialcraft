@@ -68,9 +68,8 @@ impl DeviceValue {
         #[cfg(not(target_arch = "wasm32"))]
         if self.host.get().is_none() && !self.pending.swap(true, Ordering::AcqRel) {
             let value = Arc::clone(self);
-            if std::thread::Builder::new()
-                .name("material-value-view".into())
-                .spawn(move || {
+            if materialcraft_nodes::atomic::READBACKS
+                .spawn("material-value-view", move || {
                     value.host();
                     wake();
                 })

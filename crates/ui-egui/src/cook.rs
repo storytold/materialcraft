@@ -100,11 +100,17 @@ impl Cooker {
     }
 
     /// Ask the running cook to stop between nodes
-    fn stop(&self) {
+    pub(crate) fn stop(&self) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(flag) = &self.cancel {
             flag.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+}
+
+impl Drop for Cooker {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -403,7 +409,7 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let thread_flag = flag.clone();
     use materialcraft_engine::eval::Options;
-    let spawned = std::thread::Builder::new().name("materialcraft-cook".into()).spawn(move || {
+    let spawned = app.workers.spawn("materialcraft-cook", move || {
         let mut options = Options::new(decoder.as_ref());
 
         // Optional progress pictures share the space of one 2K float color image
@@ -461,7 +467,7 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         wake.request_repaint();
     });
     match spawned {
-        Ok(_) => {
+        Ok(()) => {
             app.cooker.progress = Some(crate::cook_progress::CookProgress {
                 document: session.document_id,
                 graph: graph_index,

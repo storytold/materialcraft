@@ -85,6 +85,8 @@ pub mod updates_ui;
 mod user_directory;
 mod value_editor;
 mod view_lettering; // P3(views-w9): vw.A2
+#[cfg(not(target_arch = "wasm32"))]
+mod worker_threads;
 
 /// Keep the guard until the display is dropped. Parallel offscreen tests can otherwise
 /// make the same headless EGL context current on different threads during adapter teardown

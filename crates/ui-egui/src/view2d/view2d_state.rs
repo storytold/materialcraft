@@ -147,6 +147,12 @@ impl View2dState {
         }
     }
 
+    /// Reads single texels on `workers` from now on
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn share_workers(&mut self, workers: &Arc<crate::worker_threads::WorkerThreads>) {
+        self.probe.workers = Arc::clone(workers);
+    }
+
     /// Draws resident images of the window's device in the 2D view from now on
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn attach_gpu(&mut self, display: &eframe::egui_wgpu::RenderState, health: materialcraft_render::DeviceHealth) {

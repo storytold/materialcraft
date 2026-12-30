@@ -47,11 +47,41 @@ fn raised(display: &RenderState, health: DeviceHealth, mesh: &str) -> FrameScene
 }
 
 #[test]
+fn leaving_the_app_stops_a_frame_that_waits_for_the_pipelines() {
+    let Some((_adapter, display)) = crate::native_adapter_test(display) else { return };
+    let workers = Arc::new(WorkerThreads::default());
+    let mut gpu = GpuView::new(&display, &workers).unwrap();
+    let (send, warming) = mpsc::channel();
+    gpu.warming = Some(warming);
+    let view = View3d::default();
+    let job = ViewportJob {
+        key: 1,
+        full: true,
+        area: (16, 16),
+        content: 1,
+        budget: Duration::ZERO,
+        pixels: [16; 2],
+        light: Arc::new(Lighting::new("studio")),
+        settings: Settings::for_view(&view),
+        scene: FrameScene { scene: Arc::new(Scene::builtin("cube")), view, label: "Cube".into() },
+        maps: [const { None }; 10],
+        executor: None,
+    };
+    assert!(gpu.start(&egui::Context::default(), job, 0));
+
+    workers.closing().store(true, std::sync::atomic::Ordering::Relaxed);
+    send.send(GpuViewport::new(&display.device, &display.queue, gpu.health.clone())).unwrap();
+    const HANG_LIMIT: Duration = Duration::from_secs(60);
+    let drawn = gpu.pending.as_ref().unwrap().result.recv_timeout(HANG_LIMIT);
+    assert!(matches!(drawn, Err(mpsc::RecvTimeoutError::Disconnected)), "the frame was drawn or its worker hangs");
+}
+
+#[test]
 fn hidden_3d_view_recovers_the_worker_viewport_without_publishing_its_frame() {
     let Some((_adapter, display)) = crate::native_adapter_test(display) else { return };
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
     app.session.cook_resources.gpu_filters = true;
-    let mut gpu = GpuView::new(&display).unwrap();
+    let mut gpu = GpuView::new(&display, &app.workers).unwrap();
     let mut viewport = GpuViewport::new(&display.device, &display.queue, gpu.health.clone());
     let (send, result) = mpsc::channel();
     gpu.pending = Some(Pending { key: 1, full: true, area: (16, 16), content: 1, renders: 0, result });
@@ -79,7 +109,7 @@ fn a_finished_frame_cannot_republish_a_relief_after_its_host_read_failed() {
 
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
     app.session.cook_resources.gpu_filters = true;
-    let mut gpu = GpuView::new(&display).unwrap();
+    let mut gpu = GpuView::new(&display, &app.workers).unwrap();
     let mut viewport = GpuViewport::new(&display.device, &display.queue, gpu.health.clone());
     let read_health = DeviceHealth::new();
     let scene = raised(&display, read_health.clone(), "cube");

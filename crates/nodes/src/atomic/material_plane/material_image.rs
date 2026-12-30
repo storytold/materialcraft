@@ -131,9 +131,8 @@ impl MaterialImage {
         #[cfg(not(target_arch = "wasm32"))]
         if self.host_requested.request(|| self.host.pixels.get().is_some(), Box::new(wake)) {
             let image = Arc::clone(self);
-            if std::thread::Builder::new()
-                .name("material-host-view".into())
-                .spawn(move || {
+            if super::READBACKS
+                .spawn("material-host-view", move || {
                     image.host();
                     image.host_requested.finish();
                 })
@@ -155,9 +154,8 @@ impl MaterialImage {
         #[cfg(not(target_arch = "wasm32"))]
         if self.histogram_requested.request(|| self.histogram.get().is_some(), Box::new(wake)) {
             let image = Arc::clone(self);
-            if std::thread::Builder::new()
-                .name("material-histogram".into())
-                .spawn(move || {
+            if super::READBACKS
+                .spawn("material-histogram", move || {
                     image.histogram.get_or_init(|| image.plane.histogram());
                     image.histogram_requested.finish();
                 })

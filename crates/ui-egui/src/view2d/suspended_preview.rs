@@ -22,7 +22,7 @@ impl SuspendedPreview {
         let preview = Self { source, pixels: Arc::default() };
         let pixels = preview.pixels.clone();
         let (ctx, viewport) = (ctx.clone(), ctx.viewport_id());
-        let worker = std::thread::Builder::new().name("material-thumbnail-view".into()).spawn(move || {
+        let worker = app.workers.spawn("material-thumbnail-view", move || {
             let [w, h] = image.size.map(|side| side.min(NODE_FACE_SIDE));
             pixels.get_or_init(|| {
                 const RGBA_CHANNELS: u32 = 4;

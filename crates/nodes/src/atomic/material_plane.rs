@@ -3,11 +3,15 @@ mod host_view;
 mod material_image;
 mod material_input;
 #[cfg(not(target_arch = "wasm32"))]
+mod readback_threads;
+#[cfg(not(target_arch = "wasm32"))]
 mod waiters;
 
 pub use computed_image::ComputedImage;
 pub use material_image::MaterialImage;
 pub use material_input::MaterialInput;
+#[cfg(not(target_arch = "wasm32"))]
+pub use readback_threads::{READBACKS, ReadbackThreads};
 
 use craft_texture::Image;
 use std::{

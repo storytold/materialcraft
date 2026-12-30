@@ -698,8 +698,9 @@ fn relief_height(height: &NodeOutput) -> Option<Image> {
 }
 
 /// Read the height and raise the scene by it; `None` when the height cannot be read or nothing
-/// moves. `on_device` raises a resident height on the device where it can
-fn build_relief(base: &Arc<Scene>, height: NodeOutput, has_normal: bool, view: &View3d, on_device: bool) -> Option<Scene> {
+/// moves, or `wanted` no longer holds once the height is read. `on_device` raises a resident height on the device where
+/// it can
+fn build_relief(base: &Arc<Scene>, height: NodeOutput, has_normal: bool, view: &View3d, on_device: bool, wanted: impl Fn() -> bool) -> Option<Scene> {
     #[cfg(not(target_arch = "wasm32"))]
     if on_device
         && let NodeOutput::Device(image) = &height
@@ -712,6 +713,9 @@ fn build_relief(base: &Arc<Scene>, height: NodeOutput, has_normal: bool, view: &
     let _ = on_device;
 
     let image = relief_height(&height);
+    if !wanted() {
+        return None;
+    }
 
     // Release the cooked plane before the mesh work
     drop(height);
@@ -723,7 +727,7 @@ fn build_relief(base: &Arc<Scene>, height: NodeOutput, has_normal: bool, view: &
 fn spawn_relief(app: &mut MaterialCraftApp, ctx: &egui::Context, key: u64, build: impl FnOnce() -> Option<Arc<Scene>> + Send + 'static) -> std::io::Result<()> {
     let (tx, rx) = std::sync::mpsc::channel();
     let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
-    std::thread::Builder::new().name("materialcraft-relief".into()).spawn(move || {
+    app.workers.spawn("materialcraft-relief", move || {
         let _ = tx.send(build());
         repaint.request_repaint_of(viewport);
     })?;
@@ -745,11 +749,15 @@ fn start_relief(
     on_device: bool,
 ) {
     let (thread_base, thread_height, thread_view) = (base.clone(), height.clone(), view.clone());
-    let spawned = spawn_relief(app, ctx, key, move || build_relief(&thread_base, thread_height, has_normal, &thread_view, on_device).map(Arc::new));
+    let closing = app.workers.closing();
+    let spawned = spawn_relief(app, ctx, key, move || {
+        let wanted = || !closing.load(std::sync::atomic::Ordering::Relaxed);
+        build_relief(&thread_base, thread_height, has_normal, &thread_view, on_device, wanted).map(Arc::new)
+    });
 
     if let Err(error) = spawned {
         log::warn!("could not start a 3D view relief thread ({error}); building it here");
-        app.view3d.displaced = build_relief(&base, height, has_normal, &view, on_device).map(|scene| (key, Arc::new(scene)));
+        app.view3d.displaced = build_relief(&base, height, has_normal, &view, on_device, || true).map(|scene| (key, Arc::new(scene)));
     }
 }
 
@@ -786,7 +794,7 @@ fn start_relief(
     view: View3d,
     on_device: bool,
 ) {
-    app.view3d.displaced = build_relief(&base, height, has_normal, &view, on_device).map(|scene| (key, Arc::new(scene)));
+    app.view3d.displaced = build_relief(&base, height, has_normal, &view, on_device, || true).map(|scene| (key, Arc::new(scene)));
 }
 
 /// The geometry to render next: current relief when available, otherwise the base mesh
@@ -1098,7 +1106,7 @@ fn start_full(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, key: 
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (tx, rx) = std::sync::mpsc::channel();
     let (stop, repaint, viewport) = (cancel.clone(), ctx.clone(), ctx.viewport_id());
-    let spawned = std::thread::Builder::new().name("materialcraft-view3d".into()).spawn(move || {
+    let spawned = app.workers.spawn("materialcraft-view3d", move || {
         let started = crate::now_ms();
 
         // A relief raised on the device is drawn from its host copy, raised here
@@ -1112,7 +1120,7 @@ fn start_full(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, key: 
     });
 
     match spawned {
-        Ok(_) => app.view3d.job = Some(FrameJob { key, size, cancel, rx }),
+        Ok(()) => app.view3d.job = Some(FrameJob { key, size, cancel, rx }),
         Err(error) => {
             log::warn!("could not start a 3D view render thread ({error}); rendering here");
             if let Some(frame) = render_now(app, ctx, (width, height), samples, true) {
@@ -1636,6 +1644,20 @@ mod tests {
         assert_eq!(update_relief(&mut app, &egui::Context::default()), Ok(None));
 
         assert!(app.view3d.relief_job.is_none() && !base.keeps_relief(), "collecting the worker kept the subdivided mesh with the relief off");
+    }
+
+    /// Leaving the app cancels a relief before its mesh work starts.
+    #[test]
+    fn a_relief_nobody_wants_is_not_raised_after_its_height_is_read() {
+        let base = Arc::new(Scene::builtin("cube"));
+        let view = View3d { displacement: true, height_scale: 0.04, ..Default::default() };
+        let raise = |wanted: bool| {
+            let height = NodeOutput::Image(Image::gray(32, 32, |x, y| ((x + y) % 11) as f32 / 10.0));
+            build_relief(&base, height, false, &view, false, || wanted)
+        };
+
+        assert!(raise(true).is_some());
+        assert!(raise(false).is_none());
     }
 
     #[test]

@@ -41,9 +41,8 @@ impl MeshExport {
         let layers = (command == "view.3d.exportLayers").then(|| frame.view.materials.clone());
         let (send, result) = mpsc::channel();
         let (wake, viewport) = (ctx.clone(), ctx.viewport_id());
-        std::thread::Builder::new()
-            .name("materialcraft-mesh-export".into())
-            .spawn(move || {
+        app.workers
+            .spawn("materialcraft-mesh-export", move || {
                 let snapshot = crate::cook::guard("mesh export", || {
                     Ok(scene.on_host().map(|host| match layers {
                         Some(materials) => DisplaySnapshot::Layers { mesh: host.mesh.clone(), materials, path: None },

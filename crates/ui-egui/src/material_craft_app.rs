@@ -195,6 +195,10 @@ pub struct MaterialCraftApp {
     /// every quit ends the process inside AppKit's terminate, after `on_exit`, so code after
     /// `eframe::run_native` never runs there.
     pub at_exit: Option<Box<dyn FnOnce()>>,
+    /// Threads that may use the graphics device. The last field, so the jobs above are dropped, and with that canceled,
+    /// before the app waits for their threads.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) workers: Arc<crate::worker_threads::WorkerThreads>,
 }
 
 impl MaterialCraftApp {
@@ -273,7 +277,7 @@ impl MaterialCraftApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(display) = &cc.wgpu_render_state {
-            let health = app.view3d.attach_gpu(display);
+            let health = app.view3d.attach_gpu(display, &app.workers);
             app.display_loss.watch(display, &cc.egui_ctx, health.clone());
             if let Some(health) = health {
                 app.view2d.attach_gpu(display, health.clone());
@@ -437,7 +441,11 @@ impl MaterialCraftApp {
             build_version: materialcraft_engine::VERSION.to_owned(),
             build_commit: String::new(),
             at_exit: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            workers: Default::default(),
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        app.view2d.share_workers(&app.workers);
 
         commands::menu_bar(&mut app, crate::shell::modality::Modality::Free);
         app.apply_prefs();
@@ -1052,7 +1060,10 @@ impl eframe::App for MaterialCraftApp {
     /// The one exit path macOS has: its quit ends the process before `run_native` returns.
     fn on_exit(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        self.recover_display_loss();
+        {
+            self.recover_display_loss();
+            crate::worker_threads::finish_graphics_work(self);
+        }
 
         if let Some(at_exit) = self.at_exit.take() {
             at_exit();
