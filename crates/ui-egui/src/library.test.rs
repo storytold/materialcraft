@@ -100,6 +100,21 @@ fn library_search_matches_fuzzily_and_stays_alphabetical() {
     assert!(keys.windows(2).all(|pair| pair[0] <= pair[1]), "{math_pi:?}");
 }
 
+/// Library search matches both translated displayed categories and full English category paths.
+#[test]
+fn library_search_matches_displayed_translated_category() {
+    let arabic = crate::i18n::host_i18n().from_code("ar").expect("Arabic catalog should be embedded");
+    let mut app = app();
+    let entries = app.session.library_entries();
+    let target = LibraryTarget::of(&app);
+
+    for query in ["عقد أولية", "Atomic nodes"] {
+        app.ui.library_search = query.into();
+        let rows = visible_for(&mut app, &entries, &target, arabic);
+        assert!(rows.order.iter().any(|&index| entries[index].id == "node:blur"), "{query} should match node:blur");
+    }
+}
+
 /// Tiles and list rows stay alphabetical across categories, favorites and search.
 #[test]
 fn library_previews_are_alphabetical_in_every_view() {

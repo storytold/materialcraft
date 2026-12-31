@@ -8,7 +8,7 @@ use serde_json::json;
 use super::frames::Frames;
 use crate::graph::{
     node_search::{SearchPick, SearchWire},
-    search::candidates,
+    search::{candidates, candidates_for},
 };
 
 fn press(key: Key) -> Event {
@@ -506,5 +506,71 @@ fn wire_search_matches_full_nested_category_path() {
                 .find(|row| matches!(&row.pick, SearchPick::Function(crate::function::library::FunctionLibraryDrag::Instance { package, graph }) if package == "sbs://nested-category.sbs" && graph == "CustomFn"))
                 .unwrap_or_else(|| panic!("query '{query}' should match library function under 'Filters/Effects': {hits:?}"));
         assert_eq!(hit.group, "Effects", "row should still display only the final category leaf");
+    }
+}
+
+#[test]
+fn arabic_search_matches_both_displayed_group_and_original_category() {
+    use materialcraft_engine::core::{Graph, Package};
+    use std::sync::Arc;
+
+    let arabic = crate::i18n::host_i18n().from_code("ar").expect("Arabic catalog should be embedded");
+    let mut session = new_session();
+    let node = session.graph_mut().unwrap().add_node("blend", [0.0; 2]);
+    let mut dependency_graph = Graph::new("CustomConstGraph");
+    dependency_graph.attributes.category = "Filters/Transforms".into();
+    dependency_graph.add_node("output", [200.0, 0.0]);
+    let mut fn_graph = Graph::new("CustomConstFn");
+    fn_graph.attributes.tags = "constant".into();
+    fn_graph.function = Some(FunctionGraph::constant(Value::Float(0.5)));
+    let mut package = Package::new("Arabic category fixture");
+    package.graphs.push(dependency_graph);
+    package.graphs.push(fn_graph);
+    session.pkg.dependencies.insert("sbs://arabic-category.sbs".into(), Arc::new(package));
+
+    let mut frames = Frames::new(session);
+    frames.app.ui.frame_all = true;
+    frames.run(Vec::new(), Modifiers::NONE);
+    let input = frames.app.graph.ports.iter().find(|pin| pin.node == node && !pin.output).unwrap().pos;
+    let drop = empty(&frames);
+    drag(&mut frames, input, drop);
+
+    for query in ["عقد أولية", "Atomic"] {
+        let hits = candidates_for(&frames.app, None, query, arabic);
+        let hit = hits
+            .iter()
+            .find(|row| matches!(row.pick, SearchPick::Definition("blur")))
+            .unwrap_or_else(|| panic!("material query '{query}' should match blur in Arabic mode: {hits:?}"));
+        assert_eq!(hit.group, "عقد أولية");
+    }
+
+    for query in ["التحويلات", "Filters"] {
+        let hits = candidates_for(&frames.app, None, query, arabic);
+        let hit = hits
+            .iter()
+            .find(|row| matches!(&row.pick, SearchPick::Graph { package: Some(pkg), graph, .. } if pkg == "sbs://arabic-category.sbs" && graph == "CustomConstGraph"))
+            .unwrap_or_else(|| panic!("wire query '{query}' should match CustomConstGraph: {hits:?}"));
+        assert_eq!(hit.group, "التحويلات");
+    }
+
+    let (mut fn_frames, _) = function_canvas();
+    fn_frames.app.session.pkg.dependencies = frames.app.session.pkg.dependencies.clone();
+    let editor = fn_frames.app.function_editor.as_ref().unwrap();
+    for query in ["ثابت", "Constant"] {
+        let hits = candidates_for(&fn_frames.app, Some(editor), query, arabic);
+        let hit = hits
+            .iter()
+            .find(|row| matches!(&row.pick, SearchPick::Function(crate::function::library::FunctionLibraryDrag::Operation(op)) if op == "const_float1"))
+            .unwrap_or_else(|| panic!("function op query '{query}' should match const_float1: {hits:?}"));
+        assert_eq!(hit.group, "ثابت");
+    }
+
+    for query in ["ثابت", "Functions"] {
+        let hits = candidates_for(&fn_frames.app, Some(editor), query, arabic);
+        let hit = hits
+            .iter()
+            .find(|row| matches!(&row.pick, SearchPick::Function(crate::function::library::FunctionLibraryDrag::Instance { package, graph }) if package == "sbs://arabic-category.sbs" && graph == "CustomConstFn"))
+            .unwrap_or_else(|| panic!("function instance query '{query}' should match CustomConstFn: {hits:?}"));
+        assert_eq!(hit.group, "ثابت");
     }
 }

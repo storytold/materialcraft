@@ -54,15 +54,20 @@ pub(crate) fn open(app: &mut MaterialCraftApp, editor: EditorTarget, at: Pos2, w
 /// Returns candidates matching `text` via fuzzy subsequence scoring (ranked best-first when non-empty):
 /// the material graph's for `function` `None`, else that Function editor's.
 pub(crate) fn candidates(app: &MaterialCraftApp, function: Option<&FunctionEditor>, text: &str) -> Vec<SearchCandidate> {
+    candidates_for(app, function, text, crate::i18n::lang())
+}
+
+pub(crate) fn candidates_for(app: &MaterialCraftApp, function: Option<&FunctionEditor>, text: &str, language: craft_i18n::Lang) -> Vec<SearchCandidate> {
+    let translations = crate::i18n::host_i18n();
     let mut matcher = crate::fuzzy::FuzzyMatcher::new(text);
     let mut all: Vec<(i32, String, SearchCandidate)> = Vec::new();
     match function {
         None => {
             for definition in materialcraft_engine::nodes::catalog().iter().filter(|d| d.id != "graph_instance") {
-                let label = tr(definition.label).to_string();
-                if let Some(score) = score_entry(&mut matcher, &label, definition.id, definition.category) {
-                    let candidate = SearchCandidate { label, group: tr(definition.group()).to_string(), pick: SearchPick::Definition(definition.id) };
-                    all.push((score, definition.label.to_string(), candidate));
+                let label = translations.t(language, definition.label).to_string();
+                let group = translations.t(language, definition.group()).to_string();
+                if let Some(score) = score_entry(&mut matcher, &label, definition.id, definition.category, &group) {
+                    all.push((score, definition.label.to_string(), SearchCandidate { label, group, pick: SearchPick::Definition(definition.id) }));
                 }
             }
             if matches!(app.graph.search.as_ref().and_then(|search| search.wire.as_ref()), Some(SearchWire::To(_))) {
@@ -74,8 +79,13 @@ pub(crate) fn candidates(app: &MaterialCraftApp, function: Option<&FunctionEdito
             if let Some(search) = &app.graph.search {
                 for (category, candidate) in &search.graphs {
                     let SearchPick::Graph { graph, .. } = &candidate.pick else { continue };
-                    if let Some(score) = score_entry(&mut matcher, &candidate.label, graph, category) {
-                        all.push((score, candidate.label.clone(), candidate.clone()));
+                    let group = translations.t(language, category_leaf(category));
+                    if let Some(score) = score_entry(&mut matcher, &candidate.label, graph, category, group) {
+                        let mut candidate = candidate.clone();
+                        if candidate.group != group {
+                            candidate.group = group.to_string();
+                        }
+                        all.push((score, candidate.label.clone(), candidate));
                     }
                 }
             }
@@ -90,7 +100,11 @@ pub(crate) fn candidates(app: &MaterialCraftApp, function: Option<&FunctionEdito
                     (
                         operation.id,
                         operation.category,
-                        SearchCandidate { label: tr(operation.label).to_string(), group: tr(operation.category).to_string(), pick },
+                        SearchCandidate {
+                            label: translations.t(language, operation.label).to_string(),
+                            group: translations.t(language, operation.category).to_string(),
+                            pick,
+                        },
                     )
                 })
                 .chain(library.iter().filter_map(|entry| {
@@ -98,13 +112,13 @@ pub(crate) fn candidates(app: &MaterialCraftApp, function: Option<&FunctionEdito
                     if entry.missing.is_some() {
                         return None;
                     }
-                    let group = tr(entry.category.rsplit('/').next().unwrap_or(&entry.category)).to_string();
+                    let group = translations.t(language, category_leaf(&entry.category)).to_string();
                     let pick = SearchPick::Function(FunctionLibraryDrag::Instance { package: package.clone(), graph: graph.clone() });
                     Some((entry.id.as_str(), entry.category.as_str(), SearchCandidate { label: entry.label.clone(), group, pick }))
                 }));
             let mut seen = BTreeSet::new();
             for (id, category, candidate) in entries {
-                let Some(score) = score_entry(&mut matcher, &candidate.label, id, category) else {
+                let Some(score) = score_entry(&mut matcher, &candidate.label, id, category, &candidate.group) else {
                     continue;
                 };
                 let source = match &candidate.pick {
@@ -124,12 +138,27 @@ pub(crate) fn candidates(app: &MaterialCraftApp, function: Option<&FunctionEdito
     all.into_iter().map(|(_, _, candidate)| candidate).collect()
 }
 
-fn score_entry(matcher: &mut crate::fuzzy::FuzzyMatcher, label: &str, id: &str, group_or_category: &str) -> Option<i32> {
+fn category_leaf(category: &str) -> &str {
+    category.rsplit('/').next().unwrap_or(category)
+}
+
+fn score_entry(matcher: &mut crate::fuzzy::FuzzyMatcher, label: &str, id: &str, category: &str, group: &str) -> Option<i32> {
+    const SECONDARY_FIELD_OFFSET: i32 = -20;
+
     if matcher.is_empty() {
         return Some(0);
     }
-    let id_field = if id.contains("://") { crate::fuzzy::SearchField::substring_with_offset(id, -20) } else { crate::fuzzy::SearchField::fuzzy(id) };
-    matcher.score_fields(&[crate::fuzzy::SearchField::fuzzy(label), id_field, crate::fuzzy::SearchField::substring_with_offset(group_or_category, -20)])
+
+    let id_field =
+        if id.contains("://") { crate::fuzzy::SearchField::substring_with_offset(id, SECONDARY_FIELD_OFFSET) } else { crate::fuzzy::SearchField::fuzzy(id) };
+    let fields = [
+        crate::fuzzy::SearchField::fuzzy(label),
+        id_field,
+        crate::fuzzy::SearchField::substring_with_offset(category, SECONDARY_FIELD_OFFSET),
+        crate::fuzzy::SearchField::substring_with_offset(group, SECONDARY_FIELD_OFFSET),
+    ];
+    let count = if group == category { 3 } else { 4 };
+    matcher.score_fields(&fields[..count])
 }
 
 /// Match image and value ports as graph.connect does. Dots and output nodes also accept values.
@@ -176,7 +205,7 @@ fn graph_candidates(app: &MaterialCraftApp, wire: &SearchWire) -> Vec<(String, S
 
         let graph = graph.sbs_path();
         let category = group.to_string();
-        let group = tr(group.rsplit('/').next().unwrap_or(group)).to_string();
+        let group = tr(category_leaf(group)).to_string();
         let pick = SearchPick::Graph { package: package.map(str::to_string), graph, port: port.identifier };
         found.push((category, SearchCandidate { label: label.to_string(), group, pick }));
     };
