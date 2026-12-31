@@ -92,9 +92,9 @@ pub fn trf(template: &str, args: &[(&str, &dyn Display)]) -> String {
 }
 
 /// The operating system's (or browser's) UI language among the offered ones, for the first run; English when none
-/// fits.
+/// fits. Unit tests compare the English interface, so they get English on every system.
 pub fn os_language() -> &'static str {
-    I18N.code(I18N.system_lang())
+    if cfg!(test) { "en" } else { I18N.code(I18N.system_lang()) }
 }
 
 #[cfg(test)]
@@ -109,7 +109,7 @@ mod tests {
     /// So does the Russian one, and a Russian system language with any region picks it.
     #[test]
     fn russian_is_embedded_without_a_checkout() {
-        let russian = super::I18N.from_code("ru-SK").filter(|lang| super::I18N.code(*lang) == "ru");
+        let russian = super::I18N.match_tag("ru-SK").filter(|lang| super::I18N.code(*lang) == "ru");
         assert!(russian.is_some_and(|lang| super::I18N.t(lang, "2D View") == "2D-вид"));
     }
 }
