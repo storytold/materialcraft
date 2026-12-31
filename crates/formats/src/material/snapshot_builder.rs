@@ -1,12 +1,9 @@
 //! Copy reachable SBS definitions with local, collision-free identities.
 use std::collections::{BTreeMap, BTreeSet};
 
-use materialcraft_core::{Graph, GraphIndex, Package, Value};
+use materialcraft_core::{Graph, GraphIndex, Package, Value, metadata_resource_path};
 
 use crate::{FormatError, Result};
-
-// Bound the combined graph and function traversal independently of cooking
-const MAX_DEPENDENCY_DEPTH: usize = 32;
 
 fn bad(message: impl Into<String>) -> FormatError {
     FormatError::BadPackage(message.into())
@@ -14,27 +11,46 @@ fn bad(message: impl Into<String>) -> FormatError {
 
 /// The location of the entry in the source project is independent of its location in the publication.
 pub fn snapshot(package: &Package, entry: usize) -> Result<Package> {
+    snapshot_with_registry(package, entry, &package.dependencies)
+}
+
+/// Copy the entry's reachable assets using the caller's resolved package registry.
+pub fn snapshot_with_registry(package: &Package, entry: usize, registry: &BTreeMap<String, std::sync::Arc<Package>>) -> Result<Package> {
     let graph = package.graph(entry).map_err(|e| bad(e.to_string()))?;
     if graph.function.is_some() {
         return Err(bad(format!("select a material graph with connected outputs: `{}`", graph.sbs_path())));
     }
+    if graph.exclude_from_publication {
+        return Err(bad(format!("material publication is disabled for graph `{}`", graph.sbs_path())));
+    }
 
+    copy_source(package, entry, registry, false)
+}
+
+/// A template is editable source. Copy every node (including unconnected work)
+/// and allow a function or an unpublished helper as the root.
+pub fn template_source(package: &Package, entry: usize) -> Result<Package> {
+    copy_source(package, entry, &package.dependencies, true)
+}
+
+fn copy_source(package: &Package, entry: usize, registry: &BTreeMap<String, std::sync::Arc<Package>>, editing: bool) -> Result<Package> {
+    let graph = package.graph(entry).map_err(|e| bad(e.to_string()))?;
     let mut result = Package::new(&graph.name);
     result.format_version.clone_from(&package.format_version);
-    let mut builder = SnapshotBuilder { root: package, result, completed: BTreeMap::new(), active: BTreeSet::new(), resources: BTreeMap::new(), nodes: 0 };
-    builder.copy_graph("", entry)?;
+    let mut builder = SnapshotBuilder { root: package, registry, result, paths: BTreeMap::new(), resources: BTreeMap::new(), editing };
+    builder.copy_graphs(entry)?;
     Ok(builder.result)
 }
 
 type GraphKey = (String, usize);
 
 struct SnapshotBuilder<'a> {
+    editing: bool,
     root: &'a Package,
+    registry: &'a BTreeMap<String, std::sync::Arc<Package>>,
     result: Package,
-    completed: BTreeMap<GraphKey, (String, usize)>,
-    active: BTreeSet<GraphKey>,
+    paths: BTreeMap<GraphKey, String>,
     resources: BTreeMap<(String, String), String>,
-    nodes: usize,
 }
 
 impl<'a> SnapshotBuilder<'a> {
@@ -43,37 +59,60 @@ impl<'a> SnapshotBuilder<'a> {
             return Ok(self.root);
         }
 
-        self.root.dependencies.get(owner).map(AsRef::as_ref).ok_or_else(|| bad(format!("missing source package `{owner}`")))
+        self.registry.get(owner).map(AsRef::as_ref).ok_or_else(|| bad(format!("missing source package `{owner}`")))
     }
 
-    fn reference(&mut self, owner: &str, name: &str) -> Result<(String, usize)> {
+    fn reference(&self, owner: &str, name: &str) -> Result<GraphKey> {
         let (index, _) = self.package(owner)?.graph_by_name(name).ok_or_else(|| bad(format!("missing or ambiguous graph `{name}` in `{owner}`")))?;
-        self.copy_graph(owner, index)
+        Ok((owner.to_string(), index))
     }
 
-    fn copy_graph(&mut self, owner: &str, index: usize) -> Result<(String, usize)> {
-        let key = (owner.to_owned(), index);
-        let source = self.package(owner)?.graph(index).map_err(|e| bad(e.to_string()))?;
-        if self.active.contains(&key) {
-            return Err(bad(format!("cyclic graph reference at `{}`", source.sbs_path())));
-        }
-
-        if let Some((path, depth)) = self.completed.get(&key) {
-            // A shared subtree can be reached from a longer path than its first visit
-            if self.active.len() + depth > MAX_DEPENDENCY_DEPTH {
-                return Err(bad("published graph dependencies exceed the depth limit"));
+    fn copy_graphs(&mut self, entry: usize) -> Result<()> {
+        // Finish each child before localizing its parent's references. Shared definitions are copied once.
+        let mut pending = vec![((String::new(), entry), None)];
+        let mut active = BTreeSet::new();
+        while let Some((key, finishing)) = pending.pop() {
+            let (owner, index) = &key;
+            if let Some(graph) = finishing {
+                self.localize(owner, graph)?;
+                active.remove(&key);
+                continue;
             }
-
-            return Ok((path.clone(), *depth));
+            if active.contains(&key) {
+                let source = self.package(owner)?.graph(*index).map_err(|e| bad(e.to_string()))?;
+                return Err(bad(format!("cyclic graph reference at `{}`", source.sbs_path())));
+            }
+            if self.paths.contains_key(&key) {
+                continue;
+            }
+            let source = self.package(owner)?.graph(*index).map_err(|e| bad(e.to_string()))?;
+            let graph = self.reachable(source, self.paths.len())?;
+            let mut children = Vec::new();
+            for instance in graph.instances() {
+                let owner = if instance.package.is_empty() { owner } else { &instance.package };
+                children.push(self.reference(owner, &instance.graph)?);
+            }
+            for node in &graph.nodes {
+                if node.def == "graph_instance"
+                    && node.instance.is_none()
+                    && let Some(Value::Text(target)) = node.params.get("graph")
+                {
+                    children.push(self.reference(owner, target)?);
+                }
+            }
+            self.paths.insert(key.clone(), graph.sbs_path());
+            active.insert(key.clone());
+            pending.push((key, Some(graph)));
+            pending.extend(children.into_iter().rev().map(|key| (key, None)));
         }
+        Ok(())
+    }
 
-        let graph_count = self.completed.len() + self.active.len();
-        if self.active.len() >= MAX_DEPENDENCY_DEPTH || graph_count >= crate::sbs::MAX_GRAPHS {
-            return Err(bad("published graph dependencies exceed the depth or graph count limit"));
-        }
-
+    fn reachable(&self, source: &Graph, graph_count: usize) -> Result<Graph> {
         let mut graph = source.clone();
-        if graph.function.is_none() {
+        if self.editing {
+            graph.template = Default::default();
+        } else if graph.function.is_none() {
             let outputs: Vec<_> = graph.nodes.iter().filter(|node| node.def == "output").map(|node| node.id).collect();
             let index = GraphIndex::new(&graph);
             if graph_count == 0 && !outputs.iter().any(|id| !index.incoming(*id).is_empty()) {
@@ -88,20 +127,41 @@ impl<'a> SnapshotBuilder<'a> {
             }
         }
 
-        self.nodes = self.nodes.saturating_add(graph.nodes.len());
-        if self.nodes > crate::sbs::MAX_NODES {
-            return Err(bad("published graph exceeds the node count limit"));
-        }
-
         graph.folder = if graph_count == 0 { String::new() } else { format!("Dependencies/g{graph_count}") };
+        Ok(graph)
+    }
+
+    fn local_path(&self, owner: &str, name: &str) -> Result<String> {
+        let key = self.reference(owner, name)?;
+        self.paths.get(&key).cloned().ok_or_else(|| bad(format!("missing snapshot graph `{name}`")))
+    }
+
+    fn localize_metadata(&mut self, owner: &str, entries: &mut [materialcraft_core::MetadataEntry]) -> Result<()> {
+        for entry in entries {
+            let Some(path) = metadata_resource_path(entry) else { continue };
+            let source = entry.dependency().unwrap_or(owner);
+            let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+            if !self.package(source)?.resource(name).is_some_and(|resource| resource.folder == folder) {
+                return Err(bad(format!("missing metadata resource `{path}` in `{source}`")));
+            }
+            let asset = self.resource(source, name)?;
+            entry.value = format!("Resources/{asset}");
+            entry.package.clear();
+        }
+        Ok(())
+    }
+
+    fn localize(&mut self, owner: &str, mut graph: Graph) -> Result<()> {
         let path = graph.sbs_path();
-        self.active.insert(key.clone());
-        let mut max_child_depth = 0;
+        if !graph.icon.is_empty() {
+            let package = self.package(owner)?;
+            crate::validate_graph_icon(package, &graph.icon)?;
+            graph.icon = self.resource(owner, &graph.icon)?;
+        }
+        self.localize_metadata(owner, &mut graph.metadata)?;
         for instance in graph.instances_mut() {
             let package = if instance.package.is_empty() { owner } else { &instance.package };
-            let (local_path, depth) = self.reference(package, &instance.graph)?;
-            instance.graph = local_path;
-            max_child_depth = max_child_depth.max(depth);
+            instance.graph = self.local_path(package, &instance.graph)?;
             instance.package.clear();
         }
         for node in &mut graph.nodes {
@@ -113,23 +173,30 @@ impl<'a> SnapshotBuilder<'a> {
                 if let Some(instance) = &node.instance {
                     node.params.insert("graph".into(), Value::Text(instance.graph.clone()));
                 } else if let Some(Value::Text(target)) = node.params.get_mut("graph") {
-                    let (local_path, depth) = self.reference(owner, target)?;
-                    *target = local_path;
-                    max_child_depth = max_child_depth.max(depth);
+                    *target = self.local_path(owner, target)?;
                 } else {
                     return Err(bad(format!("missing graph reference in `{path}`")));
                 }
             }
 
+            if let Some(metadata) = &mut node.port_metadata
+                && metadata.entries.iter().any(|entry| metadata_resource_path(entry).is_some())
+            {
+                self.localize_metadata(owner, &mut std::sync::Arc::make_mut(metadata).entries)?;
+            }
+
             match node.def.as_str() {
                 "bitmap" | "svg" => {
+                    if self.editing && node.params.get("resource").is_none_or(|v| matches!(v, Value::Text(name) if name.is_empty())) {
+                        continue;
+                    }
                     let Some(Value::Text(name)) = node.params.get_mut("resource").filter(|v| !matches!(v, Value::Text(s) if s.is_empty())) else {
                         return Err(bad(format!("missing resource for {} node {} in `{path}`", node.def, node.id.0)));
                     };
 
                     *name = self.resource(owner, name)?;
                 }
-                "text" => {
+                "text" if !materialcraft_nodes::atomic::uses_builtin_font(node) => {
                     if let Some(Value::Text(name)) = node.params.get_mut("fontdata")
                         && !name.is_empty()
                     {
@@ -143,11 +210,8 @@ impl<'a> SnapshotBuilder<'a> {
             *name = self.resource(owner, name)?;
         }
 
-        let depth = max_child_depth + 1;
-        self.active.remove(&key);
-        self.completed.insert(key, (path.clone(), depth));
         self.result.graphs.push(graph);
-        Ok((path, depth))
+        Ok(())
     }
 
     fn resource(&mut self, owner: &str, name: &str) -> Result<String> {
@@ -174,7 +238,7 @@ impl<'a> SnapshotBuilder<'a> {
 pub fn entry_graph(pkg: &Package) -> Result<usize> {
     let mut roots = pkg.graphs.iter().enumerate().filter(|(_, g)| g.folder.is_empty());
     match (roots.next(), roots.next()) {
-        (Some((index, Graph { function: None, .. })), None) => Ok(index),
+        (Some((index, graph)), None) if graph.function.is_none() => Ok(index),
         _ => Err(bad("source.sbs must have exactly one root material graph; put helper graphs and functions in a dependency folder")),
     }
 }
@@ -191,8 +255,26 @@ mod tests {
     }
 
     #[test]
-    fn depth_limit_applies_to_both_paths_through_a_shared_subtree() {
-        for depth in [MAX_DEPENDENCY_DEPTH, MAX_DEPENDENCY_DEPTH + 1] {
+    fn editable_templates_keep_unset_bitmap_and_svg_nodes() {
+        for def in ["bitmap", "svg"] {
+            let mut package = Package::new("Template");
+            let mut graph = Graph::new("Surface");
+            let node = graph.add_node(def, [0.0; 2]);
+            graph.node_mut(node).unwrap().params.insert("resource".into(), Value::Text(String::new()));
+            let output = graph.add_node("output", [0.0; 2]);
+            graph.connect(node, "output", output, "input").unwrap();
+            package.graphs.push(graph);
+
+            assert_eq!(template_source(&package, 0).unwrap().graphs[0].node(node).unwrap().def, def);
+            assert!(snapshot(&package, 0).is_err());
+            package.graphs[0].node_mut(node).unwrap().params.insert("resource".into(), Value::Text("Missing".into()));
+            assert!(template_source(&package, 0).is_err());
+        }
+    }
+
+    #[test]
+    fn deep_shared_subtrees_are_copied_once_in_either_order_and_cycles_are_rejected() {
+        for depth in [32, 97] {
             for cached_first in [true, false] {
                 let mut package = Package::new("Shared subtree");
                 let mut root = Graph::new("Root");
@@ -214,13 +296,9 @@ mod tests {
                 connect_reference(&mut shared, "Leaf");
                 package.graphs.extend([shared, Graph::new("Leaf")]);
 
-                let published = snapshot(&package, 0);
-
-                if depth == MAX_DEPENDENCY_DEPTH {
-                    assert_eq!(published.unwrap().graphs.len(), depth);
-                } else {
-                    assert!(published.unwrap_err().to_string().contains("depth"), "cached first: {cached_first}");
-                }
+                assert_eq!(snapshot(&package, 0).unwrap().graphs.len(), depth, "cached first: {cached_first}");
+                connect_reference(package.graphs.last_mut().unwrap(), "Root");
+                assert!(snapshot(&package, 0).unwrap_err().to_string().contains("cyclic"));
             }
         }
     }

@@ -4,7 +4,7 @@
 
 use craft_control::agents::AgentFolders;
 use materialcraft_ui_egui::agents::AgentScope;
-use materialcraft_ui_egui::control::{feed_input, handle, handle_agent};
+use materialcraft_ui_egui::control::{handle, handle_agent};
 use materialcraft_ui_egui::{MaterialCraftApp, UiState};
 use serde_json::{Value, json};
 
@@ -24,10 +24,19 @@ fn path_text(path: &std::path::Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// Exercise the two spellings of a Windows short-name temp folder on any platform.
+/// Only the configured folder uses the alias. An agent still has to supply a relative name.
+fn folder_alias(folder: &std::path::Path) -> std::path::PathBuf {
+    let child = folder.join("child");
+    std::fs::create_dir(&child).unwrap();
+    child.join("..")
+}
+
 #[test]
 fn an_agent_opens_and_saves_only_in_its_folders() {
     let (folder, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let scope = scope(folder.path());
+    let configured = folder_alias(folder.path());
+    let scope = scope(&configured);
     let ctx = egui::Context::default();
     let mut app = app();
     let agent = |app: &mut MaterialCraftApp, method: &str, params: Value| handle_agent(app, &ctx, method, &params, &scope);
@@ -44,7 +53,7 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
     // Inside the folder: saved there, and the window keeps the file's real path for Save and the title.
     let saved = agent(&mut app, "package.save", json!({"path": "made.sbs"}));
     assert_eq!(saved["ok"], true, "{saved}");
-    let made = folder.path().join("made.sbs");
+    let made = folder.path().canonicalize().unwrap().join("made.sbs");
     assert!(made.is_file());
     assert_eq!(app.session.path.as_deref(), Some(path_text(&made).as_str()));
     // Without a path: the package's own file, which is in the folder now.
@@ -54,7 +63,7 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
     assert_eq!(app.session.path.as_deref(), Some(path_text(&made).as_str()));
 
     let folders = agent(&mut app, "agent.folders", json!({}));
-    assert_eq!(folders["result"]["write_folder"], json!(path_text(folder.path())), "{folders}");
+    assert_eq!(folders["result"]["write_folder"], json!(path_text(&configured)), "{folders}");
     assert_eq!(folders["result"]["confined"], true);
     assert!(!app.agent_driven(), "nothing an agent sent is still running");
 
@@ -65,12 +74,12 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
     assert!(mine.is_file());
 }
 
-/// File > Save writes the package's own file, wherever it is: while an agent's input drives the
-/// window its shortcut and menu click save nothing, through the frame that ran the input's last step.
+/// File > Save writes the package's own file, wherever it is: while an agent's input drives the window (it was
+/// queued through the agent link and has not all run) its shortcut and menu click save nothing; once it has run the
+/// person's File > Save works again.
 #[test]
 fn an_agents_shortcuts_and_clicks_dont_save_outside_its_folders() {
-    let (folder, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let scope = scope(folder.path());
+    let outside = tempfile::tempdir().unwrap();
     let ctx = egui::Context::default();
     let mut app = app();
     let own = outside.path().join("own.sbs");
@@ -78,18 +87,12 @@ fn an_agents_shortcuts_and_clicks_dont_save_outside_its_folders() {
     std::fs::remove_file(&own).unwrap();
     app.session.modified = true;
 
-    let queued = handle_agent(&mut app, &ctx, "ui.input", &json!({"events": [{"type": "key", "key": "S", "modifiers": ["ctrl"]}]}), &scope);
-    assert_eq!(queued["ok"], true, "{queued}");
-    assert!(app.agent_driven(), "the agent's input drives the window until it has run");
-    let mut raw = egui::RawInput::default();
-    while !app.input_queue.is_empty() {
-        feed_input(&mut app, &mut raw);
-        assert!(app.agent_driven(), "a frame of the agent's input ran as the person's");
-        materialcraft_ui_egui::menus::invoke(&mut app, &ctx, "file.save");
-    }
+    // The agent link's channel marks the window agent-driven while the input an agent queued runs.
+    app.agent_input = true;
+    assert!(app.agent_driven());
+    materialcraft_ui_egui::menus::invoke(&mut app, &ctx, "file.save");
     assert!(!own.exists(), "the agent's shortcut saved outside its folders");
-    feed_input(&mut app, &mut raw);
-    assert!(!app.agent_driven(), "the window is the person's again once the agent's input has run");
+    app.agent_input = false;
     materialcraft_ui_egui::menus::invoke(&mut app, &ctx, "file.save");
     assert!(own.is_file(), "the person's own File > Save stopped working");
 }
@@ -112,6 +115,65 @@ fn an_agent_cant_reach_an_open_package_outside_its_folders() {
     assert_eq!(app.session.document_id, active, "the person's package outside the agent folders came forward");
 }
 
+#[test]
+fn opening_a_package_clears_the_previous_function_selection() {
+    check_agent_package_switch(false);
+}
+
+#[test]
+fn activating_an_open_package_clears_the_previous_function_selection() {
+    check_agent_package_switch(true);
+}
+
+fn check_agent_package_switch(already_open: bool) {
+    let folder = tempfile::tempdir().unwrap();
+    let scope = scope(&folder_alias(folder.path()));
+    let ctx = egui::Context::default();
+    let mut app = app();
+
+    // Copies share node IDs, so a stale selection can delete real nodes in the other package
+    let bytes = materialcraft_engine::file_cmds::save_files_at(&app.session, "first.mcraft").unwrap().zip().unwrap();
+    for name in ["first.mcraft", "second.mcraft"] {
+        std::fs::write(folder.path().join(name), &bytes).unwrap();
+    }
+
+    let open = |app: &mut MaterialCraftApp, path: &str| {
+        let reply = handle_agent(app, &ctx, "package.open", &json!({"path": path}), &scope);
+        assert_eq!(reply["ok"], true, "{reply}");
+        app.session.document_id
+    };
+    let menu = |app: &mut MaterialCraftApp, id: &str| {
+        let reply = handle(app, &ctx, "ui.menu.invoke", &json!({"id": id}));
+        assert_eq!(reply["ok"], true, "{reply}");
+    };
+
+    let previous = already_open.then(|| open(&mut app, "second.mcraft"));
+    let first = open(&mut app, "first.mcraft");
+    let owner = app.session.graph().unwrap().nodes.iter().find(|node| node.def == "value_processor").unwrap().id;
+    app.run("graph.select", json!({"ids": [owner]})).unwrap();
+    menu(&mut app, "graph.node.edit");
+    menu(&mut app, "edit.selectAll");
+
+    // Opening the active file again should leave the user's selection alone
+    assert_eq!(open(&mut app, "first.mcraft"), first);
+    let inspected = handle(&mut app, &ctx, "ui.inspect", &json!({}));
+    assert!(inspected["result"]["subgraph"]["selection"].as_array().is_some_and(|ids| !ids.is_empty()));
+
+    let second = open(&mut app, "second.mcraft");
+    assert_ne!(first, second);
+    if let Some(previous) = previous {
+        assert_eq!(second, previous);
+    }
+
+    let function = materialcraft_engine::FunctionGraphTarget::Parameter { node: owner, parameter: "function".into() };
+    let before = function.current(&app.session).unwrap().nodes.len();
+    menu(&mut app, "edit.delete");
+
+    assert_eq!(function.current(&app.session).unwrap().nodes.len(), before);
+    assert!(!app.session.modified);
+    assert!(app.function_editor.is_none());
+}
+
 /// An agent saving the active package doesn't write over the file of another open package, as
 /// File > Save As refuses it too; a new name is fine.
 #[test]
@@ -120,7 +182,7 @@ fn an_agent_doesnt_save_over_another_open_package() {
     let scope = scope(folder.path());
     let ctx = egui::Context::default();
     let mut app = app();
-    assert_eq!(handle_agent(&mut app, &ctx, "package.save", &json!({"path": "a.sbs"}), &scope)["ok"], true);
+    assert_eq!(handle_agent(&mut app, &ctx, "package.save", &json!({"path": "a.mcraft"}), &scope)["ok"], true);
     let first = app.session.document_id;
     assert_eq!(handle(&mut app, &ctx, "command.run", &json!({"id": "file.newPackage"}))["ok"], true);
     assert_ne!(app.session.document_id, first);

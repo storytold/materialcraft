@@ -6,8 +6,8 @@
 <dict>
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
-  <!-- The interface languages crates/ui-egui/src/i18n.rs ships, so AppKit's own panels and menu
-       items (Save, Cancel, Services) follow the system language. -->
+  <!-- The interface languages (LANGUAGES in crates/ui-egui/src/i18n.rs), so macOS shows its own panels
+       (Open, Save) in the language MaterialCraft uses. -->
   <key>CFBundleLocalizations</key>
   <array>
     <string>en</string>

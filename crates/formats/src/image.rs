@@ -16,20 +16,11 @@ pub fn decode_with_color_space(bytes: &[u8], space: BitmapColorSpace) -> Result<
         return guard(|| crate::dds_image::decode(bytes, space == BitmapColorSpace::Linear), || FormatError::Image("DDS decoder failed".into()));
     }
 
-    const SVG_SNIFF_BYTES: usize = 4096;
-    if std::str::from_utf8(bytes.get(..bytes.len().min(SVG_SNIFF_BYTES)).unwrap_or_default()).is_ok_and(|text| text.contains("<svg")) {
+    if is_svg(bytes) {
         return guard(|| crate::svg::decode(bytes), || FormatError::Image("SVG decoder failed".into()));
     }
 
-    let limits = CodecLimits::new(MAX_SIDE, MAX_SIDE, u64::from(MAX_SIDE) * u64::from(MAX_SIDE), MAX_DECODE_BYTES);
-    let opts = DecodeOptions { limits, keep_orientation: true };
-    let format = craft_image_codecs::detect(bytes).unwrap_or(Format::Tga);
-    let failed = || FormatError::Image("the decoder failed on this file".into());
-    let codec_error = |error: CodecError| match error {
-        CodecError::LimitExceeded(message) => FormatError::Image(message),
-        error => FormatError::Image(error.to_string()),
-    };
-    let decoded = guard(|| craft_image_codecs::decode_as_with(format, bytes, &opts).map_err(codec_error), failed)?;
+    let (format, decoded, limits) = read_pixels(bytes)?;
     let (w, h) = decoded.dimensions();
     if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
         return Err(FormatError::Image(format!("{w}x{h} is outside 1..={MAX_SIDE} pixels")));
@@ -76,6 +67,27 @@ pub fn decode_with_color_space(bytes: &[u8], space: BitmapColorSpace) -> Result<
         .map_err(|error| FormatError::Image(error.to_string()))
 }
 
+pub(crate) fn is_svg(bytes: &[u8]) -> bool {
+    const SVG_SNIFF_BYTES: usize = 4096;
+    std::str::from_utf8(bytes.get(..bytes.len().min(SVG_SNIFF_BYTES)).unwrap_or_default()).is_ok_and(|text| text.contains("<svg"))
+}
+
+pub(crate) fn read_pixels(bytes: &[u8]) -> Result<(Format, craft_image_codecs::Image, CodecLimits)> {
+    let limits = CodecLimits::new(MAX_SIDE, MAX_SIDE, u64::from(MAX_SIDE) * u64::from(MAX_SIDE), MAX_DECODE_BYTES);
+    let opts = DecodeOptions { limits, keep_orientation: true };
+    let format = craft_image_codecs::detect(bytes).unwrap_or(Format::Tga);
+    let failed = || FormatError::Image("the decoder failed on this file".into());
+    let decoded = guard(|| craft_image_codecs::decode_as_with(format, bytes, &opts).map_err(codec_error), failed)?;
+    Ok((format, decoded, limits))
+}
+
+fn codec_error(error: CodecError) -> FormatError {
+    match error {
+        CodecError::LimitExceeded(message) => FormatError::Image(message),
+        error => FormatError::Image(error.to_string()),
+    }
+}
+
 fn png_channel_table(bytes: &[u8], maximum: u32) -> Option<Vec<f32>> {
     let metadata = craft_image_codecs::png_probe::color_chunks(bytes)?;
     if metadata.srgb {
@@ -100,24 +112,6 @@ fn mapped_channel(table: &[f32], value: f32) -> f32 {
 /// Encode `image` as `ext` (see [`EXPORT_FORMATS`]). `srgb`: color values are written through the sRGB curve (base color); data maps (normal, roughness…) are written linear
 pub fn encode(image: &Image, ext: &str, depth: Depth, srgb: bool) -> Result<Vec<u8>> {
     let ext = ext.trim_start_matches('.').to_ascii_lowercase();
-    let encode_channel = |v: f32| if srgb { linear_to_srgb(v) } else { v };
-    let (w, h) = (image.width(), image.height());
-
-    // Store sRGB grayscale colors as RGB so readers apply the transfer
-    // Preserve single-channel storage for raw grayscale data
-    let source_color = image.kind() == Kind::Color;
-    let color = source_color || srgb;
-    let pixel = |i: usize| -> [f32; 4] {
-        if source_color {
-            let s = image.data().get(i * 4..i * 4 + 4).unwrap_or(&[0.0, 0.0, 0.0, 1.0]);
-            [encode_channel(s[0]), encode_channel(s[1]), encode_channel(s[2]), s[3]]
-        } else {
-            let v = encode_channel(image.data().get(i).copied().unwrap_or(0.0));
-            [v, v, v, 1.0]
-        }
-    };
-
-    let pixel_count = (w * h) as usize;
     let format = match ext.as_str() {
         "png" => Format::Png,
         "jpg" | "jpeg" => Format::Jpeg,
@@ -126,29 +120,51 @@ pub fn encode(image: &Image, ext: &str, depth: Depth, srgb: bool) -> Result<Vec<
         "webp" => Format::WebP,
         "exr" => Format::OpenExr,
         "hdr" => Format::Hdr,
+        "dds" => return crate::DdsExport::new(image, depth.output_format()).encode(srgb),
         other => return Err(FormatError::Image(format!("unsupported export format `{other}`"))),
     };
 
+    let encode_channel = |v: f32| if srgb { linear_to_srgb(v) } else { v };
+    let (w, h) = (image.width(), image.height());
+
+    // Store sRGB grayscale colors as RGB so readers apply the transfer
+    // Preserve single-channel storage for raw grayscale data
+    let source_color = image.kind() == Kind::Color;
+    let color = source_color || srgb;
+    let samples = image.data();
+    let pixel = |i: usize| -> [f32; 4] {
+        if source_color {
+            let s = samples.get(i * 4..i * 4 + 4).unwrap_or(&[0.0, 0.0, 0.0, 1.0]);
+            [encode_channel(s[0]), encode_channel(s[1]), encode_channel(s[2]), s[3]]
+        } else {
+            let v = encode_channel(samples.get(i).copied().unwrap_or(0.0));
+            [v, v, v, 1.0]
+        }
+    };
+
+    let pixel_count = (w * h) as usize;
     let float_only = matches!(format, Format::OpenExr | Format::Hdr);
     let sixteen_ok = format == Format::Png;
     let quantize_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
     let quantize_u16 = |v: f32| (v.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16;
     let codec_image = if float_only {
-        let data: Vec<f32> = (0..pixel_count)
-            .flat_map(|i| {
-                let p = pixel(i);
-                [p[0], p[1], p[2]]
-            })
-            .collect();
-        craft_image_codecs::Image::from_f32(w, h, ChannelLayout::Rgb, &data)
-    } else if depth != Depth::U8 && sixteen_ok {
-        if color {
-            let data: Vec<u16> = (0..pixel_count).flat_map(|i| pixel(i).map(quantize_u16)).collect();
-            craft_image_codecs::Image::from_u16(w, h, ChannelLayout::Rgba, &data)
-        } else {
-            let data: Vec<u16> = (0..pixel_count).map(|i| quantize_u16(pixel(i)[0])).collect();
-            craft_image_codecs::Image::from_u16(w, h, ChannelLayout::Gray, &data)
+        let mut bytes = Vec::with_capacity(pixel_count * 12);
+        for i in 0..pixel_count {
+            let [r, g, b, _] = pixel(i);
+            for value in [r, g, b] {
+                bytes.extend_from_slice(&value.to_ne_bytes());
+            }
         }
+        craft_image_codecs::Image::from_raw(w, h, ChannelLayout::Rgb, SampleType::F32, bytes)
+    } else if depth != Depth::U8 && sixteen_ok {
+        let (layout, channels) = if color { (ChannelLayout::Rgba, 4) } else { (ChannelLayout::Gray, 1) };
+        let mut bytes = Vec::with_capacity(pixel_count * channels * 2);
+        for i in 0..pixel_count {
+            for &value in &pixel(i)[..channels] {
+                bytes.extend_from_slice(&quantize_u16(value).to_ne_bytes());
+            }
+        }
+        craft_image_codecs::Image::from_raw(w, h, layout, SampleType::U16, bytes)
     } else if color && format != Format::Jpeg {
         let data: Vec<u8> = (0..pixel_count).flat_map(|i| pixel(i).map(quantize_u8)).collect();
         craft_image_codecs::Image::from_u8(w, h, ChannelLayout::Rgba, data)

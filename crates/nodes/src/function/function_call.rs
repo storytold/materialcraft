@@ -1,11 +1,11 @@
-use super::{FunctionDefinition, Program};
+use super::{FunctionDefinition, ProgramCode};
 use materialcraft_core::Value;
 use std::collections::BTreeMap;
 
 pub(crate) const DEFINITION: FunctionDefinition = FunctionDefinition { id: "instance", label: "Function instance", inputs: &[], category: "Graph" };
 
 pub(crate) struct FunctionCall {
-    pub program: Program,
+    pub program: ProgramCode,
     pub inputs: Vec<String>,
     pub defaults: BTreeMap<String, Value>,
     /// Parent registers for an argument used only in scalar sums within the call.
@@ -27,7 +27,7 @@ pub(super) enum PatternAccess {
 }
 
 impl PatternAccess {
-    pub(super) fn identify(program: &Program, defaults: &BTreeMap<String, Value>) -> Self {
+    pub(super) fn identify(program: &ProgramCode, defaults: &BTreeMap<String, Value>) -> Self {
         let mut access = Self::Arguments;
         for op in &program.instructions {
             let id = op.definition.id;
@@ -66,7 +66,7 @@ pub(super) enum PatternTarget {
 }
 
 impl PatternArguments {
-    pub(super) fn identify(program: &Program, names: &[String], defaults: &BTreeMap<String, Value>, registers: &[usize]) -> Option<Self> {
+    pub(super) fn identify(program: &ProgramCode, names: &[String], defaults: &BTreeMap<String, Value>, registers: &[usize]) -> Option<Self> {
         if names.is_empty() || !defaults.values().all(|v| matches!(v, Value::Float(_))) {
             return None;
         }
@@ -240,24 +240,50 @@ impl PatternTarget {
 
 /// Wire presence is local to a call. Free variables can be defined by an executed Set in a caller.
 pub(super) struct CallBindings<'a> {
+    pub depth: usize,
     pub call: &'a FunctionCall,
+    pub arguments: &'a [Value],
+    pub slots: Option<&'a [usize]>,
+    pub caller_variables: &'a BTreeMap<String, Value>,
     pub caller_assignments: &'a BTreeMap<String, Value>,
     pub parent: Option<&'a CallBindings<'a>>,
 }
 
 impl CallBindings<'_> {
+    pub(super) fn lookup(&self, name: &str) -> Option<&Value> {
+        let mut frame = Some(self);
+        while let Some(current) = frame {
+            // A pattern may evaluate only some arguments, in order of first use
+            let slot = match current.slots {
+                Some(slots) => slots.iter().rposition(|&slot| current.call.inputs.get(slot).is_some_and(|input| input == name)),
+                None => current.call.inputs.iter().rposition(|input| input == name),
+            };
+            if let Some(value) =
+                slot.and_then(|slot| current.arguments.get(slot)).or_else(|| current.call.defaults.get(name)).or_else(|| current.caller_variables.get(name))
+            {
+                return Some(value);
+            }
+
+            frame = current.parent;
+        }
+        None
+    }
+
     pub(super) fn is_defined(&self, name: &str, assignments: &BTreeMap<String, Value>) -> bool {
         if self.call.defaults.contains_key(name) {
             return self.call.inputs.iter().any(|input| input == name);
         }
+
         if assignments.contains_key(name) {
             return true;
         }
+
         let mut frame = Some(self);
         while let Some(current) = frame {
             if current.caller_assignments.contains_key(name) {
                 return true;
             }
+
             frame = current.parent;
         }
         false

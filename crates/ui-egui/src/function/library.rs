@@ -11,25 +11,37 @@ pub(crate) fn add(app: &mut MaterialCraftApp, entry: &FunctionLibraryDrag) {
     }
 }
 
-/// The common function nodes on the canvas toolbar, in groups: (operation, what the button shows).
-/// Icons where one fits, short text where the node is a value or an operator
-pub(crate) const QUICK: &[&[(&str, &str)]] = &[
-    &[("const_float1", "F1"), ("const_float2", "F2"), ("const_float3", "F3"), ("const_float4", "F4"), ("const_int1", "I1"), ("const_bool", "B")],
-    &[("get_float1", "$1"), ("get_float2", "$2"), ("get_float3", "$3"), ("get_float4", "$4")],
-    &[("vector2", "V2"), ("vector3", "V3"), ("vector4", "V4"), ("swizzle1", egui_phosphor::regular::SHUFFLE)],
-    &[("add", "+"), ("sub", "\u{2212}"), ("mul", "\u{d7}"), ("div", "\u{f7}"), ("mulscalar", "k\u{d7}"), ("dot", "\u{b7}")],
-    &[
-        ("lerp", egui_phosphor::regular::SLIDERS_HORIZONTAL),
-        ("min", egui_phosphor::regular::ARROW_LINE_DOWN),
-        ("max", egui_phosphor::regular::ARROW_LINE_UP),
-        ("abs", "|x|"),
-    ],
-    &[("ifelse", egui_phosphor::regular::GIT_BRANCH), ("sequence", egui_phosphor::regular::LIST_NUMBERS)],
-    &[
-        ("samplecol", egui_phosphor::regular::EYEDROPPER_SAMPLE),
-        ("samplelum", egui_phosphor::regular::EYEDROPPER),
-        ("passthrough", egui_phosphor::regular::DOT_OUTLINE),
-    ],
+/// Function operations registered as parameterized quick-add commands.
+pub(crate) const QUICK_COMMANDS: &[&str] = &[
+    "const_float1",
+    "const_float2",
+    "const_float3",
+    "const_float4",
+    "const_int1",
+    "const_bool",
+    "get_float1",
+    "get_float2",
+    "get_float3",
+    "get_float4",
+    "vector2",
+    "vector3",
+    "vector4",
+    "swizzle1",
+    "add",
+    "sub",
+    "mul",
+    "div",
+    "mulscalar",
+    "dot",
+    "lerp",
+    "min",
+    "max",
+    "abs",
+    "ifelse",
+    "sequence",
+    "samplecol",
+    "samplelum",
+    "passthrough",
 ];
 
 /// Add `operation` right of the one selected node, wired from it when the new node has an input;
@@ -42,8 +54,8 @@ pub(crate) fn add_near_selection(app: &mut MaterialCraftApp, operation: &str) {
     };
     let at = source.map_or_else(
         || {
-            let center = editor.pan + app.graph.view.size() * 0.5 / editor.zoom;
-            [center.x - crate::graph::NODE_W * 0.5, center.y - 40.0]
+            let center = editor.view.center;
+            [center.x as f32 - crate::graph::NODE_W * 0.5, center.y as f32 - 40.0]
         },
         |(_, position)| [position[0] + 180.0, position[1]],
     );
@@ -68,7 +80,7 @@ pub(crate) fn available_operations(app: &MaterialCraftApp) -> Vec<&'static str> 
         .unwrap_or_default()
 }
 
-pub(super) fn insert(app: &mut MaterialCraftApp, editor: &mut super::FunctionEditor, entry: &FunctionLibraryDrag, at: [f32; 2]) {
+pub(crate) fn insert(app: &mut MaterialCraftApp, editor: &mut super::FunctionEditor, entry: &FunctionLibraryDrag, at: [f32; 2]) {
     match entry {
         FunctionLibraryDrag::Operation(operation) => {
             editor.edit(app, FunctionEdit::Add { operation: operation.clone(), at, snap: app.ui.prefs.snap_to_grid }, false)
@@ -83,9 +95,17 @@ pub(super) fn insert(app: &mut MaterialCraftApp, editor: &mut super::FunctionEdi
             ) && let Some(id) = result.get("id").and_then(serde_json::Value::as_u64).and_then(|id| u32::try_from(id).ok())
             {
                 editor.selection = vec![id];
-                editor.selected_wires.clear();
+                editor.selected_wires = craft_behavior::Selection::default();
                 editor.inspected_node = Some(id);
             }
         }
     }
+}
+
+/// Shared by the function graph, its quick actions, the Add node menu and the Library.
+pub(crate) fn operation_icon(operation: &str) -> &'static str {
+    if operation == "passthrough" {
+        return crate::graph::toolbar::DOT.1;
+    }
+    crate::app_icons::operation(operation).unwrap_or("function")
 }

@@ -1,4 +1,4 @@
-use super::{EvaluationState, Program, arithmetic::flush_subnormal, instruction::Instruction, product_sum::ProductSum, reciprocal::Factor, value_type};
+use super::{EvaluationState, ProgramCode, arithmetic::flush_subnormal, instruction::Instruction, product_sum::ProductSum, reciprocal::Factor, value_type};
 use materialcraft_core::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,7 +22,7 @@ impl Source {
         Self { calls: Vec::new(), factors, components: [0, 0], operation: Operation::Multiply }
     }
 
-    fn live_for_sum(&self, program: &Program, loops: &[usize], sum: usize) -> bool {
+    fn live_for_sum(&self, program: &ProgramCode, loops: &[usize], sum: usize) -> bool {
         if loops.is_empty() {
             return true;
         }
@@ -65,19 +65,32 @@ pub(super) struct Term {
     on_right: bool,
 }
 
+impl Term {
+    /// Identify the side of a returned scalar product or quotient before shader lowering.
+    pub(super) fn scalar_call(&self, inputs: &[usize]) -> Option<bool> {
+        let call = *inputs.get(usize::from(self.on_right))?;
+        (self.source.calls.first() == Some(&call)
+            && self.source.components == [0, 0]
+            && matches!(self.source.factors, [Factor::Register(_), Factor::Register(_)]))
+        .then_some(self.on_right)
+    }
+}
+
 pub(super) type Sum = [Option<Term>; 4];
 
 pub(super) fn evaluate_sum(terms: &Sum, arguments: &[Value], subtract: bool, state: &EvaluationState) -> Result<Value, String> {
     let (left, right, subtract, weight) = match arguments {
         [left, right] => (left, right, subtract, None),
-        // Interpolation first forms the difference between its second and first endpoints.
+        // Interpolation first forms the difference between its second and first endpoints
         [first, second, Value::Float(weight)] => (second, first, true, Some(*weight)),
         _ => return Err("invalid product sum operands".into()),
     };
+
     let width = value_type::dimensions(left);
     if width != value_type::dimensions(right) {
         return Err("float operands must have the same dimensions".into());
     }
+
     let left = value_type::floats(left)?;
     let right = value_type::floats(right)?;
     let mut result = [0.0; 4];
@@ -88,6 +101,7 @@ pub(super) fn evaluate_sum(terms: &Sum, arguments: &[Value], subtract: bool, sta
             *output = (left - right).mul_add(weight, right);
             continue;
         }
+
         let (left, right) = (flush_subnormal(left), flush_subnormal(right));
         let sum = if let Some(term) = term {
             let [a, b] = term.source.factors(state)?.map(flush_subnormal);
@@ -169,7 +183,7 @@ pub(super) fn forwarded<T: Copy>(op: &Instruction, instructions: &[Instruction],
     Some(out)
 }
 
-pub(super) fn identify(program: &mut Program, mut returned: BTreeMap<usize, Lanes>, root: bool) -> Lanes {
+pub(super) fn identify(program: &mut ProgramCode, mut returned: BTreeMap<usize, Lanes>, root: bool) -> Lanes {
     let empty = || std::array::from_fn(|_| None);
     if returned.is_empty()
         && !program

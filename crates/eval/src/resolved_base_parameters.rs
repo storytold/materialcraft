@@ -1,4 +1,4 @@
-use materialcraft_core::{BaseParameter, BaseParameters, Graph, OutputFormat, ParameterInheritance, Value};
+use materialcraft_core::{BaseParameter, BaseParameters, Graph, OutputFormat, ParameterInheritance, ParentExtent, Value};
 use materialcraft_nodes::function::compile_with_literal_inputs;
 use std::collections::BTreeMap;
 
@@ -6,6 +6,12 @@ use std::collections::BTreeMap;
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedBaseParameters {
     pub size: [u32; 2],
+    /// A cached picture can be scaled with Parent Size while its replacement cooks
+    #[serde(skip)]
+    pub scales_with_parent: bool,
+    /// Relative sizing of this port across changes to the document parent
+    #[serde(skip)]
+    pub parent_extent: ParentExtent,
     /// This texture inherits or evaluates a size controlled by a runtime parameter.
     #[serde(skip)]
     pub dynamic_size: bool,
@@ -33,13 +39,24 @@ fn resolve_seed(mode: ParameterInheritance, offset: i32, parent: u32) -> u32 {
     mode.resolve(0, None, parent).wrapping_add(offset as u32)
 }
 
+fn resolve_pixel_size(mode: ParameterInheritance, scale: [f32; 2], input: Option<ResolvedBaseParameters>, parent: [f32; 2]) -> [f32; 2] {
+    let inherited = mode.resolve([1.0; 2], input.map(|base| base.pixel_size), parent);
+    std::array::from_fn(|axis| (inherited[axis] * scale[axis]).clamp(-BaseParameters::MAX_PIXEL_SIZE, BaseParameters::MAX_PIXEL_SIZE))
+}
+
 impl ResolvedBaseParameters {
     pub(crate) fn graph(graph: &Graph, options: &crate::Options<'_>) -> Self {
         let parent = options.parent_base;
         let parent_ratio = options.parent_pixel_ratio.or_else(|| parent.map(|base| base.pixel_ratio));
-        let (size, size_underflow) = graph.resolved_output_size(parent.map(|base| (base.size, base.size_underflow)), None);
+        let dimensions = parent.map(|base| (base.size, base.size_underflow));
+        let (size, size_underflow) = graph.resolved_output_size(dimensions, None);
+
         Self {
             size,
+            parent_extent: parent.map(|base| base.parent_extent).unwrap_or_default().shifted(graph.output_size_setting().1),
+            scales_with_parent: graph.absolute_output_size.is_none()
+                && graph.output_size_function.is_none()
+                && parent.is_none_or(|base| base.scales_with_parent),
             dynamic_size: graph.absolute_output_size.is_none() && parent.is_some_and(|base| base.dynamic_size),
             bound_size: graph.output_size_setting().0 != materialcraft_core::SizeMode::Absolute && parent.is_some_and(|base| base.bound_size),
             bound_seed: false,
@@ -47,12 +64,12 @@ impl ResolvedBaseParameters {
             size_underflow,
             seed: resolve_seed(graph.seed_mode, graph.seed, parent.map_or(0, |base| base.seed)),
             format: match graph.format {
-                OutputFormat::Inherit => parent.map_or(OutputFormat::Inherit, |base| base.format),
+                OutputFormat::Inherit => parent.map_or(OutputFormat::U16, |base| base.format),
                 explicit => explicit,
             },
             tiling: graph.tiling_mode.resolve(graph.tiling, options.parent_tiling, options.parent_tiling.unwrap_or(graph.tiling)),
             pixel_ratio: graph.pixel_ratio_mode.resolve(graph.pixel_ratio, parent_ratio, parent_ratio.unwrap_or(1)),
-            pixel_size: parent.map_or([1.0; 2], |base| base.pixel_size),
+            pixel_size: resolve_pixel_size(graph.pixel_size_mode, graph.pixel_size, None, parent.map_or([1.0; 2], |base| base.pixel_size)),
         }
     }
 
@@ -94,7 +111,9 @@ impl ResolvedBaseParameters {
         let context = Self { size, size_underflow, ..*self };
         let (value, dynamic, bound) = context.graph_function_value(BaseParameter::OutputSize, function, options, variables)?;
         let Value::Int2(offset) = value else { return Err("graph output size requires an integer pair".into()) };
-        (self.size, self.size_underflow) = graph.resolved_output_size(parent, Some(offset));
+        let (size, underflow) = graph.resolved_output_size(parent, Some(offset));
+        self.size = size;
+        self.size_underflow = underflow;
         self.dynamic_size |= dynamic;
         self.bound_size |= bound;
         Ok(())
@@ -117,9 +136,10 @@ impl ResolvedBaseParameters {
         let (size_base, underflow) = size_mode.resolve(([1; 2], [0; 2]), input.map(dimensions), dimensions(parent));
         let (size, size_underflow) = materialcraft_core::offset_dimensions(size_base, underflow, base.size);
 
-        let inherited_pixel_size = base.pixel_size_mode.resolve([1.0; 2], input.map(|base| base.pixel_size), parent.pixel_size);
         Self {
             size,
+            parent_extent: size_mode.resolve(ParentExtent::default(), input.map(|base| base.parent_extent), parent.parent_extent).shifted(base.size),
+            scales_with_parent: size_mode.resolve(false, input.map(|base| base.scales_with_parent), parent.scales_with_parent),
             size_underflow,
             dynamic_size: size_mode.resolve(false, input.map(|base| base.dynamic_size), parent.dynamic_size),
             bound_size: size_mode.resolve(false, input.map(|base| base.bound_size), parent.bound_size),
@@ -129,7 +149,7 @@ impl ResolvedBaseParameters {
             format: BaseParameter::Format.inheritance(base).resolve(base.format, input.map(|base| base.format), parent.format),
             tiling: base.tiling_mode.resolve(base.tiling, input.map(|base| base.tiling), parent.tiling),
             pixel_ratio: base.pixel_ratio_mode.resolve(base.pixel_ratio, input.map(|base| base.pixel_ratio), parent.pixel_ratio),
-            pixel_size: std::array::from_fn(|axis| (inherited_pixel_size[axis] * base.pixel_size[axis]).clamp(-8192.0, 8192.0)),
+            pixel_size: resolve_pixel_size(base.pixel_size_mode, base.pixel_size, input, parent.pixel_size),
         }
     }
 
@@ -230,6 +250,7 @@ pub(crate) fn evaluate(
         values.insert(parameter, parameter.value(&evaluated));
     }
 
+    resolved.scales_with_parent &= !base.functions.contains_key(&BaseParameter::OutputSize);
     resolved.dynamic_size |= computed_size;
     resolved.bound_size |= bound_size;
     resolved.bound_seed = bound_seed;
