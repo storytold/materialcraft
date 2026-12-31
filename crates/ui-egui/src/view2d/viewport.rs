@@ -5,16 +5,17 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use craft_behavior::kurbo::{Point, Size};
-use craft_behavior::{CancelReason, CanvasView, PixelSize};
+use craft_behavior::{CancelReason, CanvasView, CursorIcon, CursorPriority, PaintedCursor, PixelSize, PressPhase};
 use craft_ui::canvas::{
-    AppPaint, Canvas, CanvasTool, Extent, NavigationOptions, PasteboardColor, RasterDisplay, ToolAction, ToolContext, ToolHost, ToolHostResponse, ToolPath,
-    ToolPointer, ViewTarget, WheelScheme, canvas_space, tool_pass, with_canvas_space,
+    AppPaint, Canvas, CanvasTool, Extent, NavigationOptions, RasterDisplay, ToolAction, ToolContext, ToolHost, ToolHostResponse, ToolPath, ToolPointer,
+    ViewTarget, WheelScheme, canvas_space, tool_pass, with_canvas_space,
 };
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::Text;
 use craft_ui::fonts::FontRef;
 use craft_ui::primitives::{Checker, ContentPainterCx, DocRun, Draw, Revision};
 use craft_ui::runtime::env::{Env, Label};
+use craft_ui::runtime::pointer::hover_point_in;
 use craft_ui::style::{DataColor, StyleCx, rgba_color};
 use egui::{Align, Align2, Color32, Layout, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use materialcraft_engine::View2d;
@@ -25,7 +26,7 @@ use super::image_source::{Backdrop, ImageSource, MIX_ONE};
 use super::shown::Shown;
 use super::shown_image::ShownImage;
 use crate::MaterialCraftApp;
-use crate::data_colors::ViewportInk;
+use crate::data_colors::{ViewportInk, pasteboard};
 use crate::i18n::tr;
 use crate::state::ImageCamera;
 
@@ -35,8 +36,6 @@ const CHECKER_LIGHT: Color32 = Color32::from_gray(0x9a);
 const CHECKER_DARK: Color32 = Color32::from_gray(0x66);
 /// Radius of the ring that marks the color sampler
 const SAMPLER_RADIUS: f32 = 5.0;
-/// Opacity of the backing behind the size line
-const SIZE_LINE_BACKING: u8 = 200;
 /// The largest background image file that is read
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_BACKGROUND_BYTES: u64 = 256 << 20;
@@ -91,8 +90,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
 
     let ppp = ui.ctx().pixels_per_point();
 
-    // Canvas fits an unplaced view to this pass's actual viewport before handling input
-    // A manual view keeps its zoom and centre across viewport changes
+    // Fit unplaced views before input while preserving manual zoom and centre
     let area = if camera.fit { Rect::ZERO } else { Rect::from_min_size(Pos2::ZERO, vec2(1.0, 1.0)) };
     let given = camera.view(area).aspect(f64::from(physical_stretch(app, size)));
 
@@ -107,9 +105,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
 
     // Allow panning beyond the image even when fitted
     navigation.overscroll = true;
-    let sampling = settings.information;
-    let mut sampler = SamplerTool { size, tiled: settings.tiled, picked: None, hover: None };
+    let sampling = settings.information && !app.view2d.sampler_paused;
+    let mut sampler = SamplerTool { size, tiled: settings.tiled, picked: None };
     app.view2d.hand.options = navigation;
+
     #[cfg(not(target_arch = "wasm32"))]
     let mut device = device_picture(ui.ctx(), app.view2d.gpu.as_mut(), shown, &settings, all_channels, background.as_deref());
     #[cfg(target_arch = "wasm32")]
@@ -126,8 +125,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
             hosted = Some(ToolHost::new().run(ui, &pass, tool));
         }
 
-        // RasterDisplay clamps tiled pictures to 31 copies per axis
-        // Repeat one textured quad over the checkerboard instead
+        // A repeating quad avoids RasterDisplay's limit of 31 copies per axis
         let wrapped = host_source.is_none() && settings.tiled;
         let display = match &host_source {
             Some(source) => RasterDisplay::new(tr("Image"), source),
@@ -162,6 +160,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
 
     let output = canvas.output;
     let area = output.view.map_or(output.response.rect, |view| view.rect);
+
     if !area.is_positive() || !craft_ui::runtime::measure::effect(ui.ctx(), "2D viewport placement") {
         return;
     }
@@ -170,6 +169,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     app.view2d.image_size = Some(size);
     app.view2d.parent_size = parent;
     let hosted = hosted.unwrap_or_default();
+
+    // Keep the arrow over the inspected pixel until a pan begins
+    if app.view2d.sampler_paused && matches!(output.press.phase, PressPhase::Hover) && hosted.cursor == Some(PaintedCursor::Hand.into()) {
+        craft_ui::runtime::cursor::request(ui.ctx(), CursorIcon::Default.into(), CursorPriority::Tool);
+    }
 
     // Both tool panning and canvas navigation end the fit
     let moved = output.navigated || hosted.pan.is_some();
@@ -185,26 +189,33 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
         app.run("view.2d", json!({"sampler": fraction}));
     }
 
-    if let Some(fraction) = sampler.hover {
-        app.view2d.hover = Some(super::pixel_readout::PixelReadout::position(size, fraction));
+    // Track the image on screen even when the hand tool moves it under a stationary pointer
+    if settings.information
+        && output.response.contains_pointer()
+        && let Some(space) = output.space
+        && let Some(pointer) = hover_point_in(ui.ctx(), space.view.rect)
+        && let Some(fraction) = fraction_under(pointer, tile(&space.view, size), settings.tiled)
+    {
+        let position = super::pixel_readout::PixelReadout::position(size, fraction);
+
+        if app.view2d.hover != Some(position) {
+            app.view2d.hover = Some(position);
+
+            // The Information dock may paint first or live in another window
+            ui.ctx().request_repaint_of(app.view2d.information_viewport);
+        }
     }
 
     size_line(ui, output.response.rect, shown, settings.information, crate::cook::held_preview_status(app));
 }
 
-/// What surrounds the image
-fn pasteboard(ui: &Ui) -> PasteboardColor {
-    let ink: ViewportInk = StyleCx::of_env(ui.ctx(), &Env::of(ui)).token_group();
-    PasteboardColor::Custom(DataColor::new(rgba_color(ink.pasteboard)))
-}
-
 /// The view with no image: the dark surround and the hint, and nothing kept of the last image
 fn empty(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let text = tr("Click a node to show it here");
+    let text = tr("Double-click a node to show it here");
     let given = CanvasView::new(ui.available_rect_before_wrap(), Point::ZERO, 1.0);
     Canvas::new(tr("2D view")).pasteboard(pasteboard(ui)).view(Bind::given(given)).show(ui, |ui, body| {
         let paint = AppPaint::new(|painter, view: CanvasView| {
-            let ink: ViewportInk = painter.style_cx().token_group();
+            let ink = ViewportInk::of(&painter.style_cx());
             let style = painter.style_cx().tokens.typography.get(craft_theme::TypeRole::Body);
             crate::view_lettering::write(painter, &ink, view.rect.center(), Align2::CENTER_CENTER, text, style, false);
         });
@@ -214,6 +225,28 @@ fn empty(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if craft_ui::runtime::measure::effect(ui.ctx(), "view2d release") {
         release(app);
     }
+}
+
+/// A hidden dock skips both `show` and `empty`. Keep its frame available for copy
+/// while the source is still valid, including a pin in a background document.
+pub(super) fn release_stale_hidden(app: &mut MaterialCraftApp, command: &str) {
+    if (app.view2d.shown.is_none() && app.view2d.device_shown.is_none()) || app.ui.dock.is_shown(crate::docking::Panel::View2d) {
+        return;
+    }
+
+    // An unrelated graph can reuse both the node ID and the cooked content key
+    let graph = super::pinned_image::graph(app);
+    let replaced = command == "file.reload" && graph.document == app.session.document_id;
+    let same_graph = app.view2d.parent_size.is_some_and(|(document, index, _)| document == graph.document && (index == graph.graph || super::is_pinned(app)));
+    if !replaced
+        && same_graph
+        && Shown::current(app).is_some_and(|shown| app.view2d.shown_revision == Some(revision(&shown, &app.session.view2d, app.view2d.background_generation)))
+    {
+        return;
+    }
+
+    app.view2d.viewport = Rect::NOTHING;
+    release(app);
 }
 
 /// Drops what the view kept of the last image: the screenshot buffer must not outlive its image.
@@ -485,26 +518,20 @@ fn stretch_for(physical: [f32; 3], pixels: [u32; 2]) -> f32 {
     if stretch.is_finite() { stretch.clamp(1.0 / MAX_PHYSICAL_STRETCH, MAX_PHYSICAL_STRETCH) } else { 1.0 }
 }
 
-/// The color sampler: while the Information panel is open the primary button places it on the image, and the pointer
-/// over the image is the pixel the readout shows. It keeps nothing between passes; the app reads what it picked.
+/// A primary press or drag places the color sampler independently of the live pointer readout.
 struct SamplerTool {
     size: [u32; 2],
     tiled: bool,
     /// Where a press or drag of this pass placed the sampler, as fractions of the image
     picked: Option<[f32; 2]>,
-    /// Where the pointer rests over the image, as fractions of it
-    hover: Option<[f32; 2]>,
 }
 
 impl SamplerTool {
-    fn fraction(&self, at: Pos2, cx: &ToolContext<'_>) -> Option<[f32; 2]> {
-        fraction_under(at, tile(&cx.space()?.view, self.size), self.tiled)
-    }
-
     fn pick(&mut self, pointer: &ToolPointer, cx: &ToolContext<'_>) {
-        if let Some(fraction) = self.fraction(pointer.pos, cx) {
+        if let Some(space) = cx.space()
+            && let Some(fraction) = fraction_under(pointer.pos, tile(&space.view, self.size), self.tiled)
+        {
             self.picked = Some(fraction);
-            self.hover = Some(fraction);
         }
     }
 }
@@ -521,12 +548,6 @@ impl CanvasTool for SamplerTool {
 
     fn release(&mut self, _: &ToolPointer, _: &mut ToolContext<'_>) {}
 
-    fn hover(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
-        if let Some(fraction) = self.fraction(pointer.pos, cx) {
-            self.hover = Some(fraction);
-        }
-    }
-
     fn cancel(&mut self, _: CancelReason, _: &mut ToolContext<'_>) {}
 
     fn paint(&self, _: &Draw<'_>, _: &ToolContext<'_>) {}
@@ -538,7 +559,7 @@ impl CanvasTool for SamplerTool {
 
 /// The tile edge while tiled, the UV layout and the sampler mark, over the image `view` shows
 fn paint_overlays(painter: &ContentPainterCx<'_>, view: &CanvasView, size: [u32; 2], tiled: bool, edges: Option<&[[Pos2; 2]]>, sampler: Option<[f32; 2]>) {
-    let ink: ViewportInk = painter.style_cx().token_group();
+    let ink = ViewportInk::of(&painter.style_cx());
     let tile = tile(view, size);
     if tiled {
         painter.data_shapes([Shape::rect_stroke(tile, 0.0, Stroke::new(1.0, rgba_color(ink.accent)), StrokeKind::Outside)]);
@@ -601,17 +622,19 @@ fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, information: bool, held: Op
 
     let env = Env::of(ui);
     let cx = StyleCx::of_env(ui.ctx(), &env);
-    let ink: ViewportInk = cx.token_group();
+    let ink = ViewportInk::of(&cx);
+    let surface = cx.tokens.color.surface.canvas;
+    let lettering = craft_theme::ensure_contrast(ink.text, surface, 4.5);
     let size = cx.tokens.typography.get(craft_theme::TypeRole::Caption).size;
     let inset = env.tokens.space.pad.regular;
     let pad = env.tokens.space.pad.control;
 
     let mut corner = ui.new_child(UiBuilder::new().max_rect(rect.shrink(inset)).layout(Layout::bottom_up(Align::Min)));
     let backing = corner.painter().add(Shape::Noop);
-    let run = DocRun::new(line, FontRef::proportional(), size, DataColor::new(rgba_color(ink.text)));
+    let run = DocRun::new(line, FontRef::proportional(), size, DataColor::new(rgba_color(lettering)));
     let text = Text::spans(&[run]).show(&mut corner);
     ui.ctx().accesskit_node_builder(text.id, |node| node.set_live(egui::accesskit::Live::Polite));
-    corner.painter().set(backing, Shape::rect_filled(text.rect.expand(pad), env.tokens.shape.radius.sm, Color32::from_black_alpha(SIZE_LINE_BACKING)));
+    corner.painter().set(backing, Shape::rect_filled(text.rect.expand(pad), env.tokens.shape.radius.sm, rgba_color(surface)));
 }
 
 /// The position under `pointer` as fractions of the image; with tiling every repeat counts as the image
@@ -874,6 +897,53 @@ mod tests {
         }
 
         assert_eq!(conversions, 0, "{conversions} foreground conversions during 30 mix changes");
+    }
+
+    #[test]
+    fn a_hidden_2d_frame_follows_its_pin_and_drops_when_its_document_closes() {
+        use crate::docking::Panel;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let ctx = egui::Context::default();
+        MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+        let add_image = |app: &mut MaterialCraftApp| {
+            let graph = app.session.graph_mut().unwrap();
+            graph.size = [4; 2];
+            let node = graph.add_node("uniform", [0.0; 2]);
+            app.session.selection = vec![node];
+            app.session.cook();
+            node
+        };
+        let draw = |app: &mut MaterialCraftApp| {
+            let shown = Shown::current(app).unwrap();
+            ctx.run_ui(Default::default(), |ui| show(app, ui, Some(&shown))).textures_delta.clear();
+            Arc::downgrade(&app.view2d.shown.as_ref().unwrap().2)
+        };
+        let document = app.session.document_id;
+        let first = add_image(&mut app);
+        let pixels = draw(&mut app);
+        assert!(crate::view2d::toggle_pin(&mut app));
+        app.ui.dock.close(Panel::View2d);
+
+        app.run("file.new", json!({"name":"Other","template":"empty","newPackage":true})).unwrap();
+        let second = add_image(&mut app);
+        assert_eq!(first, second);
+        assert!(app.view2d.screenshot_pixels().is_some(), "the pinned image still exists");
+
+        app.run("package.close", json!({"document":document,"discard":true})).unwrap();
+        assert!(Shown::current(&app).is_some(), "the other package reuses the node ID");
+        assert!(pixels.upgrade().is_none());
+        assert!(app.view2d.screenshot_pixels().is_none());
+
+        app.ui.dock.toggle(Panel::View2d);
+        let pixels = draw(&mut app);
+        app.ui.dock.close(Panel::View2d);
+        app.run("graph.select", json!({"ids":[second]})).unwrap();
+        assert!(app.view2d.screenshot_pixels().is_some(), "the active image is unchanged");
+
+        app.run("package.close", json!({"discard":true})).unwrap();
+        assert!(pixels.upgrade().is_none());
+        assert!(app.view2d.screenshot_pixels().is_none());
     }
 
     #[test]

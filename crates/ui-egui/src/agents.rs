@@ -3,14 +3,18 @@
 //! AI agents use this window), the window serves its control channel on loopback for them, with a token kept
 //! in its settings folder, and publishes where in `agent-connection.json` beside it;
 //! `materialcraft-cli mcp` reads that file on every tool call. When the switch turns off, the server
-//! stops and the file goes, without a restart. The link, the switch and the AI Agents page are the
-//! framework's (`craft_automation::agents`, `craft_automation::ui::agents`); MaterialCraft runs the
+//! stops and the file goes, without a restart. The link and switch come from
+//! `craft_automation::agents`. MaterialCraft displays their state in Preferences and runs the
 //! requests through its own control methods ([`crate::control`]) and holds them to the agent
 //! folders: the folders set in Edit › Preferences › AI Agents, or
 //! `Documents/ArtCraft/Agents/MaterialCraft` for an empty one ([`AgentScope`]).
 //!
 //! `materialcraft --control` manages its own server for the whole run instead; the AI Agents page
 //! then says the launch options manage the connection.
+
+mod page;
+
+pub(crate) use page::PageLabels;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -28,33 +32,57 @@ use serde_json::{Value, json};
 pub type SaveFn = Box<dyn Fn(&AgentPrefs) -> Result<(), String>>;
 
 /// The key the AI Agents page keeps the agent settings under in its draft.
-const PAGE: &str = "agents";
-/// MaterialCraft's own consent in the draft and in `agents.json` ([`AgentPrefs::connect_agents`]).
-const CONSENT_KEY: &str = "connectAgents";
+pub(crate) const PAGE: &str = "agents";
 
-/// Where the agent link stands, for the AI Agents page without the suite's `AI-MCP` flag: the launch
-/// options manage it, its problem, the port agents connect on, or off.
-fn status_line(ui: &mut egui::Ui, status: &AgentLinkStatus) {
+/// Show live connection state, independently of edits waiting for Apply.
+fn status_line(ui: &mut egui::Ui, status: &AgentLinkStatus, launcher: bool) {
+    use craft_automation::ui::agents::AgentsWords;
     use craft_theme::variant::Tone;
-    use craft_ui::contract::Show as _;
+    use craft_ui::contract::{Politeness, Show as _, announce};
     use craft_ui::display::{Shade, Text};
     use craft_ui::notices::{Notice, NoticeLayout};
     use craft_ui::runtime::env::{Env, Label};
 
-    use crate::i18n::{tr, trf};
+    use crate::i18n::tr;
 
-    if status.launch_flags {
-        Text::new(tr("Managed by the launch options (--control).").to_string()).shade(Shade::Muted).show(ui);
+    let words = Env::of(ui).words::<AgentsWords>();
+    let line = if status.launch_flags {
+        words.managed.as_str().to_owned()
     } else if let Some(problem) = &status.problem {
-        let line = match problem {
-            LinkProblem::NotAllowed => tr("Agents can't connect: Allow Agent Control is off.").to_string(),
-            other => Env::of(ui).words::<craft_automation::ui::agents::AgentsWords>().problem(other, APP_NAME),
-        };
-        Notice::new(Tone::Bad, Label::from(line)).layout(NoticeLayout::Inline).show(ui);
+        match problem {
+            LinkProblem::NotAllowed if !launcher => tr("Agents can't connect: Allow Agent Control is off.").to_string(),
+            other => words.problem(other, APP_NAME),
+        }
     } else if let Some(port) = status.port {
-        Text::new(trf("Agents can connect on 127.0.0.1:{port}.", &[("port", &port)])).show(ui);
+        words.listening.fill(&[("port", &port.to_string())])
+    } else if status.starting {
+        words.starting.as_str().to_owned()
+    } else if launcher {
+        words.off.as_str().to_owned()
     } else {
-        Text::new(tr("Off: agents can't use this window.").to_string()).shade(Shade::Faint).show(ui);
+        tr("Off: agents can't use this window.").to_string()
+    };
+    if !ui.is_sizing_pass() && !craft_ui::runtime::measure::active(ui.ctx()) {
+        let key = ui.scope_id().with("agent-status");
+        let changed = ui.ctx().data_mut(|data| {
+            let last = data.get_temp_mut_or_insert_with(key, || line.clone());
+            if *last == line {
+                return false;
+            }
+
+            last.clone_from(&line);
+            true
+        });
+        if changed {
+            announce(ui.ctx(), line.as_str(), Politeness::Polite);
+        }
+    }
+    if status.problem.is_some() && !status.launch_flags {
+        Notice::new(Tone::Bad, Label::from(line)).layout(NoticeLayout::Inline).show(ui);
+    } else if status.port.is_some() && !status.launch_flags {
+        Text::new(line).show(ui);
+    } else {
+        Text::new(line).shade(Shade::Muted).show(ui);
     }
 }
 
@@ -144,6 +172,13 @@ impl Agents {
         self.draft = Some(draft);
     }
 
+    /// The link does its file work inside [`Self::sync`], so a test reads the result at once.
+    #[cfg(test)]
+    fn with_inline_jobs(mut self) -> Self {
+        self.link = self.link.take().map(|link| link.jobs(Arc::new(craft_host::InlineJobs)));
+        self
+    }
+
     /// `default` replaces the default agent folder (tests).
     pub fn with_default_folder(mut self, default: Option<PathBuf>) -> Self {
         self.default_folder = default;
@@ -174,6 +209,10 @@ impl Agents {
     /// Saves `settings` and applies them on the next [`Self::sync`].
     pub fn set(&mut self, settings: AgentPrefs) -> Result<(), String> {
         (self.save)(&settings)?;
+        if self.edited().is_none() {
+            self.discard_draft();
+        }
+
         self.settings = settings;
         Ok(())
     }
@@ -184,42 +223,6 @@ impl Agents {
         v["mcpFlag"] = json!(self.mcp_flag());
         v["allowed"] = json!(self.allowed());
         v
-    }
-
-    /// The AI Agents page of Preferences over its working copy (made from the saved settings the
-    /// first time the page shows). With the suite's `AI-MCP` flag the shared page's launcher view.
-    /// Without it, first MaterialCraft's own consent, Let AI agents use this window
-    /// ([`AgentPrefs::connect_agents`]), then the shared page's Allow Agent Control (its own setting,
-    /// `allowAgentControl`, which refuses agents when off) and Control Port.
-    pub(crate) fn page(&mut self, ui: &mut egui::Ui) {
-        use craft_ui::choice::Checkbox;
-        use craft_ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _};
-        use craft_ui::form::Field;
-
-        let mcp_flag = self.mcp_flag();
-        let status = self.link.as_ref().map_or(&self.launch, AgentLink::status);
-        let settings = &self.settings;
-        let draft = self.draft.get_or_insert_with(|| {
-            let mut draft = SettingsDraft::default();
-            if let Err(error) = draft.replace(&json!({ PAGE: settings })) {
-                log::warn!("the agent settings could not be shown: {error}");
-            }
-            draft
-        });
-        if !mcp_flag {
-            let key = format!("{PAGE}.{CONSENT_KEY}");
-            let on = draft.get::<bool>(&key).unwrap_or(settings.connect_agents);
-            let mut next = None;
-            Field::new(crate::i18n::tr("Let AI agents use this window").to_string()).id_salt("connect").layout(FieldLayout::After).show(ui, |ui, _| {
-                next = Checkbox::new(Bind::given(on)).show(ui).events.landed().cloned();
-            });
-            if let Some(next) = next.filter(|next| *next != on) {
-                draft.set(&key, &next);
-            }
-            // The shared page shows where the link stands only with the flag.
-            status_line(ui, status);
-        }
-        craft_automation::ui::agents::AgentsPage::new(PAGE, draft, status).mcp_flag(mcp_flag).show(ui);
     }
 
     /// The settings the AI Agents page shows, when they differ from the saved ones.
@@ -290,7 +293,45 @@ mod tests {
     }
 
     fn agents_with(dir: &Path, switch: AgentSwitch, settings: AgentPrefs) -> Agents {
-        Agents::new(Some(dir.to_path_buf()), "MaterialCraft test".into(), switch, settings, Box::new(|_| Ok(()))).with_default_folder(Some(dir.join("Agents")))
+        Agents::new(Some(dir.to_path_buf()), "MaterialCraft test".into(), switch, settings, Box::new(|_| Ok(())))
+            .with_default_folder(Some(dir.join("Agents")))
+            .with_inline_jobs()
+    }
+
+    #[test]
+    fn an_untouched_page_does_not_undo_a_newer_agent_setting() {
+        let mut agents = agents_with(Path::new("."), AgentSwitch::fixed(false, false), AgentPrefs::default());
+        agents.stage_page(&AgentPrefs::default());
+        let mut settings = AgentPrefs::default();
+        settings.connect_agents = !settings.connect_agents;
+
+        agents.set(settings.clone()).unwrap();
+
+        assert_eq!(agents.settings(), &settings);
+        assert!(agents.edited().is_none());
+    }
+
+    /// The link starts off the UI thread, and the page doesn't call it off meanwhile.
+    #[test]
+    fn a_starting_link_is_not_shown_as_off() {
+        let ctx = egui::Context::default();
+        crate::MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
+        let status_shapes = |starting| {
+            let mut status = AgentLinkStatus::default();
+            status.starting = starting;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| status_line(ui, &status, false));
+            output.textures_delta.clear();
+            output.shapes
+        };
+        let shows = |shapes: &[egui::epaint::ClippedShape], label: &str| {
+            shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label))
+        };
+        let off = crate::i18n::tr("Off: agents can't use this window.");
+        let starting = status_shapes(true);
+
+        assert!(shows(&status_shapes(false), off));
+        assert!(!shows(&starting, off));
+        assert!(shows(&starting, "Starting the connection for agents…"));
     }
 
     /// Guards the agent rule for the commands an agent's last input step fired (review on #347): they run a frame after
