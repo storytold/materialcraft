@@ -291,15 +291,18 @@ fn create_resource(session: &mut Session, parameters: &J) -> Result<J> {
     let snapshot = take(session, COMMAND)?;
     let DisplaySnapshot::Geometry { mesh, .. } = snapshot else { return Err(bad(COMMAND, "a displayed 3D mesh is required")) };
     DisplaySnapshot::valid_geometry(COMMAND, &mesh)?;
+
     let base = crate::commands::strp(parameters, "name").map(materialcraft_formats::safe_file_name).filter(|name| !name.is_empty());
     let base = base.unwrap_or_else(|| "Scene".into());
     crate::folder_path::name(&base)?;
 
-    let text = materialcraft_formats::mesh::obj_text(&mesh)?;
+    let bytes = materialcraft_formats::mesh::obj_resource(&mesh)?;
+
     session.edit("Create 3D resource", |session| {
         let name = crate::file_cmds::resource_name(&session.pkg, "Resources", &base);
         let file = format!("{name}.obj");
-        session.pkg.resources.push(materialcraft_core::Resource::new(name.clone(), file, materialcraft_core::ResourceBytes::new(text.into_bytes())));
+        session.pkg.resources.push(materialcraft_core::Resource::new(name.clone(), file, bytes));
+
         Ok(json!({"name": name, "triangles": mesh.triangle_count()}))
     })
 }

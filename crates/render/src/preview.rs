@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 mod ground;
+mod layer_maps;
+
+pub use layer_maps::LayerMaps;
 mod path_pass;
 
 pub use ground::Ground;
@@ -14,19 +17,21 @@ pub use path_pass::PathPass;
 
 use crate::{Displacement, Light, Look, Relief};
 use craft_texture::{Image, linear_to_srgb};
+use materialcraft_geom::camera::RayCaster;
 use materialcraft_geom::glam::{Vec2, Vec3};
 use materialcraft_geom::view::{Background, ColorSpace, DiagnosticMode, MeshInfo, Shader, View3d, ViewChannels};
 use materialcraft_geom::{Bvh, Mesh, OrbitCamera};
 use rayon::prelude::*;
 
 use crate::ibl::{self, EnvImage};
-use crate::relief_mesh::{ReliefMesh, subdivision_steps};
+use crate::relief_mesh::{ReliefMesh, subdivision_factor};
 
 mod output;
 mod surface;
+mod transmission;
 
 pub(crate) use output::Output;
-use surface::Surface;
+use surface::{SpecularLobe, Surface, orient_bitangent};
 
 /// The material's maps (any may be missing: defaults are mid gray, flat, rough 0.5, dielectric).
 #[derive(Clone, Default)]
@@ -41,6 +46,7 @@ pub struct Maps {
     pub opacity: Option<Image>,
     pub scattering: Option<Image>,
     pub scattering_color: Option<Image>,
+    pub layers: Vec<(materialcraft_core::MaterialChannel, Image)>,
 }
 
 impl Maps {
@@ -49,7 +55,7 @@ impl Maps {
         let mut m = Maps::default();
         for (usage, img) in items {
             use materialcraft_core::MaterialChannel;
-            let Some(channel) = MaterialChannel::from_id(usage) else { continue };
+            let Some(channel) = MaterialChannel::from_usage(usage) else { continue };
 
             let slot = match channel {
                 MaterialChannel::BaseColor => &mut m.base_color,
@@ -62,6 +68,12 @@ impl Maps {
                 MaterialChannel::Opacity => &mut m.opacity,
                 MaterialChannel::Scattering => &mut m.scattering,
                 MaterialChannel::ScatteringColor => &mut m.scattering_color,
+                extra => {
+                    if !m.layers.iter().any(|(channel, _)| *channel == extra) {
+                        m.layers.push((extra, img.clone()));
+                    }
+                    continue;
+                }
             };
             if slot.is_none() {
                 *slot = Some(img.clone());
@@ -139,7 +151,7 @@ impl Scene {
     /// `base` subdivided and moved along its normals by `depth × (height − level)`; vertices at one spot move together so it stays closed.
     pub fn displaced(base: &Mesh, height: &Image, displacement: &Displacement) -> Scene {
         // The subdivision scratch is released before tangent and BVH construction
-        let mesh = ReliefMesh::new(base, subdivision_steps(base, displacement.max_triangles)).into_raised(height, displacement);
+        let mesh = ReliefMesh::new(base, subdivision_factor(base, displacement.max_triangles)).into_raised(height, displacement);
         Scene::new(mesh)
     }
 
@@ -280,28 +292,30 @@ impl Scene {
 
     /// Reuse the subdivided mesh at this level, retaining a new one only for the interactive view.
     fn relief_mesh(&self, max_triangles: usize, retain: bool) -> Arc<ReliefMesh> {
-        let steps = subdivision_steps(&self.mesh, max_triangles);
+        let factor = subdivision_factor(&self.mesh, max_triangles);
         let mut kept = self.relief_mesh.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(relief_mesh) = kept.as_ref().filter(|relief_mesh| relief_mesh.steps == steps) {
+        if let Some(relief_mesh) = kept.as_ref().filter(|relief_mesh| relief_mesh.factor == factor) {
             return relief_mesh.clone();
         }
 
         // A delayed snapshot may refer to a different level or a relief that has since been switched off
         if !retain {
             drop(kept);
-            return Arc::new(ReliefMesh::new(&self.mesh, steps));
+            return Arc::new(ReliefMesh::new(&self.mesh, factor));
         }
 
         // Release the other level before building this one
         *kept = None;
-        let relief_mesh = Arc::new(ReliefMesh::new(&self.mesh, steps));
+        let relief_mesh = Arc::new(ReliefMesh::new(&self.mesh, factor));
         *kept = Some(relief_mesh.clone());
         relief_mesh
     }
 }
 
-/// Triangle budget of a displaced scene in the interactive 3D view (builds in about 0.2–0.3 s on two cores).
-pub const VIEW_TRIANGLES: usize = 500_000;
+/// Ceiling for relief subdivision. A denser source mesh keeps its original triangles
+pub const MAX_RELIEF_TRIANGLES: usize = 1_000_000;
+/// Triangle budget of the interactive 3D view at tessellation factor 4
+pub const VIEW_TRIANGLES: usize = MAX_RELIEF_TRIANGLES / 2;
 
 /// A built-in mesh by id; unknown ids give the rounded cube.
 pub fn builtin_mesh(id: &str) -> Mesh {
@@ -352,7 +366,8 @@ impl Lighting {
         let l = rough.clamp(0.0, 1.0) * (levels - 1) as f32;
         let i = (l.floor() as usize).min(levels - 1);
         let j = (i + 1).min(levels - 1);
-        let (a, b) = (self.specular[i].sample(r), self.specular[j].sample(r));
+        let uv = ibl::uv_of(r);
+        let (a, b) = (self.specular[i].sample_uv(uv), self.specular[j].sample_uv(uv));
         a.lerp(b, l - i as f32)
     }
 }
@@ -426,6 +441,9 @@ pub struct Settings {
     pub channels: ViewChannels,
     pub color_space: ColorSpace,
     pub look: Look,
+    /// GPU binding assignments for extra inputs, resolved after selecting the frame's maps
+    pub layer_maps: LayerMaps,
+    pub ground_local_lights: bool,
     /// Depth of the parallax relief in scene radii and the height that stays on the surface
     pub relief: Relief,
     /// A ground plane under the mesh, if the view shows one
@@ -575,20 +593,36 @@ fn env_brdf(roughness: f32, ndv: f32) -> (f32, f32) {
     (a004 * -1.04 + r[2], a004 * 1.04 + r[3])
 }
 
-fn rotate_y(v: Vec3, deg: f32) -> Vec3 {
-    let (s, c) = deg.to_radians().sin_cos();
+/// `v` turned about the vertical axis by the angle whose sine and cosine are `(s, c)`
+fn rotate_y(v: Vec3, (s, c): (f32, f32)) -> Vec3 {
     Vec3::new(v.x * c + v.z * s, v.y, -v.x * s + v.z * c)
 }
 
 /// The material's alpha at `uv`: the opacity output, else the base color's alpha channel, else
-/// the model's uniform opacity.
-fn alpha(maps: &Maps, look: &Look, uv: Vec2) -> f32 {
+/// the model's uniform opacity. `base_sample` is the base color already sampled at `uv`, if any.
+fn alpha(maps: &Maps, look: &Look, uv: Vec2, base_sample: Option<[f32; 4]>) -> f32 {
+    // A hard edge needs the GPU's interpolating sampler. Summing rounded bilinear
+    // weights can push even a constant mask just below an equal threshold.
+    let cutout = look.opacity_threshold > 0.0;
     let a = match (&maps.opacity, &maps.base_color) {
+        (Some(o), _) if look.opacity_map && cutout => {
+            let sample = o.sample_stored(uv.x, uv.y, true);
+            if o.is_gray() { sample[0] } else { craft_texture::luminance(sample) }
+        }
         (Some(o), _) if look.opacity_map => o.sample_gray(uv.x, uv.y, true),
-        (_, Some(b)) if look.base_color_map && !b.is_gray() => b.sample(uv.x, uv.y, true)[3] * look.opacity,
+        (_, Some(b)) if look.base_color_map && !b.is_gray() => {
+            let sample = if cutout { b.sample_stored(uv.x, uv.y, true) } else { base_sample.unwrap_or_else(|| b.sample(uv.x, uv.y, true)) };
+            sample[3] * look.opacity
+        }
         _ => look.opacity,
     };
-    if a.is_finite() { a.clamp(0.0, 1.0) } else { 1.0 }
+    if !a.is_finite() {
+        return 1.0;
+    }
+    if cutout {
+        return if a < look.opacity_threshold { 0.0 } else { 1.0 };
+    }
+    a.clamp(0.0, 1.0)
 }
 
 /// Surfaces that show (even faintly) along a ray before it gives up; what is left shows the background
@@ -624,6 +658,8 @@ struct Px {
     footprint: [f32; 2],
     /// Original camera-ray origin before clipping or transparency passes
     ray_start: Vec3,
+    /// Sine and cosine of the angle that turns a scene direction into the environment's frame
+    env_turn: (f32, f32),
 }
 
 /// The fraction of `n`'s hemisphere at `p` that is open within `reach` (cosine-weighted).
@@ -642,7 +678,8 @@ fn ambient_occlusion(scene: &Scene, p: Vec3, n: Vec3, rays: u32, jitter: Vec2) -
 }
 
 /// GGX specular plus Lambert diffuse from a white directional light along `l`.
-fn direct(n: Vec3, v: Vec3, l: Vec3, diffuse: Vec3, f0: Vec3, rough: f32) -> Vec3 {
+fn direct(lobe: &SpecularLobe, v: Vec3, l: Vec3, diffuse: Vec3, f0: Vec3, edge: Vec3) -> Vec3 {
+    let n = lobe.normal;
     let ndl = n.dot(l);
     if ndl <= 0.0 {
         return Vec3::ZERO;
@@ -650,12 +687,11 @@ fn direct(n: Vec3, v: Vec3, l: Vec3, diffuse: Vec3, f0: Vec3, rough: f32) -> Vec
 
     let ndv = n.dot(v).max(1e-4);
     let h = (v + l).normalize_or_zero();
-    let (ndh, vdh) = (n.dot(h).max(0.0), v.dot(h).max(0.0));
-    let a2 = (rough * rough).powi(2).max(1e-4);
-    let d = a2 / (std::f32::consts::PI * (ndh * ndh * (a2 - 1.0) + 1.0).powi(2));
-    let k = (rough + 1.0).powi(2) / 8.0;
+    let vdh = v.dot(h).max(0.0);
+    let d = lobe.distribution(h);
+    let k = (lobe.roughness + 1.0).powi(2) / 8.0;
     let g = ndl / (ndl * (1.0 - k) + k) * ndv / (ndv * (1.0 - k) + k);
-    let f = f0 + (Vec3::ONE - f0) * (1.0 - vdh).powi(5);
+    let f = f0 + (edge - f0) * (1.0 - vdh).powi(5);
     let spec = f * (d * g / (4.0 * ndv * ndl));
     let diff = (Vec3::ONE - f) * diffuse / std::f32::consts::PI;
     (diff + spec) * ndl
@@ -698,24 +734,24 @@ impl Shaded {
     }
 }
 
+/// Offset shadow rays from the hit to avoid intersecting the surface itself
+const SURFACE_OFFSET: f32 = 2e-4;
+
 /// Light arriving at a surface from the point lights and the key light, as (direction, color) pairs
-fn arriving(scene: &Scene, s: &Settings, px: &Px, surface: &Surface) -> impl Iterator<Item = (Vec3, Vec3)> + Clone {
+fn arriving(scene: &Scene, s: &Settings, px: &Px, surface: &Surface, scatter: bool) -> impl Iterator<Item = (Vec3, Vec3)> + Clone {
+    // A scattering slab also receives light through its rear face
+    let origin = |direction| {
+        if surface.face.dot(direction) > 0.0 { Some(surface.p) } else { scatter.then(|| surface.p - surface.face * (2.0 * scene.radius * SURFACE_OFFSET)) }
+    };
     let [first, second] = s.lights.map(|light| {
         let light = light?;
         let position = scene.center + Vec3::from(light.position) * scene.radius;
-        let to_light = position - surface.p;
-        let distance = to_light.length();
-        let direction = to_light.try_normalize()?;
-
-        if surface.face.dot(direction) <= 0.0 || distance <= 0.0 {
-            return None;
-        }
-
-        let reaching = 1.0 - s.shadow_opacity * (1.0 - light_open(scene, s, px, surface.p, position));
+        let direction = (position - surface.p).try_normalize()?;
+        let reaching = 1.0 - s.shadow_opacity * (1.0 - light_open(scene, s, px, origin(direction)?, position));
         (reaching > 0.0).then_some((direction, Vec3::from(light.color) * reaching))
     });
     let key_light =
-        (s.key_light > 0.0 && surface.face.dot(px.key) > 0.0 && !scene.bvh.occluded(surface.p, px.key, f32::MAX)).then_some((px.key, Vec3::splat(s.key_light)));
+        (s.key_light > 0.0 && origin(px.key).is_some_and(|from| !scene.bvh.occluded(from, px.key, f32::MAX))).then_some((px.key, Vec3::splat(s.key_light)));
 
     [first, second, key_light].into_iter().flatten()
 }
@@ -726,12 +762,12 @@ fn arriving(scene: &Scene, s: &Settings, px: &Px, surface: &Surface) -> impl Ite
 fn physical(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px, surface: &Surface) -> (Vec3, Vec3) {
     let Surface { n, v, base, rough, metal, ao, .. } = *surface;
     let ndv = n.dot(v).clamp(1e-4, 1.0);
-    let rotated = |direction: Vec3| rotate_y(direction, -s.env_rotation);
+    let rotated = |direction: Vec3| rotate_y(direction, px.env_turn);
     let environment = if s.env_light { 1.0 } else { 0.0 };
 
     // The glossy models carry their own specular color; the others derive it from the metalness
     let glossy = matches!(look.shader, Shader::SpecularGlossiness);
-    let dielectric = Vec3::splat(reflectance(look.ior)) * look.specular_color * look.specular_weight;
+    let dielectric = Vec3::splat(reflectance(look.ior) * (2.0 * look.specular_level)) * look.specular_color * look.specular_weight;
     let mut f0 = if glossy { look.glossy_specular } else { dielectric.lerp(base * look.specular_weight, metal) };
     if look.thin_film_weight > 0.0 {
         f0 *= Vec3::ONE.lerp(thin_film(ndv, look.thin_film_thickness, look.thin_film_ior) * 2.0, look.thin_film_weight);
@@ -753,14 +789,20 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px,
     };
     let reflected = (bent * (2.0 * bent.dot(v)) - v).normalize_or_zero();
     let (scale, bias) = env_brdf(rough, ndv);
-    let specular = light.specular(rotated(reflected), rough) * (f0 * scale + Vec3::splat(bias * if glossy { 1.0 } else { look.specular_weight.max(metal) }));
+    let specular =
+        light.specular(rotated(reflected), rough) * (f0 * scale + look.edge_color * (bias * if glossy { 1.0 } else { look.specular_weight.max(metal) }));
     let irradiance = light.diffuse(rotated(n));
 
     let mut color = (irradiance * diffuse + specular) * environment * ao + Vec3::from(s.ambient) * diffuse * ao;
     if surface.scattering > 0.0 {
+        // Red travels furthest. Attenuate the shorter wavelengths only in the backlight.
+        let tint = Vec3::new(1.0, 1.0 - 0.5 * look.scattering_red_shift, 1.0 - look.scattering_red_shift);
         color += light.diffuse(rotated(-n))
             * surface.scattering_color
             * look.subsurface_tint
+            * tint
+            * (2.0 * look.subsurface_radius / (1.0 + look.subsurface_radius))
+            * (1.0 - look.subsurface_anisotropy * ndv)
             * (surface.scattering * BACK_SCATTER * (1.0 - metal) * environment * ao);
     }
     if look.fuzz_weight > 0.0 {
@@ -770,26 +812,35 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px,
     }
 
     // The coat and base share the same shadow rays
-    let lights = arriving(scene, s, px, surface);
+    let scatter = transmitted > 0.0 && !look.thin_walled && look.transmission_depth > 0.0 && look.transmission_scatter.max_element() > 0.0;
+    let lights = arriving(scene, s, px, surface, scatter);
+    let (medium, through) = transmission::slab(light, s, look, px, surface, lights.clone());
+    let lights = lights.filter(|(direction, _)| surface.face.dot(*direction) > 0.0);
+    let lobe = SpecularLobe { normal: n, bitangent: surface.bitangent, roughness: rough, anisotropy: look.anisotropy };
     for (direction, arriving) in lights.clone() {
-        color += direct(n, v, direction, diffuse, f0, rough) * arriving;
+        color += direct(&lobe, v, direction, diffuse, f0, look.edge_color) * arriving;
     }
 
     if look.coat_weight > 0.0 {
-        let coat_f0 = reflectance(look.coat_ior);
-        let fresnel = (coat_f0 + (1.0 - coat_f0) * (1.0 - ndv).powi(5)) * look.coat_weight;
+        let coat_f0 = reflectance(look.coat_ior) * look.coat_specular_level;
+        let coat_ndv = surface.coat_n.dot(v).clamp(1e-4, 1.0);
+        let fresnel = (coat_f0 + (1.0 - coat_f0) * (1.0 - coat_ndv).powi(5)) * look.coat_weight;
         let coat_rough = look.coat_roughness.clamp(0.02, 1.0);
-        let mirror = (surface.face * (2.0 * surface.face.dot(v)) - v).normalize_or_zero();
+        let coat_n = surface.coat_n;
+        let across = surface.coat_bitangent.cross(v).cross(surface.coat_bitangent);
+        let bent = coat_n.lerp(across, look.coat_anisotropy * (coat_rough * 5.0).min(1.0)).try_normalize().unwrap_or(coat_n);
+        let mirror = (bent * (2.0 * bent.dot(v)) - v).normalize_or_zero();
 
         // Under the coat: tinted by it, darkened by light caught inside it and dimmed by what it reflects
         color *= Vec3::ONE.lerp(look.coat_color, look.coat_weight) * (1.0 - fresnel) * (1.0 - (1.0 - DARKEST_COAT) * look.coat_weight * look.coat_darkening);
         color += light.specular(rotated(mirror), coat_rough) * (fresnel * environment * ao);
+        let coat = SpecularLobe { normal: coat_n, bitangent: surface.coat_bitangent, roughness: coat_rough, anisotropy: look.coat_anisotropy };
         for (direction, arriving) in lights {
-            color += direct(surface.face, v, direction, Vec3::ZERO, Vec3::splat(coat_f0), coat_rough) * arriving * look.coat_weight;
+            color += direct(&coat, v, direction, Vec3::ZERO, Vec3::splat(coat_f0), Vec3::ONE) * arriving * look.coat_weight;
         }
     }
 
-    (color, look.transmission_color * transmitted)
+    (color + medium, through)
 }
 
 /// Blinn: diffuse light plus a highlight whose tightness is the glossiness. Lambert is its diffuse part
@@ -799,12 +850,12 @@ fn classic(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px, 
     let environment = if s.env_light { 1.0 } else { 0.0 };
     let shininess = 2.0 + look.glossiness.powi(2) * MAX_SHININESS;
 
-    let mut color = (light.diffuse(rotate_y(n, -s.env_rotation)) * environment + Vec3::from(s.ambient)) * base * ao;
+    let mut color = (light.diffuse(rotate_y(n, px.env_turn)) * environment + Vec3::from(s.ambient)) * base * ao;
     if highlights {
         let reflected = (n * (2.0 * n.dot(v)) - v).normalize_or_zero();
-        color += light.specular(rotate_y(reflected, -s.env_rotation), 1.0 - look.glossiness) * look.glossy_specular * (environment * ao);
+        color += light.specular(rotate_y(reflected, px.env_turn), 1.0 - look.glossiness) * look.glossy_specular * (environment * ao);
     }
-    for (direction, arriving) in arriving(scene, s, px, surface) {
+    for (direction, arriving) in arriving(scene, s, px, surface, false) {
         let facing = n.dot(direction).max(0.0);
         color += base * arriving * (facing / std::f32::consts::PI);
         if highlights {
@@ -925,9 +976,8 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
         uv = parallax(height, uv, Vec3::new(v.dot(tan), v.dot(bit), v.dot(nrm)), Vec2::from(s.uv_scale) * (s.relief.depth * s.tiling * 0.5), s.relief.level);
     }
 
-    let a = alpha(maps, look, uv);
     if s.alpha_view {
-        return Some(Shaded::solid(Vec3::splat(a), hit.t));
+        return Some(Shaded::solid(Vec3::splat(alpha(maps, look, uv, None)), hit.t));
     }
 
     let emission = || {
@@ -975,8 +1025,18 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
         return Some(Shaded::solid(color, hit.t));
     }
 
-    let opacity = if s.transparency { a } else { 1.0 };
     let base_map = if look.base_color_map { tex(&maps.base_color, uv) } else { None };
+
+    // Only a surface that lets what lies behind show needs its alpha
+    let opacity = if s.transparency { alpha(maps, look, uv, base_map) } else { 1.0 };
+
+    let sampled;
+    let look = if maps.layers.is_empty() || look.shader == Shader::Unlit {
+        look
+    } else {
+        sampled = maps.sample_layers(*look, uv);
+        &sampled
+    };
     let base = base_map.map_or(look.base_color, |c| Vec3::new(c[0], c[1], c[2])) * look.base_weight;
     let emission = emission();
     if look.shader == Shader::Unlit {
@@ -994,11 +1054,21 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
     // The true surface (a displaced scene's facets), offset to avoid self-hits
     let face = outward.normalize_or_zero();
     let face = if face.dot(nrm) < 0.0 { -face } else { face };
-    let p = origin + dir * hit.t + face * scene.radius * 2e-4;
+    let p = origin + dir * hit.t + face * scene.radius * SURFACE_OFFSET;
     let scattering = if look.scattering_map { tex_gray(&maps.scattering, uv, look.subsurface_weight) } else { look.subsurface_weight }.clamp(0.0, 1.0);
     let scattering_color =
         if look.scattering_color_map { tex(&maps.scattering_color, uv).map(|c| Vec3::new(c[0], c[1], c[2])) } else { None }.unwrap_or(look.subsurface_color);
-    let surface = Surface { n, v, bitangent: bit, p, face, base, rough, metal, ao, scattering, scattering_color };
+    let coat_n = if look.coat_weight > 0.0 && look.coat_normal != Vec3::new(0.5, 0.5, 1.0) {
+        let t = look.coat_normal * 2.0 - 1.0;
+        let sign_y = if s.normal_y_flip { -1.0 } else { 1.0 };
+        let mapped = (tan * t.x - bit * t.y * sign_y + face * t.z.max(0.05)).normalize_or_zero();
+        if mapped.dot(v) < 0.0 { face } else { mapped }
+    } else {
+        face
+    };
+    let bitangent = if look.anisotropy > 0.0 { orient_bitangent(tan, bit, look.tangent, look.anisotropy_angle) } else { bit };
+    let coat_bitangent = if look.coat_anisotropy > 0.0 { orient_bitangent(tan, bit, look.coat_tangent, 0.0) } else { bit };
+    let surface = Surface { n, v, bitangent, coat_bitangent, p, face, coat_n, base, rough, metal, ao, scattering, scattering_color };
 
     let (mut color, transmitted) = match look.shader {
         Shader::Blinn | Shader::Lambert => (classic(scene, light, s, look, px, &surface), Vec3::ZERO),
@@ -1090,10 +1160,10 @@ fn ground_color(scene: &Scene, light: &Lighting, s: &Settings, point: Vec3, px: 
         })
         .count() as f32
         / GROUND_RAYS as f32;
-    let sky = if s.env_light { light.diffuse(rotate_y(Vec3::Y, -s.env_rotation)) } else { Vec3::ZERO } + Vec3::from(s.ambient);
+    let sky = if s.env_light { light.diffuse(rotate_y(Vec3::Y, px.env_turn)) } else { Vec3::ZERO } + Vec3::from(s.ambient);
     let mut lit = sky * (1.0 - ground.shadow_intensity * (1.0 - open));
 
-    for point_light in s.lights.into_iter().flatten() {
+    for point_light in s.lights.into_iter().flatten().filter(|_| s.ground_local_lights) {
         let position = scene.center + Vec3::from(point_light.position) * scene.radius;
         let to_light = position - start;
         let Some(direction) = to_light.try_normalize() else { continue };
@@ -1129,19 +1199,19 @@ fn jitter(x: u32, y: u32) -> Vec2 {
 }
 
 /// Where a camera ray starts and how far it reaches: the automatic near plane, or the view's own clip planes
-fn clipped(cam: &OrbitCamera, ray: &materialcraft_geom::Ray, clip: Option<[f32; 2]>) -> (Vec3, f32) {
+fn clipped(rays: &RayCaster, ortho: bool, ray: &materialcraft_geom::Ray, clip: Option<[f32; 2]>) -> (Vec3, f32) {
     let Some([near, far]) = clip else { return (ray.origin, f32::MAX) };
     let near = if near.is_finite() { near.max(0.0) } else { 0.0 };
     let far = if far.is_finite() { far.max(near) } else { f32::MAX };
-    let forward = cam.forward();
+    let forward = rays.forward();
 
-    if cam.ortho {
-        let depth = (ray.origin - cam.eye()).dot(forward);
+    if ortho {
+        let depth = (ray.origin - rays.eye()).dot(forward);
         return (ray.origin + forward * (near - depth), far - near);
     }
 
     let along = ray.dir.dot(forward).max(1e-4);
-    (cam.eye() + ray.dir * (near / along), (far - near) / along)
+    (rays.eye() + ray.dir * (near / along), (far - near) / along)
 }
 
 /// Linear display values for the neutral studio backdrop, from its center to its corners.
@@ -1169,6 +1239,8 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
     let (w, h) = (w.clamp(1, 4096), h.clamp(1, 4096));
     let cam = camera(scene, s);
     let aspect = w as f32 / h as f32;
+    let rays = cam.rays(aspect);
+    let env_turn = (-s.env_rotation).to_radians().sin_cos();
     let samples = s.supersample.clamp(1, MAX_SUPERSAMPLE);
     let side = (samples as f32).sqrt().round() as u32;
     let grid = side * side == samples;
@@ -1222,14 +1294,23 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
                 let (offset, seed) = sample_offset(sample, samples, side, grid, x as u32, y as u32);
                 let px = (x as f32 + offset.x) / w as f32 * 2.0 - 1.0;
                 let py = 1.0 - (y as f32 + offset.y) / h as f32 * 2.0;
-                let ray = cam.ray(Vec2::new(px, py), aspect);
-                let (origin, reach) = clipped(&cam, &ray, s.clip);
-                let p =
-                    Px { mixed_exposure, draw_ground, has_assignments, ordered_parts, key, jitter: jitter(seed.0, seed.1), footprint, ray_start: ray.origin };
+                let ray = rays.ray(Vec2::new(px, py));
+                let (origin, reach) = clipped(&rays, cam.ortho, &ray, s.clip);
+                let p = Px {
+                    env_turn,
+                    mixed_exposure,
+                    draw_ground,
+                    has_assignments,
+                    ordered_parts,
+                    key,
+                    jitter: jitter(seed.0, seed.1),
+                    footprint,
+                    ray_start: ray.origin,
+                };
                 let miss = match (s.background, environment) {
                     (Background::Studio, _) => behind(backdrop(Vec2::new(px, py), studio)),
                     (Background::Color, _) => uniform,
-                    (Background::Environment, Some(e)) => behind(e.sample(rotate_y(ray.dir, -s.env_rotation)) * exposure),
+                    (Background::Environment, Some(e)) => behind(e.sample(rotate_y(ray.dir, env_turn)) * exposure),
                     (Background::Environment, _) => Vec3::ZERO,
                 };
                 acc += trace(scene, maps, light, s, origin, ray.dir, reach, &p, k, miss);
@@ -1277,14 +1358,18 @@ mod tests {
         let frame = render(&scene, &maps, &light, &settings, 64, 48);
         let ray = camera(&scene, &settings).ray(Vec2::new(1.0 / 64.0 - 1.0, 1.0 - 1.0 / 48.0), 64.0 / 48.0);
         let expected = photo
-            .sample(rotate_y(ray.dir, -settings.env_rotation))
+            .sample(rotate_y(ray.dir, (-settings.env_rotation).to_radians().sin_cos()))
             .to_array()
             .map(|v| quantized(linear_to_srgb(tone_map(settings.color_space, v * 2f32.powf(settings.exposure)))));
+
         assert_eq!(&frame[..3], &expected);
+
         let rotated = render(&scene, &maps, &light, &Settings { env_rotation: settings.env_rotation + 90.0, ..settings }, 64, 48);
         assert_ne!(&frame[..64 * 4], &rotated[..64 * 4]);
+
         let studio = render(&scene, &maps, &light, &Settings { background: Background::Studio, ..settings }, 64, 48);
         let center = (24 * 64 + 32) * 4;
+
         assert_ne!(&frame[..64 * 4], &studio[..64 * 4]);
         assert_eq!(&frame[center..center + 4], &studio[center..center + 4]);
     }
@@ -1341,6 +1426,41 @@ mod tests {
         let px = render(&scene, &red(1.0), &light, &Settings { alpha_view: true, ..s }, 64, 48);
 
         assert_eq!(&px[c..c + 3], &[255, 255, 255]);
+    }
+
+    /// The alpha read from the base color sample gives the same picture as the same alpha given as
+    /// an opacity output, with a coat, point and key light shadows, a turned environment and clip planes
+    #[test]
+    fn base_color_alpha_matches_the_same_opacity_output_through_coat_lights_and_clipping() {
+        let (scene, light) = (Scene::builtin("rounded_cube"), Lighting::new("studio"));
+        let alpha = |x: u32, y: u32| 0.2 + 0.1 * ((x + 2 * y) % 8) as f32;
+        let color = |x: u32, y: u32, a: f32| [0.2 + 0.05 * (x % 16) as f32, 0.6, 0.3 + 0.04 * (y % 16) as f32, a];
+        let in_base = Maps { base_color: Some(Image::generate(16, 16, Kind::Color, |x, y| color(x, y, alpha(x, y)))), ..Maps::default() };
+        let in_output = Maps {
+            base_color: Some(Image::generate(16, 16, Kind::Color, |x, y| color(x, y, 1.0))),
+            opacity: Some(Image::gray(16, 16, alpha)),
+            ..Maps::default()
+        };
+
+        let mut s = Settings {
+            transparency: true,
+            env_rotation: 137.0,
+            background: Background::Environment,
+            key_light: 1.0,
+            lights: [Some(Light { position: [1.5, 1.5, 1.5], color: [2.0; 3] }), None],
+            shadows: true,
+            ..Settings::default()
+        };
+        s.look.coat_weight = 1.0;
+        let eye = s.distance * scene.radius;
+        s.clip = Some([eye - 0.45 * scene.radius, eye + 3.0 * scene.radius]);
+
+        let px = render(&scene, &in_base, &light, &s, 64, 48);
+        assert_eq!(px, render(&scene, &in_output, &light, &s, 64, 48));
+
+        // The alpha is used and the near plane cuts the mesh
+        assert_ne!(px, render(&scene, &in_base, &light, &Settings { transparency: false, ..s }, 64, 48));
+        assert_ne!(px, render(&scene, &in_base, &light, &Settings { clip: None, ..s }, 64, 48));
     }
 
     #[test]

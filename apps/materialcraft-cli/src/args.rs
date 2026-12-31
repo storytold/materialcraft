@@ -1,6 +1,9 @@
 //! The command line as clap derive types. Values arrive typed, so the commands never validate a
 //! string; what clap can't say alone is a [`UsageError`], printed and exited like clap's own.
 
+mod bad_output_space;
+
+use bad_output_space::BadOutputSpace;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -25,7 +28,7 @@ const AFTER_HELP: &str = concat!(
 );
 
 const INPUTS: &str =
-    "An <INPUT> is an .sbs, .mcraft or .mcmat file, or `sample` (the built-in atomic sample). Packages save as native SBS. See docs/control-protocol.md.";
+    "An <INPUT> is a .mcraft, .sbs or .mcmat file, or `sample` (the built-in atomic sample). Project output defaults to .mcraft. See docs/control-protocol.md.";
 
 /// Headless MaterialCraft
 #[derive(Parser, Debug)]
@@ -52,9 +55,9 @@ pub(crate) enum Command {
     Run(RunArgs),
     /// Run a script of commands
     ///
-    /// The script is JSON: [{"id", "params"}, ...] or {"open": <input>, "steps": [...], "save": <out.sbs>}.
+    /// The script is JSON: [{"id", "params"}, ...] or {"open": <input>, "steps": [...], "save": <out.mcraft>}.
     Batch(BatchArgs),
-    /// A new package with one graph from a template (empty, pbr, atomics)
+    /// A new package, optionally with a graph from the starter catalog
     New(NewArgs),
     /// Print the published outputs, sizes and means for a material, or an authoring graph inspection
     #[command(after_help = INPUTS)]
@@ -164,8 +167,8 @@ pub(crate) struct RunArgs {
     /// The command's parameters as JSON
     #[arg(value_name = "PARAMS-JSON", value_parser = json_value)]
     pub(crate) params: Option<Value>,
-    /// Save the package afterwards
-    #[arg(short = 'o', value_name = "OUT.SBS")]
+    /// Save the project afterwards as .mcraft (default) or .sbs
+    #[arg(short = 'o', value_name = "OUT.MCRAFT")]
     pub(crate) output: Option<PathBuf>,
     /// Let -o replace the input
     #[arg(long, requires = "output")]
@@ -188,8 +191,8 @@ pub(crate) struct BatchArgs {
 
 /// `new`'s template, one the engine makes.
 fn template(s: &str) -> Result<String, UnknownTemplate> {
-    let known: Vec<&'static str> = materialcraft_engine::samples::TEMPLATES.iter().map(|(id, _)| *id).collect();
-    if known.contains(&s) { Ok(s.to_string()) } else { Err(UnknownTemplate { name: s.to_string(), known }) }
+    let known: Vec<&'static str> = materialcraft_engine::samples::STARTERS.iter().map(|card| card.id).collect();
+    if materialcraft_engine::samples::starter(s).is_some() { Ok(s.to_string()) } else { Err(UnknownTemplate { name: s.to_string(), known }) }
 }
 
 #[derive(Debug, PartialEq, thiserror::Error)]
@@ -201,10 +204,11 @@ pub(crate) struct UnknownTemplate {
 
 #[derive(Args, Debug)]
 pub(crate) struct NewArgs {
-    /// The template: empty, pbr or atomics
+    /// A material from graph.templates, or the function and package actions
     #[arg(value_name = "TEMPLATE", value_parser = template)]
     pub(crate) template: String,
-    #[arg(value_name = "OUT.SBS")]
+    /// Save as .mcraft (default) or .sbs
+    #[arg(value_name = "OUT.MCRAFT")]
     pub(crate) output: PathBuf,
     /// Graph size in pixels (1024)
     #[arg(long, value_name = "PX", value_parser = clap::value_parser!(u32).range(1..))]
@@ -214,7 +218,7 @@ pub(crate) struct NewArgs {
     pub(crate) name: Option<String>,
 }
 
-/// `<id>=<value>`, from `--set` or `--input`.
+/// `<id>=<value>`, from `--set`, `--input` or `--color-space`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Assignment {
     pub(crate) id: String,
@@ -367,13 +371,20 @@ pub(crate) struct ExportArgs {
     /// A named preset of the material
     #[arg(long, value_name = "NAME")]
     pub(crate) preset: Option<String>,
-    /// Image format: png, jpg, tga, bmp, webp, exr or hdr (a leading dot and any case are accepted)
+    /// Image format: png, jpg, tga, bmp, webp, exr, hdr or dds (a leading dot and any case are accepted).
+    /// DDS uses each output's format and mipmaps.
     #[arg(long, value_name = "EXT", value_parser = export_format, conflicts_with = "profile")]
     pub(crate) format: Option<String>,
-    /// Bits per channel
+    /// Bits per channel. For DDS this applies to outputs whose export format is Default.
     #[arg(long, value_name = "BITS", value_parser = depth)]
     pub(crate) depth: Option<u32>,
-    /// Output size: pixels, or WIDTHxHEIGHT
+    /// Export only this output identifier (repeat for more). Defaults to all connected outputs
+    #[arg(long, value_name = "ID", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub(crate) output_id: Vec<String>,
+    /// Override one output's encoding with srgb, linear or raw (repeat for other outputs)
+    #[arg(long, value_name = "ID=SPACE", value_parser = output_space)]
+    pub(crate) color_space: Vec<Assignment>,
+    /// Longer side in pixels or WIDTHxHEIGHT. Defaults to the authored dimensions
     #[arg(long, value_name = "PX|WxH")]
     pub(crate) size: Option<Size>,
     /// File name pattern, such as `$(graph)_$(identifier)`
@@ -390,14 +401,20 @@ pub(crate) struct ExportArgs {
     pub(crate) displacement_scale: Option<f64>,
 }
 
+fn output_space(s: &str) -> Result<Assignment, BadOutputSpace> {
+    let (id, space) = s.rsplit_once('=').filter(|(id, _)| !id.is_empty()).ok_or(BadOutputSpace)?;
+    let space = materialcraft_engine::ColorSpace::from_id(space).ok_or(BadOutputSpace)?;
+    Ok(Assignment { id: id.to_owned(), value: space.id().to_owned() })
+}
+
 /// `--format`: the engine's image extensions, spelt as its request accepts them (`.PNG` is `png`).
 fn export_format(s: &str) -> Result<String, BadFormat> {
     let ext = s.trim_start_matches('.').to_ascii_lowercase();
-    if ["png", "jpg", "tga", "bmp", "webp", "exr", "hdr"].contains(&ext.as_str()) { Ok(ext) } else { Err(BadFormat(s.to_string())) }
+    if materialcraft_engine::formats::EXPORT_FORMATS.iter().any(|(extension, _)| *extension == ext) { Ok(ext) } else { Err(BadFormat(s.to_string())) }
 }
 
 #[derive(Debug, PartialEq, thiserror::Error)]
-#[error("`{0}` is not png, jpg, tga, bmp, webp, exr or hdr")]
+#[error("`{0}` is not png, jpg, tga, bmp, webp, exr, hdr or dds")]
 pub(crate) struct BadFormat(String);
 
 #[derive(Debug, PartialEq, thiserror::Error)]
@@ -563,6 +580,10 @@ pub(crate) enum UsageError {
     HeadlessRootsMissing,
     #[error("--displacement-scale scales MaterialX displacement: pass --profile materialx with it")]
     DisplacementNeedsMaterialx,
+    #[error("--color-space names `{0}`, which was not selected with --output-id")]
+    UnselectedOutput(String),
+    #[error("--color-space was given more than once for `{0}`")]
+    DuplicateOutputSpace(String),
     #[error("--node is for the 2D view: pass --view 2d")]
     NodeNeedsTwoD,
     #[error("{flag} is for the 3D view, and --view 2d renders one node's output")]
@@ -595,7 +616,7 @@ fn would_replace(output: &'static str, input: &'static str, to: &Path, from: &Pa
     if same_file(to, from) { Err(UsageError::WouldReplace { output, input, path: to.to_owned(), in_place_helps }) } else { Ok(()) }
 }
 
-/// The file `rule` makes of `path`, as the engine writes it: `package_path` adds `.sbs` (or keeps
+/// The file `rule` makes of `path`, as the engine writes it: `package_path` adds `.mcraft` (or keeps
 /// `.sbs`/`.mcraft`), a publish adds `.mcmat`. A path that isn't Unicode is left as given.
 fn destination(path: &Path, rule: fn(&str) -> String) -> PathBuf {
     path.to_str().map_or_else(|| path.to_owned(), |text| PathBuf::from(rule(text)))
@@ -670,6 +691,20 @@ impl Command {
             }
             Command::Export(a) if a.displacement_scale.is_some() && a.profile != Some(Profile::Materialx) => {
                 Err(("export", UsageError::DisplacementNeedsMaterialx))
+            }
+            Command::Export(a) => {
+                let mut seen = std::collections::BTreeSet::new();
+                for entry in &a.color_space {
+                    if !a.output_id.is_empty() && !a.output_id.contains(&entry.id) {
+                        return Err(("export", UsageError::UnselectedOutput(entry.id.clone())));
+                    }
+
+                    if !seen.insert(&entry.id) {
+                        return Err(("export", UsageError::DuplicateOutputSpace(entry.id.clone())));
+                    }
+                }
+
+                Ok(())
             }
             Command::Render(a) => would_replace("<OUT.PNG>", "<INPUT>", &a.output, &a.input, false).and_then(|()| render_view(a)).map_err(|e| ("render", e)),
             Command::Mcp(a) if a.bridge.is_some() => match (&a.roots.read_root, &a.roots.write_root) {

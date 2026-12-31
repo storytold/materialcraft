@@ -18,7 +18,7 @@ const FILE_TOUCH_INTERVAL_SECS: u64 = 3600;
 const MAX_SIDE: u32 = 128;
 
 // Bump when cooking or display changes can make cached pixels stale
-const RENDERER_REVISION: u32 = 1;
+const RENDERER_REVISION: u32 = 2;
 
 pub(super) struct PreviewDiskCache {
     root: PathBuf,

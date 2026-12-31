@@ -381,6 +381,40 @@ fn library_graphs_cook_previews_from_sample_inputs() {
 }
 
 #[test]
+fn small_perlin_previews_match_a_native_lookup_at_the_same_output_size() {
+    use craft_texture::{Image, Kind};
+    use materialcraft_core::Value;
+
+    let source = "sbs://3d_perlin_noise.sbs";
+    let library = Arc::new(NodeLibrary::load(&[source.into(), "sbs://functions.sbs".into()]));
+    let mut session = crate::Session::with_library(Package::clone(&library.packages[source]), library);
+    let decode = session.resource_decoder();
+    for name in ["3D_perlin_noise", "3D_ridged_noise_fractal"] {
+        let (index, _) = session.pkg.graph_by_name(name).unwrap();
+        let graph = &mut session.pkg.graphs[index];
+        graph.absolute_output_size = Some([7, 7]);
+        let output = graph.nodes.iter().find(|node| node.def == "output").unwrap().id;
+        let mut options = materialcraft_eval::Options::new(&decode);
+        options.only = Some(vec![output]);
+        options.inputs.insert("position".into(), Image::generate_uv(128, 128, Kind::Color, |u, v| [u, v, 0.5, 1.0]));
+        options.overrides.insert("scale".into(), Value::Float(8.0));
+
+        let reference = materialcraft_eval::cook(&session.pkg, index, &options, &session.cache);
+        options.max_size = Some(128);
+        options.preserve_preview_lookups = true;
+        let preview = materialcraft_eval::cook(&session.pkg, index, &options, &session.cache);
+
+        for cooked in [&reference, &preview] {
+            assert!(cooked.nodes.values().all(|node| node.error.is_none()), "{name}");
+        }
+        let expected = reference.image(output, 0).unwrap();
+
+        assert_eq!((expected.width(), expected.height()), (128, 128));
+        assert!(preview.image(output, 0).unwrap().data() == expected.data(), "{name}");
+    }
+}
+
+#[test]
 #[ignore = "repeated bundled preview cooks; run explicitly for memory profiling"]
 fn repeated_library_previews_release_images_and_source_references() {
     let library = Arc::new(NodeLibrary::load(&library::files()));

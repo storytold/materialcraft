@@ -77,7 +77,7 @@ pub(crate) async fn cook_graph<'a>(
         options
     };
 
-    sampling.context = (prepared.parent_base.size, prepared.parent_base.seed, options.max_size);
+    sampling.context = (prepared.parent_base.size, prepared.parent_base.seed, options.max_size, options.preserve_preview_lookups);
     sampling.caller_format = options.parent_base.map(|base| base.format);
     let previous = options.previous_sampling.filter(|p| p.context == sampling.context);
     let mut device_graph = None;
@@ -87,8 +87,8 @@ pub(crate) async fn cook_graph<'a>(
     {
         let mut patterns = prepared.order.iter().filter_map(|&id| prepared.index.node(id)).filter(|node| node.def == "fx_map");
         let pattern = patterns.next();
-        // Evaluate the source once with the real device and seed so errors and bound drawing
-        // properties survive. Leave focus ordering and incremental editor previews untouched.
+
+        // Keep device errors and seed bindings without changing preview order
         if let Some(node) = pattern
             && options.observer.is_none()
             && options.editor.is_none()
@@ -128,9 +128,11 @@ pub(crate) async fn cook_graph<'a>(
                 if let Some((_, result)) = source.as_ref().filter(|(source_id, _)| *source_id == id) {
                     return Some((result.clone(), partial_sampling));
                 }
+
                 if let Some(result) = options.editor.as_ref().and_then(|e| e.reused(id, &mut partial_sampling)) {
                     return Some((result, partial_sampling));
                 }
+
                 let node = prepared.index.node(id)?;
                 let input = input_image(graph, node, options, &mut input_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).cloned();
                 partial_sampling.caller_format = options.parent_base.map(|base| base.format);
@@ -179,6 +181,7 @@ pub(crate) async fn cook_graph<'a>(
                 cooked.cancelled = true;
                 break;
             }
+
             let Some(node) = prepared.index.node(id) else { continue };
             if node.def != "input_grayscale"
                 && let Some((output, result)) = device_graph.take().and_then(|group| group.run(&cooked, options, cache, generation))
@@ -190,6 +193,7 @@ pub(crate) async fn cook_graph<'a>(
                 }
                 break;
             }
+
             let result = if let Some((_, result)) = source.take_if(|(source_id, _)| *source_id == id) {
                 result
             } else if let Some(hit) = options.editor.as_ref().and_then(|e| e.reused(id, &mut sampling)) {
@@ -205,6 +209,7 @@ pub(crate) async fn cook_graph<'a>(
                 cooked.cancelled = true;
                 break;
             }
+
             if let Some(observer) = options.observer {
                 (observer.finished)(id, &result);
             }
@@ -235,6 +240,12 @@ pub(crate) async fn cook_graph<'a>(
         cooked.scheduling_ms =
             cooked.nodes.iter().filter_map(|(id, node)| node.cached.then(|| observer.previous_ms.get(id).map(|ms| (*id, *ms))).flatten()).collect();
     }
+    cooked.graph_base_error = prepared.base_error;
+    if cooked.graph_base_error.is_some() {
+        // Even an empty graph must re-evaluate its failed driver on the next cook
+        cooked.preview_plan = None;
+    }
+
     cooked.preview_source = options.editor.as_ref().map(|editor| editor.source.clone());
     cooked.parent_size = Some(options.parent_base.map_or_else(|| graph.parent_size_px(), |base| base.size));
     cooked.ms = (now_ms() - started_ms) as f32;

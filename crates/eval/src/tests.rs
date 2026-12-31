@@ -1948,6 +1948,74 @@ fn cached_input_fingerprint_tracks_copy_on_write_and_shape() {
 }
 
 #[test]
+fn preview_preserves_adjacent_lookup_samples_inside_an_instance() {
+    use materialcraft_core::{FunctionGraph, Resource, ResourceBytes, SizeMode};
+
+    // Like the 3D Perlin table, the whole strip fits in a 128-square preview but its width does not
+    let (mut parent, instance) = instancing("Parent", "Lookup");
+    parent.size = [7, 7];
+    let mut child = Graph::new("Lookup");
+    child.size = [7, 7];
+    let bitmap = child.add_node("bitmap", [0.0; 2]);
+    let table = child.node_mut(bitmap).unwrap();
+    table.base.size_mode = SizeMode::Absolute;
+    table.base.size = [10, 4];
+    table.params.insert("resource".into(), Value::Text("table".into()));
+    table.params.insert("color_mode".into(), Value::Bool(false));
+    let output = child.add_node("output", [0.0; 2]);
+    let reader = child.add_node("pixel_processor", [0.0; 2]);
+    let mut function = FunctionGraph::default();
+    let [first, second] = [0.5, 1.5].map(|x| {
+        let pos = function.add_constant(Value::Float2([x / 1024.0, 0.5]));
+        function.add("samplelum", &[pos], Some(Value::Int2([0, 0])))
+    });
+    function.output = Some(function.add("sub", &[second, first], None));
+    let pixel = child.node_mut(reader).unwrap();
+    pixel.base.size_mode = SizeMode::RelativeToParent;
+    pixel.params.insert("function".into(), Value::Function(Box::new(function)));
+    pixel.params.insert("color_mode".into(), Value::Bool(false));
+    child.connect(bitmap, "output", reader, "input0").unwrap();
+    child.connect(reader, "output", output, "input").unwrap();
+    let mut package = Package::new("Lookup preview");
+    package.graphs.extend([parent, child]);
+    package.resources.push(Resource::new("table", "table.bin", ResourceBytes::new(vec![1])));
+    let decode = |_: &str| Some(Image::gray(1024, 16, |x, _| (x % 2) as f32).with_integer_sampling(true));
+    let mut options = Options::new(&decode);
+    options.only = Some(vec![instance]);
+    let cache = Mutex::new(Cache::default());
+    let sample = |options: &Options<'_>| {
+        let cooked = cook(&package, 0, options, &cache);
+        assert_eq!(cooked.nodes[&instance].error, None);
+        cooked.image(instance, 0).unwrap().get_gray(0, 0, false)
+    };
+
+    // The same cache must distinguish a strict cap from a draft that can keep the original table
+    let full = sample(&options);
+    options.max_size = Some(128);
+
+    assert!(sample(&options) < full);
+
+    options.preserve_preview_lookups = true;
+    assert_eq!(sample(&options), full);
+
+    options.preserve_preview_lookups = false;
+    assert!(sample(&options) < full);
+
+    // The bitmap itself still respects the cap when requested directly or too large for the budget
+    options.preserve_preview_lookups = true;
+    options.only = Some(vec![bitmap, reader]);
+    let selected = cook(&package, 1, &options, &cache);
+
+    assert_eq!(selected.image(bitmap, 0).unwrap().width(), 128);
+
+    options.only = Some(vec![reader]);
+    options.max_size = Some(64);
+    let small = cook(&package, 1, &options, &cache);
+
+    assert_eq!(small.image(bitmap, 0).unwrap().width(), 64);
+}
+
+#[test]
 fn preview_cap_does_not_compound_downscaling() {
     let (mut p, noise, blur, out) = sample();
     p.graphs[0].size = [10, 10];

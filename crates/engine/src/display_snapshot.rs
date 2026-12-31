@@ -82,21 +82,15 @@ impl DisplaySnapshot {
     }
 
     pub(crate) fn valid_geometry(command: &str, mesh: &Mesh) -> Result<()> {
-        const MAX_EXPORT_TRIANGLES: usize = 1_000_000;
-        const MAX_EXPORT_VERTICES: usize = 3_000_000;
         if mesh.positions.is_empty()
             || mesh.indices.is_empty()
-            || mesh.indices.len() > MAX_EXPORT_TRIANGLES * 3
-            || mesh.positions.len() > MAX_EXPORT_VERTICES
-            || mesh.uvs.len() > MAX_EXPORT_VERTICES
-            || mesh.normals.len() > MAX_EXPORT_VERTICES
             || !mesh.indices.len().is_multiple_of(3)
             || mesh.indices.iter().any(|index| *index as usize >= mesh.positions.len())
             || mesh.positions.iter().any(|position| !position.is_finite())
             || mesh.uvs.iter().any(|uv| !uv.is_finite())
             || mesh.normals.iter().any(|normal| !normal.is_finite())
         {
-            return Err(bad(command, "displayed mesh is empty, invalid or exceeds the export size limit"));
+            return Err(bad(command, "displayed mesh is empty or invalid"));
         }
 
         Ok(())

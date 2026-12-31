@@ -70,6 +70,25 @@ fn resource_package(source: &str) -> Package {
 }
 
 #[test]
+fn moved_resource_uses_the_authorized_sibling_and_updates_its_source() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let package = sbs::write_sbs(&resource_package("old/tile.svg")).unwrap();
+    let mut session = Session::new(Package::new("Initial"));
+    let sibling = root.join("tile.svg");
+    file_cmds::open_bytes_scoped(&mut session, &package, root.join("caller.sbs").to_str().unwrap(), &|file| {
+        (std::path::Path::new(file) == sibling).then(|| TILE.to_vec())
+    })
+    .unwrap();
+
+    assert!(session.load_warnings.is_empty(), "{:?}", session.load_warnings);
+
+    let resource = session.pkg.resource("Tile").unwrap();
+    assert_eq!(resource.bytes.as_slice(), TILE);
+    assert_eq!(std::path::Path::new(&resource.source), sibling);
+}
+
+#[test]
 fn library_resources_resolve_next_to_their_package() {
     with_library_files("library_resources_resolve_next_to_their_package", verify_library_resources);
 }
@@ -294,7 +313,7 @@ fn saving_catalog_archives_releases_replaced_private_members() {
             let node = graph.add_node("graph_instance", [0.0; 2]);
             graph.node_mut(node).unwrap().instance = Some(GraphInstance {
                 label: name.into(),
-                package: "private.sbs".into(),
+                package: "mcraft://legacy!/private.sbs".into(),
                 graph: name.into(),
                 inputs: Vec::new(),
                 outputs: Vec::new(),
@@ -302,10 +321,10 @@ fn saving_catalog_archives_releases_replaced_private_members() {
             });
             let mut package = Package::new("Archive");
             package.graphs.push(graph);
-            package.dependencies.insert("private.sbs".into(), Arc::new(child));
+            package.dependencies.insert("mcraft://legacy!/private.sbs".into(), Arc::new(child));
             package
         };
-        ProjectFiles::build(&project("First"), "source.mcraft", true).unwrap().write_archive(&archive).unwrap();
+        ProjectFiles::build(&project("First"), "package.sbs", false).unwrap().write_archive(&archive).unwrap();
         let mut session = Session::with_library(project("Second"), NodeLibrary::shared());
         let dependency = |session: &Session| session.pkg.dependencies[alias].graphs[0].instances().next().unwrap().package.clone();
         let first_member = dependency(&session);

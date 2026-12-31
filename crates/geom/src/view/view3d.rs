@@ -56,7 +56,6 @@ pub struct View3d {
     /// Percent
     pub render_scale: u32,
     /// Renderer settings, retained independently of the camera override.
-    #[serde(default = "RenderResolution::legacy")]
     pub renderer_resolution: RenderResolution,
     /// Fit the clip planes to the scene instead of using `near_clip` and `far_clip`
     pub auto_clip: bool,
@@ -84,18 +83,20 @@ pub struct View3d {
     pub show_samples: bool,
 
     pub shader: Shader,
+    /// Use an assigned graph model on the default material until a shader is chosen by hand.
+    pub follow_graph_model: bool,
     pub technique: HeightTechnique,
     pub mesh_info: MeshInfo,
     pub uv_scale: [f32; 2],
     /// Size the material on the mesh by the graph's physical size
     pub physical_size: bool,
-    /// Material parameters that differ from their defaults, by id
+    /// Material overrides by id. An explicit default can override a graph value.
     pub material: BTreeMap<String, MaterialValue>,
     /// Ids of material parameters switched off: the shader reads them as absent
     pub disabled: BTreeSet<String>,
     /// Materials added besides the default one (whose shader and values are the fields above), each on its mesh parts
     pub materials: Vec<SceneMaterial>,
-    /// How finely the displaced mesh is subdivided, 1 (coarse) to 16
+    /// How finely the displaced mesh is subdivided: one of [`View3d::TESSELLATIONS`]
     pub tessellation: f32,
 
     /// Rays per pixel of a resting frame (a view saved when this counted rays along each side of
@@ -113,10 +114,12 @@ pub struct View3d {
     pub shadow_samples: u32,
     /// How much light a shadow takes away, 0 (none) to 1 (all)
     pub shadow_opacity: f32,
-    /// The material's scattering outputs drive its subsurface scattering
+    /// The renderer allows subsurface scattering on materials with Scatter enabled.
     pub sss: bool,
     /// A floor under the mesh that catches its shadow
     pub ground_plane: bool,
+    /// Whether the two point lights also illuminate the floor
+    pub ground_local_lights: bool,
     /// How far above the mesh's lowest point the floor lies, in scene units
     pub ground_height: f32,
     /// How dark the mesh's shadow on the floor is, 0 to 1
@@ -167,7 +170,9 @@ impl View3d {
     /// Scene units: the nearest and the farthest a clip plane may be
     pub const CLIP: std::ops::RangeInclusive<f32> = 0.001..=1_000_000.0;
     pub const MIN_RENDER_SIDE: u32 = 8;
-    pub const TESSELLATION: std::ops::RangeInclusive<f32> = 1.0..=16.0;
+    /// The tessellation factors the view offers, coarse to fine
+    pub const TESSELLATIONS: [u32; 4] = [1, 2, 4, 8];
+    pub const TESSELLATION: std::ops::RangeInclusive<f32> = Self::TESSELLATIONS[0] as f32..=Self::TESSELLATIONS[Self::TESSELLATIONS.len() - 1] as f32;
     pub const MAX_SAMPLES: u32 = 16;
     /// Most shadow rays toward one light per shaded point
     pub const MAX_SHADOW_SAMPLES: u32 = 16;
@@ -194,6 +199,17 @@ impl View3d {
         } else {
             self.renderer_resolution
         }
+    }
+
+    /// The tessellation factor nearest `value` by ratio (3 gives 4, 1.4 gives 1); 1 for a non-finite value
+    pub fn nearest_tessellation(value: f32) -> f32 {
+        let (coarsest, finest) = Self::TESSELLATION.into_inner();
+
+        if !value.is_finite() {
+            return coarsest;
+        }
+
+        value.clamp(coarsest, finest).log2().round().exp2()
     }
 
     /// Height scale shown in the displacement controls; stored scenes keep their depth in mesh radii
@@ -248,6 +264,15 @@ impl View3d {
         !self.disabled.contains(id) && MaterialParameter::of(id).is_some_and(|parameter| parameter.applies_to(self.shader))
     }
 
+    /// Renderer and material switches must both allow scattering for the slot.
+    pub fn scattering_enabled(&self, added: Option<&SceneMaterial>) -> bool {
+        let (material, disabled) = match added {
+            Some(slot) => (&slot.material, &slot.disabled),
+            None => (&self.material, &self.disabled),
+        };
+        self.sss && !disabled.contains("scatter") && !matches!(material.get("scatter"), Some(MaterialValue::Toggle(false)))
+    }
+
     /// This view with every number finite and in range and nothing unknown in its material: what
     /// a view read from a file becomes before it is used
     pub fn sanitized(mut self) -> View3d {
@@ -271,15 +296,17 @@ impl View3d {
         self.background_alpha = held(self.background_alpha, 1.0, 0.0..=1.0);
         self.render_resolution = self.render_resolution.map(|side| side.clamp(View3d::MIN_RENDER_SIDE, View3d::MAX_RENDER_SIDE));
         self.renderer_resolution = self.renderer_resolution.sanitized();
+
         if !View3d::RENDER_SCALES.contains(&self.render_scale) {
             self.render_scale = fresh.render_scale;
         }
+
         self.near_clip = held(self.near_clip, fresh.near_clip, View3d::CLIP);
         self.far_clip = held(self.far_clip, fresh.far_clip, View3d::CLIP).max(self.near_clip);
         self.ambient.color = self.ambient.color.map(|channel| held(channel, 0.0, 0.0..=1.0));
         self.ambient.alpha = held(self.ambient.alpha, 1.0, 0.0..=1.0);
         self.lights = self.lights.map(PointLight::sanitized);
-        self.tessellation = held(self.tessellation, fresh.tessellation, View3d::TESSELLATION);
+        self.tessellation = if self.tessellation.is_finite() { View3d::nearest_tessellation(self.tessellation) } else { fresh.tessellation };
         self.samples = self.samples.clamp(1, View3d::MAX_SAMPLES);
         self.ambient_occlusion = self.ambient_occlusion.min(View3d::MAX_AMBIENT_OCCLUSION);
         self.shadow_samples = self.shadow_samples.clamp(1, View3d::MAX_SHADOW_SAMPLES);
@@ -291,14 +318,14 @@ impl View3d {
         self.reflections_roughness = held(self.reflections_roughness, fresh.reflections_roughness, 0.0..=1.0);
         self.ambient_occlusion_opacity = held(self.ambient_occlusion_opacity, fresh.ambient_occlusion_opacity, 0.0..=1.0);
 
-        // A stored value stays only if its parameter exists, takes it and it is not the default
+        // Preserve an explicit default when it overrides a connected graph value.
         let held_values = |material: BTreeMap<String, MaterialValue>| {
             material
                 .into_iter()
                 .filter_map(|(id, value)| {
                     let parameter = MaterialParameter::of(&id)?;
                     let value = parameter.kind.accepted(value)?;
-                    (value != parameter.kind.default()).then_some((id, value))
+                    (value != parameter.kind.default() || !parameter.graph_scalar_usages().is_empty()).then_some((id, value))
                 })
                 .collect()
         };
@@ -385,6 +412,7 @@ impl View3d {
         view.normal_y_flip = fresh.normal_y_flip;
         if !common_only {
             view.shader = fresh.shader;
+            view.follow_graph_model = fresh.follow_graph_model;
             view.technique = fresh.technique;
             view.mesh_info = fresh.mesh_info;
             view.tessellation = fresh.tessellation;
@@ -441,6 +469,7 @@ impl Default for View3d {
             render_time: false,
             show_samples: false,
             shader: Shader::OpenPbr,
+            follow_graph_model: true,
             technique: HeightTechnique::Tessellation,
             mesh_info: MeshInfo::Normal,
             uv_scale: [1.0; 2],
@@ -458,6 +487,7 @@ impl Default for View3d {
             shadow_opacity: 0.75,
             sss: true,
             ground_plane: false,
+            ground_local_lights: true,
             ground_height: 0.0,
             ground_shadow_intensity: 1.0,
             path_tracer: false,
@@ -566,9 +596,21 @@ mod tests {
 
         assert_eq!((view.scene.as_str(), view.yaw, view.show_grid), ("torus", 10.0, true));
         assert!(view.effective_resolution().viewport);
-        assert_eq!(
-            View3d { scene: "rounded_cube".into(), yaw: 35.0, show_grid: false, renderer_resolution: RenderResolution::default(), ..view },
-            View3d::default()
-        );
+        assert_eq!(View3d { scene: "rounded_cube".into(), yaw: 35.0, show_grid: false, ..view }, View3d::default());
+    }
+
+    #[test]
+    fn a_saved_fixed_resolution_survives_the_viewport_default() {
+        for saved in [r#"{"rendererResolution":{"viewport":false,"size":[640,480]}}"#, r#"{"rendererResolution":{"size":[640,480]}}"#] {
+            let view: View3d = serde_json::from_str(saved).unwrap();
+            let resolution = view.sanitized().effective_resolution();
+
+            assert!(!resolution.viewport);
+            assert_eq!(resolution.size, [640, 480]);
+        }
+
+        let missing: View3d = serde_json::from_str("{}").unwrap();
+
+        assert!(missing.effective_resolution().viewport);
     }
 }

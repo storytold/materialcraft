@@ -11,7 +11,7 @@ use materialcraft_geom::glam::Vec3;
 use materialcraft_geom::{Bvh, Mesh};
 use rayon::prelude::*;
 
-use crate::{Displacement, RELIEF_HEIGHT_SIDE};
+use crate::{Displacement, MAX_RELIEF_TRIANGLES, RELIEF_HEIGHT_SIDE};
 
 #[cfg(test)]
 thread_local! {
@@ -21,8 +21,8 @@ thread_local! {
 
 /// A base mesh subdivided for a relief, with its vertices grouped by spot
 pub(crate) struct ReliefMesh {
-    /// Subdivision steps from the base mesh
-    pub(crate) steps: usize,
+    /// Parts each edge of the base mesh is split into
+    pub(crate) factor: usize,
     /// The subdivided mesh, with a normal per vertex
     pub(crate) mesh: Arc<Mesh>,
     /// Spot of each vertex: vertices at the same spot (to 0.1 mm) are one point of the surface
@@ -45,8 +45,8 @@ pub(crate) struct ReliefMesh {
 }
 
 impl ReliefMesh {
-    /// `base` with a normal per vertex, subdivided `steps` times, its vertices grouped by spot
-    pub(crate) fn new(base: &Mesh, steps: usize) -> ReliefMesh {
+    /// `base` with a normal per vertex, its edges split into `factor` parts, its vertices grouped by spot
+    pub(crate) fn new(base: &Mesh, factor: usize) -> ReliefMesh {
         #[cfg(test)]
         BUILDS.with(|builds| builds.set(builds.get() + 1));
 
@@ -55,8 +55,8 @@ impl ReliefMesh {
             mesh.compute_normals();
         }
 
-        for _ in 0..steps {
-            mesh = mesh.subdivided();
+        if factor > 1 {
+            mesh = mesh.subdivided_into(factor);
         }
 
         // Quantize coincident seams to the same 0.1 mm spot
@@ -90,7 +90,7 @@ impl ReliefMesh {
         });
 
         ReliefMesh {
-            steps,
+            factor,
             mesh: Arc::new(mesh),
             spot_of,
             sampler_starts,
@@ -181,22 +181,16 @@ impl ReliefMesh {
     }
 }
 
-/// How often a relief subdivides `base`: while one more step stays within `max_triangles`
-pub(crate) fn subdivision_steps(base: &Mesh, max_triangles: usize) -> usize {
-    let split_limit = max_triangles / 4;
-    if base.triangle_count() > split_limit {
-        return 0;
-    }
-
-    // Only the first split can discard triangles with missing corners
+/// Split each edge into as many parts as both the requested budget and the relief ceiling
+/// allow. A factor of one preserves the source mesh even when it already exceeds the budget
+pub(crate) fn subdivision_factor(base: &Mesh, max_triangles: usize) -> usize {
+    // Only complete triangles are split
     let complete = base.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|&i| (i as usize) < base.positions.len())).count();
-    let (mut triangles, mut steps) = (base.triangle_count(), 0);
-    while triangles > 0 && triangles <= split_limit {
-        triangles = 4 * if steps == 0 { complete } else { triangles };
-        steps += 1;
+    if complete == 0 {
+        return 1;
     }
 
-    steps
+    (max_triangles.min(MAX_RELIEF_TRIANGLES) / complete).isqrt().max(1)
 }
 
 /// Move every vertex by its spot's offset
@@ -275,8 +269,9 @@ mod tests {
         if mesh.normals.len() != mesh.positions.len() {
             mesh.compute_normals();
         }
-        while mesh.triangle_count() > 0 && mesh.triangle_count() * 4 <= displacement.max_triangles {
-            mesh = mesh.subdivided();
+        let factor = subdivision_factor(base, displacement.max_triangles);
+        if factor > 1 {
+            mesh = mesh.subdivided_into(factor);
         }
 
         let height = height.resize(height.width().min(512), height.height().min(512), true);
@@ -325,13 +320,35 @@ mod tests {
     }
 
     #[test]
-    fn subdivision_stops_before_the_next_split_would_overflow() {
+    fn subdivision_stops_at_the_relief_limit() {
         let base = builtin_mesh("cube");
 
-        let steps = subdivision_steps(&base, usize::MAX);
+        let factor = subdivision_factor(&base, usize::MAX);
 
-        let triangles = (base.triangle_count() as u128) << (2 * steps);
-        assert!(triangles <= usize::MAX as u128 && triangles * 4 > usize::MAX as u128);
+        let triangles = |factor: usize| base.triangle_count() * factor * factor;
+        assert!(triangles(factor) <= materialcraft_geom::MAX_TRIANGLES);
+        assert!(triangles(factor) <= MAX_RELIEF_TRIANGLES && triangles(factor + 1) > MAX_RELIEF_TRIANGLES);
+        assert_eq!(subdivision_factor(&base, base.triangle_count() - 1), 1);
+    }
+
+    /// Each tessellation choice splits every built-in mesh into more triangles than the choice
+    /// below it, unless the mesh is already larger than the smallest choice's budget
+    #[test]
+    fn each_tessellation_choice_splits_finer() {
+        let budgets: Vec<usize> =
+            View3d::TESSELLATIONS.iter().map(|&choice| relief_triangles(&View3d { tessellation: choice as f32, ..View3d::default() })).collect();
+
+        for (id, _) in BUILTINS {
+            let base = builtin_mesh(id);
+            if base.triangle_count() > budgets[0] {
+                continue;
+            }
+
+            let triangles: Vec<usize> = budgets.iter().map(|&budget| base.triangle_count() * subdivision_factor(&base, budget).pow(2)).collect();
+
+            assert!(triangles.windows(2).all(|pair| pair[0] < pair[1]), "{id}: {triangles:?}");
+            assert!(triangles.iter().zip(&budgets).all(|(triangles, budget)| triangles <= budget), "{id}: {triangles:?} over {budgets:?}");
+        }
     }
 
     /// Every built-in mesh at the view's default budget, and a mesh with a broken triangle and UVs
@@ -347,7 +364,7 @@ mod tests {
         let cases = BUILTINS.iter().map(|(id, _)| (*id, builtin_mesh(id), budget)).chain([("partial", partial.clone(), 0), ("partial", partial, budget)]);
 
         for (id, base, max_triangles) in cases {
-            let kept = ReliefMesh::new(&base, subdivision_steps(&base, max_triangles));
+            let kept = ReliefMesh::new(&base, subdivision_factor(&base, max_triangles));
             for shade_relief in [false, true] {
                 let displacement = Displacement { depth: 0.07, level: 0.3, repeats: [1.5, 2.0], max_triangles, shade_relief };
 
@@ -359,8 +376,34 @@ mod tests {
             // The one-off relief, which consumes the subdivided mesh, raises the same
             let displacement = Displacement { depth: 0.07, level: 0.3, repeats: [1.5, 2.0], max_triangles, shade_relief: true };
             let shaded = kept.raise(&height, &displacement);
+
             assert!(kept.into_raised(&height, &displacement) == shaded, "{id} at {max_triangles} triangles: the consumed mesh raised differently");
         }
+    }
+
+    /// At the view's default budget the rounded cube's flat faces are tessellated at least as
+    /// finely as the sphere, whose height map texels are about as large
+    #[test]
+    fn rounded_cube_flats_are_tessellated_like_the_sphere() {
+        let budget = relief_triangles(&View3d::default());
+        let longest_edge = |id: &str, flats_only: bool| {
+            let base = builtin_mesh(id);
+            let relief = ReliefMesh::new(&base, subdivision_factor(&base, budget));
+            let mesh = &relief.mesh;
+            let flat = |corners: &&[u32; 3]| corners.iter().all(|&i| mesh.normals[i as usize].abs().max_element() > 0.9999);
+            mesh.indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|corners| !flats_only || flat(corners))
+                .flat_map(|&[a, b, c]| [(a, b), (b, c), (c, a)])
+                .map(|(a, b)| mesh.positions[a as usize].distance(mesh.positions[b as usize]))
+                .fold(0.0f32, f32::max)
+        };
+
+        let (flats, sphere) = (longest_edge("rounded_cube", true), longest_edge("sphere", false));
+
+        assert!(flats > 0.0 && flats <= sphere, "rounded cube flats {flats} against sphere {sphere}");
     }
 
     /// A second height edit on the same scene and budget does not subdivide again and gives the fresh result
@@ -409,7 +452,7 @@ mod tests {
             let base = builtin_mesh(id);
             let (lo, hi) = base.bounds();
             let depth = *View3d::HEIGHT_SCALE.end() * (hi - lo).length() * 0.5;
-            let kept = ReliefMesh::new(&base, subdivision_steps(&base, budget));
+            let kept = ReliefMesh::new(&base, subdivision_factor(&base, budget));
             let raised = kept.raise(&height, &Displacement { depth, level: 0.0, repeats: [1.0; 2], max_triangles: budget, shade_relief: false });
 
             let (refitted, fresh) = (kept.tree(&raised), Bvh::new(&raised));
@@ -445,6 +488,7 @@ mod tests {
 
             let mismatches: Vec<&String> = outcomes.iter().filter_map(|(_, _, mismatch)| mismatch.as_ref()).collect();
             assert!(mismatches.is_empty(), "{id}: {} of {RAYS} rays differ, first {:?}", mismatches.len(), &mismatches[..mismatches.len().min(5)]);
+
             let (hits, occluded) = (outcomes.iter().filter(|o| o.0).count(), outcomes.iter().filter(|o| o.1).count());
             assert!(0 < hits && hits < RAYS as usize && 0 < occluded && occluded < RAYS as usize, "{id}: {hits} hits, {occluded} occluded");
         }

@@ -7,6 +7,7 @@ pub mod project;
 pub mod sbs;
 mod svg;
 
+mod dds_export;
 mod dds_image;
 mod depth;
 mod file;
@@ -15,7 +16,12 @@ mod guard;
 mod image;
 mod layered_psd;
 mod psd_item;
+mod resource_details;
+mod resource_kind;
+pub use resource_details::{ResourceDetails, resource_details};
+pub use resource_kind::{ResourceKind, resource_kind, validate_graph_icon, validate_image_replacement};
 
+pub use dds_export::DdsExport;
 pub use depth::Depth;
 #[cfg(not(target_arch = "wasm32"))]
 pub use file::{StagedFile, read_capped, write_atomic};
@@ -31,7 +37,7 @@ pub(crate) const MAX_RESOURCE: u64 = 256 << 20;
 /// Largest file the apps read whole from disk: a bound on memory, far above any real document, image or mesh
 pub const MAX_FILE: u64 = 1 << 30;
 pub const EXPORT_FORMATS: &[(&str, &str)] =
-    &[("png", "PNG"), ("jpg", "JPEG"), ("tga", "TGA"), ("bmp", "BMP"), ("webp", "WEBP"), ("exr", "OpenEXR"), ("hdr", "Radiance HDR")];
+    &[("png", "PNG"), ("jpg", "JPEG"), ("tga", "TGA"), ("bmp", "BMP"), ("webp", "WEBP"), ("exr", "OpenEXR"), ("hdr", "Radiance HDR"), ("dds", "DDS")];
 pub const VECTOR_EXTENSIONS: &[&str] = &["svg"];
 pub const VECTOR_FORMATS: &[(&str, &[&str])] = &[("All formats", VECTOR_EXTENSIONS), ("Scalable Vector Graphics", VECTOR_EXTENSIONS)];
 pub const BITMAP_EXTENSIONS: &[&str] = &["dds", "webp", "gif", "hdr", "exr", "jpg", "jif", "jpeg", "jpe", "pgm", "png", "tif", "tiff", "tga", "targa", "bmp"];

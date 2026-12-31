@@ -15,9 +15,14 @@ pub struct Node {
     pub def: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<crate::GraphInstance>,
+    #[serde(skip)]
+    pub dependency_aliases: crate::DependencyAliases,
     /// User label; empty = the definition's label
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
+    /// Only labels assigned by the output creation commands may yield to the channel name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_output_label: bool,
     /// Graph-space position of the node's top-left corner
     pub pos: [f32; 2],
     /// Values that differ from the catalog defaults
@@ -30,6 +35,9 @@ pub struct Node {
     pub functions: BTreeMap<String, crate::FunctionGraph>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub input_values: BTreeMap<String, crate::ValueType>,
+    /// Explicitly shown (true) and omitted (false) image slots. Other indices follow the wires.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub image_inputs: BTreeMap<u8, bool>,
     /// Absent on legacy nodes, which derive their usage from the catalog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port_metadata: Option<std::sync::Arc<crate::GraphPortMetadata>>,
@@ -47,12 +55,15 @@ impl Node {
             id,
             def: def.into(),
             instance: None,
+            dependency_aliases: None,
             label: String::new(),
+            automatic_output_label: false,
             pos,
             params: BTreeMap::new(),
             bindings: BTreeMap::new(),
             functions: BTreeMap::new(),
             input_values: BTreeMap::new(),
+            image_inputs: BTreeMap::new(),
             port_metadata: None,
             base: BaseParameters::default(),
             disabled: false,

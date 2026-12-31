@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, sync::Arc};
 /// Sampling state from one accepted preview. A graph instance owns its child state.
 #[derive(Clone, Debug, Default)]
 pub struct PreviewSampling {
-    pub(crate) context: ([u32; 2], u32, Option<u32>),
+    pub(crate) context: ([u32; 2], u32, Option<u32>, bool),
     pub(crate) caller_format: Option<materialcraft_core::OutputFormat>,
     stamps: BTreeMap<NodeId, Stamp>,
     instances: BTreeMap<NodeId, Instance>,

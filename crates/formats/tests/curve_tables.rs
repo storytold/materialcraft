@@ -51,6 +51,18 @@ fn curve_tables_preserve_dormant_handles_and_their_flags_on_save() {
 }
 
 #[test]
+fn curve_points_with_signed_zero_keep_their_order_after_save_and_reopen() {
+    let points = [[0.0, 0.25], [-0.0, 0.75]];
+    let xml = curve_package(points.map(|point| cell(point, point, point, [false; 3])));
+    let package = read_sbs(xml.as_bytes(), "curve.sbs", &|_| None).unwrap().pkg;
+    let saved = write_sbs(&package).unwrap();
+    let reopened = read_sbs(&saved, "curve.sbs", &|_| None).unwrap().pkg;
+
+    let Value::Curve(curve) = &reopened.graphs[0].nodes[0].params["curve"] else { panic!("missing curve") };
+    assert_eq!(curve.points.iter().map(|point| [point.x.to_bits(), point.y.to_bits()]).collect::<Vec<_>>(), points.map(|point| point.map(f32::to_bits)));
+}
+
+#[test]
 fn curve_tables_sample_each_segment_even_when_anchors_share_a_texel() {
     let points = [[0.0, 0.75], [0.41031, 0.25], [0.41036, 1.125], [0.4104, -0.0625], [1.0, 0.875]];
     let xml = curve_package(points.map(|[x, y]| cell([x, y], [x - 0.03125, y], [x + 0.046875, y], [true, true, false])));
@@ -125,4 +137,25 @@ fn sbs_repeat_addressing_wraps_the_texel_index_before_and_after_save() {
             assert_eq!(image.get(4, 0, false)[0], image.get(5, 0, false)[0], "{filter} {stage} negative repeat");
         }
     }
+}
+
+#[test]
+fn automatic_handles_remain_automatic_and_oversized_tables_cannot_be_silently_truncated() {
+    use materialcraft_core::{Curve, CurvePoint, Graph, Package};
+    let mut graph = Graph::new("Automatic tangents");
+    let id = graph.add_node("curve", [0.0; 2]);
+    let mut curve = Curve::default();
+    curve.points.insert(1, CurvePoint::new(0.4, 0.5));
+    graph.node_mut(id).unwrap().params.insert("curve".into(), Value::Curve(curve.clone()));
+    let mut package = Package::new("Curves");
+    package.graphs.push(graph);
+    let mut read = read_sbs(&write_sbs(&package).unwrap(), "curve.sbs", &|_| None).unwrap();
+    let Value::Curve(restored) = read.pkg.graphs[0].nodes[0].params.get_mut("curve").unwrap() else { panic!("expected curve") };
+    let before = restored.segment(0).unwrap();
+    restored.points[1].x = 0.25;
+    curve.points[1].x = 0.25;
+    assert_ne!(restored.segment(0).unwrap()[1], before[1]);
+    assert_eq!(restored.segment(0), curve.segment(0));
+    restored.points.resize(4097, CurvePoint::new(1.0, 1.0));
+    assert!(write_sbs(&read.pkg).is_err());
 }

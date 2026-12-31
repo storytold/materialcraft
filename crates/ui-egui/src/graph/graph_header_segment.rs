@@ -44,7 +44,8 @@ impl GraphHeaderSegment {
         let stroke = |width, color, kind| egui::Shape::rect_stroke(rect, egui::CornerRadius::ZERO, egui::Stroke::new(width, rgba_color(color)), kind);
         if matches!(
             &self.editor,
-            GraphDestination::Function { target: FunctionTarget::Base(_) | FunctionTarget::Dynamic(_) | FunctionTarget::Pattern { .. }, .. }
+            GraphDestination::GraphBase(_)
+                | GraphDestination::Function { target: FunctionTarget::Base(_) | FunctionTarget::Dynamic(_) | FunctionTarget::Pattern { .. }, .. }
         ) {
             let white = stroke(cx.tokens.stroke.medium, Rgba::WHITE, egui::StrokeKind::Inside);
             let edge = contrast(Rgba::WHITE);
@@ -57,7 +58,7 @@ impl GraphHeaderSegment {
         let tone = match owner {
             Some(node) => NodePalette::from_style(cx).tone(node),
             None if self.graph.get(session).is_ok_and(|graph| graph.function.is_some()) => Rgba::WHITE,
-            None => cx.tokens.color.line.outline,
+            None => cx.tokens.color.line.button_edge,
         };
         stroke(cx.tokens.stroke.medium, contrast(tone), egui::StrokeKind::Inside)
     }

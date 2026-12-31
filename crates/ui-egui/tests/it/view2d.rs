@@ -193,6 +193,17 @@ fn dragging_pans_until_the_information_panel_gives_the_primary_button_to_the_sam
     drag(&mut harness, PointerButton::Middle, center, center + vec2(-30.0, 10.0));
     assert_ne!(harness.state().ui.image_camera.center, fitted, "a middle drag pans");
 
+    // Pausing the sampler restores primary panning without a hand over the pixel being inspected
+    harness.get_by_label("Color sampler").click();
+    harness.run();
+    let before = harness.state().ui.image_camera.center;
+    let center = image_area(&harness).center();
+    drag(&mut harness, PointerButton::Primary, center, center + vec2(20.0, 0.0));
+
+    assert_ne!(harness.state().ui.image_camera.center, before);
+    assert_eq!(harness.state().session.view2d.sampler, Some(sampler));
+    assert_eq!(craft_ui::runtime::cursor::current(&harness.ctx), Some(craft_behavior::CursorIcon::Default.into()));
+
     click(&mut harness, "Remove the color sampler");
     assert_eq!(harness.state().session.view2d.sampler, None);
 }
@@ -349,6 +360,13 @@ fn select_output_switches_between_the_graph_outputs() {
 
     assert_eq!(harness.state().session.view2d.node.map(|node| node.0), Some(outputs[1]));
     assert_eq!(view2d::title(harness.state()), "Roughness - 2D VIEW");
+
+    harness.state_mut().run("graph.node.port_settings", json!({"id": outputs[0], "visibleIf": "false"})).unwrap();
+    harness.state_mut().session.cook();
+    harness.run();
+    click(&mut harness, "Select output");
+    assert!(harness.query_by_label("Basecolor (basecolor)").is_none());
+    assert!(harness.query_by_label("Roughness (roughness)").is_some());
 }
 
 #[test]
@@ -484,7 +502,7 @@ fn view2d_panel() {
         let mut app = app(true);
         if name == "dark" {
             let pro = craft_theme::ThemePair::same(craft_theme::ThemeId::parse("craft.pro").unwrap());
-            app.ui.prefs.appearance = craft_theme::AppChoice::new(Some(pro), Some(craft_theme::ModeChoice::Dark), None);
+            app.ui.prefs.appearance = materialcraft_ui_egui::state::AppearanceChoice::new(Some(pro), Some(craft_theme::ModeChoice::Dark), None);
         }
 
         let mut harness = Harness::builder().with_size(vec2(1500.0, 1100.0)).wgpu().build_eframe(|cc| {
@@ -530,4 +548,30 @@ fn a_2d_screenshot_includes_the_loaded_background() {
     let bytes = base64::engine::general_purpose::STANDARD.decode(screenshot["result"]["base64"].as_str().unwrap()).unwrap();
     let pixels = image::load_from_memory(&bytes).unwrap().to_rgba8();
     assert!(pixels.pixels().all(|pixel| pixel.0 == [255, 0, 0, 255]));
+}
+
+#[test]
+fn numbered_output_labels_survive_renaming_and_reopening() {
+    use materialcraft_engine::formats::sbs::{read_sbs, write_sbs};
+
+    let mut app = app(false);
+    let graph = app.session.graph().unwrap();
+    let output = graph.nodes.iter().rfind(|node| node.def == "output").unwrap().id;
+
+    app.run("graph.node.rename", json!({"id":output,"label":"Output 42"})).unwrap();
+    let bytes = write_sbs(&app.session.pkg).unwrap();
+    let reopened = read_sbs(&bytes, "Outputs", &|_| None).unwrap().pkg;
+    let mut session = materialcraft_engine::Session::new(reopened);
+    session.graph = app.session.graph;
+    let mut app = MaterialCraftApp::headless(session, UiState::default());
+    let outputs: Vec<_> = app.session.graph().unwrap().nodes.iter().filter(|node| node.def == "output").map(|node| node.id).collect();
+
+    app.run("view.2d", json!({"node": outputs[1]})).unwrap();
+    app.session.cook();
+    let mut harness = harness(app);
+    click(&mut harness, "Select output");
+
+    assert_eq!(view2d::title(harness.state()), "Output 42 - 2D VIEW");
+    assert!(harness.query_by_label("Output 42 (roughness)").is_some());
+    assert!(harness.query_by_label("Basecolor (basecolor)").is_some());
 }
