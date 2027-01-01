@@ -83,6 +83,7 @@ impl<'a> ImageSource<'a> {
         self.color([r, g, b, a]).to_array().map(u32::from)
     }
 
+    #[expect(clippy::disallowed_methods, reason = "the pixels of the viewed image")]
     fn color(&self, [r, g, b, a]: [u8; 4]) -> Color32 {
         let [r, g, b] = if self.premultiplied { [r, g, b] } else { [r, g, b].map(|channel| premultiply(channel, a) as u8) };
         let alpha = match self.backdrop {
@@ -130,6 +131,7 @@ impl RasterSource for ImageSource<'_> {
     }
 
     /// Each texel is the mean of the `factor` by `factor` image pixels it covers; past the image it is transparent.
+    #[expect(clippy::disallowed_methods, reason = "the pixels of the viewed image")]
     fn read(&self, region: PixelRect, factor: u32, out: &mut ColorImage) {
         let factor = factor.max(1) as i32;
         let [columns, rows] = out.size;
@@ -210,6 +212,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::disallowed_methods, reason = "the pixel values a test expects from the viewed image")]
     fn native_tiles_preserve_premultiplied_colors_and_both_offsets() {
         let pixels = [[0; 4], [0; 4], [0; 4], [5, 10, 15, 16], [0; 4], [20, 30, 40, 64]];
         for black in [false, true] {

@@ -72,8 +72,7 @@ pub(crate) fn pasteboard(ui: &egui::Ui) -> craft_ui::canvas::PasteboardColor {
 
 /// An ink colour as egui paints it.
 pub(crate) fn color32(rgba: Rgba) -> Color32 {
-    let [r, g, b, a] = rgba.0;
-    Color32::from_rgba_unmultiplied(r, g, b, a)
+    craft_ui::style::rgba_color(rgba)
 }
 
 #[cfg(test)]
