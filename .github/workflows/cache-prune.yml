@@ -32,10 +32,10 @@ jobs:
       # Both actions are pinned to a commit: this job holds actions: write, so what runs with
       # that grant changes only through a reviewed pin update here.
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       # A failed pass warns; the next run's prune deletes what it missed.
       - name: Prune replaced cache entries
-        uses: storytold/craft-common-actions/actions/cache-prune@e8fa171e74b3f17035f3ec206af690f391003e33
+        uses: storytold/craft-common-actions/actions/cache-prune@b765162b2b531f1398507175814d2a1c78c132e1
         continue-on-error: true
