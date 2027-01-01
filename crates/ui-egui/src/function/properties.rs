@@ -1,10 +1,7 @@
 use crate::{MaterialCraftApp, graph::node_selection, i18n::tr};
 use craft_ui::contract::{Props as _, Show as _};
 use egui::Ui;
-use materialcraft_engine::{
-    core::{FunctionGraph, Value},
-    nodes::function::node_label,
-};
+use materialcraft_engine::core::{FunctionGraph, Value};
 
 fn current(app: &MaterialCraftApp) -> Option<(&FunctionGraph, u32)> {
     let editor = app.function_editor.as_ref()?;
@@ -16,7 +13,7 @@ fn current(app: &MaterialCraftApp) -> Option<(&FunctionGraph, u32)> {
 
 pub(crate) fn title(app: &MaterialCraftApp) -> Option<String> {
     let (graph, id) = current(app)?;
-    let label = crate::i18n::tc("function", node_label(graph.node(id)?));
+    let label = super::node_kind::node_label(graph.node(id)?);
     Some(format!("{label} - {}", tr("Properties")))
 }
 

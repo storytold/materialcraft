@@ -64,9 +64,25 @@ fn is_dot(node: &FunctionNode) -> bool {
     node.op == "passthrough"
 }
 
+/// The display label of a function node: native operation labels are translated in the `"function"` context,
+/// while user-defined instance names and unknown operations are preserved unchanged.
+pub(super) fn node_label(node: &FunctionNode) -> &str {
+    node_label_with(node, |label| crate::i18n::tc("function", label))
+}
+
+fn node_label_with<'a>(node: &'a FunctionNode, translate: impl FnOnce(&'a str) -> &'a str) -> &'a str {
+    if node.instance.is_none()
+        && node.missing.is_none()
+        && let Some(definition) = functions::definition(&node.op)
+    {
+        return translate(definition.label);
+    }
+    functions::node_label(node)
+}
+
 impl NodeKind<()> for FunctionKind<'_> {
     fn title(&self) -> &str {
-        crate::i18n::tc("function", functions::node_label(self.node))
+        node_label(self.node)
     }
 
     fn port_count(&self) -> usize {
@@ -149,5 +165,66 @@ impl NodeKind<()> for FunctionKind<'_> {
 
     fn shape(&self) -> NodeShape {
         if self.dot() { NodeShape::Dot } else { NodeShape::Card }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use materialcraft_engine::core::GraphInstance;
+
+    fn sample_node(op: &str, instance: Option<GraphInstance>, missing: Option<Vec<String>>) -> FunctionNode {
+        FunctionNode {
+            id: 1,
+            type_code: 0,
+            op: op.to_owned(),
+            missing,
+            missing_data: String::new(),
+            instance,
+            source: None,
+            inputs: Vec::new(),
+            value: None,
+            pos: [0.0, 0.0],
+        }
+    }
+
+    #[test]
+    fn node_label_translates_native_ops_and_preserves_instance_names() {
+        let i18n = crate::i18n::host_i18n();
+        let turkish = i18n.from_code("tr").filter(|lang| i18n.code(*lang) == "tr").expect("embedded tr catalog");
+
+        let native_tan = sample_node("tan", None, None);
+        assert_eq!(node_label_with(&native_tan, |label| i18n.tc(turkish, "function", label)), "Tanjant");
+
+        let instance_named_tangent = sample_node(
+            "graph_instance",
+            Some(GraphInstance {
+                label: "Tangent".to_owned(),
+                package: String::new(),
+                graph: "pkg/tangent".to_owned(),
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                defaults: Default::default(),
+            }),
+            None,
+        );
+        assert_eq!(node_label_with(&instance_named_tangent, |label| i18n.tc(turkish, "function", label)), "Tangent");
+
+        let instance_fallback_graph = sample_node(
+            "graph_instance",
+            Some(GraphInstance {
+                label: String::new(),
+                package: String::new(),
+                graph: "pkg/Tangent".to_owned(),
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                defaults: Default::default(),
+            }),
+            None,
+        );
+        assert_eq!(node_label_with(&instance_fallback_graph, |label| i18n.tc(turkish, "function", label)), "Tangent");
+
+        let missing_op = sample_node("tan", None, Some(Vec::new()));
+        assert_eq!(node_label_with(&missing_op, |label| i18n.tc(turkish, "function", label)), "Tangent");
     }
 }
