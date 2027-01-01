@@ -863,7 +863,10 @@ pub(crate) struct LibraryRows {
 }
 
 fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target: &LibraryTarget) -> Arc<LibraryRows> {
-    let language = crate::i18n::lang();
+    visible_for(app, entries, target, crate::i18n::lang())
+}
+
+fn visible_for(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target: &LibraryTarget, language: craft_i18n::Lang) -> Arc<LibraryRows> {
     let search = app.ui.library_search.trim();
     let category = if search.is_empty() { app.ui.library_category.as_str() } else { "" };
     let rules = app.ui.library_user.rules(category);
@@ -887,7 +890,7 @@ fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target:
     }
 
     let translations = crate::i18n::host_i18n();
-    let query = search.to_lowercase();
+    let mut matcher = crate::fuzzy::FuzzyMatcher::new(search);
     let uses_favorites = rules.is_some_and(|rules| rules.iter().any(|rule| rule.scope == RuleScope::Favorites));
     let rule_values: Vec<_> = rules.into_iter().flatten().map(FilterRule::comparison_value).collect();
 
@@ -905,8 +908,15 @@ fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target:
                 return false;
             }
 
-            if !query.is_empty() {
-                return translations.t(language, &entry.label).to_lowercase().contains(&query) || entry.id.to_lowercase().contains(&query);
+            if !matcher.is_empty() {
+                let group = entry.category.rsplit('/').next().unwrap_or(&entry.category);
+                return matcher.matches_fields(&[
+                    crate::fuzzy::SearchField::fuzzy(translations.t(language, &entry.label)),
+                    crate::fuzzy::SearchField::substring(&entry.id),
+                    crate::fuzzy::SearchField::substring(&entry.category),
+                    crate::fuzzy::SearchField::substring(translations.t(language, group)),
+                    crate::fuzzy::SearchField::substring(translations.t(language, &entry.category)),
+                ]);
             }
 
             if let Some(rules) = rules {

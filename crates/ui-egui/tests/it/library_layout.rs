@@ -73,7 +73,7 @@ fn compact_library_tools_open_from_the_toolbar_and_close_with_escape() {
 #[test]
 fn library_assets_use_the_button_cursor_only_over_tiles_and_rows() {
     let mut state = UiState::default();
-    state.library_search = "2 Pi".into();
+    state.library_search = "Blackbody".into();
     let mut h = harness_with(state);
     let button = h.get_by_role_and_label(Role::Button, "Filter").rect().center();
     h.hover_at(button);
@@ -86,7 +86,7 @@ fn library_assets_use_the_button_cursor_only_over_tiles_and_rows() {
         h.state_mut().ui.prefs.library_list = list;
         h.run_steps(4);
         let pane = h.get_by_label("Library entries");
-        let item = pane.get_by_role_and_label(Role::ListItem, "2 Pi").rect();
+        let item = pane.get_by_role_and_label(Role::ListItem, "Blackbody").rect();
         let blank = item.center_bottom().lerp(pane.rect().center_bottom(), 0.5);
 
         assert!(!item.contains(blank));

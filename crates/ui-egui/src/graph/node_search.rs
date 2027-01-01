@@ -41,7 +41,7 @@ pub(crate) struct NodeSearch {
     pub(crate) text: String,
     pub(crate) wire: Option<SearchWire>,
     pub(crate) editor: super::editor_target::EditorTarget,
-    /// Compatible graphs for this material wire, indexed once when the popup opens.
+    /// Compatible graphs for this material wire with their full original category paths, indexed once when the popup opens.
     pub(crate) graphs: Vec<(String, SearchCandidate)>,
     pub(crate) graph_revision: (u64, u64),
     /// The Function graph a search in the Function editor belongs to (graph, owner node, target), bound on the search's

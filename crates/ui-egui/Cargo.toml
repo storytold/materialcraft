@@ -37,6 +37,7 @@ log = { workspace = true }
 base64 = "0.22"
 image = { workspace = true }
 craft-zip = { workspace = true }
+unicode-normalization = { workspace = true }
 
 # The close guard runs in the browser build too (unsaved.rs).
 craft-quit = { workspace = true, features = ["ui"] }

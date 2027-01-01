@@ -80,6 +80,41 @@ fn categories_include_their_sub_categories_and_favorites_follow_the_star() {
     assert_eq!(labels(&mut app), ["Pi"]);
 }
 
+/// Fuzzy search matches subsequences across label, id, and category while preserving alphabetical order.
+#[test]
+fn library_search_matches_fuzzily_and_stays_alphabetical() {
+    let mut app = app();
+    app.ui.library_search = "dblur".into();
+    let found = labels(&mut app);
+    assert!(found.iter().any(|label| label == "Directional blur"), "{found:?}");
+
+    app.ui.library_search = "blur".into();
+    let blur_hits = labels(&mut app);
+    assert!(blur_hits.iter().any(|label| label == "Blur"), "{blur_hits:?}");
+    assert!(!blur_hits.iter().any(|label| label == "Ambient occlusion"), "URI subsequence noise leaked into blur search: {blur_hits:?}");
+
+    app.ui.library_search = "math pi".into();
+    let math_pi = labels(&mut app);
+    assert!(math_pi.iter().any(|label| label == "Pi"), "{math_pi:?}");
+    let keys: Vec<_> = math_pi.iter().map(|label| tr(label).to_lowercase()).collect();
+    assert!(keys.windows(2).all(|pair| pair[0] <= pair[1]), "{math_pi:?}");
+}
+
+/// Library search matches both translated displayed categories and full English category paths.
+#[test]
+fn library_search_matches_displayed_translated_category() {
+    let arabic = crate::i18n::host_i18n().from_code("ar").expect("Arabic catalog should be embedded");
+    let mut app = app();
+    let entries = app.session.library_entries();
+    let target = LibraryTarget::of(&app);
+
+    for query in ["عقد أولية", "Atomic nodes"] {
+        app.ui.library_search = query.into();
+        let rows = visible_for(&mut app, &entries, &target, arabic);
+        assert!(rows.order.iter().any(|&index| entries[index].id == "node:blur"), "{query} should match node:blur");
+    }
+}
+
 /// Tiles and list rows stay alphabetical across categories, favorites and search.
 #[test]
 fn library_previews_are_alphabetical_in_every_view() {
