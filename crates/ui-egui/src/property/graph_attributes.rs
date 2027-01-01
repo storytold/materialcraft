@@ -69,6 +69,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
             "graph.attributes",
             |listed| json!({"document": target.document, "graph": target.graph, "hideInLibrary": !listed}),
         );
+        source_package(app, ui, target);
     });
     metadata_table::section(app, ui, metadata_table::Owner::Graph(target));
     section(ui, "graph-presentation", tr("Graph appearance"), |ui| {
@@ -156,6 +157,29 @@ fn icon(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, curr
     let _ = crate::edit_commit::send(app, &events, "graph.attributes", |icon| json!({"document":target.document, "graph":target.graph, "icon":icon}));
 }
 
+/// The Explorer can inspect a graph in a different package without activating it.
+fn source_path(session: &materialcraft_engine::Session, target: GraphTarget) -> Option<&str> {
+    let (_, _, path, _) = session.open_packages().into_iter().find(|(id, ..)| *id == target.document)?;
+    path.filter(|path| crate::explorer::is_package_file(path))
+}
+
+fn source_package(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget) {
+    let path = source_path(&app.session, target);
+    let label = tr("Source package");
+    let _ = Field::new(label).layout(FieldLayout::Above).id_salt("sourcePackage").show(ui, |ui, _| {
+        let location = path.unwrap_or_else(|| tr("Not saved yet"));
+        let _ = TextField::new(label, Bind::given(location.to_owned())).sizing(Sizing::FillWidth).enabled(false).show(ui);
+    });
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(path) = path
+        && craft_ui::buttons::Button::new(tr("Show in folder...")).show(ui).clicked()
+        && let Err(error) = craft_update::process::reveal(std::path::Path::new(path))
+    {
+        app.toast(format!("{}: {error}", tr("Could not show the package file")), true);
+    }
+}
+
 /// The graph type picker. A type this version does not know stays selected under its id.
 fn show_type(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, current: String) {
     let mut entries: Vec<Entry<String>> = GRAPH_TYPES.iter().map(|(id, label)| Entry::new((*id).to_string(), tr(label).to_owned())).collect();
@@ -180,6 +204,47 @@ mod tests {
         core::{Graph, Package},
     };
     use std::{collections::BTreeMap, sync::Arc};
+
+    #[test]
+    fn source_package_follows_the_inspected_document_even_when_graph_names_match() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let inspected = GraphTarget::active(&app.session);
+        app.session.graph_mut().unwrap().name = "Surface".into();
+        app.session.path = Some("materials/Tools.sbs".into());
+        app.run("file.new", json!({"name": "Other", "template": "empty", "newPackage": true})).unwrap();
+        app.session.graph_mut().unwrap().name = "Surface".into();
+        let current = GraphTarget::active(&app.session);
+
+        assert_ne!(inspected.document, current.document);
+        assert_eq!(source_path(&app.session, current), None);
+        app.session.path = Some("Other.sbs".into());
+        assert_eq!(source_path(&app.session, inspected), Some("materials/Tools.sbs"));
+        assert_eq!(source_path(&app.session, current), Some("Other.sbs"));
+        for path in ["sbs://library.sbs", "unsaved:1", ""] {
+            app.session.path = Some(path.into());
+            assert_eq!(source_path(&app.session, current), None);
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(460.0, 220.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(|ui, (app, target): &mut (MaterialCraftApp, GraphTarget)| source_package(app, ui, *target), (app, inspected));
+        harness.run();
+        let location = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Source package");
+        assert_eq!(location.value().as_deref(), Some("materials/Tools.sbs"));
+        #[cfg(not(target_arch = "wasm32"))]
+        assert!(harness.query_by_label("Show in folder...").is_some());
+        assert_eq!(GraphTarget::active(&harness.state().0.session), current);
+
+        harness.state_mut().1 = current;
+        harness.state_mut().0.session.path = None;
+        harness.run();
+        let location = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Source package");
+        assert_eq!(location.value().as_deref(), Some(tr("Not saved yet")));
+        assert!(harness.query_by_label("Show in folder...").is_none());
+    }
 
     #[test]
     fn library_checkbox_controls_whether_a_scan_finds_the_graph() {
