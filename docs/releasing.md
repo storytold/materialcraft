@@ -54,7 +54,8 @@ Compare the proposed tree with the **previous trusted release**, not a manifest 
 Review and preserve:
 - `.github/workflows/nightly-sign.yml`, `.github/nightly-signing-policy.json`, and every
   transitive reusable workflow/action pin;
-- `packaging/windows/sign.ps1`, its signing configuration, tool installers and imports;
+- the shared Windows signing script (`actions/setup-windows-signing/sign.ps1` in
+  craft-common-actions), its signing configuration, tool installers and imports;
 - the macOS nightly signing scripts (`packaging/macos/nightly-sign.sh`, `nightly-verify.sh`,
   `nightly-lib.sh`, `import-cert.sh`) and entitlements, and the Linux public key
   `.github/nightly-linux-signing-key.asc`;
@@ -213,8 +214,9 @@ unsigned artifact and a `::warning::`, never a failed build.
 - macOS: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `KEYCHAIN_PASSWORD` (import into a
   temporary keychain, `packaging/macos/import-cert.sh`), then `APPLE_ID`, `APPLE_PASSWORD`,
   `APPLE_TEAM_ID` for `notarytool` and stapling. Without them the app is ad-hoc signed.
-- Windows: `packaging/windows/sign.ps1` uses a PFX (`WINDOWS_CERTIFICATE`,
-  `WINDOWS_CERTIFICATE_PASSWORD`) if set, otherwise Azure Trusted Signing (all six `AZURE_*`).
+- Windows: the shared craft-common-actions script (`CRAFT_SIGN_SCRIPT`, set by `release.yml`)
+  uses a PFX (`WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD`) if set, otherwise Azure
+  Trusted Signing (all six `AZURE_*`), whose client package it pins by version and SHA-256.
   It signs both exes before WiX and the MSI after.
 
 ## Icons

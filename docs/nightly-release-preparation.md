@@ -106,7 +106,7 @@ those values in the same reviewed main change that `nightly-signer` is then adva
 - Shared reusable entrypoints are `nightly-unsigned.yml` and `nightly-release.yml` in
   `storytold/craft-common-actions`. Both must resolve to a **real reviewed public immutable
   commit**; the defining workflow SHA and tooling input must match.
-- The existing `packaging/windows/sign.ps1 -Required` is the app-owned Windows adapter.
+- The shared craft-common-actions `actions/setup-windows-signing/sign.ps1 -Required` is the Windows adapter.
   Invoke it only from the immutable **release execution SHA** checkout, never the producer's
   main source or extracted archive.
 

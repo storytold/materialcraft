@@ -8,8 +8,10 @@
     materialcraft-<version>-windows-<arch>-portable.zip   materialcraft.exe + materialcraft-cli.exe + licences
 
   The binaries link the C runtime statically (+crt-static), so neither the MSI nor the portable
-  zip needs the Visual C++ redistributable. Signing is delegated to sign.ps1 (skipped with a
-  warning when no signing secrets are set).
+  zip needs the Visual C++ redistributable. Signing is delegated to the shared script that
+  release.yml and windows-arm64.yml name in CRAFT_SIGN_SCRIPT (craft-common-actions
+  setup-windows-signing); without it, or without signing secrets, the files are left unsigned
+  with a warning.
 
   Needs: Rust (MSVC toolchain + the target), the Windows SDK (rc.exe, signtool.exe),
   and WiX v5: dotnet tool install --global wix --version 5.0.2; wix extension add -g WixToolset.UI.wixext/5.0.2
@@ -125,7 +127,11 @@ Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 Copy-Item (Join-Path $Bin 'materialcraft.exe'), (Join-Path $Bin 'materialcraft-cli.exe') $Stage
 
-& (Join-Path $PSScriptRoot 'sign.ps1') (Join-Path $Stage 'materialcraft.exe') (Join-Path $Stage 'materialcraft-cli.exe')
+function Invoke-Sign([string[]] $Files) {
+  if ($env:CRAFT_SIGN_SCRIPT) { & $env:CRAFT_SIGN_SCRIPT @Files }
+  else { Write-Warning "CRAFT_SIGN_SCRIPT is not set; left unsigned: $($Files -join ', ')" }
+}
+Invoke-Sign @((Join-Path $Stage 'materialcraft.exe'), (Join-Path $Stage 'materialcraft-cli.exe'))
 
 # Stage documentation once so the MSI and portable ZIP carry the same notices and licences
 $DocumentationDirectory = Join-Path $Stage 'docs'
@@ -156,7 +162,7 @@ Invoke-Native 'MSI shortcut icon validation (ICE50)' {
 
 # Keep WiX debug symbols out of release assets
 Remove-Item -Force -ErrorAction SilentlyContinue ([IO.Path]::ChangeExtension($Msi, '.wixpdb'))
-& (Join-Path $PSScriptRoot 'sign.ps1') $Msi
+Invoke-Sign @($Msi)
 
 $Portable = Join-Path $TargetDir "windows-package\materialcraft-$Version-windows-$Arch-portable"
 Remove-Item -Recurse -Force $Portable -ErrorAction SilentlyContinue
