@@ -32,6 +32,7 @@ pub mod function;
 mod gesture;
 pub mod graph;
 mod graph_drag_payload;
+mod sbs_save;
 #[cfg(not(target_arch = "wasm32"))]
 mod screen_preview;
 use materialcraft_engine::graph_pixels;

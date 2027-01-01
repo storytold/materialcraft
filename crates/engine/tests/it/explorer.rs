@@ -401,3 +401,28 @@ fn published_images_can_be_added_from_a_library_package_and_undone() {
     assert!(session.graph().unwrap().nodes.is_empty());
     assert!(session.pkg.resources.is_empty());
 }
+
+#[test]
+fn a_declared_sbs_version_applies_to_one_save_and_never_to_a_project() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = |name: &str| directory.path().join(name);
+    let declares = |name: &str, version: &str| {
+        let text = std::fs::read_to_string(path(name)).unwrap();
+        ["formatVersion", "updaterVersion"].map(|field| text.contains(&format!("<{field} v=\"{version}\"/>")))
+    };
+    let mut session = linked_functions();
+    let version = "1.1.0.202601";
+
+    run(&mut session, "file.saveCopyAs", json!({"path": path("copy.sbs"), "sbsVersion": version}));
+    run(&mut session, "file.saveAs", json!({"path": path("main.sbs"), "sbsVersion": version}));
+    assert_eq!(declares("copy.sbs", version), [true; 2]);
+    assert_eq!(declares("main.sbs", version), [true; 2]);
+
+    run(&mut session, "file.save", json!({}));
+    assert_eq!(declares("main.sbs", version), [false; 2]);
+
+    for (name, value) in [("project.mcraft", json!(version)), ("bad.sbs", json!("latest")), ("bad.sbs", json!("1.1.0")), ("bad.sbs", json!(1.1))] {
+        assert!(execute(&mut session, "file.saveAs", &json!({"path": path(name), "sbsVersion": value})).is_err(), "{name} {value}");
+        assert!(!path(name).exists());
+    }
+}

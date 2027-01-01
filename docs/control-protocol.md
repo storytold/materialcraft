@@ -37,6 +37,13 @@ SBS saves, Save As and archive packaging use `formatVersion` to declare the file
 a three-part numeric release header use schema `1.1.0.202401`. Other imported format revisions
 carry through subsequent saves.
 
+For another application that accepts only versions it knows, `file.save`, `file.saveAs`,
+`file.saveCopyAs` and `package.save` take `sbsVersion`: text with four numbers separated by dots,
+such as `1.1.0.202601`. It sets both fields in every `.sbs` file that save writes, including private
+packages written beside it. It does not convert the contents, and the next save without it writes the
+usual header. Linked files the save leaves alone keep theirs. Saving a `.mcraft` with `sbsVersion` is an error.
+In the app, the same option follows the file dialog when Save as or Save a copy as picks an `.sbs` file.
+
 ## Setting up an MCP client
 
 Install the CLI with `cargo install --path apps/materialcraft-cli --locked` (into
@@ -93,7 +100,7 @@ sample. The tools are listed in [MCP tools](#mcp-tools).
 | `command.run {id, params?}` | all | run one command (programmatic: never opens a dialog) |
 | `command.batch {steps}` | headless | run `[{id, params}]` in order, stop at the first error |
 | `session.inspect` | all | package, graphs, the open graph's nodes (def, params, bindings, base, ports, cook error/size/mean/ms), wires, frames, comments, pins, exposed inputs, views, history |
-| `package.open {path}` / `package.save {path?}` | headless | workspace-scoped package I/O |
+| `package.open {path}` / `package.save {path?, sbsVersion?}` | headless | workspace-scoped package I/O |
 | `bitmap.import {path, name?}` | headless | embed an image as a resource |
 | `outputs.export {dir, format?, pattern?, depth?, size?, graph?, outputs?, colorSpaces?, profile?, preset?, values?, inputs?, normalFormat?, displacementScale?}` | headless | cook at full size and write the outputs: `size` is the larger side or `[width, height]`, `outputs` lists identifiers (default all), `colorSpaces` maps identifiers to `srgb`, `linear` or `raw` (default by usage) |
 | `material.export {path, graph?}` | headless | write a portable `.mcmat` below the write root |
@@ -263,7 +270,7 @@ the read).
 | `explorer.copy` / `explorer.paste` | `{graph? index, folder?}` / `{folder?}` copies a graph, folder subtree, or package contents and pastes into a folder or the package root; internal references follow the copies |
 | `explorer.move` | `{graph? index, folder?, parent?}` moves a graph or folder within the active package and updates local graph references |
 | `file.reload` | `{discard?}` reloads the active document in place; unsaved changes require explicit discard |
-| `file.saveCopyAs` | `{path}` writes a copy without changing the active document's path, modified flag, or history |
+| `file.saveCopyAs` | `{path, sbsVersion?}` writes a copy without changing the active document's path, modified flag, or history |
 | `graph.pattern.set` | `{id, pattern}` replaces an FX-Map subgraph with cycle validation and undo |
 | `graph.node.add` | `{def, at?, params?, connectFrom?: {node, port?}, label?}` |
 | `graph.connect` / `graph.disconnect` | `{from, fromPort?, to, toPort?}` / `{to, toPort}` |
@@ -1017,7 +1024,7 @@ Use `graph.node.param` to set the zero-based menu indices `export_format` (0–1
 | `file.sendToTextureCraft` | `{graph?}`: export into TextureCraft's library folder (`Documents/TextureCraft/library`), where its shelf lists it |
 | `graph.input.bind` / `graph.input.unbind` | `{identifier, resource? \| path?, linear?}` / `{identifier}`: a preview image for an input node (a mesh map exported from TextureCraft), saved in the package |
 | `file.open` | `{path}` opens a `.mcraft` project or `.sbs` XML. Also opens a `.mcmat`'s source without a save path. Returns `warnings` for unsupported content, also available in `session.inspect` as `package.warnings` |
-| `file.save` / `file.saveAs` / `file.saveCopyAs` | `{path?}` / `{path}` / `{path}` save a `.mcraft` ZIP with `package.sbs` and `resources/` by default. Specify `.sbs` for XML and adjacent `resources/`. Both keep references to other packages. Save without a path keeps the current file and format. Save Copy preserves the active path and modified state. Successful saves return `{path, bytes}` and include `warnings` (strings) when the SBS contains the MaterialCraft-only built-in stroke font |
+| `file.save` / `file.saveAs` / `file.saveCopyAs` | `{path?, sbsVersion?}` / `{path, sbsVersion?}` / `{path, sbsVersion?}` save a `.mcraft` ZIP with `package.sbs` and `resources/` by default. Specify `.sbs` for XML and adjacent `resources/`. Both keep references to other packages. Save without a path keeps the current file and format. Save Copy preserves the active path and modified state. Successful saves return `{path, bytes}` and include `warnings` (strings) when the SBS contains the MaterialCraft-only built-in stroke font |
 | `file.saveAll` | Native only. `{}` saves every modified package with a writable local path and returns `{saved, withoutFile, failed, warnings}`. `saved` lists paths, `withoutFile` lists packages that need `file.saveAs`, `failed` lists `{package, error}` entries, and `warnings` lists `{path, message}` entries for successfully saved packages. The original package stays active |
 | `file.importBitmap` / `file.importVector` | `{path, name?, folder?}` imports a supported bitmap / SVG into Resources or a subfolder without adding a node. Unsaved imports and their original bytes participate in undo. `session.inspect` reports resource name, folder, file, byte count and missing status |
 | `graph.resource.add` | `{resource, document?, at?}` places a resource from the source document on the active material graph. Cross-document drops copy the asset; resource and node creation undo together |

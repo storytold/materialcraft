@@ -143,10 +143,10 @@ impl MaterialCraftMcp {
                     authorize_command(id, p.get("params").unwrap_or(&Value::Null))?;
                     b.call(method, p).await
                 }
-                "package.save" if p.get("path").is_none() => b.call("ui.menu.invoke", json!({"id": "file.save"})).await,
-                "package.save" | "package.open" | "bitmap.import" | "outputs.export" | "material.export" | "command.batch" | "render" => {
-                    Err(bad(format!("`{method}` with paths works in headless mode only: the running app reads and writes its own files (use ui_menu_invoke)")))
-                }
+                "package.save" if p.get("path").is_none() && p.get("sbsVersion").is_none() => b.call("ui.menu.invoke", json!({"id": "file.save"})).await,
+                "package.save" | "package.open" | "bitmap.import" | "outputs.export" | "material.export" | "command.batch" | "render" => Err(bad(format!(
+                    "`{method}` with paths or sbsVersion works in headless mode only: the running app reads and writes its own files (use ui_menu_invoke)"
+                ))),
                 _ => b.call(method, p).await,
             },
         }

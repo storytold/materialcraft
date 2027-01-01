@@ -48,7 +48,7 @@ fn save_all(session: &mut Session, _parameters: &Value) -> Result<Value> {
             continue;
         };
 
-        let result = session.switch_document(document).and_then(|()| crate::file_cmds::save_to_path(session, &path));
+        let result = session.switch_document(document).and_then(|()| crate::file_cmds::save_to_path(session, &path, None));
         match result {
             Ok(reply) => {
                 if let Some(messages) = reply["warnings"].as_array() {

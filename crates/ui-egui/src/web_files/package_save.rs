@@ -17,6 +17,8 @@ use craft_ui::text::TextField;
 
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
+use crate::sbs_save::VersionChoice;
+use materialcraft_engine::formats::sbs::SbsVersion;
 
 /// A browser save request retains its package while other documents are opened or closed
 #[derive(Clone, Debug, PartialEq)]
@@ -24,16 +26,18 @@ pub struct PackageSave {
     document: u64,
     name: String,
     archive: bool,
+    version: VersionChoice,
     copy: bool,
     before_action: bool,
 }
 
-/// What the Save package dialog edits: the file's name and whether it is a MaterialCraft Project
+/// What the Save package dialog edits: the file's name, whether it is a MaterialCraft Project, and an SBS file's version
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Debug, Default, PartialEq)]
 struct SaveForm {
     name: String,
     archive: bool,
+    version: VersionChoice,
 }
 
 impl PackageSave {
@@ -43,14 +47,20 @@ impl PackageSave {
             return;
         }
 
-        app.ui.windows.package_save =
-            Some(Self { document: app.session.document_id, name: app.session.pkg.name.clone(), archive: true, copy, before_action: false });
+        app.ui.windows.package_save = Some(Self {
+            document: app.session.document_id,
+            name: app.session.pkg.name.clone(),
+            archive: true,
+            version: VersionChoice::default(),
+            copy,
+            before_action: false,
+        });
     }
 
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn save(app: &mut MaterialCraftApp) {
         if let Some(path) = crate::windows::writable_package_path(app).map(str::to_owned) {
-            Self::download(app, &path, false, false);
+            Self::download(app, &path, None, false, false);
         } else {
             Self::request(app, false);
         }
@@ -60,7 +70,7 @@ impl PackageSave {
     pub(crate) fn save_then(app: &mut MaterialCraftApp) {
         if let Some(path) = crate::windows::writable_package_path(app).map(str::to_owned) {
             crate::unsaved::wait_for_save(app);
-            Self::download(app, &path, false, true);
+            Self::download(app, &path, None, false, true);
         } else {
             Self::request(app, false);
             if let Some(request) = &mut app.ui.windows.package_save {
@@ -74,7 +84,7 @@ impl PackageSave {
     pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         let Some(request) = &app.ui.windows.package_save else { return };
 
-        let mut form = SaveForm { name: request.name.clone(), archive: request.archive };
+        let mut form = SaveForm { name: request.name.clone(), archive: request.archive, version: request.version.clone() };
         let dark = crate::appearance::is_graphite(&Env::of(ui));
         let mut open = true;
         let dialog = FormDialog::new(crate::i18n::dialog_title("Save Package", "Save package"), Bind::bound(&mut form))
@@ -114,14 +124,18 @@ impl PackageSave {
                                 });
                             });
                         });
+                        if !form.archive {
+                            form.version.show(ui);
+                        }
                     });
                 });
-                true
+                form.archive || form.version.is_valid()
             },
         );
         if let Some(request) = &mut app.ui.windows.package_save {
             request.name = form.name;
             request.archive = form.archive;
+            request.version = form.version;
         }
         match (shown.accepted, shown.closed) {
             (Some(_), _) => Self::finish(app, true),
@@ -137,7 +151,8 @@ impl PackageSave {
         if accept && app.run("package.activate", serde_json::json!({"document": request.document})).is_some() {
             let extension = if request.archive { "mcraft" } else { "sbs" };
             let path = format!("{}.{extension}", materialcraft_engine::formats::safe_file_name(&request.name));
-            Self::download(app, &path, request.copy, request.before_action);
+            let version = if request.archive { None } else { request.version.chosen() };
+            Self::download(app, &path, version.as_ref(), request.copy, request.before_action);
         } else if request.before_action {
             crate::unsaved::finish_save_dialog(app, false);
         }
@@ -145,14 +160,14 @@ impl PackageSave {
 
     /// Hand the package to the browser as `path` (an SBS package as a ZIP with its resources); the answer arrives in
     /// `native_dialogs::poll`, which calls [`PackageSave::downloaded`] on success
-    fn download(app: &mut MaterialCraftApp, path: &str, copy: bool, before_action: bool) {
+    fn download(app: &mut MaterialCraftApp, path: &str, version: Option<&SbsVersion>, copy: bool, before_action: bool) {
         // Text still held in a graph or folder field belongs in the bytes
         crate::edit_commit::flush_pending_text(app);
         let archive = materialcraft_engine::file_cmds::is_mcraft(path);
         let name = if archive { path.to_string() } else { format!("{}_sbs.zip", path.strip_suffix(".sbs").unwrap_or(path)) };
-        let bytes = materialcraft_engine::file_cmds::save_files_at(&app.session, path)
+        let bytes = materialcraft_engine::file_cmds::save_files_with_dependency_paths_at(&app.session, path, version)
             .map_err(|error| error.to_string())
-            .and_then(|files| files.zip().map_err(|error| error.to_string()));
+            .and_then(|(files, _)| files.zip().map_err(|error| error.to_string()));
 
         match bytes {
             Err(error) => {

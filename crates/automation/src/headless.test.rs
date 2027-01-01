@@ -525,3 +525,22 @@ fn workspace_save_preserves_a_bundled_package_symlink() {
     assert!(app.session.modified);
     assert!(app.session.path.is_none());
 }
+
+#[test]
+fn a_confined_save_declares_the_requested_sbs_version_or_refuses_it() {
+    use crate::{AuthorizedWorkspace, Headless};
+
+    let root = tempfile::tempdir().unwrap();
+    let workspace = AuthorizedWorkspace::new(None, Some(root.path())).unwrap();
+    let mut app = Headless::confined(materialcraft_engine::new_session(), workspace);
+    let version = "1.1.0.202601";
+
+    app.handle("package.save", &serde_json::json!({"path": "shared.sbs", "sbsVersion": version})).unwrap();
+    let text = std::fs::read_to_string(root.path().join("shared.sbs")).unwrap();
+    assert!(text.contains(&format!("<updaterVersion v=\"{version}\"/>")));
+
+    for (path, value) in [("refused.mcraft", serde_json::json!(version)), ("refused.sbs", serde_json::json!(202601))] {
+        assert!(app.handle("package.save", &serde_json::json!({"path": path, "sbsVersion": value})).is_err());
+        assert!(!root.path().join(path).exists());
+    }
+}

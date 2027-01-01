@@ -1,5 +1,6 @@
 use super::{
     constant::{SELF_DEPENDENCY, SELF_DEPENDENCY_UID, UPDATER_VERSION},
+    sbs_version::SbsVersion,
     sbs_writer::SbsWriter,
 };
 use crate::Result;
@@ -17,7 +18,13 @@ pub fn output_format_version(imported: Option<&str>) -> &str {
 }
 
 pub fn write_sbs(pkg: &Package) -> Result<Vec<u8>> {
-    let format_version = output_format_version(pkg.format_version.as_deref());
+    write_sbs_declaring(pkg, None)
+}
+
+/// Write `pkg` with `version` in both header fields, since some readers check the two together
+pub(crate) fn write_sbs_declaring(pkg: &Package, version: Option<&SbsVersion>) -> Result<Vec<u8>> {
+    let (format_version, updater_version) =
+        version.map_or_else(|| (output_format_version(pkg.format_version.as_deref()), UPDATER_VERSION), |version| (version.as_str(), version.as_str()));
     let mut writer = SbsWriter { last_uid: SELF_DEPENDENCY_UID, external_packages: BTreeMap::new() };
 
     let mut content = String::new();
@@ -31,5 +38,5 @@ pub fn write_sbs(pkg: &Package) -> Result<Vec<u8>> {
     content.push_str("</content>");
 
     let dependencies = std::iter::once((SELF_DEPENDENCY, SELF_DEPENDENCY_UID)).chain(writer.external_packages.iter().map(|(file, uid)| (file.as_str(), *uid)));
-    Ok(craft_sbs::write_package(&pkg.name, format_version, UPDATER_VERSION, dependencies, &content))
+    Ok(craft_sbs::write_package(&pkg.name, format_version, updater_version, dependencies, &content))
 }

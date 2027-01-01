@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::Path;
 
 use materialcraft_engine::core::NodeId;
-use materialcraft_engine::formats::material::MATERIAL_EXT;
+use materialcraft_engine::formats::{material::MATERIAL_EXT, sbs::SbsVersion};
 use materialcraft_engine::{Session, commands, file_cmds, inspect, material_cmds};
 use materialcraft_render::{Lighting, Maps, Scene, Settings};
 use serde_json::{Value, json};
@@ -201,6 +201,11 @@ impl Headless {
 
     /// Save a MaterialCraft archive or SBS with adjacent resources.
     pub fn save(&mut self, path: Option<&str>) -> Result<Value, AutomationError> {
+        self.save_declaring(path, None)
+    }
+
+    /// [`Self::save`], with the version the written SBS files declare.
+    pub fn save_declaring(&mut self, path: Option<&str>, version: Option<&SbsVersion>) -> Result<Value, AutomationError> {
         let path = match path {
             Some(p) => file_cmds::package_path(p),
             None => self.session.path.clone().ok_or_else(|| bad("the package has no file yet (new, or opened from another program): give a `path`"))?,
@@ -220,7 +225,7 @@ impl Headless {
         };
 
         file_cmds::check_save_path(&destination)?;
-        let (mut files, dependency_paths) = file_cmds::save_files_with_dependency_paths_at(&self.session, &destination)?;
+        let (mut files, dependency_paths) = file_cmds::save_files_with_dependency_paths_at(&self.session, &destination, version)?;
         let archive = file_cmds::is_mcraft(&path);
         let bytes = match &workspace_write {
             None if archive => files.write_archive(Path::new(&path)).map_err(|error| bad(error.to_string()))?,

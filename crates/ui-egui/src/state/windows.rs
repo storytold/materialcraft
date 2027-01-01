@@ -11,4 +11,7 @@ pub struct Windows {
     pub home: bool,
     #[serde(skip)]
     pub package_save: Option<crate::web_files::PackageSave>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub sbs_save: Option<crate::sbs_save::SbsSaveDialog>,
 }

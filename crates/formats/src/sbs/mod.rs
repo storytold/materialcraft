@@ -31,6 +31,7 @@ mod sbs_document;
 mod sbs_read;
 mod sbs_reader;
 mod sbs_value;
+mod sbs_version;
 mod sbs_writer;
 mod standalone_function;
 mod type_code;
@@ -44,6 +45,8 @@ pub use library_layout::read_layout;
 pub use read::{is_sbs, read_sbs};
 pub use sbs_document::SbsDocument;
 pub use sbs_read::SbsRead;
+pub use sbs_version::SbsVersion;
+pub(crate) use write::write_sbs_declaring;
 pub use write::{output_format_version, write_sbs};
 
 #[cfg(test)]

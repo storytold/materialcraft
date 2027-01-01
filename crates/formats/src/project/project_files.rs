@@ -1,5 +1,8 @@
 use super::{SBS_ENTRY, bad, references, remap};
-use crate::{Result, sbs};
+use crate::{
+    Result,
+    sbs::{self, SbsVersion},
+};
 use materialcraft_core::{Package, ResourceBytes};
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,8 +34,11 @@ fn batch_sizes(workers: usize, package: &Package, paths: &BTreeSet<String>) -> (
 
 /// Keep resource checks and publication in path order. Only independent XML writes
 /// overlap, with one on the saving thread and a serial fallback if spawning fails.
-fn write_batch<'a, P: Borrow<Package> + Sync>(mut entries: impl ExactSizeIterator<Item = Result<(&'a str, P)>>) -> Result<Vec<(&'a str, Vec<u8>)>> {
-    let write = |(path, package): &(&'a str, P)| sbs::write_sbs(package.borrow()).map(|bytes| (*path, bytes));
+fn write_batch<'a, P: Borrow<Package> + Sync>(
+    mut entries: impl ExactSizeIterator<Item = Result<(&'a str, P)>>,
+    version: Option<&SbsVersion>,
+) -> Result<Vec<(&'a str, Vec<u8>)>> {
+    let write = |(path, package): &(&'a str, P)| sbs::write_sbs_declaring(package.borrow(), version).map(|bytes| (*path, bytes));
     if entries.len() < 2 {
         return entries.map(|entry| write(&entry?)).collect();
     }
@@ -124,6 +130,28 @@ impl ProjectFiles {
         preserve_links: bool,
         workers: usize,
     ) -> Result<(Self, BTreeMap<String, String>)> {
+        Self::assemble(package, filename, archive, preserve_links, None, workers)
+    }
+
+    /// Build a loose SBS package whose files all declare `version`. Archives have no such option: they keep our own header.
+    pub fn build_sbs_declaring(
+        package: &Package,
+        filename: &str,
+        preserve_links: bool,
+        version: &SbsVersion,
+        workers: usize,
+    ) -> Result<(Self, BTreeMap<String, String>)> {
+        Self::assemble(package, filename, false, preserve_links, Some(version), workers)
+    }
+
+    fn assemble(
+        package: &Package,
+        filename: &str,
+        archive: bool,
+        preserve_links: bool,
+        version: Option<&SbsVersion>,
+        workers: usize,
+    ) -> Result<(Self, BTreeMap<String, String>)> {
         let filename = crate::safe_file_name(filename);
         let stem = filename.rsplit_once('.').map_or(filename.as_str(), |(stem, _)| stem);
         let entry = if archive { SBS_ENTRY.to_string() } else { format!("{stem}.sbs") };
@@ -136,7 +164,7 @@ impl ProjectFiles {
         let mut sources = paths.iter();
         while sources.len() > 0 {
             let batch = sources.by_ref().take(digest_width).map(|source| Ok((source.as_str(), dependency(source)?)));
-            for (source, bytes) in write_batch(batch)? {
+            for (source, bytes) in write_batch(batch, version)? {
                 source.hash(&mut digest);
                 bytes.hash(&mut digest);
             }
@@ -147,7 +175,7 @@ impl ProjectFiles {
 
         let mut result = Self { entry: entry.clone(), files: BTreeMap::new(), sidecars: BTreeMap::new() };
         let prepared = Self::prepare_package(&mut result.files, package, &entry, &names, preserve_links && !archive)?;
-        let mut root = sbs::write_sbs(&prepared)?;
+        let mut root = sbs::write_sbs_declaring(&prepared, version)?;
         if archive && references(&prepared).iter().any(|path| !path.starts_with("sbs://")) {
             root.extend_from_slice(super::EXTERNAL_PACKAGES);
         }
@@ -161,7 +189,7 @@ impl ProjectFiles {
                 .by_ref()
                 .take(width)
                 .map(|(source, file)| Ok((file.as_str(), Self::prepare_package(sidecars, dependency(source)?, file, &names, false)?)));
-            for (file, bytes) in write_batch(batch)? {
+            for (file, bytes) in write_batch(batch, version)? {
                 sidecars.insert(file.into(), ResourceBytes::new(bytes));
             }
         }

@@ -1,6 +1,8 @@
 //! The file pickers: asked through the host's file service and answered on a later frame. One pick is open at a time
 
 use craft_host::{Files, PickId, PickRequest, Picked};
+#[cfg(not(target_arch = "wasm32"))]
+use materialcraft_engine::formats::sbs::SbsVersion;
 use materialcraft_engine::image::Image;
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
@@ -396,10 +398,17 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
     let picked = path.display().to_string();
     match then {
         Then::OpenPackage => crate::windows::open_path(app, &picked),
-        Then::SavePackage { document, copy, before_action } => {
-            let saved = save_to(app, document, copy, &picked);
-            if before_action {
-                crate::unsaved::finish_save_dialog(app, saved);
+        // A save that holds a close or quit finishes without more questions
+        Then::SavePackage { document, copy: _, before_action: true } => {
+            let saved = save_to(app, document, false, &picked, None);
+            crate::unsaved::finish_save_dialog(app, saved);
+        }
+        Then::SavePackage { document, copy, before_action: false } => {
+            let path = materialcraft_engine::file_cmds::package_path(&picked);
+            if materialcraft_engine::file_cmds::is_mcraft(&path) {
+                save_to(app, document, copy, &path, None);
+            } else {
+                crate::sbs_save::SbsSaveDialog::open(app, document, copy, path);
             }
         }
         Then::ImportBitmap(target) => {
@@ -532,13 +541,13 @@ fn not_applied(app: &mut MaterialCraftApp) {
 
 /// Save `document` to the chosen path, activating it first when another package became active meanwhile
 #[cfg(not(target_arch = "wasm32"))]
-fn save_to(app: &mut MaterialCraftApp, document: u64, copy: bool, picked: &str) -> bool {
+pub(crate) fn save_to(app: &mut MaterialCraftApp, document: u64, copy: bool, picked: &str, version: Option<&SbsVersion>) -> bool {
     if app.session.document_id != document && app.run("package.activate", json!({"document": document})).is_none() {
         return false;
     }
 
     let path = materialcraft_engine::file_cmds::package_path(picked);
-    if app.run(if copy { "file.saveCopyAs" } else { "file.save" }, json!({"path": path})).is_none() {
+    if app.run(if copy { "file.saveCopyAs" } else { "file.save" }, json!({"path": path, "sbsVersion": version.map(SbsVersion::as_str)})).is_none() {
         return false;
     }
 

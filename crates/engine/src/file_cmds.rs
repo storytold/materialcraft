@@ -5,7 +5,7 @@ use serde_json::{Value as J, json};
 use std::collections::BTreeMap;
 
 use materialcraft_core::{Graph, Package, Resource, ResourceBytes};
-use materialcraft_formats::{Depth, encode, output_name};
+use materialcraft_formats::{Depth, encode, output_name, sbs::SbsVersion};
 
 use crate::commands::{CommandSpec, always, bad, boolp, has_graph, has_package, strp, u64p};
 use crate::samples::{catalog, instantiate, resolve, template_package};
@@ -45,11 +45,19 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Save",
             ["File"],
             Some("Ctrl+S"),
-            "{path?} saves to the current file when omitted. New paths default to .mcraft with resources inside. Use .sbs for adjacent resources. Both keep package links",
+            "{path?, sbsVersion?} saves to the current file when omitted. New paths default to .mcraft with resources inside. Use .sbs for adjacent resources. Both keep package links. sbsVersion, such as 1.1.0.202601, sets formatVersion and updaterVersion in the .sbs files this save writes; it does not convert their contents",
             has_package,
             save
         ),
-        cmd!("file.saveAs", "Save as...", ["File"], None, "{path} saves under a new name as .mcraft (default) or .sbs", has_package, save),
+        cmd!(
+            "file.saveAs",
+            "Save as...",
+            ["File"],
+            None,
+            "{path, sbsVersion?} saves under a new name as .mcraft (default) or .sbs. sbsVersion is as in file.save",
+            has_package,
+            save
+        ),
         cmd!(
             "file.export",
             "Export outputs...",
@@ -480,12 +488,32 @@ fn verified_library_reference(session: &Session, root: &std::path::Path, source:
 }
 
 pub fn save_files_at(session: &Session, path: &str) -> Result<materialcraft_formats::project::ProjectFiles> {
-    save_files_with_dependency_paths_at(session, path).map(|(files, _)| files)
+    save_files_with_dependency_paths_at(session, path, None).map(|(files, _)| files)
+}
+
+/// The version a save request asks its SBS files to declare. A value of the wrong type is refused, not ignored.
+pub fn sbs_version(parameters: &J) -> Result<Option<SbsVersion>> {
+    match parameters.get("sbsVersion") {
+        None | Some(J::Null) => Ok(None),
+        Some(value) => value
+            .as_str()
+            .and_then(SbsVersion::parse)
+            .map(Some)
+            .ok_or_else(|| bad("sbsVersion", format!("use text with four numbers separated by dots, such as {}", SbsVersion::SUGGESTED))),
+    }
 }
 
 /// Keep the writer's dependency filenames available for publishing a successful save to the registry.
-pub fn save_files_with_dependency_paths_at(session: &Session, path: &str) -> Result<(materialcraft_formats::project::ProjectFiles, BTreeMap<String, String>)> {
+pub fn save_files_with_dependency_paths_at(
+    session: &Session,
+    path: &str,
+    version: Option<&SbsVersion>,
+) -> Result<(materialcraft_formats::project::ProjectFiles, BTreeMap<String, String>)> {
     use materialcraft_formats::project::ProjectFiles;
+
+    if version.is_some() && is_mcraft(path) {
+        return Err(bad("sbsVersion", "only an .sbs file can declare another version"));
+    }
 
     session.package(session.document_id)?;
     let mut package = package_for_save(session, Some(path));
@@ -500,11 +528,13 @@ pub fn save_files_with_dependency_paths_at(session: &Session, path: &str) -> Res
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    if materialcraft_formats::sbs::library::contains_file(std::path::Path::new(path)) {
-        return Ok(ProjectFiles::build_with_workers(&package, filename, false, true, workers)?);
-    }
-
-    Ok(ProjectFiles::build_with_workers(&package, filename, false, false, workers)?)
+    let preserve_links = materialcraft_formats::sbs::library::contains_file(std::path::Path::new(path));
+    #[cfg(target_arch = "wasm32")]
+    let preserve_links = false;
+    Ok(match version {
+        Some(version) => ProjectFiles::build_sbs_declaring(&package, filename, preserve_links, version, workers)?,
+        None => ProjectFiles::build_with_workers(&package, filename, false, preserve_links, workers)?,
+    })
 }
 
 /// Check the resolved package destination before writing the document or its sidecars.
@@ -523,13 +553,13 @@ pub fn check_save_path(path: &str) -> Result<()> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_package_at(session: &Session, path: &str) -> Result<usize> {
-    write_package_with_dependency_paths_at(session, path).map(|(bytes, _)| bytes)
+    write_package_with_dependency_paths_at(session, path, None).map(|(bytes, _)| bytes)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn write_package_with_dependency_paths_at(session: &Session, path: &str) -> Result<(usize, BTreeMap<String, String>)> {
+pub(crate) fn write_package_with_dependency_paths_at(session: &Session, path: &str, version: Option<&SbsVersion>) -> Result<(usize, BTreeMap<String, String>)> {
     check_save_path(path)?;
-    let (files, dependency_paths) = save_files_with_dependency_paths_at(session, path)?;
+    let (files, dependency_paths) = save_files_with_dependency_paths_at(session, path, version)?;
 
     let bytes = if is_mcraft(path) {
         files.write_archive(std::path::Path::new(path))?
@@ -579,7 +609,7 @@ fn save(s: &mut Session, p: &J) -> Result<J> {
         None => s.path.clone().ok_or_else(|| bad("file.save", "the package has no file yet (new, or opened from another program): give a `path`"))?,
     };
 
-    let reply = save_to_path(s, &path)?;
+    let reply = save_to_path(s, &path, sbs_version(p)?.as_ref())?;
     s.log(format!("Saved {}", reply["path"].as_str().unwrap_or_default()));
     Ok(reply)
 }
@@ -602,9 +632,9 @@ pub fn checked_local_save_path(session: &Session, path: &str) -> Result<String> 
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn save_to_path(s: &mut Session, path: &str) -> Result<J> {
+pub(crate) fn save_to_path(s: &mut Session, path: &str, version: Option<&SbsVersion>) -> Result<J> {
     let path = checked_local_save_path(s, path)?;
-    let (bytes, dependency_paths) = write_package_with_dependency_paths_at(s, &path)?;
+    let (bytes, dependency_paths) = write_package_with_dependency_paths_at(s, &path, version)?;
     let reply = save_result(s, &path, bytes);
     s.adopt_saved_path(&path, None);
     s.refresh_saved_links(&path, dependency_paths);

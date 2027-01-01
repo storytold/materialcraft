@@ -20,7 +20,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Save a copy as...",
             [],
             None,
-            "{path} writes a .mcraft (default) or .sbs copy without changing the current path or saved state",
+            "{path, sbsVersion?} writes a .mcraft (default) or .sbs copy without changing the current path or saved state. sbsVersion is as in file.save",
             has_package,
             save_copy
         ),
@@ -84,7 +84,8 @@ fn save_copy(session: &mut Session, parameters: &Value) -> Result<Value> {
         return Err(occupied());
     }
 
-    let (bytes, dependency_paths) = crate::file_cmds::write_package_with_dependency_paths_at(session, &path)?;
+    let version = crate::file_cmds::sbs_version(parameters)?;
+    let (bytes, dependency_paths) = crate::file_cmds::write_package_with_dependency_paths_at(session, &path, version.as_ref())?;
     session.record_saved_copy(&path, dependency_paths);
 
     Ok(crate::file_cmds::save_result(session, &path, bytes))

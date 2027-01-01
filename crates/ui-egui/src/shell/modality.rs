@@ -102,6 +102,11 @@ fn open_blocker(app: &MaterialCraftApp) -> Option<Blocker> {
         return Some(Blocker::Dialog);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    if windows.sbs_save.is_some() {
+        return Some(Blocker::Dialog);
+    }
+
     (app.expose_parameter_dialog.is_some()
         || crate::view3d::material_name_dialog_open(app)
         || windows.new_graph

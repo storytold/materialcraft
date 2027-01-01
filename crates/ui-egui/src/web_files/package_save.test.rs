@@ -391,9 +391,30 @@ fn browser_sbs_download_warns_about_builtin_font_even_for_a_copy() {
         let (mut app, files) = app();
         app.run("graph.node.add", json!({"def": "text", "params": {"text": "Test", "fontdata": "materialcraft://font/stroke"}})).unwrap();
 
-        PackageSave::download(&mut app, "font.sbs", copy, false);
+        PackageSave::download(&mut app, "font.sbs", None, copy, false);
         answer(&mut app, &files, Picked::Saved { path: "font_sbs.zip".into(), file_type: None });
 
         assert!(app.toasts.iter().any(|toast| toast.text.contains("built-in stroke font")));
+    }
+}
+
+#[test]
+fn a_version_chosen_for_sbs_does_not_follow_a_switch_to_a_project() {
+    let version = materialcraft_engine::formats::sbs::SbsVersion::SUGGESTED;
+    for archive in [false, true] {
+        let (mut app, files) = app();
+        PackageSave::request(&mut app, true);
+        let request = app.ui.windows.package_save.as_mut().unwrap();
+        request.archive = archive;
+        request.version.custom = true;
+
+        PackageSave::finish(&mut app, true);
+        let name = asked_name(&files);
+        answer(&mut app, &files, Picked::Saved { path: name.clone().into(), file_type: None });
+
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(files.file(Path::new(&name)).unwrap())).unwrap();
+        let entry = zip.file_names().map(|name| name.unwrap().into_owned()).find(|name| name.ends_with(".sbs") && !name.contains('/')).unwrap();
+        let text = std::io::read_to_string(zip.by_name(&entry).unwrap()).unwrap();
+        assert_eq!(text.contains(&format!("<updaterVersion v=\"{version}\"/>")), !archive);
     }
 }

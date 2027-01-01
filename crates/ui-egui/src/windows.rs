@@ -49,6 +49,8 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     #[cfg(target_arch = "wasm32")]
     crate::web_files::save_dialog(app, ui);
     #[cfg(not(target_arch = "wasm32"))]
+    crate::sbs_save::SbsSaveDialog::show(app, ui);
+    #[cfg(not(target_arch = "wasm32"))]
     crate::updates_ui::show(app, ui);
 }
 

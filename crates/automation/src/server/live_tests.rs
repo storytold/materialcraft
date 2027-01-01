@@ -106,7 +106,7 @@ async fn live_calls_go_to_the_open_window_while_the_switch_allows() {
     let r = m.ui_inspect().await.unwrap();
     assert_ne!(r.is_error, Some(true), "{r:?}");
     // The window, not the CLI, decides about paths: the file tools reach it.
-    let saved = m.package_save(Parameters(SaveParams { path: Some("a.sbs".into()) })).await.unwrap();
+    let saved = m.package_save(Parameters(SaveParams { path: Some("a.sbs".into()), ..SaveParams::default() })).await.unwrap();
     assert_ne!(saved.is_error, Some(true), "{saved:?}");
     let folders = m.agent_folders().await.unwrap();
     assert_ne!(folders.is_error, Some(true), "{folders:?}");
@@ -174,11 +174,11 @@ async fn a_headless_session_saves_only_in_the_agent_folder() {
     assert_eq!(v["write_folder"], json!(agents.to_string_lossy()), "{v}");
     assert_eq!(v["confined"], true, "{v}");
 
-    let saved = m.package_save(Parameters(SaveParams { path: Some("made.sbs".into()) })).await.unwrap();
+    let saved = m.package_save(Parameters(SaveParams { path: Some("made.sbs".into()), ..SaveParams::default() })).await.unwrap();
     assert_ne!(saved.is_error, Some(true), "{saved:?}");
     assert!(agents.join("made.sbs").is_file());
     let outside = dir.join("outside.sbs").to_string_lossy().into_owned();
-    let refused = m.package_save(Parameters(SaveParams { path: Some(outside) })).await.unwrap();
+    let refused = m.package_save(Parameters(SaveParams { path: Some(outside), ..SaveParams::default() })).await.unwrap();
     assert_eq!(refused.is_error, Some(true), "saved outside the agent folder: {refused:?}");
     assert!(!dir.join("outside.sbs").exists());
     let _ = std::fs::remove_dir_all(agents);

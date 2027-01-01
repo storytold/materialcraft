@@ -59,3 +59,23 @@ fn parallel_save_reports_the_first_missing_resource_in_path_order() {
         assert!(error.to_string().contains("First"), "{error}");
     }
 }
+
+#[test]
+fn a_declared_version_reaches_every_sbs_file_without_replacing_an_ordinary_save() {
+    let package = linked_packages();
+    let version = SbsVersion::parse(SbsVersion::SUGGESTED).unwrap();
+    let (ordinary, _) = ProjectFiles::build_with_workers(&package, "root.sbs", false, false, 1).unwrap();
+    let (declared, names) = ProjectFiles::build_sbs_declaring(&package, "root.sbs", false, &version, 2).unwrap();
+
+    let written: Vec<_> = declared.files.iter().filter(|(file, _)| file.ends_with(".sbs")).collect();
+    assert_eq!(written.len(), names.len() + 1);
+    for (file, bytes) in written {
+        let text = std::str::from_utf8(bytes.as_slice()).unwrap();
+        for field in ["formatVersion", "updaterVersion"] {
+            assert!(text.contains(&format!("<{field} v=\"{}\"/>", version.as_str())), "{file}: {field}");
+        }
+
+        // An ordinary save beside this one links to its own copies, so neither may overwrite the other's
+        assert!(*file == declared.entry || !ordinary.files.contains_key(file), "{file}");
+    }
+}

@@ -73,7 +73,7 @@ impl Headless {
                 Ok(self.batch(steps))
             }
             "package.open" => self.open(required(p, "path")?),
-            "package.save" => self.save(str_of(p, "path")),
+            "package.save" => self.save_declaring(str_of(p, "path"), materialcraft_engine::file_cmds::sbs_version(p)?.as_ref()),
             "bitmap.import" => self.import_bitmap(required(p, "path")?, str_of(p, "name")),
             "outputs.export" => self.export(p),
             "material.export" => self.export_material(p),

@@ -7,6 +7,7 @@ use egui_kittest::kittest::Queryable as _;
 
 use super::*;
 use crate::UiState;
+use crate::sbs_save::SbsSaveDialog;
 use crate::unsaved::Guarded;
 
 fn app() -> MaterialCraftApp {
@@ -175,6 +176,8 @@ fn save_as_writes_the_package_and_adds_it_to_recent() {
     let path = temp("saved.sbs");
     assert!(crate::windows::file_action(&mut app, "file.saveAs"));
     let asked = answer_all(&mut app, &files, saved(&path));
+    assert!(!path.exists(), "an SBS save asks for its options first");
+    SbsSaveDialog::accept(&mut app);
     let [request] = asked.as_slice() else { panic!("{asked:?}") };
     assert_eq!(request.kind, PickKind::Save);
     assert_eq!(request.file_name.as_deref(), Some(format!("{}.mcraft", app.session.pkg.name).as_str()));
@@ -280,6 +283,7 @@ fn the_app_shows_a_requested_dialog_and_applies_its_answer() {
     assert!(files.answer(saved(&path)).is_some());
     assert!(!path.exists(), "the answer is applied by a frame");
     harness.step();
+    SbsSaveDialog::accept(harness.state_mut());
     assert!(path.exists(), "the frame applies the answer");
     std::fs::remove_file(path).ok();
 }
@@ -289,7 +293,7 @@ fn a_picked_package_opens() {
     let mut first = app();
     let path = temp("opened.sbs");
     let document = first.session.document_id;
-    assert!(save_to(&mut first, document, false, &path.display().to_string()));
+    assert!(save_to(&mut first, document, false, &path.display().to_string(), None));
 
     let (mut app, files) = scripted();
     crate::windows::file_action(&mut app, "file.open");
@@ -499,7 +503,7 @@ fn a_saved_package_goes_to_the_document_that_asked() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("first.sbs");
 
-    let saved = save_to(&mut app, first, false, &path.display().to_string());
+    let saved = save_to(&mut app, first, false, &path.display().to_string(), None);
     assert!(saved, "{}", app.toasts.last().map_or("no error toast", |toast| toast.text.as_str()));
     assert_eq!(app.session.document_id, first, "the asking package is active again");
     assert_eq!(app.session.path.as_deref().map(PathBuf::from), std::fs::canonicalize(&path).ok());
@@ -509,7 +513,7 @@ fn a_saved_package_goes_to_the_document_that_asked() {
 fn saving_a_package_that_closed_meanwhile_does_not_write() {
     let mut app = app();
     let path = temp("gone.sbs");
-    assert!(!save_to(&mut app, u64::MAX, false, &path.display().to_string()));
+    assert!(!save_to(&mut app, u64::MAX, false, &path.display().to_string(), None));
     assert!(!path.exists());
     assert!(!app.toasts.is_empty(), "the error is reported");
 }
