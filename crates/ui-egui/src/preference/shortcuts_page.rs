@@ -95,7 +95,7 @@ pub(super) fn rows(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
     let mut started = None;
     let mut pressed = None;
     for entry in catalog.iter().filter(|entry| entry.missing.is_none() && bindable(entry)) {
-        let label = tr(&entry.label).to_owned();
+        let label = crate::library::entry_label(entry).to_owned();
         let command = command(&entry.id);
         let shortcut = assigned(&overrides, &command.key()).map(|texts| texts.join(", "));
         let by_key = match &shortcut {

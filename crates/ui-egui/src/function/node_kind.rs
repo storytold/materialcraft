@@ -66,7 +66,7 @@ fn is_dot(node: &FunctionNode) -> bool {
 
 impl NodeKind<()> for FunctionKind<'_> {
     fn title(&self) -> &str {
-        functions::node_label(self.node)
+        crate::i18n::tc("function", functions::node_label(self.node))
     }
 
     fn port_count(&self) -> usize {

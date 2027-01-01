@@ -16,7 +16,7 @@ fn current(app: &MaterialCraftApp) -> Option<(&FunctionGraph, u32)> {
 
 pub(crate) fn title(app: &MaterialCraftApp) -> Option<String> {
     let (graph, id) = current(app)?;
-    let label = node_label(graph.node(id)?);
+    let label = crate::i18n::tc("function", node_label(graph.node(id)?));
     Some(format!("{label} - {}", tr("Properties")))
 }
 

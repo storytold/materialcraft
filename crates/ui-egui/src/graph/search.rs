@@ -6,7 +6,7 @@ use super::{
 use crate::{
     MaterialCraftApp,
     function::{FunctionEditor, library::FunctionLibraryDrag},
-    i18n::tr,
+    i18n::{tc, tr},
 };
 use craft_behavior::kurbo::Point;
 use craft_ui::{
@@ -71,7 +71,10 @@ pub(crate) fn candidates(app: &MaterialCraftApp, function: Option<&FunctionEdito
                 .available_operations(&app.session)
                 .map(|operation| {
                     let pick = SearchPick::Function(FunctionLibraryDrag::Operation(operation.id.into()));
-                    (operation.id.to_string(), SearchCandidate { label: tr(operation.label).to_string(), group: tr(operation.category).to_string(), pick })
+                    (
+                        operation.id.to_string(),
+                        SearchCandidate { label: tc("function", operation.label).to_string(), group: tr(operation.category).to_string(), pick },
+                    )
                 })
                 .collect();
             for entry in app.session.library_entries().iter() {

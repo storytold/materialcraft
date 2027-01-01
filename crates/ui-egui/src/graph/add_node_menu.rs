@@ -4,6 +4,16 @@ pub(crate) fn rows(
     entries: impl IntoIterator<Item = (&'static str, &'static str, &'static str)>,
     params: impl Fn(&str) -> serde_json::Value,
 ) -> Vec<craft_menu::Node> {
+    rows_in(None, command, entries, params)
+}
+
+/// Builds command rows, translating each label under `context` when given.
+pub(crate) fn rows_in(
+    context: Option<&str>,
+    command: &'static str,
+    entries: impl IntoIterator<Item = (&'static str, &'static str, &'static str)>,
+    params: impl Fn(&str) -> serde_json::Value,
+) -> Vec<craft_menu::Node> {
     let mut rows = Vec::new();
     let mut previous_category = None;
     for (id, label, category) in entries {
@@ -11,7 +21,11 @@ pub(crate) fn rows(
             rows.push(craft_menu::Node::Separator);
         }
         previous_category = Some(category);
-        rows.push(craft_menu::Node::Item(craft_menu::Item::new(craft_keymap::CommandRef::with_params(command, params(id)), crate::i18n::tr(label))));
+        let text = match context {
+            Some(ctx) => crate::i18n::tc(ctx, label),
+            None => crate::i18n::tr(label),
+        };
+        rows.push(craft_menu::Node::Item(craft_menu::Item::new(craft_keymap::CommandRef::with_params(command, params(id)), text)));
     }
     rows
 }

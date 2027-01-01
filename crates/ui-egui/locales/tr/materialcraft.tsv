@@ -11,11 +11,13 @@
 	2048 px	2048 px
 	256 px	256 px
 	2D View	2D Görünüm
+	2D view	2D görünüm
 	32 bits float	32 bit kayan nokta
 	32 bits per channel float (HDR)	Kanal başına 32 bit kayan nokta (HDR)
 	3D pan limit (mesh radii)	3D kaydırma sınırı (ağ yarıçapları)
 	3D pan speed	3D kaydırma hızı
 	3D View	3D Görünüm
+	3D view	3D görünüm
 	3D view state	3D görünüm durumu
 	512 px	512 px
 	8 bits	8 bit
@@ -23,6 +25,7 @@
 	9 spp	9 spp
 	A folder: material.mtlx, material.json, resources/ and the optional preview.png	Bir klasör: material.mtlx, material.json, resources/ ve isteğe bağlı preview.png
 	A graph's name is unique in its package; a taken name gets a number	Bir grafiğin adı paketinde benzersizdir; alınmış bir ada numara eklenir
+	A material export is running	Bir malzeme dışa aktarımı devam ediyor
 	A saved default is in use	Kayıtlı bir varsayılan kullanılıyor
 	A small graph of atomic nodes working together	Birlikte çalışan atomik düğümlerden oluşan küçük bir grafik
 	Abbe number	Abbe sayısı
@@ -114,10 +117,10 @@
 	Category	Kategori
 	Ceil	Yukarı yuvarla
 	Channels shown	Gösterilen kanallar
-	Choose a package	Bir paket seçin
 	Check at least one output to export	Dışa aktarmak için en az bir çıktı seçin
 	Check for updates...	Güncellemeleri denetle...
 	Choose a folder to export to	Dışa aktarılacak bir klasör seçin
+	Choose a package	Bir paket seçin
 	Choose a root graph	Bir kök grafik seçin
 	Choose an export destination	Bir dışa aktarma hedefi seçin
 	Choose...	Seç...
@@ -129,14 +132,15 @@
 	Click a node to show it here	Burada göstermek için bir düğüme tıklayın
 	Clip planes	Kırpma düzlemleri
 	Close	Kapat
-	Close or confirm	Kapat veya onayla
 	Close all	Tümünü kapat
+	Close or confirm	Kapat veya onayla
 	Close the Histogram panel	Histogram panelini kapat
 	Close the Information panel	Bilgi panelini kapat
 	Cloth	Kumaş
 	Coat	Kaplama
 	Color	Renk
 	Color sampler: click the image to place it	Renk örnekleyici: yerleştirmek için görüntüye tıklayın
+	Color space	Renk uzayı
 	color space	renk uzayı
 	Common	Ortak
 	Community	Topluluk
@@ -200,7 +204,7 @@
 	Division	Bölme
 	Documentation	Belgeler
 	Documentation...	Belgeler...
-	Dot Product	Nokta Çarpımı
+	Dot product	Nokta çarpımı
 	Double-click a node to show it here	Burada göstermek için bir düğüme çift tıklayın
 	Downloaded	İndirildi
 	Draw the UV layout of the 3D view's mesh over the image	3B görünümdeki ağın UV düzenini görüntünün üzerine çiz
@@ -235,11 +239,10 @@
 	Export outputs... (Ctrl+Shift+E)	Çıktıları dışa aktar... (Ctrl+Shift+E)
 	Export settings saved	Dışa aktarma ayarları kaydedildi
 	Export Tessellated Geometry...	Bölümlenmiş Geometriyi Dışa Aktar...
-	A material export is running	Bir malzeme dışa aktarımı devam ediyor
-	Exported without shader connections	Gölgelendirici bağlantıları olmadan dışa aktarıldı
-	Exporting material	Malzeme dışa aktarılıyor
 	Exported	Dışa aktarıldı
 	Exported color space	Dışa aktarılan renk uzayı
+	Exported without shader connections	Gölgelendirici bağlantıları olmadan dışa aktarıldı
+	Exporting material	Malzeme dışa aktarılıyor
 	Expose as graph input	Grafik girdisi olarak dışa aç
 	Exposed parameters	Dışa açılan parametreler
 	Exposure	Pozlama
@@ -262,11 +265,11 @@
 	For the material graph: press the keys over the graph to add the node under the pointer	Malzeme grafiği için: işaretçinin altına düğüm eklemek üzere grafik üzerinde tuşlara basın
 	Format	Biçim
 	Fractional part	Kesirli kısım
-	Frame graph	Grafiği çerçevele
 	Frame	Çerçeve
 	Frame all	Tümünü çerçevele
 	Frame all (F)	Tümünü çerçevele (F)
 	Frame all / the selection	Tümünü / seçimi çerçevele
+	Frame graph	Grafiği çerçevele
 	Frames per second	Saniyedeki kare sayısı
 	From graph	Grafikten
 	Front	Ön
@@ -274,7 +277,9 @@
 	full size	tam boyut
 	Function	Fonksiyon
 	function	fonksiyon
+	Function Graph	Fonksiyon Grafiği
 	Function graph	Fonksiyon grafiği
+	Function nodes	Fonksiyon düğümleri
 	function nodes	fonksiyon düğümleri
 	Function of	Şunun fonksiyonu
 	Fuzz	Hav
@@ -361,8 +366,8 @@
 	Luminance	Işıklılık
 	Main toolbar	Ana araç çubuğu
 	Mat ball	Malzeme küresi
-	Material exported	Malzeme dışa aktarıldı
 	Material	Malzeme
+	Material exported	Malzeme dışa aktarıldı
 	Material filters	Malzeme filtreleri
 	Material graph	Malzeme grafiği
 	Materials	Malzemeler
@@ -413,6 +418,7 @@
 	Normalize	Normalleştir
 	Not	Değil
 	Not applied: the active graph or package changed while the file dialog was open	Uygulanmadı: dosya iletişim kutusu açıkken etkin grafik veya paket değişti
+	Not available yet	Henüz kullanılamıyor
 	not available yet	henüz kullanılamıyor
 	Not equal	Eşit değil
 	Not saved:	Kaydedilmedi:
@@ -531,22 +537,22 @@
 	Reset scene	Sahneyi sıfırla
 	Reset Selected	Seçileni Sıfırla
 	Reset to default	Varsayılana sıfırla
-	Root graph	Kök grafik
 	Resolution	Çözünürlük
 	Resources	Kaynaklar
 	Revert	Geri döndür
 	Right	Sağ
 	Right-click a node parameter > Expose as graph input	Bir düğüm parametresine sağ tıklayın > Grafik girdisi olarak aç
 	Right-click or Space to add operations; drag from an output dot to an input; the starred node is the result.	İşlem eklemek için sağ tıklayın veya Boşluk tuşuna basın; bir çıktı noktasından bir girdiye sürükleyin; yıldızlı düğüm sonuçtur.
+	Root graph	Kök grafik
 	Rotation	Döndürme
 	Rotation Angle	Döndürme Açısı
 	Roughness	Pürüzlülük
 	Rounded cube	Yuvarlatılmış küp
 	Rounded cylinder	Yuvarlatılmış silindir
 	Rusty metal	Paslı metal
-	Sample Color	Renk Örnekle
+	Sample color	Renk örnekle
 	Sample count	Örnek sayısı
-	Sample Gray	Gri Örnekle
+	Sample gray	Gri örnekle
 	Samplers	Örnekleyiciler
 	Samples	Örnekler
 	Samples per pixel side	Piksel kenarı başına örnek
@@ -623,6 +629,7 @@
 	Swizzle	Swizzle
 	Tab key shows the node search	Tab tuşu düğüm aramasını gösterir
 	Tangent	Teğet
+function	Tangent	Tanjant
 	Technical requirements...	Teknik gereksinimler...
 	Templates	Şablonlar
 	Tessellation	Mozaikleme

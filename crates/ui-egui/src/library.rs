@@ -422,6 +422,15 @@ fn category_tree(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &[LibraryEntr
 }
 
 /// Matching entries ordered by their displayed names in tiles and list views.
+/// Translates a library entry's label, using the `function` context for native function operations
+/// so homographs such as trigonometric `Tangent` stay distinct from Mesh Info's geometric `Tangent`.
+pub(crate) fn entry_label(entry: &LibraryEntry) -> &str {
+    match entry.item {
+        LibraryItem::Operation { .. } => crate::i18n::tc("function", &entry.label),
+        _ => tr(&entry.label),
+    }
+}
+
 pub(crate) fn visible<'a>(app: &MaterialCraftApp, entries: &'a [LibraryEntry], target: &LibraryTarget) -> Vec<&'a LibraryEntry> {
     let search = app.ui.library_search.trim().to_lowercase();
     let category = app.ui.library_category.as_str();
@@ -431,7 +440,7 @@ pub(crate) fn visible<'a>(app: &MaterialCraftApp, entries: &'a [LibraryEntry], t
         .filter(|entry| app.ui.library_show_other || entry.canvas == LibraryCanvas::Any || entry.canvas == target.canvas)
         .filter(|entry| {
             if !search.is_empty() {
-                return tr(&entry.label).to_lowercase().contains(&search) || entry.id.to_lowercase().contains(&search);
+                return entry_label(entry).to_lowercase().contains(&search) || entry.id.to_lowercase().contains(&search);
             }
 
             match category {
@@ -441,7 +450,7 @@ pub(crate) fn visible<'a>(app: &MaterialCraftApp, entries: &'a [LibraryEntry], t
             }
         })
         .collect();
-    visible.sort_by_cached_key(|entry| (tr(&entry.label).to_lowercase(), entry.id.as_str()));
+    visible.sort_by_cached_key(|entry| (entry_label(entry).to_lowercase(), entry.id.as_str()));
     visible
 }
 

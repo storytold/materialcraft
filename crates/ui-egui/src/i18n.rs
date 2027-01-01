@@ -72,6 +72,11 @@ pub fn tr(text: &str) -> &str {
     I18N.t(lang(), text)
 }
 
+/// `text` in the current language under `context` (falls back to the plain row and then English).
+pub fn tc<'a>(context: &str, text: &'a str) -> &'a str {
+    I18N.tc(lang(), context, text)
+}
+
 /// `template` translated, with each `{name}` replaced by its value in `args`. Values are isolated in right-to-left
 /// text, so a Latin name in an Arabic sentence stays where the translator put it.
 pub fn trf(template: &str, args: &[(&str, &dyn Display)]) -> String {
@@ -98,7 +103,35 @@ mod tests {
     /// A plain source build, with no craft-i18n checkout, still carries the Turkish catalog.
     #[test]
     fn turkish_is_embedded_without_a_checkout() {
-        let turkish = super::I18N.from_code("tr").filter(|lang| super::I18N.code(*lang) == "tr");
-        assert!(turkish.is_some_and(|lang| super::I18N.t(lang, "2D View") == "2D Görünüm"));
+        let turkish = super::I18N.from_code("tr").filter(|lang| super::I18N.code(*lang) == "tr").expect("embedded tr catalog");
+        for (source, expected) in [
+            ("2D View", "2D Görünüm"),
+            ("2D view", "2D görünüm"),
+            ("3D View", "3D Görünüm"),
+            ("3D view", "3D görünüm"),
+            ("Color space", "Renk uzayı"),
+            ("color space", "renk uzayı"),
+            ("Dot product", "Nokta çarpımı"),
+            ("Function Graph", "Fonksiyon Grafiği"),
+            ("Function graph", "Fonksiyon grafiği"),
+            ("Function nodes", "Fonksiyon düğümleri"),
+            ("function nodes", "fonksiyon düğümleri"),
+            ("Not available yet", "Henüz kullanılamıyor"),
+            ("not available yet", "henüz kullanılamıyor"),
+            ("Sample color", "Renk örnekle"),
+            ("Sample gray", "Gri örnekle"),
+        ] {
+            assert_eq!(super::I18N.t(turkish, source), expected, "unexpected Turkish translation for {source:?}");
+        }
+    }
+
+    /// Mesh Info keeps geometric `Tangent` ("Teğet") while the `tan` function uses the `function` context ("Tanjant").
+    #[test]
+    fn turkish_tangent_disambiguates_function_and_mesh() {
+        let turkish = super::I18N.from_code("tr").filter(|lang| super::I18N.code(*lang) == "tr").expect("embedded tr catalog");
+        assert_eq!(super::I18N.t(turkish, "Tangent"), "Teğet");
+        assert_eq!(super::I18N.tc(turkish, "function", "Tangent"), "Tanjant");
+        assert_eq!(super::I18N.t(super::Lang::EN, "Tangent"), "Tangent");
+        assert_eq!(super::I18N.tc(super::Lang::EN, "function", "Tangent"), "Tangent");
     }
 }
