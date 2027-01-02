@@ -22,6 +22,15 @@ fn every_text_family_draws_the_icon_glyphs() {
     }
 }
 
+/// A build with the craft-fonts face draws Georgian from it alone, without the system's fonts; a build without it
+/// leaves Georgian to the system.
+#[test]
+fn georgian_comes_from_the_embedded_face() {
+    let stack = ui_font_stack();
+    let embedded = !super::CRAFT_FONTS.is_empty();
+    assert_eq!(stack.covers_language("ka", false), embedded, "Georgian is drawn without system fonts exactly when a face is embedded");
+}
+
 #[test]
 fn labels_remain_readable_on_fields_panels_and_active_controls() {
     use craft_theme::{Appearance, Contrast, Size, contrast_ratio, resolve};
