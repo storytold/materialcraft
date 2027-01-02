@@ -13,6 +13,29 @@ fn library(name: &str) -> Arc<NodeLibrary> {
     Arc::new(library)
 }
 
+/// A second edit can rename a function without replacing a uniquely owned package.
+#[test]
+fn library_tree_follows_successive_edits_to_the_same_dependency() {
+    let mut session = Session::with_library(Package::new("Project"), library("Installed"));
+    let rename = |session: &mut Session, name: &str| {
+        let source = session.pkg.dependencies.get_mut("sbs://custom.sbs").unwrap();
+        Arc::make_mut(source).graphs[0].name = name.into();
+    };
+
+    // The first write detaches from the installed library. The cache must also see the next one.
+    rename(&mut session, "First");
+    let first = session.library_entries();
+    assert!(first.iter().any(|entry| entry.id == "sbs://custom.sbs#First"));
+    session.pkg.dependencies.insert("local.sbs".into(), Arc::new(Package::new("Local")));
+    assert!(Arc::ptr_eq(&first, &session.library_entries()));
+
+    rename(&mut session, "Second");
+    let result = tree(&mut session, &json!({"filter": "sbs://custom.sbs#"})).unwrap();
+    let entries = result["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["id"], "sbs://custom.sbs#Second");
+}
+
 /// Reload replaces owned sources and removes sources no longer installed.
 #[test]
 fn reload_updates_and_removes_library_owned_sources() {
