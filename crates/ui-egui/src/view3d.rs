@@ -68,7 +68,7 @@ mod view3d_state;
 mod viewport_job;
 
 use craft_behavior::GesturePhase;
-use craft_ui::canvas::{Canvas, NavigationOptions, ToolHost, tool_pass};
+use craft_ui::canvas::{NavigationOptions, ToolHost, tool_pass};
 use craft_ui::contract::{Gap, LeastWidth, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::{Picture, PictureSize};
 use craft_ui::layout_components::{Row, Stack};
@@ -240,7 +240,9 @@ fn picture_with_graph_drop(app: &mut MaterialCraftApp, ui: &mut Ui, accepting_en
     let _ = Stack::new().sizing(Sizing::Fill).command_scope(VIEW3D_SCOPE).show(ui, |ui, _| {
         let slot = DropAction::new(|_: &GraphDragPayload| true).sizing(Sizing::Fill).show(ui, |ui, _| {
             let accepting = DropAction::<GraphDragPayload>::accepting(ui);
-            let canvas = Canvas::new(tr("3D view")).pasteboard(crate::data_colors::pasteboard(ui)).navigation(navigation).show(ui, |ui, body| {
+            let env = Env::of(ui);
+            let surface = crate::data_colors::preview_surface(&env, &app.session.view3d);
+            let canvas = crate::data_colors::preview_canvas(tr("3D view"), surface).navigation(navigation).show(ui, |ui, body| {
                 // Only the drawing pass has a tool host
                 let Some(pass) = tool_pass(&body.env) else { return };
                 let ctx = ui.ctx().clone();
@@ -252,8 +254,7 @@ fn picture_with_graph_drop(app: &mut MaterialCraftApp, ui: &mut Ui, accepting_en
                 let reply = ToolHost::new().run(ui, &pass, &mut tool);
                 let wheeled = tool.wheeled;
                 let moving = wheeled || reply.gesture.is_some_and(|phase| matches!(phase, GesturePhase::Begin | GesturePhase::Update));
-                let env = Env::of(ui);
-                app.view3d.studio_background = crate::appearance::is_graphite(&env).then_some(env.tokens.color.surface.canvas);
+                app.view3d.studio_background = crate::appearance::is_graphite(&env).then_some(crate::data_colors::theme_background(&env));
                 frame::render(app, &ctx, rect, moving, wheeled);
 
                 let style_cx = StyleCx::of_env(&ctx, &env);

@@ -4,7 +4,7 @@
 use crate::{MaterialCraftApp, appearance::dialog, function::FunctionTarget, i18n::tr};
 use craft_behavior::IconId;
 use craft_ui::buttons::Button;
-use craft_ui::contract::{Bind, Gap, PopupKind, Props as _, RowAlign, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Gap, LeastWidth, PopupKind, Props as _, RowAlign, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::{Shade, Text};
 use craft_ui::layout_components::Row;
 use craft_ui::popover::Popover;
@@ -39,7 +39,7 @@ pub(super) fn editor(
     let was_open = ui.data(|d| d.get_temp::<bool>(editor)).unwrap_or_default();
     let mut open = was_open;
     let mut anchor = None;
-    Row::new().show(ui, |ui, _| {
+    Row::new().gap(Gap::Tight).show(ui, |ui, _| {
         if target == materialcraft_engine::GraphTarget::active(&app.session)
             && Button::new(tr("Edit function graph...")).icon(IconId::new("mc-edit-graph")).variant(Variant::PRIMARY).show(ui).clicked()
         {
@@ -55,19 +55,30 @@ pub(super) fn editor(
     let Some(button) = anchor else { return };
     let popup = Popover::new(tr("Edit Function As Text"), Bind::bound(&mut open)).opened_by(&button);
     let _ = dialog::popover(ui, popup).show(ui, |ui, _| {
-        dialog::sections().show(ui, |ui, _| {
+        let env = craft_ui::runtime::env::Env::of(ui);
+        let available = dialog::room(ui).x - 2.0 * env.tokens.space.pad.dialog;
+        let width = env.tokens.size.dialog.wrap.min(available).max(0.0);
+        dialog::sections().least_width(LeastWidth::Points(width as u16)).show(ui, |ui, _| {
             let Some(owner) = source.command_target(Some(node)) else { return };
             let key = (target, owner);
 
             // Scroll longer functions inside the editor so both actions stay visible
             const EDITOR_LINES: usize = 8;
             let text = super::function_draft::edit(app, &key, function, |text| {
-                TextField::new(tr("Function JSON"), Bind::bound(text)).lines(EDITOR_LINES).max_lines(EDITOR_LINES).mono().show(ui).events.value().is_some()
+                TextField::new(tr("Function JSON"), Bind::bound(text))
+                    .lines(EDITOR_LINES)
+                    .max_lines(EDITOR_LINES)
+                    .sizing(Sizing::FillWidth)
+                    .mono()
+                    .show(ui)
+                    .events
+                    .value()
+                    .is_some()
             });
             let (mut apply, mut revert) = (false, false);
-            Row::new().fill_width().gap(Gap::Section).align(RowAlign::End).show(ui, |ui, _| {
-                revert = Button::new(tr("Revert")).show(ui).clicked();
-                apply = Button::new(tr("Apply")).variant(Variant::PRIMARY).show(ui).clicked();
+            Row::new().fill_width().gap(Gap::Tight).align(RowAlign::End).show(ui, |ui, _| {
+                revert = Button::new(tr("Revert")).least_width(LeastWidth::DialogButton).show(ui).clicked();
+                apply = Button::new(tr("Apply")).least_width(LeastWidth::DialogButton).variant(Variant::PRIMARY).show(ui).clicked();
             });
             if apply {
                 match serde_json::from_str::<FunctionGraph>(&text) {

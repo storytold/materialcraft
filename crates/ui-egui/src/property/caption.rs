@@ -77,8 +77,7 @@ pub(crate) fn function_parameter(ui: &mut Ui) {
 
 /// Separate independent parameter editors while keeping each caption close to its control.
 pub(crate) fn parameter_gap(ui: &mut Ui) {
-    let pad = &Env::of(ui).tokens.space.pad;
-    let space = (pad.regular + pad.control) * 0.5;
+    let space = crate::appearance::field_divider_inset(&Env::of(ui).tokens);
     ui.add_space(space);
     craft_ui::display::Divider::horizontal().show(ui);
     ui.add_space(space);

@@ -34,7 +34,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Output size",
             [],
             None,
-            "{graph?, document?, value: [width, height], inheritance?: absolute|relativeToParent|relativeToInput} sets log2 dimensions or signed offsets from the parent",
+            "{graph?, document?, value?: [width, height], inheritance?: absolute|relativeToParent|relativeToInput} sets log2 dimensions or offsets. When a function supplies the size, pass only inheritance",
             always,
             output_size
         ),
@@ -199,8 +199,8 @@ fn output_size(session: &mut Session, parameters: &J) -> Result<J> {
     const MIN_OFFSET: i32 = -12;
     let target = crate::GraphTarget::resolve(session, parameters)?;
     let graph = target.get(session)?;
-    if graph.function.is_some() || graph.output_size_function.is_some() {
-        return Err(bad(COMMAND, "a function supplies the output size"));
+    if graph.function.is_some() {
+        return Err(bad(COMMAND, "a function graph has no output size"));
     }
 
     // A value-only edit retains the file's inheritance mode, including an implicit input mode
@@ -212,8 +212,16 @@ fn output_size(session: &mut Session, parameters: &J) -> Result<J> {
         Some(value) if value == "relativeToInput" => SizeMode::RelativeToInput,
         Some(_) => return Err(bad(COMMAND, "expected absolute, relativeToInput or relativeToParent")),
     };
-    let value: [i32; 2] = serde_json::from_value(parameters["value"].clone()).map_err(|_| bad(COMMAND, "expected two integer exponents"))?;
     let minimum = if mode == SizeMode::Absolute { MIN_SIZE_LOG2 as i32 } else { MIN_OFFSET };
+    let value: [i32; 2] = match (graph.output_size_function.is_some(), parameters.get("value")) {
+        (true, Some(_)) => return Err(bad(COMMAND, "a function supplies the output size")),
+        (true, None) if parameters.get("inheritance").is_some() => {
+            // Absolute exponents cannot retain negative fallback offsets
+            current.1.map(|axis| axis.max(minimum))
+        }
+        (false, Some(value)) => serde_json::from_value(value.clone()).map_err(|_| bad(COMMAND, "expected two integer exponents"))?,
+        _ => return Err(bad(COMMAND, "expected a size value or the inheritance of a size function")),
+    };
     if value.iter().any(|axis| !(minimum..=MAX_SIZE_LOG2 as i32).contains(axis)) {
         return Err(bad(COMMAND, "output size exponent out of range"));
     }

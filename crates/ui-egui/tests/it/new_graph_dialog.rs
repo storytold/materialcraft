@@ -186,13 +186,18 @@ fn gallery_geometry_and_form_stay_visible_together() {
     let first = tile("Base – OpenPBR");
     let fourth = tile("Subsurface – OpenPBR");
     let fifth = tile("Fuzz – OpenPBR");
+    let category = h.get_by_role_and_label(Role::ComboBox, "Category").rect();
+    let name = h.get_by_role_and_label(Role::Label, "Graph name").rect();
 
     assert!(first.width() > 0.0 && first.bottom() > fourth.top() && first.right() < fourth.left());
     assert!(first.bottom() < fifth.top() && fifth.left() < first.right());
-    assert!(fourth.right() < h.get_by_role_and_label(Role::Label, "Graph name").rect().left());
+    assert!(fourth.right() < name.left());
+    assert!(category.left() < first.left() && category.right() > fourth.left(), "the category field spans the gallery");
+    assert!(category.y_range().contains(name.center().y), "the two columns start on the same line");
     assert!(h.get_by_role_and_label(Role::Button, "Create").rect().top() > first.bottom());
     let pane = h.get_by_role_and_label(Role::List, "Project templates").rect();
     let canvas = painted_fill(&h, |r| r == pane).expect("template canvas");
+    assert!(painted_fill(&h, |r| r == fourth).is_none(), "An idle Dark template should leave the Library canvas visible");
     let top = painted_fill(&h, |r| r.bottom() == pane.top() && r.x_range() == pane.x_range()).expect("divider below the toolbar");
     let side = painted_fill(&h, |r| r.left() == pane.right() && r.top() < pane.top() && r.bottom() >= pane.bottom()).expect("divider beside the form");
 
@@ -323,10 +328,19 @@ fn project_and_view_menus_find_a_package_template_and_show_its_dependencies() {
         let selected = h.get(By::new().role(Role::ListItem).label_contains("Personal relief"));
 
         assert_eq!(selected.accesskit_node().is_selected(), Some(true), "{view}");
-        if view == "Compact list" {
+        if view != "Thumbnails" {
             let pane = h.get_by_role_and_label(Role::List, "Project templates").rect();
+            let row = selected.rect();
 
-            assert!((selected.rect().left() - pane.left()).abs() <= 1.0, "the selected row includes the tree guide");
+            assert!((row.left() - pane.left()).abs() <= 1.0, "the selected row includes the tree guide");
+            let mark = painted_fill(&h, |r| {
+                (r.left() - row.left()).abs() <= 1.0
+                    && r.width() < r.height()
+                    && r.top() > row.top()
+                    && r.bottom() < row.bottom()
+                    && r.y_range().contains(row.center().y)
+            });
+            assert!(mark.is_some(), "missing selection mark at the leading edge of {view}");
         }
     }
     let source = h.state().session.document_id;

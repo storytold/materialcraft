@@ -262,7 +262,7 @@ pub(super) fn rows(app: &mut MaterialCraftApp, ui: &mut Ui, page_height: f32, ru
         return false;
     }
 
-    let room = ui.available_rect_before_wrap().with_min_y(header.bottom()).intersect(ui.clip_rect());
+    let room = ui.available_rect_before_wrap().with_min_y(header.bottom()).with_max_y(header.top() + page_height).intersect(ui.clip_rect());
     let state = &app.ui.preferences;
     let list = Stack::new().fill().id_salt((state.shortcut_tab, state.shortcut_graph)).scroll(Scroll::vertical()).pad(Pad::Regular).pad_edges(PadEdges::Block);
     list.show_at(ui, room, |ui, _| bindings(app, ui, clear)).inner.unwrap_or_default()

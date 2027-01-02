@@ -155,6 +155,42 @@ fn browser_cancel_or_download_error_releases_the_action_and_pending_load() {
 }
 
 #[test]
+fn browser_save_dialog_does_not_export_a_replacement_in_the_same_tab() {
+    let (mut app, files) = app();
+    PackageSave::request(&mut app, false);
+    app.run("file.newAtomicSample", json!({})).unwrap();
+
+    PackageSave::finish(&mut app, true);
+
+    assert!(files.requests().is_empty());
+    assert!(app.session.path.is_none());
+    assert!(app.session.pkg.format_version.is_none());
+}
+
+#[test]
+fn browser_download_does_not_mark_a_replacement_in_the_same_tab_as_saved() {
+    let (mut app, files) = app();
+    app.session.path = Some("first.sbs".into());
+    PackageSave::save(&mut app);
+    let first_graph = app.session.pkg.graphs[0].weak_snapshot();
+    app.run("file.newAtomicSample", json!({})).unwrap();
+
+    answer(&mut app, &files, Picked::Downloaded(asked_name(&files)));
+
+    assert!(app.session.pkg.format_version.is_none());
+    assert!(app.session.path.is_none());
+    assert!(!app.session.modified);
+    assert!(first_graph.upgrade().is_none());
+
+    PackageSave::request(&mut app, false);
+    PackageSave::finish(&mut app, true);
+    answer(&mut app, &files, Picked::Downloaded(asked_name(&files)));
+
+    assert_eq!(app.session.pkg.format_version.as_deref(), Some(materialcraft_engine::VERSION));
+    assert!(app.session.path.is_some());
+}
+
+#[test]
 fn browser_download_for_a_closed_document_cancels_the_held_action() {
     let (app, files) = app();
     let mut harness = choose_save(app, Guarded::Menu { id: "ui.closeAll".into() });

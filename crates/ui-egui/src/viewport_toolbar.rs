@@ -9,7 +9,7 @@ use craft_ui::runtime::{
     measure,
 };
 use craft_ui::shell::{BarGrip, OptionsBarDrag};
-use craft_ui::style::{Ink, rgba_color};
+use craft_ui::style::rgba_color;
 use egui::emath::GuiRounding as _;
 use egui::{Align, Layout, Rect, Ui, UiBuilder, Vec2};
 
@@ -58,11 +58,6 @@ pub(crate) fn grip(ui: &mut Ui, label: &'static str, across: bool, mut positions
     true
 }
 
-/// Six-dot grip shared by toolbars and reorderable Properties rows.
-pub(crate) fn grip_icon() -> IconSpec<'static> {
-    IconSpec::svg(craft_behavior::IconId::new("grip")).ink(Ink::Muted)
-}
-
 fn paint_grip(ui: &Ui, bounds: Rect, across: bool) {
     let env = Env::of(ui);
 
@@ -72,7 +67,7 @@ fn paint_grip(ui: &Ui, bounds: Rect, across: bool) {
     let corner = (screen * bounds.min).round_to_pixels(ui.ctx().pixels_per_point());
     let rect = Rect::from_min_size(screen.inverse() * corner, bounds.size());
     let first = across.then(|| ui.ctx().graphics(|graphics| graphics.get(layer).map_or(0, |list| list.next_idx().0)));
-    let dots = grip_icon().data_color(rgba_color(env.tokens.color.line.grip).into());
+    let dots = IconSpec::svg(craft_behavior::IconId::new("grip")).data_color(rgba_color(env.tokens.color.line.grip).into());
     paint_icon(ui.painter(), &env.tokens, env.direction, rect, &dots);
 
     // Rotate only the grip's textured meshes in a vertical strip
@@ -109,7 +104,7 @@ pub(crate) fn show(
     }
 
     let tokens = &Env::of(ui).tokens;
-    let side = tokens.size.control.sm + 2.0 * tokens.space.pad.control;
+    let side = crate::toolbar::row_height(tokens);
     let mut remaining = room;
     let mut moving = None;
 

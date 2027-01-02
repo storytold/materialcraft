@@ -335,15 +335,24 @@ cannot compile instead of substituting empty graphs. The source graph bodies are
 rewritten metadata does not establish redistribution rights.
 Local tests compare every converted body and evaluate all 171 functions against the supplied
 package with valid inputs and caller context. External runtime import and numerical compatibility
-still require validation. New SBS files use schema revision `1.1.0.202401`. Saving a package
-with a three-part numeric app release in `formatVersion` writes that schema revision too.
-Other imported format headers carry through subsequent saves. By default `updaterVersion`
-records the workspace release that wrote the file. A package can override both headers
-with one value. The SBS writer stores the normal schema in `materialcraftVersionOverride`
-while that setting is active so it can be turned off after reopening an SBS, MCRAFT or MCMAT.
+still require validation.
 
-A release number in a linked SBS header opens quietly. Saving the source itself
-corrects the header. Opening or saving a caller leaves external files untouched.
+For a new or unversioned project, the first save records the workspace release.
+The `package.sbs` inside `.mcraft` keeps that release or an imported revision in
+`formatVersion` and records the saving release in `updaterVersion`. A project created
+from a starter begins its own history. Opening or saving a caller leaves external files
+untouched.
+
+Some external SBS readers [reject three-part format versions](parity-fixes.md#reopening-sbs-files-with-release-number-headers).
+For standalone `.sbs` files, the writer declares schema `1.1.0.202401` for new projects
+and those with a MaterialCraft release header. A `materialcraft-project-version` XML
+processing instruction carries the original release through Save As and back to
+`.mcraft`. Imported SBS schema revisions pass through directly. If another tool drops
+the instruction, MaterialCraft keeps the declared schema on import.
+
+A package can override both headers with a four-part version. The writer keeps the
+original version in `materialcraftVersionOverride` so clearing the override restores
+the project's history even after reopening an SBS, MCRAFT or MCMAT.
 
 For ordinary paths the loader tries the saved path first. For a missing external package it tries
 the same filename beside the referring file, then the same stem with the other

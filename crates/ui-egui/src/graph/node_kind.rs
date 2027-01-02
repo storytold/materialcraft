@@ -245,24 +245,14 @@ pub(crate) fn node_header(tone: craft_theme::Rgba) -> NodeHeader {
     NodeHeader::new(DataColor::new(rgba_color(tone)), HEADER_HEIGHT).ink(DataColor::new(egui::Color32::TRANSPARENT))
 }
 
-/// Size the title and port labels once in display pixels. Craft rasterises at the
-/// layer zoom, so return the corresponding size in graph units.
-pub(crate) fn title_size(cx: &StyleCx<'_>, zoom: f32, material: bool) -> f32 {
+/// Keep the type proportional to the header in graph units. Only snap the
+/// raster size to the nearest physical pixel, without a screen-size floor or cap.
+pub(crate) fn title_size(cx: &StyleCx<'_>, zoom: f32) -> f32 {
     let graphite = crate::appearance::is_graphite_style(cx);
     let height = if graphite { HEADER_HEIGHT * 0.5 } else { HEADER_HEIGHT * 0.46 };
     let size = cx.tokens.typography.caption.size.min(height);
-    let mut screen = size * zoom;
-    if graphite {
-        let pixels = cx.frame_ctx().pixels_per_point();
-        if screen * pixels >= 1.0 {
-            screen = (screen * pixels).round() / pixels;
-        }
-    }
-    if material {
-        let (least, most) = super::canvas::node_text(zoom).title;
-        screen = screen.clamp(least, most);
-    }
-    screen / zoom
+    let pixels = zoom * cx.frame_ctx().pixels_per_point();
+    if graphite && size * pixels >= 1.0 { (size * pixels).round() / pixels } else { size }
 }
 
 impl CardFace {

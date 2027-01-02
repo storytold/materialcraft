@@ -209,18 +209,23 @@ fn number_face(ui: &Ui, field: &egui::Response, env: &Env) {
 /// Plain fields have their own frame on focus. Underline only the resting value.
 fn underline(ui: &Ui, field: &egui::Response) {
     let env = Env::of(ui);
-    let ink = themes(ui).map_or_else(
-        || (crate::appearance::is_graphite(&env) && env.view().get::<NumberLook>() == NumberLook::Plain).then_some(env.tokens.color.surface.sunken),
-        |themes| themes.number_underline,
-    );
-    if let Some(ink) = ink
-        && !craft_ui::runtime::focus::is_focused(ui.ctx(), field.id)
-    {
+    let underline = themes(ui)
+        .map_or_else(|| crate::appearance::is_graphite(&env) && env.view().get::<NumberLook>() == NumberLook::Plain, |themes| themes.underline_numbers);
+    if underline && !craft_ui::runtime::focus::is_focused(ui.ctx(), field.id) {
         number_face(ui, field, &env);
         let tokens = &env.tokens;
         let y = field.rect.bottom() - tokens.space.gap.tight;
-        let stroke = egui::Stroke::new(tokens.stroke.medium, craft_ui::style::rgba_color(ink));
-        ui.painter().hline(field.rect.x_range(), y, stroke);
+
+        // Continue the slider's unfilled track under the resting value
+        let ink = rgba_color(tokens.color.line.button_edge);
+        if crate::appearance::is_porcelain(&env) {
+            use egui::emath::GuiRounding as _;
+            let center = egui::pos2(field.rect.center().x, y);
+            let line = egui::Rect::from_center_size(center, egui::vec2(field.rect.width(), tokens.size.groove));
+            ui.painter().rect_filled(line.round_to_pixels(ui.pixels_per_point()), 0, ink);
+        } else {
+            ui.painter().hline(field.rect.x_range(), y, egui::Stroke::new(tokens.stroke.medium, ink));
+        }
     }
 }
 
@@ -295,7 +300,7 @@ fn frame(ui: &mut Ui, id: impl egui::AsIdSalt, title: &str, mut show: impl FnMut
 
     // Inset the disclosure and title controls while the fill spans the full dock width
     let room = ui.available_rect_before_wrap();
-    let height = env.tokens.size.panel_header.max(env.tokens.size.bar.options);
+    let height = env.tokens.size.panel_header.max(crate::toolbar::row_height(&env.tokens));
     let band = room.with_max_y(room.top() + height);
     let colors = &env.tokens.color;
     let mut fill = rgba_color(colors.surface.background);
@@ -317,8 +322,9 @@ fn frame(ui: &mut Ui, id: impl egui::AsIdSalt, title: &str, mut show: impl FnMut
 /// Let the header span the dock, while the fields share one inset on both sides.
 fn contents(ui: &mut Ui, id: &str, body: &mut impl FnMut(&mut Ui)) {
     let env = Env::of(ui);
+
     // The disclosure keeps the dock title height. Extend the section colour to the full bar height
-    ui.add_space((env.tokens.size.bar.options - env.tokens.size.panel_header).max(0.0));
+    ui.add_space((crate::toolbar::row_height(&env.tokens) - env.tokens.size.panel_header).max(0.0));
     let attributes = matches!(id, "graph-attributes" | "output-attributes" | "folder-attributes" | "asset-attributes" | "package-attributes");
     fields(ui, !attributes, body);
 }

@@ -23,11 +23,6 @@ impl StackDialog for Report {
         Some(KEY)
     }
 
-    // A theme switch can leave a saved header override from the standard alert
-    fn look_key(&self) -> Option<&str> {
-        None
-    }
-
     fn show(&mut self, ui: &mut Ui, _: &DialogStack) -> Option<DialogResult<()>> {
         let words = Env::of(ui).words::<CommonWords>();
         let ok = FooterButton::new(words.ok.clone(), DialogRole::Accept);

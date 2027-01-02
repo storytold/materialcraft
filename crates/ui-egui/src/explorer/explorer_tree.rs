@@ -70,6 +70,7 @@ struct Row {
 
 /// The rows of every open package, in display order. Only a visible tree keeps the previous pass.
 struct ExplorerRows {
+    height: f32,
     revision: u64,
     inputs: RowInputs,
     branches: std::sync::OnceLock<Vec<crate::sidebar::Branch>>,
@@ -101,10 +102,11 @@ impl ExplorerRows {
 
         let packages = session.open_packages();
         let metadata = RowInputs::metadata(session, &packages, preview_ready);
+        let height = crate::sidebar::navigation_height(ctx, &craft_ui::runtime::env::Env::of_root(ctx));
         let previous = ctx.memory_mut(|memory| memory.caches.cache::<LastTree>().get(&()).cloned());
-        let rows = previous.filter(|rows| rows.inputs.matches(session, &packages, metadata, closed)).unwrap_or_else(|| {
+        let rows = previous.filter(|rows| rows.height == height && rows.inputs.matches(session, &packages, metadata, closed)).unwrap_or_else(|| {
             let inputs = RowInputs::capture(session, &packages, metadata, closed);
-            Arc::new(Self::build(session, packages, closed, warnings, preview_ready, inputs))
+            Arc::new(Self::build(session, packages, closed, warnings, preview_ready, inputs, height))
         });
         ctx.memory_mut(|memory| memory.caches.cache::<LastTree>().set((), Arc::clone(&rows)));
         rows
@@ -117,6 +119,7 @@ impl ExplorerRows {
         warnings: &mut WarningCache,
         preview_ready: bool,
         inputs: RowInputs,
+        height: f32,
     ) -> Self {
         let mut rows = Vec::new();
         let mut graph_paths = HashMap::new();
@@ -159,7 +162,7 @@ impl ExplorerRows {
         // A retained view can outlive a hidden tree, so an allocation address cannot identify this row set
         static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
         let revision = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
-        ExplorerRows { revision, inputs, branches: Default::default(), rows, index, graph_paths: Arc::new(graph_paths) }
+        ExplorerRows { height, revision, inputs, branches: Default::default(), rows, index, graph_paths: Arc::new(graph_paths) }
     }
 
     fn row(&self, session: &Session, at: usize, ctx: &egui::Context, graphite: bool) -> ListRow<'static> {
@@ -345,7 +348,11 @@ impl DisplayOrder<ExplorerTarget> for ExplorerRows {
     }
 }
 
-impl ItemSource<ExplorerTarget> for ExplorerRows {}
+impl ItemSource<ExplorerTarget> for ExplorerRows {
+    fn size_hint(&self, _: usize) -> craft_behavior::SizeHint {
+        craft_behavior::SizeHint::Height(self.height)
+    }
+}
 
 /// Record a row pick for inspection or port selection.
 fn pick(state: &mut ExplorerState, out: &mut Output, target: ExplorerTarget) {

@@ -61,28 +61,15 @@ const PANELS_SHARE: f32 = 0.5;
 const INFORMATION_WEIGHT: f32 = 55.0;
 const HISTOGRAM_WEIGHT: f32 = 45.0;
 
-/// How many zoom rungs the 2D view steps through: `0.02 × 1.2ⁿ` up to 64 points per pixel.
-const RUNG_COUNT: usize = 45;
+const MAX_ZOOM: f64 = 64.0;
 
-/// The rungs `0.02 × 1.2ⁿ`, in points per image pixel.
-const RUNGS: [f64; RUNG_COUNT] = rungs();
+/// Quarter steps around 1:1 and larger steps for inspecting individual pixels.
+const ZOOM_STEPS: &[f64] =
+    &[0.02, 0.05, 0.10, 0.25, 0.50, 0.75, 1.0, 1.25, 1.50, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 24.0, 32.0, 48.0, MAX_ZOOM];
 
-const fn rungs() -> [f64; RUNG_COUNT] {
-    let mut rungs = [0.0; RUNG_COUNT];
-    let (mut at, mut rung) = (0, 0.02);
-    while at < RUNG_COUNT {
-        rungs[at] = rung;
-        rung *= 1.2;
-        at += 1;
-    }
-    rungs
-}
-
-/// The 2D view's zoom range in points per image pixel: Zoom In and Out step by 1.2 from 2 % up to 6400 %, and a fit
-/// may go below the lowest rung until the image's shorter side is 2 pixels. Used unscaled it counts in points per
-/// pixel (`ImageCamera::sanitized`); the canvas takes it `.with_hundred(pixels_per_point)`, so 100 % is one point per
-/// image pixel at any interface scale.
-pub const ZOOM_SCHEME: ZoomScheme = ZoomScheme::new(&RUNGS, ZoomFloor::ShorterSide(2.0), 64.0);
+/// A fit may go below the first step until the shorter side is two pixels. The canvas applies
+/// `.with_hundred(pixels_per_point)` so 100% is one point per image pixel at any interface scale.
+pub const ZOOM_SCHEME: ZoomScheme = ZoomScheme::new(ZOOM_STEPS, ZoomFloor::ShorterSide(2.0), MAX_ZOOM);
 
 /// The window title of the 2D view: what it shows, then the view's name.
 pub fn title(app: &MaterialCraftApp) -> String {
@@ -134,8 +121,20 @@ pub(crate) fn image_rect(app: &MaterialCraftApp, area: Rect) -> Option<Rect> {
     Some(Rect::from_two_pos(view.to_screen(Point::ZERO), view.to_screen(far)))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use viewport::pick_background;
+/// Switching to a solid color for the first time starts with the visible surround.
+/// Reopening the editor restores the last independent color, even after a mode change.
+fn select_background(app: &mut MaterialCraftApp, ui: &Ui, mode: materialcraft_engine::CanvasMode) {
+    let mut canvas = app.session.view2d.canvas;
+    let edit = mode == materialcraft_engine::CanvasMode::Color;
+    if edit && canvas.color.is_none() {
+        let surface = viewport::surround(app, &craft_ui::runtime::env::Env::of(ui));
+        canvas.color = Some(craft_theme::Srgba::from(surface).to_rgb_array().map(materialcraft_engine::image::srgb_to_linear));
+    }
+    canvas.mode = mode;
+    if app.run("view.2d", json!({"canvas": canvas})).is_some() && edit {
+        crate::view3d::property_colors::open_image_background(app, ui.ctx());
+    }
+}
 
 /// The exact displayed frame for clipboard callers, including commands received between draw passes
 pub(crate) fn copy_snapshot(app: &MaterialCraftApp) -> Result<Option<materialcraft_engine::DisplaySnapshot>, &'static str> {

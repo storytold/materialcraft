@@ -235,6 +235,9 @@ impl MaterialCraftApp {
     ) -> Result<craft_ui::fonts::Stack, craft_ui::InstallError> {
         // Consume recorded trackpad input before the runtime scrolls the preferences page
         ctx.add_plugin(crate::preferences::TrackpadCapture::default());
+
+        // Submit each viewport's cursor before Craft resolves it
+        ctx.on_end_pass("MaterialCraft button cursor", Arc::new(|ui| toolbar::button_cursor(ui)));
         craft_ui::install(ctx, Self::install_spec(frame, system, links))?;
 
         // Let the native event loop skip motion within an unchanged hover target
@@ -367,6 +370,9 @@ impl MaterialCraftApp {
     pub(crate) fn for_platform(mut session: Session, mut ui: UiState, platform: craft_keymap::Platform) -> MaterialCraftApp {
         session.use_single_graph_view();
         session.install_blur_factory(materialcraft_render::blur_executor);
+        if session.view2d.canvas != materialcraft_engine::CanvasBackground::default() {
+            ui.image_background = session.view2d.canvas;
+        }
         ui.windows = crate::state::Windows::default();
         ui.frame_all = true;
         i18n::set_language(&ui.prefs.language);
@@ -513,6 +519,12 @@ impl MaterialCraftApp {
 
         self.ui.recent.truncate(self.ui.prefs.recent_limit.clamp(1, crate::state::Prefs::MAX_RECENT));
         self.session.view_outputs_on_open = self.ui.prefs.view_outputs_on_open;
+
+        if self.session.view2d.canvas != self.ui.image_background {
+            let params = serde_json::json!({"canvas": self.ui.image_background});
+            let _ = materialcraft_engine::execute(&mut self.session, "view.2d", &params);
+            self.ui.image_background = self.session.view2d.canvas;
+        }
 
         let camera = self.ui.prefs.camera.sanitized();
         if self.session.camera != camera {
@@ -701,6 +713,7 @@ impl MaterialCraftApp {
 
         let prefs = &mut self.ui.prefs;
         match id {
+            "view.2d" => self.ui.image_background = self.session.view2d.canvas,
             "view.3d.saveDefault" => prefs.default_view3d.clone_from(&self.session.default_view3d),
             "library.cache.configure" => prefs.library_cache = self.session.library_cache_prefs,
             "session.history" => prefs.history = self.session.history_prefs,
@@ -1117,8 +1130,6 @@ impl eframe::App for MaterialCraftApp {
                 root.values.set(craft_ui::dialog::DialogPlacement::Viewport);
             }
 
-            #[cfg(not(target_arch = "wasm32"))]
-            crate::updates_ui::layout::prepare(&mut root, self);
             root.values.set(navigation);
             root.values.set(crate::toolbar::ButtonHeld::from_input(ctx, raw));
             let mut input = craft_ui::runtime::frame::FrameInput::new(root);
@@ -1336,14 +1347,6 @@ impl MaterialCraftApp {
             self.drop_refused = crate::shell::modality::Modality::capture(self, ui.ctx()).is_blocked();
         }
         let window = ui.max_rect();
-        let dialogs = craft_ui::shell::WindowDialogs::of(ui.ctx(), &craft_ui::runtime::env::WindowKey::main());
-        let alert = dialogs.with(|host| host.is_open::<craft_ui::dialog::HostedAlert>());
-        #[cfg(not(target_arch = "wasm32"))]
-        let update = crate::updates_ui::layout::active(self);
-        #[cfg(target_arch = "wasm32")]
-        let update = false;
-        #[cfg(not(target_arch = "wasm32"))]
-        let deferred = std::cell::Cell::new(None);
 
         // Use the same snapshot for the status key and its text, even if the cache lock changes hands
         let readout = toolbar::StatusReadout::capture(self, ui.ctx());
@@ -1359,27 +1362,14 @@ impl MaterialCraftApp {
             .body(|ui, _, app: &mut MaterialCraftApp| {
                 docking::show(app, ui);
                 #[cfg(not(target_arch = "wasm32"))]
-                if update {
-                    deferred.set(crate::updates_ui::layout::defer(ui, &dialogs));
-                }
+                crate::updates_ui::defer(app, ui);
             });
         #[cfg(not(target_arch = "wasm32"))]
-        if update {
-            crate::updates_ui::layout::show(ui, &dialogs, |ui| {
-                shell.show(ui, self);
-                deferred.take()
-            });
-        } else {
-            shell.show(ui, self);
-        }
+        crate::updates_ui::with_dialog_words(ui, self, |ui, app| {
+            shell.show(ui, app);
+        });
         #[cfg(target_arch = "wasm32")]
         shell.show(ui, self);
-        if alert || update {
-            let layers = ui.ctx().viewport(|v| v.this_pass.widgets.layer_ids().filter(|layer| layer.order == egui::Order::Foreground).collect::<Vec<_>>());
-            for layer in layers {
-                appearance::dialog::prompt_band(ui, layer);
-            }
-        }
         windows::show(self, ui);
 
         // The last window wins drop priority so the veil follows the shell

@@ -80,6 +80,24 @@ fn categories_include_their_sub_categories_and_favorites_follow_the_star() {
     assert_eq!(labels(&mut app), ["Pi"]);
 }
 
+#[test]
+fn tree_counts_respect_path_boundaries_and_package_order() {
+    let mut app = app();
+    app.ui.library_expanded.insert("Functions".into());
+    let catalog = app.session.library_entries();
+    let categories = ["Functions/Constant", "Zinc/A", "Functions/Constant/Child", "Functions/Constants", "Ash", "Zinc/B", ""];
+    let entries = categories.map(|category| LibraryEntry { category: category.into(), ..catalog[0].clone() });
+
+    let rows = CategoryRows::of(&app, &entries, 20.0);
+    let count = |path: &str| rows.0.iter().find(|row| row.category == path).and_then(|row| row.count);
+
+    assert_eq!(count("Functions"), Some(3));
+    assert_eq!(count("Functions/Constant"), Some(2));
+    assert_eq!(count("Zinc"), Some(2));
+    assert_eq!(count(""), None);
+    assert!(rows.index_of(&"Zinc".into()).unwrap() < rows.index_of(&"Ash".into()).unwrap());
+}
+
 /// Tiles and list rows stay alphabetical across categories, favorites and search.
 #[test]
 fn library_previews_are_alphabetical_in_every_view() {

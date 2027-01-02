@@ -143,9 +143,12 @@ fn canceling_the_save_prompt_preserves_edits_and_releases_focus_for_the_next_dia
     assert!(prompt.rect().contains_rect(save.rect()) && save.is_focused());
     let cancel = prompt.get_by_role_and_label(Role::Button, "Cancel").rect();
     let discard = prompt.get_by_role_and_label(Role::Button, "Don't Save").rect();
+    let prompt_title = prompt.get_by_role_and_label(Role::Heading, "Unsaved Changes").rect();
     let prompt_margin = prompt.rect().right_bottom() - save.rect().right_bottom();
     let gap = save.rect().left() - cancel.right();
 
+    let tools = craft_ui::runtime::env::Env::of_root(&h.ctx).tokens.space.gap.tight;
+    assert!((gap - tools).abs() <= 1.0, "dialog actions should match the toolbar spacing");
     assert!(gap > 0.0 && (gap - (cancel.left() - discard.right())).abs() <= 1.0);
 
     h.key_press(Key::Escape);
@@ -153,10 +156,15 @@ fn canceling_the_save_prompt_preserves_edits_and_releases_focus_for_the_next_dia
 
     assert!(unsaved::held(h.state()).is_none() && h.state().session.modified);
 
+    let library = h.get_by_role_and_label(Role::Toolbar, "Library tools").rect();
+    let asset_search = h.get_by_role_and_label(Role::TextInput, "Search the library").rect();
     h.state_mut().ui.windows.preferences = true;
     h.run_steps(8);
     capture(&mut h, "preferences");
     let settings = h.get_by_role_and_label(Role::Dialog, "Preferences").rect();
+    let title = h.get_by_role_and_label(Role::Heading, "Preferences").rect();
+    assert!((prompt_title.height() - title.height()).abs() <= 1.0);
+
     let ok = h.get_by_role_and_label(Role::Button, "OK").rect();
     let cancel = h.get_by_role_and_label(Role::Button, "Cancel").rect();
     let apply = h.get_by_role_and_label(Role::Button, "Apply").rect();
@@ -168,6 +176,8 @@ fn canceling_the_save_prompt_preserves_edits_and_releases_focus_for_the_next_dia
     let field = h.get_by_role_and_label(Role::TextInput, "Search settings");
 
     assert!(settings.contains_rect(field.rect()));
+    let inset = field.rect().left() - settings.left();
+    assert!((inset - (asset_search.left() - library.left())).abs() <= 1.0, "Preferences search inset {inset}, Library {library:?}, search {asset_search:?}");
     field.focus();
     h.run_steps(3);
 
@@ -179,8 +189,100 @@ fn canceling_the_save_prompt_preserves_edits_and_releases_focus_for_the_next_dia
 }
 
 #[test]
+fn dialog_title_and_footer_buttons_show_the_hand_only_when_enabled() {
+    use egui::CursorIcon;
+
+    let mut h = unsaved_app();
+    h.state_mut().ui.windows.preferences = true;
+    h.run_steps(6);
+    for name in ["Close", "Cancel", "OK", "Apply"] {
+        let dialog = h.get_by_role_and_label(Role::Dialog, "Preferences");
+        let button = dialog.get_by_role_and_label(Role::Button, name);
+        let cursor = if button.accesskit_node().is_disabled() { CursorIcon::Default } else { CursorIcon::PointingHand };
+        button.hover();
+        h.run_steps(4);
+        assert_eq!(h.output().platform_output.cursor_icon, cursor, "{name}");
+    }
+}
+
+#[test]
+fn window_buttons_resize_only_the_open_dialog_and_close_cancels_its_draft() {
+    let mut h = unsaved_app();
+    let ctx = h.ctx.clone();
+    let original = h.state().ui.new_graph_template.clone();
+    menus::invoke(h.state_mut(), &ctx, "ui.newGraph");
+    h.run_steps(6);
+    h.get_by_role_and_label(Role::ListItem, "Subsurface – OpenPBR").click();
+    h.run_steps(3);
+    let draft = h.state().ui.new_graph_template.clone();
+    assert_ne!(draft, original);
+    let dialog = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::Dialog, "New Graph").rect();
+    let press = |h: &mut Harness<'_, MaterialCraftApp>, label: &str| {
+        let window = h.get_by_role_and_label(Role::Dialog, "New Graph");
+        let button = window.get_by_role_and_label(Role::Button, label);
+        let title = window.get_by_role_and_label(Role::Heading, "New Graph").rect();
+        assert!(title.contains(button.rect().center()) && window.rect().contains(button.rect().center()));
+        button.click();
+        h.run_steps(5);
+    };
+    let initial = dialog(&h);
+    press(&mut h, "Maximize");
+    assert!(dialog(&h).contains_rect(initial) && dialog(&h).width() > initial.width());
+    press(&mut h, "Restore");
+    assert_eq!(dialog(&h), initial);
+    press(&mut h, "Minimize");
+    assert!(dialog(&h).height() < initial.height());
+    assert!(h.query_by_role_and_label(Role::Button, "Create").is_none());
+    press(&mut h, "Restore");
+    assert_eq!(dialog(&h), initial);
+    assert_eq!(h.state().ui.new_graph_template, draft);
+    press(&mut h, "Close");
+    assert!(h.query_by_role_and_label(Role::Dialog, "New Graph").is_none());
+    assert_eq!(h.state().ui.new_graph_template, original);
+}
+
+#[test]
+fn canceling_a_maximized_graph_dialog_reopens_at_its_normal_size() {
+    let mut h = unsaved_app();
+    let ctx = h.ctx.clone();
+    let size = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::Dialog, "New Graph").rect().size();
+    menus::invoke(h.state_mut(), &ctx, "ui.newGraph");
+    h.run_steps(6);
+    let initial = size(&h);
+    click(&mut h, Role::Button, "Maximize");
+    assert!(size(&h).x > initial.x);
+
+    click(&mut h, Role::Button, "Cancel");
+    assert!(h.query_by_role_and_label(Role::Dialog, "New Graph").is_none());
+    menus::invoke(h.state_mut(), &ctx, "ui.newGraph");
+    h.run_steps(6);
+
+    assert_eq!(size(&h), initial);
+}
+
+#[test]
+fn closing_a_minimized_dialog_through_ui_set_clears_placement() {
+    let mut h = unsaved_app();
+    let ctx = h.ctx.clone();
+    menus::invoke(h.state_mut(), &ctx, "ui.newGraph");
+    h.run_steps(6);
+    click(&mut h, Role::Button, "Minimize");
+    assert!(h.query_by_role_and_label(Role::Button, "Cancel").is_none());
+
+    let result = materialcraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.set", &json!({"windows": {"newGraph": false}}));
+    assert_eq!(result["ok"], true);
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(Role::Dialog, "New Graph").is_none());
+    menus::invoke(h.state_mut(), &ctx, "ui.newGraph");
+    h.run_steps(6);
+
+    assert!(h.query_by_role_and_label(Role::Button, "Cancel").is_some());
+}
+
+#[test]
 fn about_keeps_its_width_and_footer_when_switching_credit_tabs() {
     let mut h = unsaved_app();
+    let path = h.get_by_role_and_label(Role::Toolbar, "Graph path").rect();
     let ctx = h.ctx.clone();
     let title = "About MaterialCraft";
     let version = format!("Version {}", materialcraft_engine::VERSION);
@@ -188,6 +290,9 @@ fn about_keeps_its_width_and_footer_when_switching_credit_tabs() {
     h.run_steps(6);
     let about = h.get_by_role_and_label(Role::Dialog, title);
     let initial = about.rect();
+    let caption = about.get_by_role_and_label(Role::Button, "Maximize").rect();
+    let tabs = about.get_by_role_and_label(Role::TabList, title).rect();
+    assert!((tabs.bottom() - caption.bottom() - path.height()).abs() <= 1.0, "caption {caption:?}, tabs {tabs:?}, graph path {path:?}");
 
     assert!(about.query(By::new().role(Role::Label).label_contains(&version)).is_some());
 
@@ -230,6 +335,7 @@ fn contributors_controls_align_and_sort_order_follows_the_selected_view() {
     h.run_steps(6);
     click(&mut h, Role::Tab, "Contributors");
     let about = h.get_by_role_and_label(Role::Dialog, "About MaterialCraft");
+    let opening = about.rect();
     let show = about.get_by_role_and_label(Role::RadioButton, "Username").rect();
     let sort = about.get_by_role_and_label(Role::ComboBox, "Sort").rect();
     let reverse = about.get_by_role_and_label(Role::Button, "Reverse the order").rect();
@@ -255,6 +361,10 @@ fn contributors_controls_align_and_sort_order_follows_the_selected_view() {
     expected.sort();
 
     click(&mut h, Role::RadioButton, "Table");
+    let dialog = h.get_by_role_and_label(Role::Dialog, "About MaterialCraft");
+    let footer = dialog.get_all(By::new().role(Role::Button).label("Close")).last().unwrap().rect();
+    assert_eq!(dialog.rect(), opening, "changing the list layout should keep the dialog in place");
+    assert!(h.ctx.content_rect().contains_rect(footer));
     assert_eq!(h.get_by_role_and_label(Role::RadioButton, "Table").accesskit_node().data().toggled(), Some(egui::accesskit::Toggled::True));
     click(&mut h, Role::ComboBox, "Sort");
     click(&mut h, Role::ListBoxOption, "Name (A–Z)");
@@ -369,6 +479,18 @@ fn escape(h: &mut Harness<'static, MaterialCraftApp>) {
 }
 
 #[test]
+fn explorer_and_library_rows_match_dropdown_items() {
+    let mut h = unsaved_app();
+    let explorer = h.get_by_role_and_label(Role::TreeItem, "New_graph").rect();
+    let library = h.get_by_role_and_label(Role::TreeItem, "Atomic nodes").rect();
+    click(&mut h, Role::MenuItem, "Materials");
+    let item = h.get_by_role_and_label(Role::MenuItem, "Add").rect();
+    for row in [explorer, library] {
+        assert!((row.height() - item.height()).abs() < 1.0, "navigation row {row:?} should match menu item {item:?}");
+    }
+}
+
+#[test]
 fn short_forms_align_actions_with_the_fields_and_submit_once() {
     let mut h = unsaved_app();
     let ctx = h.ctx.clone();
@@ -398,6 +520,13 @@ fn short_forms_align_actions_with_the_fields_and_submit_once() {
     let last = ok.rect().right().max(cancel.right());
     let field = form.get_by_role_and_label(Role::TextInput, "Name").rect();
 
+    let label = form.get_by_role_and_label(Role::Label, "Name").rect();
+    assert!(label.bottom() < field.top() && (label.left() - field.left()).abs() <= 1.0);
+    let divider = h.output().shapes.iter().any(|part| {
+        matches!(&part.shape, egui::Shape::Rect(shape)
+            if shape.rect.top() >= field.bottom() && shape.rect.bottom() <= cancel.top() && shape.rect.width() >= field.width())
+    });
+    assert!(!divider, "a short prompt should keep its actions with the field");
     assert!((last - field.right()).abs() <= 1.0 && (form.rect().bottom() - cancel.bottom() - margin).abs() <= 1.0);
     assert!((last - first - ok.rect().width() - cancel.width() - gap).abs() <= 1.0);
     h.event(egui::Event::Text("Copper".into()));
@@ -431,10 +560,18 @@ fn canceling_a_material_name_does_not_hide_a_parameter_draft_or_prevent_reopenin
         let help = dialog.get(By::new().role(Role::Label).label_contains("MCMAT"));
 
         assert!(dialog.rect().contains_rect(help.rect()));
+
+        let attributes = dialog.get_by_role_and_label(Role::Label, "Attributes").rect();
+        let visible = dialog.get_by_role_and_label(Role::TextInput, "Visible if").rect();
+        let value = dialog.get_by_role_and_label(Role::Label, "Value").rect();
+        let first = attributes.top() - help.rect().bottom();
+        let second = value.top() - visible.bottom();
+        assert!(first > 0.0 && (first - second).abs() <= 1.0, "the two dividers should have the same spacing, got {first} and {second}");
         escape(&mut h);
         assert!(h.query_by_role_and_label(Role::Dialog, "Expose Parameter").is_none());
         assert!(h.state().session.graph().unwrap().exposed.is_empty());
     }
+
     h.get_by_role_and_label(Role::Button, "Expose as graph input").focus();
     h.run_steps(3);
     h.key_press(Key::Enter);

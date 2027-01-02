@@ -116,7 +116,7 @@ pub use viewpoint::Viewpoint;
 mod histogram_channel;
 mod view2d;
 pub use histogram_channel::HistogramChannel;
-pub use view2d::View2d;
+pub use view2d::{CanvasBackground, CanvasMode, View2d};
 mod clip;
 mod color_space;
 mod connection_commands;

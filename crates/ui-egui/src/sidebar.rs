@@ -16,15 +16,43 @@ pub(crate) const DISCLOSURE_STROKE: f32 = 1.6;
 const GROUP_ARM_ICONS: f32 = 0.4;
 pub(crate) const LEAF_ARM_ICONS: f32 = 1.4;
 
-/// The title already carries the full accent on light panels. Tint only the selected
-/// navigation row and keep its label, branch and disclosure in the panel's primary ink.
+/// Keep the label, branch and disclosure in the panel's primary ink on a pale selection.
 pub(crate) fn selection_tint(fill: craft_theme::Rgba) -> SelectedTint {
     SelectedTint::new(DataColor::new(rgba_color(fill)))
 }
 
-fn selected_ink(env: &Env) -> craft_theme::Rgba {
+/// All navigation trees follow dropdown rows, including changes to text size and density.
+pub(crate) fn navigation_height(ctx: &egui::Context, env: &Env) -> f32 {
+    StyleCx::of_env(ctx, env).menu_row_height()
+}
+
+pub(crate) fn selected_ink(env: &Env) -> craft_theme::Rgba {
     let text = &env.tokens.color.text;
-    if crate::appearance::accent_dock(env) { text.normal } else { text.on_selected }
+    if crate::appearance::is_porcelain(env) { text.normal } else { text.on_selected }
+}
+
+/// The light theme pairs a pale row with a solid accent mark at the leading edge.
+pub(crate) fn with_tree_selection<R>(ui: &mut Ui, env: &Env, show: impl FnOnce(&mut Ui) -> R) -> R {
+    if !crate::appearance::is_porcelain(env) {
+        return show(ui);
+    }
+
+    with_values(
+        ui,
+        |values| {
+            values.set(selection_tint(crate::appearance::graphite::palette(env).accent.tree_selection));
+        },
+        show,
+    )
+}
+
+pub(crate) fn selection_mark(painter: &egui::Painter, env: &Env, rect: Rect) {
+    let colors = &env.tokens.color;
+    let ink = if crate::appearance::is_porcelain(env) { colors.accent.fill } else { colors.text.on_selected };
+    let row = rect.shrink2(egui::vec2(0.0, env.tokens.space.pad.control));
+    let width = env.tokens.stroke.thin * 3.0;
+    let mark = if env.view().direction().is_rtl() { row.with_min_x(row.right() - width) } else { row.with_max_x(row.left() + width) };
+    painter.rect_filled(mark, 0.0, rgba_color(ink));
 }
 
 /// Keep the shared list's row layout, hit targets, rename editor and focus rings.
@@ -61,7 +89,7 @@ pub(crate) fn tree_with_links<K: Clone + Eq + Hash + Send + Sync + 'static>(
 
     // Selection ink can change independently of the branches
     let mut selected = None;
-    let show = |ui: &mut Ui| {
+    let out = with_tree_selection(ui, &env, |ui| {
         list.tree_leaves(TreeLeaves::Aligned).show_items(ui, rows, &mut |_, cx| {
             // On narrow splits, elide the name before it runs behind the scrollbar
             let item = row(cx.at).label_least(LabelLeast::Short);
@@ -80,18 +108,7 @@ pub(crate) fn tree_with_links<K: Clone + Eq + Hash + Send + Sync + 'static>(
             }
             item
         })
-    };
-    let out = if crate::appearance::accent_dock(&env) {
-        with_values(
-            ui,
-            |values| {
-                values.set(selection_tint(crate::appearance::graphite::palette(&env).accent.tree_selection));
-            },
-            show,
-        )
-    } else {
-        show(ui)
-    };
+    });
 
     if !disclosures.is_empty() {
         ui.ctx().graphics_mut(|layers| {
@@ -148,8 +165,15 @@ fn branches<K: Eq>(ui: &Ui, env: &Env, rows: &dyn ItemSource<K>, shown: &[ShownR
     let rtl = env.view().direction().is_rtl();
     for item in shown {
         let Some(at) = rows.index_of(&item.key) else { continue };
+        if !item.visible_rect.is_positive() {
+            continue;
+        }
+
+        if selected == Some(at) {
+            selection_mark(&ui.painter().with_clip_rect(item.visible_rect), env, item.rect);
+        }
         let depth = rows.depth(at);
-        if depth == 0 || !item.visible_rect.is_positive() {
+        if depth == 0 {
             continue;
         }
 

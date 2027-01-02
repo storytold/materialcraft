@@ -12,10 +12,15 @@ pub(super) enum ColorTarget {
     Point1,
     Point2,
     CameraBackground,
+    ImageBackground,
 }
 
 impl ColorTarget {
-    pub(super) const ALL: [Self; 4] = [Self::Ambient, Self::Point1, Self::Point2, Self::CameraBackground];
+    pub(super) const ALL: [Self; 5] = [Self::Ambient, Self::Point1, Self::Point2, Self::CameraBackground, Self::ImageBackground];
+
+    fn command(self) -> &'static str {
+        if self == Self::ImageBackground { "view.2d" } else { "view.3d" }
+    }
 
     pub(super) fn key(self) -> &'static str {
         match self {
@@ -23,12 +28,17 @@ impl ColorTarget {
             Self::Point1 => "light1",
             Self::Point2 => "light2",
             Self::CameraBackground => "backgroundColor",
+            Self::ImageBackground => "canvas",
         }
     }
 
     pub(super) fn read(self, app: &MaterialCraftApp) -> (bool, Srgba) {
         let view = &app.session.view3d;
         let (enabled, color, alpha) = match self {
+            Self::ImageBackground => {
+                let canvas = app.session.view2d.canvas;
+                (canvas.mode == materialcraft_engine::CanvasMode::Color && canvas.color.is_some(), canvas.color.unwrap_or_default(), canvas.alpha)
+            }
             Self::CameraBackground => (view.background == Background::Color, view.background_color, view.background_alpha),
             Self::Ambient => (view.ambient.enabled, view.ambient.color, view.ambient.alpha),
             Self::Point1 | Self::Point2 => {
@@ -41,18 +51,17 @@ impl ColorTarget {
 
     fn params(self, color: Srgba) -> Value {
         let rgb = color.to_rgb_array().map(srgb_to_linear);
-        if self == Self::CameraBackground {
-            json!({"backgroundColor": rgb, "backgroundAlpha": color.a})
-        } else {
-            json!({self.key(): {"color": rgb, "alpha": color.a}})
+        match self {
+            Self::CameraBackground => json!({"backgroundColor": rgb, "backgroundAlpha": color.a}),
+            _ => json!({self.key(): {"color": rgb, "alpha": color.a}}),
         }
     }
 
     pub(super) fn edits(self, app: &mut MaterialCraftApp, events: EditEvents<Srgba>) {
-        crate::edit_commit::send(app, &events, "view.3d", |c| self.params(*c));
+        crate::edit_commit::send(app, &events, self.command(), |c| self.params(*c));
     }
 
     pub(super) fn set(self, app: &mut MaterialCraftApp, color: Srgba) {
-        app.run("view.3d", self.params(color));
+        app.run(self.command(), self.params(color));
     }
 }

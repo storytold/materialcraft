@@ -7,8 +7,8 @@ use std::sync::Arc;
 use craft_behavior::kurbo::{Point, Size};
 use craft_behavior::{CancelReason, CanvasView, CursorIcon, CursorPriority, PaintedCursor, PixelSize, PressPhase};
 use craft_ui::canvas::{
-    AppPaint, Canvas, CanvasTool, Extent, NavigationOptions, RasterDisplay, ToolAction, ToolContext, ToolHost, ToolHostResponse, ToolPath, ToolPointer,
-    ViewTarget, WheelScheme, canvas_space, tool_pass, with_canvas_space,
+    AppPaint, CanvasTool, Extent, NavigationOptions, RasterDisplay, ToolAction, ToolContext, ToolHost, ToolHostResponse, ToolPath, ToolPointer, ViewTarget,
+    WheelScheme, canvas_space, tool_pass, with_canvas_space,
 };
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::Text;
@@ -26,7 +26,7 @@ use super::image_source::{Backdrop, ImageSource, MIX_ONE};
 use super::shown::Shown;
 use super::shown_image::ShownImage;
 use crate::MaterialCraftApp;
-use crate::data_colors::{ViewportInk, pasteboard};
+use crate::data_colors::{ViewportInk, preview_canvas};
 use crate::i18n::tr;
 use crate::state::ImageCamera;
 
@@ -42,15 +42,27 @@ const MAX_BACKGROUND_BYTES: u64 = 256 << 20;
 /// How far the physical size may stretch the image, so a degenerate size keeps it visible
 const MAX_PHYSICAL_STRETCH: f32 = 100.0;
 
+/// The surround is outside the document, so changing it leaves the raster and its cache key untouched.
+pub(super) fn surround(app: &MaterialCraftApp, env: &Env) -> craft_theme::Rgba {
+    use materialcraft_engine::CanvasMode;
+    let canvas = app.session.view2d.canvas;
+    match canvas.mode {
+        CanvasMode::Match3d => crate::data_colors::preview_surface(env, &app.session.view3d),
+        CanvasMode::Theme => crate::data_colors::theme_background(env),
+        CanvasMode::Color => canvas.color.map_or_else(|| crate::data_colors::theme_background(env), |rgb| craft_theme::Srgba::from_linear_rgb(rgb).to_rgba()),
+    }
+}
+
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown>) {
     // Drop a background that was removed or replaced even when no image or only one channel shows
     if app.view2d.background.as_ref().is_some_and(|(path, _)| app.session.view2d.background.as_ref() != Some(path)) {
         app.view2d.background = None;
     }
 
+    let surface = surround(app, &Env::of(ui));
     let Some(shown) = shown else {
         app.view2d.viewport = Rect::NOTHING;
-        empty(app, ui);
+        empty(app, ui, surface);
         return;
     };
 
@@ -117,7 +129,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let mut hosted: Option<ToolHostResponse> = None;
     let mut raster = None;
 
-    let canvas = Canvas::new(tr("2D view")).document(target).navigation(navigation).pasteboard(pasteboard(ui)).view(Bind::given(given)).show(ui, |ui, body| {
+    let canvas = preview_canvas(tr("2D view"), surface).document(target).navigation(navigation).view(Bind::given(given)).show(ui, |ui, body| {
         // Skip tool input on measuring passes to avoid handling gestures twice
         let pass = tool_pass(&body.env);
         let measuring = pass.is_none();
@@ -220,16 +232,17 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
         }
     }
 
-    size_line(ui, output.response.rect, shown, settings.information, crate::cook::held_preview_status(app));
+    size_line(ui, output.response.rect, shown, settings.information, crate::cook::held_preview_status(app), surface);
 }
 
-/// The view with no image: the dark surround and the hint, and nothing kept of the last image
-fn empty(app: &mut MaterialCraftApp, ui: &mut Ui) {
+/// The view with no image keeps the current surround and a hint.
+fn empty(app: &mut MaterialCraftApp, ui: &mut Ui, surface: craft_theme::Rgba) {
     let text = tr("Double-click a node to show it here");
     let given = CanvasView::new(ui.available_rect_before_wrap(), Point::ZERO, 1.0);
-    Canvas::new(tr("2D view")).pasteboard(pasteboard(ui)).view(Bind::given(given)).show(ui, |ui, body| {
+    preview_canvas(tr("2D view"), surface).view(Bind::given(given)).show(ui, |ui, body| {
         let paint = AppPaint::new(|painter, view: CanvasView| {
-            let ink = ViewportInk::of(&painter.style_cx());
+            let mut ink = ViewportInk::of(&painter.style_cx());
+            ink.text = craft_theme::ensure_contrast(ink.text, surface, 4.5);
             let style = painter.style_cx().tokens.typography.get(craft_theme::TypeRole::Body);
             crate::view_lettering::write(painter, &ink, view.rect.center(), Align2::CENTER_CENTER, text, style, false);
         });
@@ -599,8 +612,6 @@ fn paint_overlays(painter: &ContentPainterCx<'_>, view: &CanvasView, size: [u32;
     let tile = tile(view, size);
     if tiled {
         painter.data_shapes([Shape::rect_stroke(tile, 0.0, Stroke::new(1.0, rgba_color(ink.accent)), StrokeKind::Outside)]);
-    } else {
-        painter.data_shapes([Shape::rect_stroke(tile, 0.0, Stroke::new(1.0, rgba_color(ink.frame)), StrokeKind::Outside)]);
     }
     if let Some(edges) = edges {
         super::uv_overlay::paint(painter, view, edges, size, ink.accent);
@@ -627,7 +638,7 @@ fn sampler_mark(painter: &ContentPainterCx<'_>, center: Pos2) {
 /// The size, kind and bit depth of the image at the bottom-left corner of `rect`, on a dark backing so it reads over
 /// any image, and the rendering status. It senses nothing, so every press
 /// stays the canvas's.
-fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, information: bool, held: Option<&str>) {
+fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, information: bool, held: Option<&str>, surface: craft_theme::Rgba) {
     let kind = if shown.image.is_gray() { tr("Grayscale") } else { "RGBA" };
     let [image_width, image_height] = shown.image.size();
     let [width, height] = shown.size;
@@ -659,7 +670,6 @@ fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, information: bool, held: Op
     let env = Env::of(ui);
     let cx = StyleCx::of_env(ui.ctx(), &env);
     let ink = ViewportInk::of(&cx);
-    let surface = cx.tokens.color.surface.canvas;
     let lettering = craft_theme::ensure_contrast(ink.text, surface, 4.5);
     let size = cx.tokens.typography.get(craft_theme::TypeRole::Caption).size;
     let inset = env.tokens.space.pad.regular;
@@ -690,12 +700,6 @@ fn fraction_under(pointer: Pos2, tile: Rect, tiled: bool) -> Option<[f32; 2]> {
 /// The share of the background image in what shows, in thousandths
 pub(super) fn background_share(view: &View2d) -> u32 {
     (view.background_mix.clamp(0.0, 1.0) * MIX_ONE as f32).round() as u32
-}
-
-/// Selecting the same path again reloads it through the window command
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn pick_background(app: &mut MaterialCraftApp, path: &str) {
-    app.run("view.2d", json!({"background": path}));
 }
 
 /// Decode before changing the session and install only after all command parameters have been accepted.
@@ -808,7 +812,7 @@ mod tests {
             image::RgbaImage::from_pixel(8, 8, image::Rgba([value, 0, 0, 255])).save(&path).unwrap();
             let generation = app.view2d.background_generation;
 
-            pick_background(&mut app, path_str);
+            app.run("view.2d", json!({"background": path_str})).unwrap();
 
             let image = app.view2d.background.as_ref().unwrap().1.as_ref().unwrap();
             assert_eq!(image.to_rgba8_display()[0], value);
@@ -820,7 +824,7 @@ mod tests {
         let previous = app.view2d.background.as_ref().unwrap().1.as_ref().unwrap().clone();
         let generation = app.view2d.background_generation;
         std::fs::write(&path, b"not an image").unwrap();
-        pick_background(&mut app, path_str);
+        assert!(app.run("view.2d", json!({"background": path_str})).is_none());
 
         assert!(Arc::ptr_eq(&previous, app.view2d.background.as_ref().unwrap().1.as_ref().unwrap()));
         assert_eq!(app.view2d.background_generation, generation);
@@ -1049,6 +1053,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_2d_canvas_tracks_only_the_cameras_uniform_color() {
+        let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(|ui, app| show(app, ui, None), app);
+        let color = [43, 116, 189];
+        let linear = color.map(|c| materialcraft_engine::image::srgb_to_linear(f32::from(c) / 255.0));
+        let fill = Color32::from_rgb(color[0], color[1], color[2]);
+        for mode in ["color", "environment", "color", "studio"] {
+            harness.state_mut().run("view.3d", json!({"background":mode, "backgroundColor":linear})).unwrap();
+            harness.run();
+            let uses_color = harness.output().shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r) if r.fill == fill));
+            assert_eq!(uses_color, mode == "color", "camera background {mode}");
+        }
+    }
+
     /// The rect strokes among the shapes, nested shapes included
     fn rect_strokes(shapes: &[egui::epaint::ClippedShape]) -> Vec<(Rect, Stroke)> {
         fn walk(shape: &Shape, found: &mut Vec<(Rect, Stroke)>) {
@@ -1064,7 +1087,7 @@ mod tests {
     }
 
     #[test]
-    fn a_thin_dark_frame_marks_the_edge_of_the_image_and_tiling_swaps_it_for_the_tile_edge() {
+    fn only_repeat_mode_outlines_the_source_tile() {
         use egui_kittest::kittest::Queryable;
 
         const SIDE: u32 = 256;
@@ -1079,8 +1102,9 @@ mod tests {
                 MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
             })
             .build_ui_state(
-                |ui, (app, surround): &mut (MaterialCraftApp, Option<Color32>)| {
-                    *surround = pasteboard(ui).fill().map(|fill| fill.0);
+                |ui, (app, accent): &mut (MaterialCraftApp, Option<Color32>)| {
+                    let env = Env::of(ui);
+                    *accent = Some(rgba_color(ViewportInk::of(&StyleCx::of_env(ui.ctx(), &env)).accent));
                     super::super::show(app, ui);
                 },
                 (app, None),
@@ -1091,17 +1115,20 @@ mod tests {
         let side = harness.state().0.ui.image_camera.zoom as f32 * SIDE as f32;
         let is_image =
             |(rect, _): &(Rect, Stroke)| (rect.width() - side).abs() < 3.0 && (rect.height() - side).abs() < 3.0 && area.contains_rect(rect.shrink(2.0));
-        let surround = harness.state().1.expect("the actual pasteboard fill");
-        let darker = |color: Color32| color.r() < surround.r() && color.g() < surround.g() && color.b() < surround.b();
+        let accent = harness.state().1.expect("the current tile accent");
         let plain = rect_strokes(&harness.output().shapes);
-        let frame = plain.iter().find(|stroke| is_image(stroke)).expect("a stroke around the image");
-        assert!(darker(frame.1.color), "the frame is darker than the pasteboard {surround:?}: {frame:?}");
+        assert!(!plain.iter().any(is_image), "a single image has no outline");
 
         harness.state_mut().0.run("view.2d", json!({"tiled": true})).unwrap();
         harness.run();
 
         let tiled = rect_strokes(&harness.output().shapes);
-        assert!(!tiled.iter().any(|(rect, stroke)| is_image(&(*rect, *stroke)) && darker(stroke.color)), "{tiled:?}");
+        let edges = tiled.iter().filter(|stroke| is_image(stroke)).map(|(_, stroke)| stroke.color).collect::<Vec<_>>();
+        assert_eq!(edges, [accent], "only the original tile gets an accent border");
+
+        harness.state_mut().0.run("view.2d", json!({"tiled": false})).unwrap();
+        harness.run();
+        assert!(!rect_strokes(&harness.output().shapes).iter().any(is_image), "turning off repeat removes the outline");
     }
 
     #[test]

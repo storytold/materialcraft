@@ -75,7 +75,7 @@ pub(crate) fn inspect(session: &Session, document: u64) -> Result<Value> {
         .into_iter()
         .find(|entry| entry.0 == document)
         .ok_or_else(|| bad("package.properties", "The inspected package is no longer open"))?;
-    let (format, updater) = sbs::output_versions(package);
+    let (format, updater) = crate::file_cmds::save_versions(package, path);
 
     Ok(json!({
         "document": document, "name": package.name, "path": path, "modified": modified,

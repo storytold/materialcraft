@@ -1,8 +1,7 @@
 //! Brief messages use the same title, body and action row as longer dialogs.
-use craft_ui::contract::{Bind, Props as _, RowAlign, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Props as _, Show as _};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::Text;
-use craft_ui::layout_components::Row;
 use craft_ui::runtime::env::Env;
 use craft_ui::runtime::focus::Initial;
 use craft_ui::sections::{DialogRole, FooterButton};
@@ -30,34 +29,33 @@ pub(crate) fn alert(ui: &mut Ui, title: &'static str, message: String, buttons: 
     let mut choice = None;
     let opener = ui.ctx().viewport_id();
     let native = (!ui.ctx().embed_viewports()).then(|| ui.ctx().plugin_or_default::<NativeAlert>());
-    let shown = Dialog::prompt(title)
+    let window = Dialog::prompt(title)
+        .resizable(true)
         .id_salt(title)
         .description(message.clone())
         .initial_focus(Initial::Default)
         .opened(Bind::bound(&mut open))
         .footer(|ui, cx| {
-            super::actions::inset(ui, cx.dialog().rect, |ui| {
-                Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
-                    choice = super::actions::button_group(ui, &actions, true).map(FooterButton::role);
-                });
+            super::actions::prompt(ui, cx.dialog().rect, |ui| {
+                choice = super::actions::trailing(ui, &actions, true).map(FooterButton::role);
             });
 
             if choice.is_some() {
                 cx.request_close();
             }
-        })
-        .show(ui, |ui, cx| {
-            let viewport = ui.ctx().viewport_id();
-            if viewport != opener
-                && let Some(native) = &native
-            {
-                native.lock().0 = Some((viewport, cx.resolved.id));
-            }
-
-            super::body().show(ui, |ui, _| {
-                Text::new(message.clone()).show(ui);
-            });
         });
+    let shown = super::Window::Alert.show(ui, window, |ui, cx| {
+        let viewport = ui.ctx().viewport_id();
+        if viewport != opener
+            && let Some(native) = &native
+        {
+            native.lock().0 = Some((viewport, cx.resolved.id));
+        }
+
+        super::form(ui, |ui| {
+            Text::new(message.clone()).show(ui);
+        });
+    });
 
     mark_alert(ui, shown.output.response.id);
     choice.or_else(|| (!open || shown.output.closed.is_some()).then_some(DialogRole::Cancel))

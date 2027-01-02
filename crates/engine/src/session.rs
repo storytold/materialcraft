@@ -249,6 +249,9 @@ impl Session {
             }
             self.modified = true;
         }
+
+        // Compare the pre-download snapshots before recording a first save
+        crate::linked_files::record_saved_version(&mut self.pkg);
     }
 
     /// Records that the library or the linked sources the entries resolve against were replaced.

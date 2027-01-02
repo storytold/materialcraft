@@ -23,7 +23,7 @@ pub fn write_material_with_resource_limit(package: &Package, entry: usize, maxim
         })?;
     }
 
-    let files = ProjectFiles::build(&snapshot, craft_mcmat::SOURCE_ENTRY, false)?;
+    let files = ProjectFiles::material_source(&snapshot)?;
     let resources = files.files.iter().filter(|(name, _)| **name != files.entry).map(|(name, bytes)| (name.as_str(), bytes.as_slice()));
     craft_mcmat::write(files.xml()?, resources).map_err(|err| FormatError::BadPackage(err.to_string()))
 }

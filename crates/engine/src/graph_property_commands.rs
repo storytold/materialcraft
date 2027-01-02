@@ -180,6 +180,7 @@ pub(crate) fn external_icon_paths(session: &Session, document: u64, detached: im
 
     let open = session.open_packages();
     let path = open.iter().find(|entry| entry.0 == document).and_then(|entry| entry.2);
+
     // Live documents supersede their linked snapshots
     let documents = open.iter().filter(|entry| entry.0 != document).map(|entry| entry.1);
     let sources =

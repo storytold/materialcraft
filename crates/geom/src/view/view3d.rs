@@ -42,7 +42,7 @@ pub struct View3d {
     /// Camera lens, in millimeters on a 36 x 24 mm frame
     pub focal_length: f32,
     pub projection: Projection,
-    /// What shows behind the mesh: the studio backdrop of a new view, one color or the environment
+    /// What shows behind the mesh in the editor: the theme background, one color or the environment
     pub background: Background,
     /// Linear RGB of the uniform background
     pub background_color: [f32; 3],

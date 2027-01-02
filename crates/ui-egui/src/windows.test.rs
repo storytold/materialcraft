@@ -62,6 +62,31 @@ mod open_guard_tests {
     }
 
     #[test]
+    fn finder_open_releases_the_minimized_home_window() {
+        let folder = tempfile::tempdir().unwrap();
+        let package = saved_package(folder.path());
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.ui.windows.home = true;
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+            app
+        });
+        harness.run_steps(6);
+        harness.get_by_role_and_label(Role::Dialog, "Home").get_by_role_and_label(Role::Button, "Minimize").click();
+        harness.run_steps(4);
+        assert!(harness.query_by_role_and_label(Role::Button, "Open Package...").is_none());
+
+        let ctx = harness.ctx.clone();
+        crate::windows::os_request(harness.state_mut(), &ctx, craft_platform::open::Intake::Open(vec![package]));
+        harness.run_steps(4);
+        assert!(!harness.state().ui.windows.home);
+        harness.state_mut().ui.windows.home = true;
+        harness.run_steps(6);
+
+        assert!(harness.query_by_role_and_label(Role::Button, "Open Package...").is_some());
+    }
+
+    #[test]
     fn finder_refuses_a_directory_without_leaving_home_and_opens_the_next_file() {
         let folder = tempfile::tempdir().unwrap();
         let directory = folder.path().join("First.mcraft");

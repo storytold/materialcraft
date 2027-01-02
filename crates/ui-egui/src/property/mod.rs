@@ -16,7 +16,7 @@ mod input;
 mod instance;
 pub(crate) use input::{button_choices, install_button_choices};
 #[cfg(test)]
-mod layout_tests;
+pub(crate) mod layout_tests;
 #[cfg(test)]
 mod navigation_pin_tests;
 mod node;
@@ -36,7 +36,6 @@ mod pinned_properties;
 pub(crate) mod portal;
 mod resource;
 mod section;
-mod selection;
 mod transform_action;
 
 pub(crate) use breadcrumb_properties::pattern_graph;
@@ -161,16 +160,47 @@ pub fn title(app: &MaterialCraftApp) -> String {
 /// `salt` tells one target's controls from another's.
 pub(crate) fn inspect(app: &mut MaterialCraftApp, ui: &mut Ui, salt: impl egui::AsIdSalt, mut body: impl FnMut(&mut MaterialCraftApp, &mut Ui)) {
     let title = title(app);
+    let dragging = ui.input(|input| input.pointer.primary_down()) && !ui.ctx().will_discard();
     let _ =
         Panel::new(title).surface(craft_ui::style::SurfaceKind::Chrome).pad(craft_ui::contract::Pad::None).labels(LabelScheme::Inspector).id_salt(salt).show(
             ui,
             |ui, panel| {
+                // Resolve the scroll request before painting fields, which skip discarded passes
+                if dragging && app.property_reveal.is_none() && !craft_ui::runtime::measure::active(ui.ctx()) {
+                    repaint_thumb_drag(ui.ctx(), panel.resolved.id);
+                }
+
                 body(app, ui);
-                if let Some(editor) = app.property_reveal.take() {
+                if !craft_ui::runtime::measure::active(ui.ctx())
+                    && let Some(editor) = app.property_reveal.take()
+                {
                     panel.reveal_widget(&editor);
                 }
             },
         );
+}
+
+/// Craft queues the thumb's offset for the next pass. Let the next paint consume it
+/// instead of laying out the entire workspace twice on every pointer move.
+fn repaint_thumb_drag(ctx: &egui::Context, owner: egui::Id) {
+    let thumb = craft_behavior::PartKey::new("body_scroll_y").at(craft_ui::contract::THUMB);
+    if craft_ui::runtime::pointer::pressed_part(ctx, owner) != Some(thumb) {
+        return;
+    }
+
+    // Craft exposes this request only by reason. Leave edits and layout changes synchronous
+    let deferred = ctx.output_mut(|output| {
+        let [cause] = output.request_discard_reasons.as_slice() else { return false };
+        if cause.reason != "craft_ui: an update is held for the next pass" {
+            return false;
+        }
+
+        output.request_discard_reasons.pop();
+        true
+    });
+    if deferred {
+        ctx.request_repaint();
+    }
 }
 
 /// Inspectors without section headers still use the same field insets as expanded sections.
@@ -283,19 +313,6 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some(id) = crate::graph::node_selection::inspected(&app.session.selection, app.graph.inspected_node)
         && app.session.graph().is_ok_and(|graph| graph.node(id).is_ok())
     {
-        if app.session.selection.len() > 1
-            && let Ok(snapshot) = app.session.graph().cloned()
-            && let Ok(node) = snapshot.node(id)
-        {
-            let target = materialcraft_engine::GraphTarget::active(&app.session);
-            let salt = (target, id, app.session.selection.clone());
-            inspect(app, ui, salt, |app, ui| {
-                selection::show(app, ui, &snapshot, node);
-                node::show(app, ui, node);
-            });
-            return;
-        }
-
         let result = app.session.cooked.nodes.get(&id);
         let view = NodeInspector {
             document: app.session.document_id,

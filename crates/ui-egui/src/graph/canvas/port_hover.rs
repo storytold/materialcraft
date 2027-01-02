@@ -84,7 +84,7 @@ impl PortHover {
         let mark = material.get(row).map_or_else(InputMark::default, |node| node.input_mark(index));
         let dot = kind.shape() == NodeShape::Dot;
         let label = if dot { String::new() } else { kind.port_name(index) };
-        let text_size = title_size(&cx, zoom, !material.is_empty()) * zoom;
+        let text_size = title_size(&cx, zoom) * zoom;
         let label = PortLabel {
             center: pos,
             label_y: pos.y,
@@ -101,16 +101,16 @@ impl PortHover {
 
     /// The card and the hovered socket share label metrics and position. Only the active
     /// socket gets a plate and its contrasting ink. Neither form takes pointer input.
-    pub(crate) fn card(&mut self, view: &CanvasView, rect: Rect, kind: &dyn NodeKind<()>, cx: &StyleCx<'_>, material: bool) {
+    pub(crate) fn card(&mut self, view: &CanvasView, rect: Rect, kind: &dyn NodeKind<()>, cx: &StyleCx<'_>) {
         if kind.shape() == NodeShape::Dot {
             return;
         }
 
         let zoom = view.zoom as f32;
         let radius = port_radius(cx) * zoom;
-        let text_size = title_size(cx, zoom, material) * zoom;
+        let text_size = title_size(cx, zoom) * zoom;
 
-        // Names need clearance even after the header reaches its minimum size
+        // Spread tightly packed labels in graph units so their spacing follows the sockets
         let middle = super::to_screen(view, rect.center()).y;
         let mut pitch = [f32::INFINITY; 2];
         let mut last = [None; 2];
@@ -125,7 +125,8 @@ impl PortHover {
                 pitch[side] = pitch[side].min((y - previous).abs());
             }
         }
-        let spacing = pitch.map(|gap| ((text_size * 1.5 + cx.tokens.stroke.thin) / gap.max(f32::EPSILON)).max(1.0));
+        const LABEL_PITCH_IN_EM: f32 = 1.5;
+        let spacing = pitch.map(|gap| ((text_size * LABEL_PITCH_IN_EM + cx.tokens.stroke.thin * zoom) / gap.max(f32::EPSILON)).max(1.0));
         self.others = (0..kind.port_count())
             .filter_map(|index| {
                 let center = super::to_screen(view, rect.min + kind.port_offset(index, rect.size()));
@@ -159,16 +160,18 @@ impl PortHover {
 
     pub(crate) fn paint(self, ui: &Ui, canvas: Rect) {
         // Read the actual wire drag after the graph has handled the press. Exports have no hover view
-        let drag = self.zoom.filter(|_| ui.input(|input| input.pointer.primary_down())).and_then(|zoom| {
-            let (wire, at) = craft_ui::runtime::drag::dragging::<WireDrag>(ui.ctx())?;
-            canvas.contains(at).then_some((wire, at, zoom))
-        });
+        let Some(zoom) = self.zoom else { return };
+        let drag = ui
+            .input(|input| input.pointer.primary_down())
+            .then(|| craft_ui::runtime::drag::dragging::<WireDrag>(ui.ctx()))
+            .flatten()
+            .filter(|(_, at)| canvas.contains(*at));
         if self.direct.is_none() && self.others.is_empty() && drag.is_none() {
             return;
         }
 
-        // Bring one clipped layer above all the graph's card, annotation and wire layers.
-        // Reuse it for all labels and draw the directly hovered pin last.
+        // Bring one clipped layer above all the graph's card, annotation and wire layers
+        // Reuse it for all labels and draw the directly hovered pin last
         let layer = egui::LayerId::new(ui.layer_id().order, ui.scope_id().with("hovered-port"));
         ui.ctx().set_sublayer(ui.layer_id(), layer);
         ui.ctx().move_to_top(layer);
@@ -176,10 +179,10 @@ impl PortHover {
         let env = Env::of(ui);
         let cx = StyleCx::of_env(ui.ctx(), &env);
         for label in self.others {
-            label.paint(&painter, &cx);
+            label.paint(&painter, &cx, zoom);
         }
 
-        if let Some((wire, at, zoom)) = drag {
+        if let Some((wire, at)) = drag {
             let snapped = self.direct.as_ref().is_some_and(|(row, _, active)| {
                 wire.from.node.0 as usize != *row
                     && active.direct_port.is_some_and(|direction| direction == PortDirection::Any || direction != wire.from_direction)
@@ -193,13 +196,13 @@ impl PortHover {
             }
         }
         if let Some((_, _, active)) = self.direct {
-            active.paint(&painter, &cx);
+            active.paint(&painter, &cx, zoom);
         }
     }
 }
 
 impl PortLabel {
-    fn paint(self, painter: &Painter, cx: &StyleCx<'_>) {
+    fn paint(self, painter: &Painter, cx: &StyleCx<'_>, zoom: f32) {
         let colors = NodeColors::for_ports(cx);
         let fill = rgba_color(colors.hover_outline());
         let ink = if self.direct_port.is_some() { cx.ink_on(DataColor::new(fill)).egui() } else { rgba_color(cx.tokens.color.text.muted) };
@@ -212,7 +215,7 @@ impl PortLabel {
             let font = FontId::new(self.text_size, FontFamily::Name(craft_ui::fonts::SEMIBOLD.into()));
             let galley = painter.layout_no_wrap(self.label, font, ink);
             let size = galley.size();
-            let pad = vec2(radius, cx.tokens.stroke.thin);
+            let pad = vec2(radius, cx.tokens.stroke.thin * zoom);
             let gap = vec2(radius * 2.0, radius * 1.5);
             let offset = gap + size * 0.5;
             let center = egui::pos2(self.center.x, self.label_y)

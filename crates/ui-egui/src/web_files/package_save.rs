@@ -1,13 +1,11 @@
 #[cfg(any(target_arch = "wasm32", test))]
-use craft_behavior::{ColumnWidth, Proposal};
+use crate::appearance::dialog;
 #[cfg(any(target_arch = "wasm32", test))]
 use craft_ui::choice::{Radio, RadioGroup};
 #[cfg(any(target_arch = "wasm32", test))]
 use craft_ui::contract::{Bind, Gap, Props as _, Show as _, ShowContainer as _, Sizing};
 #[cfg(any(target_arch = "wasm32", test))]
-use craft_ui::form::Field;
-#[cfg(any(target_arch = "wasm32", test))]
-use craft_ui::layout_components::{Grid, Row, Stack};
+use craft_ui::layout_components::Stack;
 #[cfg(any(target_arch = "wasm32", test))]
 use craft_ui::patterns::form_dialogs::FormDialog;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -18,10 +16,11 @@ use craft_ui::text::TextField;
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
 
-/// A browser save request retains its package while other documents are opened or closed
+/// A browser save request follows the same package across tab switches.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PackageSave {
     document: u64,
+    generation: u64,
     name: String,
     archive: bool,
     copy: bool,
@@ -43,8 +42,10 @@ impl PackageSave {
             return;
         }
 
-        app.ui.windows.package_save =
-            Some(Self { document: app.session.document_id, name: app.session.pkg.name.clone(), archive: true, copy, before_action: false });
+        let document = app.session.document_id;
+        let Some(generation) = app.session.document_generation(document) else { return };
+
+        app.ui.windows.package_save = Some(Self { document, generation, name: app.session.pkg.name.clone(), archive: true, copy, before_action: false });
     }
 
     #[cfg(any(target_arch = "wasm32", test))]
@@ -75,43 +76,33 @@ impl PackageSave {
         let Some(request) = &app.ui.windows.package_save else { return };
 
         let mut form = SaveForm { name: request.name.clone(), archive: request.archive };
-        let dark = crate::appearance::is_graphite(&Env::of(ui));
+        let graphite = crate::appearance::is_graphite(&Env::of(ui));
         let mut open = true;
         let dialog = FormDialog::new(crate::i18n::dialog_title("Save Package", "Save package"), Bind::bound(&mut form))
             .opened(Bind::bound(&mut open))
             .ok_label(tr("Download"))
-            .accent_ok(dark)
+            .accent_ok(graphite)
             .opens_on_field(true);
         let shown = crate::appearance::dialog::show_form(
+            crate::appearance::dialog::Window::SavePackage,
             ui,
             dialog,
             |dialog| dialog.id_salt("save-package"),
             Some(tr("Download").into()),
             None,
             |ui, form| {
-                crate::appearance::dialog::form(ui, |ui| {
-                    crate::appearance::dialog::field_group(ui, tr("Package")).show(ui, |ui, _| {
-                        Field::new(tr("Name")).show(ui, |ui, _| {
-                            if dark {
-                                // Align the input with the format text, leaving room for the radio mark
-                                let mark = Radio::new(false).measure_in(ui, Proposal::Ideal).x;
-                                Grid::of_columns(vec![ColumnWidth::Fixed(mark), ColumnWidth::fill(1.0)]).fill_width().gap(Gap::Inline).show(ui, |ui, _| {
-                                    Row::new().show(ui, |_, _| {});
-                                    let _ = TextField::new(tr("Name"), Bind::bound(&mut form.name)).sizing(Sizing::FillWidth).show(ui);
-                                });
-                            } else {
-                                let _ = TextField::new(tr("Name"), Bind::bound(&mut form.name)).sizing(Sizing::FillWidth).show(ui);
-                            }
-                        });
-                        Field::new(tr("Format")).show(ui, |ui, _| {
-                            RadioGroup::new(tr("Format"), Bind::bound(&mut form.archive)).show(ui, |ui, _| {
-                                Stack::new().show(ui, |ui, _| {
-                                    Radio::new(true).label(tr("MaterialCraft Project (*.mcraft)")).show(ui);
-                                    Radio::new(false)
-                                        .label(tr("SBS XML Package (*.sbs)"))
-                                        .detail(tr("Downloads the SBS and resources together in a ZIP."))
-                                        .show(ui);
-                                });
+                dialog::form(ui, |ui| {
+                    dialog::named_field(ui, tr("Name"), |ui| {
+                        TextField::new(tr("Name"), Bind::bound(&mut form.name)).sizing(Sizing::FillWidth).show(ui);
+                    });
+                    dialog::named_field(ui, tr("Format"), |ui| {
+                        RadioGroup::new(tr("Format"), Bind::bound(&mut form.archive)).show(ui, |ui, _| {
+                            Stack::new().gap(Gap::Tight).show(ui, |ui, _| {
+                                Radio::new(true).label(tr("MaterialCraft Project (*.mcraft)")).show(ui);
+                                Radio::new(false)
+                                    .label(tr("SBS XML Package (*.sbs)"))
+                                    .detail(tr("Downloads the SBS and resources together in a ZIP."))
+                                    .show(ui);
                             });
                         });
                     });
@@ -134,7 +125,10 @@ impl PackageSave {
     fn finish(app: &mut MaterialCraftApp, accept: bool) {
         let Some(request) = app.ui.windows.package_save.take() else { return };
 
-        if accept && app.run("package.activate", serde_json::json!({"document": request.document})).is_some() {
+        if accept
+            && crate::native_dialogs::save_target_current(app, request.document, request.generation)
+            && app.run("package.activate", serde_json::json!({"document": request.document})).is_some()
+        {
             let extension = if request.archive { "mcraft" } else { "sbs" };
             let path = format!("{}.{extension}", materialcraft_engine::formats::safe_file_name(&request.name));
             Self::download(app, &path, request.copy, request.before_action);
@@ -148,6 +142,16 @@ impl PackageSave {
     fn download(app: &mut MaterialCraftApp, path: &str, copy: bool, before_action: bool) {
         // Text still held in a graph or folder field belongs in the bytes
         crate::edit_commit::flush_pending_text(app);
+
+        let document = app.session.document_id;
+        let Some(generation) = app.session.document_generation(document) else {
+            if before_action {
+                crate::unsaved::finish_save_dialog(app, false);
+            }
+
+            return;
+        };
+
         let archive = materialcraft_engine::file_cmds::is_mcraft(path);
         let name = if archive { path.to_string() } else { format!("{}_sbs.zip", path.strip_suffix(".sbs").unwrap_or(path)) };
         let bytes = materialcraft_engine::file_cmds::save_files_at(&app.session, path)
@@ -165,17 +169,20 @@ impl PackageSave {
             // Release the held action if another dialog prevents the save
             Ok(_) if before_action && crate::native_dialogs::pending(app) => crate::unsaved::finish_save_dialog(app, false),
             Ok(bytes) => {
-                // A drag continued while the download waits needs its own undo entry.
+                // A drag continued while the download waits needs its own undo entry
                 if !copy {
                     app.session.finish_edit();
                 }
+
                 let then = crate::native_dialogs::Then::DownloadPackage {
-                    document: app.session.document_id,
+                    document,
+                    generation,
                     copy,
                     before_action,
                     path: path.to_string(),
                     saved: Box::new(app.session.pkg.clone()),
                 };
+
                 crate::native_dialogs::save(app, craft_host::PickRequest::save("document").file_name(name), bytes, then);
             }
         }

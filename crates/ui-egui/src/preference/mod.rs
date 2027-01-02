@@ -11,6 +11,7 @@ mod general_page;
 mod general_slider;
 mod gesture_rows;
 mod graph_page;
+mod history;
 mod library_page;
 mod preferences_page;
 mod preferences_state;
@@ -45,10 +46,10 @@ use crate::toolbar::dropdown::Picker as _;
 
 /// The Preferences window, shown on every pass while `ui.windows.preferences` is set: staged mode, where `apply`
 /// writes `ui.prefs` and `ui.shortcut_overrides`. The draft is made when the window opens and dropped when it closes.
-// The integration tests drive the window through this function with the component harness.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if app.ui.preferences.draft.is_none() {
         app.ui.preferences.draft = Some(Draft::of(&app.ui.prefs, &app.ui.shortcut_overrides));
+        app.ui.preferences.start_history = true;
     }
 
     // The window's state is out of `app` for the call, so its binding and the model's `&mut app` do not overlap
@@ -119,17 +120,17 @@ impl PreferencesModel for PrefsDraft<'_> {
             graph_page::page(prefs),
             view3d_page::page(),
             library_page::page(prefs),
-            shortcuts_page::page(),
+            shortcuts_page::page().resettable(self.app.ui.preferences.shortcut_tab.resettable()),
         ]
         .into_iter();
         #[cfg(not(target_arch = "wasm32"))]
-        let pages = pages.chain(self.app.agents.as_ref().map(|agents| agents.page(&self.inputs.agents)));
+        let pages = pages.chain(self.app.agents.as_ref().map(|agents| agents.page(&self.inputs.agents).resettable(false)));
 
-        // The window keeps Reset Section in its footer alongside the other actions
-        pages.map(|page| page.resettable(false)).collect()
+        pages.collect()
     }
 
     fn set(&mut self, key: &str, value: PrefValue) {
+        self.app.ui.preferences.pending_edit = true;
         let prefs = &mut self.draft_mut().prefs;
         match page_of(key) {
             preferences_page::GENERAL => general_page::set(prefs, key, value),
@@ -142,7 +143,7 @@ impl PreferencesModel for PrefsDraft<'_> {
     }
 
     fn custom_row(&mut self, ui: &mut Ui, key: &str) -> bool {
-        match page_of(key) {
+        let changed = match page_of(key) {
             preferences_page::GENERAL => general_page::custom_row(self, ui, key),
             preferences_page::PROJECTS => projects_page::custom_row(&mut self.draft_mut().prefs, ui, key),
             preferences_page::GRAPH => graph_page::custom_row(&mut self.draft_mut().prefs, ui, key),
@@ -152,7 +153,9 @@ impl PreferencesModel for PrefsDraft<'_> {
             #[cfg(not(target_arch = "wasm32"))]
             crate::agents::PAGE => self.app.agents.as_mut().is_some_and(|agents| agents.row(ui, key, &self.inputs.agents)),
             _ => false,
-        }
+        };
+        self.app.ui.preferences.pending_edit |= changed;
+        changed
     }
 
     // All pages use the shared group layout, including pages with custom controls
@@ -161,10 +164,12 @@ impl PreferencesModel for PrefsDraft<'_> {
     }
 
     fn reset_page(&mut self, page: &str) {
+        self.app.ui.preferences.pending_edit = true;
         if page == preferences_page::SHORTCUTS {
             shortcuts_page::reset(&mut self.app.ui.preferences, craft_ui::runtime::windows::os_of(&self.ctx));
             return;
         }
+
         let defaults = Prefs::default();
         let draft = self.draft_mut();
         match page {
@@ -200,6 +205,7 @@ impl PreferencesDraft for PrefsDraft<'_> {
         // `apply_prefs` bounds some values; the draft starts again from what was committed, so Apply disables itself
         let ui = &mut self.app.ui;
         ui.preferences.draft = Some(Draft::of(&ui.prefs, &ui.shortcut_overrides));
+        ui.preferences.applied = true;
 
         // A failed agent-settings save keeps its edits on the AI Agents page and the window open with the message
         apply_agent_settings(self.app)

@@ -518,6 +518,23 @@ fn a_held_close_waits_for_the_save_dialog() {
 }
 
 #[test]
+fn save_as_does_not_overwrite_a_file_with_a_replacement_package() {
+    let (mut app, files) = scripted();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("original.mcraft");
+    std::fs::write(&path, b"previous contents").unwrap();
+    assert!(crate::windows::file_action(&mut app, "file.saveAs"));
+    app.run("file.newAtomicSample", json!({})).unwrap();
+
+    assert!(files.answer(saved(&path)).is_some());
+    poll(&mut app);
+
+    assert!(std::fs::read(&path).unwrap() == b"previous contents");
+    assert!(app.session.path.is_none());
+    assert!(!app.toasts.is_empty());
+}
+
+#[test]
 fn a_saved_package_goes_to_the_document_that_asked() {
     let mut app = app();
     let first = app.session.document_id;

@@ -11,15 +11,19 @@ mod panel_title_action;
 mod panel_title_target;
 pub(crate) mod title_actions;
 pub(crate) mod title_controls;
+mod wayland;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "docking/wayland.test.rs"]
+mod wayland_tests;
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use craft_behavior::Axis as SplitAxis;
 use craft_behavior::dock::{Action, DockPlacement, DockSide, Layout, Location, Node, PanelState, Permissions, SplitSize};
 use craft_host::target::WindowKind;
 use craft_tracked::Tracked;
 use craft_ui::contract::{Bind, BodyCx, ShowContainer as _, SizeLimits, ThemeScope};
-use craft_ui::docking::{DockConfig, DockPanels, DockSource, GroupAt, HeaderPlace, PanelSpec, PanelSpecs, SourceKind};
+use craft_ui::docking::{DockConfig, DockPanels, DockSource, GroupAt, HeaderPlace, HidePanels, PanelKey, PanelSpec, PanelSpecs, SourceKind};
 use craft_ui::layout_components::Stack;
 use craft_ui::patterns::dock::DockArea;
 use craft_ui::tabs::PanelTabLook;
@@ -207,6 +211,8 @@ pub struct Dock {
     graph_views: Vec<(usize, egui::LayerId, bool)>,
     /// In native child windows a header decorates the tab bounds reported by the previous window pass.
     group_tabs: Vec<DockSource<Panel>>,
+    /// Panels still drawn by the dock area when the compositor moves the floating windows.
+    root_panels: Option<Tracked<BTreeSet<PanelKey>>>,
     /// A panel to bring in front of the other floating windows on the next pass.
     raise: Option<Panel>,
     /// A panel whose group takes key focus and shows its tab on the next pass.
@@ -257,6 +263,7 @@ impl Default for Dock {
             bodies: Vec::new(),
             graph_views: Vec::new(),
             group_tabs: Vec::new(),
+            root_panels: None,
             raise: None,
             focus: None,
             specs: Tracked::default(),
@@ -625,6 +632,8 @@ fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope, pa
     dock.bodies.clear();
     dock.graph_views.clear();
     let (focus, raise) = (app.ui.dock.focus.take(), app.ui.dock.raise.take());
+    let mut root_panels = app.ui.dock.root_panels.take();
+    wayland::partition(ui, &config, &shown, &mut root_panels);
     let specs = std::mem::take(&mut app.ui.dock.specs);
     let docked_graphs = crate::graph::view_tabs::tabs(app)
         .into_iter()
@@ -637,6 +646,9 @@ fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope, pa
     ui.visuals_mut().panel_fill = panel_fill;
     let mut panels = Panels { app: &mut *app, body_theme, panel_fill, docked_graphs, caption: None, grouped: Vec::new() };
     let mut area = DockArea::new(tr("Panels"), Bind::given(Arc::clone(&shown)), &specs, &mut panels, config);
+    if let Some(keep) = &root_panels {
+        area = area.hide(HidePanels::Except(keep));
+    }
     if let Some(panel) = focus {
         area = area.focus(panel);
     }
@@ -648,6 +660,10 @@ fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope, pa
     let output = area.show(ui);
     panels.paint_group_titles(ui, &output.sources);
     round_docks(ui, &panels.app.ui.dock);
+    if root_panels.is_some() {
+        panels.show_wayland_windows(ui, &shown, &specs, focus, raise);
+    }
+    panels.app.ui.dock.root_panels = root_panels;
     panels.app.ui.dock.group_tabs = output.sources.into_iter().filter(|s| matches!(s.kind, SourceKind::Tab(_))).collect();
     app.ui.dock.specs = specs;
     if let Some(error) = &output.error {
@@ -660,6 +676,24 @@ fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope, pa
 
     for action in output.requested {
         app.ui.dock.apply(action);
+    }
+
+    // The empty part of a title drags the group. Like its tab, it can be torn out of the window
+    if app.control.is_none()
+        && !ui.ctx().embed_viewports()
+        && let Some(drop) = craft_ui::runtime::drag::ended_with::<craft_ui::docking::GroupDrag<Panel>>(ui.ctx(), ui.layer_id())
+        && drop.op.is_none()
+        && !ui.ctx().content_rect().contains(drop.at)
+        && let craft_ui::docking::DragUnit::Group(panel) = drop.payload.unit
+        && permissions(&panel).floatable
+        && app.ui.dock.workspace.layout().location(&panel).is_ok_and(|location| location.floating.is_none())
+        && let Some(space) = &output.float_space
+    {
+        let rtl = craft_ui::runtime::env::Env::of(ui).direction.is_rtl();
+
+        // A panel has its own frame. Use its float size, as a drag on the tab text does
+        let unit = craft_ui::docking::DragUnit::Panel(panel);
+        app.ui.dock.apply(craft_ui::docking::float_drop(&unit, space, drop.at, None, None, rtl).action);
     }
 
     // Release the toolbar toggle when the dock or window manager closes its panel
@@ -675,7 +709,8 @@ fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope, pa
 fn round_docks(ui: &Ui, dock: &Dock) {
     let env = craft_ui::runtime::env::Env::of(ui);
     let radius = env.tokens.shape.radius.panel;
-    if radius <= 0.0 {
+    let outlined = crate::appearance::is_porcelain(&env);
+    if radius <= 0.0 && !outlined {
         return;
     }
 
@@ -689,8 +724,21 @@ fn round_docks(ui: &Ui, dock: &Dock) {
         let rect = body.with_min_y(body.top() - env.tokens.size.panel_header);
         let rect = title_controls::pixel_rect(ui, layer, rect);
         let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_stroke(rect, radius, egui::Stroke::new(radius, color), egui::StrokeKind::Outside);
+        if radius > 0.0 {
+            painter.rect_stroke(rect, radius, egui::Stroke::new(radius, color), egui::StrokeKind::Outside);
+        }
+        if outlined {
+            let edge = egui::Stroke::new(env.tokens.stroke.thin, crate::appearance::panel_divider(&env));
+            painter.rect_stroke(rect, radius, edge, egui::StrokeKind::Inside);
+        }
     }
+}
+
+/// The enclosing window includes the resize band above the dock's move grip.
+/// An embedded dock owns an egui area, while a native dock owns its viewport.
+fn floating_frame(ui: &Ui) -> Option<egui::Rect> {
+    let area = ui.stack().iter().find(|scope| scope.is_area_ui()).map(|scope| scope.max_rect);
+    area.or_else(|| (ui.ctx().viewport_id() != egui::ViewportId::ROOT).then(|| ui.ctx().content_rect()))
 }
 
 /// The panels' bodies for the dock area.
@@ -724,26 +772,31 @@ impl DockPanels<Panel> for Panels<'_> {
         self.caption = None;
         if panels != [Panel::Graph] || self.docked_graphs.len() < 2 {
             if let ([panel], GroupAt::Show(rect)) = (panels, at) {
-                let sizes = craft_ui::docking::DockSizes::of_scope(ui);
-                let h = sizes.strip;
+                let env = craft_ui::runtime::env::Env::of(ui);
                 let dock = &self.app.ui.dock;
                 let shown = dock.maximized.as_ref().map_or(&dock.workspace, |(_, layout)| layout);
 
-                // Only a lone floating panel shares its caption with the drag grip
+                // A single floating panel shares its dock title with the drag grip
                 if shown.layout().floating.iter().any(|window| {
                     !window.column.iconic && matches!(window.column.groups.as_slice(), [group] if !group.minimized && group.panels.as_slice() == [*panel])
-                }) {
-                    let top = rect.top() - sizes.title_row;
-                    let title = egui::Rect::from_min_size(egui::pos2(rect.left(), top), vec2(rect.width(), h));
+                }) && let Some(frame) = floating_frame(ui)
+                {
+                    let title = frame.with_max_y((frame.top() + env.tokens.size.panel_header).min(rect.bottom()));
+                    let mut painter = ui.painter().clone();
+                    painter.set_clip_rect(frame);
+                    painter.rect_filled(frame, 0.0, self.panel_fill);
                     self.caption = Some((*panel, title));
-                    let body = rect.with_min_y(title.bottom().max(rect.top()));
+
+                    // The window's resize handles win presses over controls at the edges
+                    let inner = frame.shrink(craft_ui::contract::grip_band(&env.tokens));
+                    let body = rect.intersect(inner).with_min_y(title.bottom().max(rect.top()));
                     let mut view = ui.new_child(egui::UiBuilder::new().id_salt("floating body").max_rect(body));
                     view.shrink_clip_rect(body);
                     self.body(panel, &mut view, cx);
                     return Some(rect.height());
                 }
 
-                self.caption = Some((*panel, egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), (rect.top() + h).min(rect.bottom())))));
+                self.caption = Some((*panel, rect.with_max_y((rect.top() + env.tokens.size.panel_header).min(rect.bottom()))));
             }
 
             return None;
@@ -820,7 +873,8 @@ impl DockPanels<Panel> for Panels<'_> {
         }
 
         // A floating window inherits the title rail's fill, exposed through transparent lists
-        if title_actions::is_floating(app, title_actions::PanelTitleTarget::Panel(*panel)) {
+        let floating = title_actions::is_floating(app, title_actions::PanelTitleTarget::Panel(*panel));
+        if floating {
             ui.visuals_mut().panel_fill = self.panel_fill;
             ui.painter().rect_filled(ui.max_rect(), 0.0, self.panel_fill);
         }
@@ -846,6 +900,13 @@ impl DockPanels<Panel> for Panels<'_> {
                 Panel::Console => crate::windows::console(app, ui),
             }
         });
+
+        if floating && let Some(frame) = floating_frame(ui) {
+            let frame = title_controls::pixel_rect(ui, ui.layer_id(), frame);
+            let mut painter = ui.painter().clone();
+            painter.set_clip_rect(frame);
+            painter.rect_stroke(frame, 0.0, title_controls::window_edge(ui), egui::StrokeKind::Inside);
+        }
     }
 }
 
@@ -952,7 +1013,49 @@ mod tests {
 
         let title = h.get_by_label(tr("Graph tabs")).rect();
         let body = h.state().ui.dock.body_rect(Panel::Graph).unwrap();
+        let header = craft_ui::runtime::env::Env::of_root(&h.ctx).tokens.size.panel_header;
+        assert!((title.height() - header).abs() < 1.0 / h.ctx.pixels_per_point(), "{title:?} against the dock title height {header}");
         assert!((body.top() - title.bottom()).abs() < 1.0 / h.ctx.pixels_per_point(), "{body:?} below {title:?}");
+    }
+
+    #[test]
+    fn detached_panels_keep_the_same_title_buttons_as_their_docked_tabs() {
+        use egui_kittest::kittest::Queryable;
+        use title_actions::{PanelTitleAction, PanelTitleTarget};
+
+        for panel in [Panel::Library, Panel::Properties, Panel::Graph] {
+            let mut h = overflow_window(1.0);
+            let target = if panel == Panel::Graph { PanelTitleTarget::Graph(h.state().view_tabs.active_id()) } else { PanelTitleTarget::Panel(panel) };
+            let title = logical_label(h.state(), panel);
+            let button = |action: &str| format!("{action} {title}");
+            let original = h.get_by_role_and_label(egui::Role::Button, &button("Close")).rect().size();
+            assert!(title_actions::invoke(h.state_mut(), target, PanelTitleAction::Undock));
+            h.run_steps(6);
+
+            assert!(h.query_by_role_and_label(egui::Role::Button, &button("Minimize")).is_none());
+            for action in ["Dock", "Maximize", "Close"] {
+                let control = h.get_by_role_and_label(egui::Role::Button, &button(action)).rect();
+                assert_eq!(control.size(), original, "{action} {title}");
+            }
+
+            h.get_by_role_and_label(egui::Role::Button, &button("Dock")).click();
+            h.run_steps(6);
+            assert!(!title_actions::is_floating(h.state(), target));
+        }
+    }
+
+    #[test]
+    fn the_floating_panel_title_includes_the_window_grip() {
+        let mut h = overflow_window(1.25);
+        let target = title_actions::PanelTitleTarget::Panel(Panel::Library);
+        assert!(title_actions::invoke(h.state_mut(), target, title_actions::PanelTitleAction::Undock));
+        h.run_steps(6);
+
+        let (_, _, layer, body) = h.state().ui.dock.bodies.iter().find(|(panel, ..)| *panel == Panel::Library).unwrap();
+        let frame = h.ctx.memory(|memory| memory.area_rect(layer.id)).unwrap();
+        let header = craft_ui::runtime::env::Env::of_root(&h.ctx).tokens.size.panel_header;
+        assert!((body.top() - frame.top() - header).abs() < 1.0 / h.ctx.pixels_per_point(), "{frame:?} down to {body:?}, dock title height {header}");
+        assert!(frame.left() < body.left() && body.right() < frame.right() && body.bottom() < frame.bottom(), "{body:?} inside {frame:?}");
     }
 
     // Find the full resting thumb at the current density, independent of toolbar height and row count
@@ -994,6 +1097,47 @@ mod tests {
         h.run_steps(2);
         h.event(egui::Event::PointerMoved(egui::pos2(800.0, 10.0)));
         h.run_steps(4);
+    }
+
+    #[test]
+    fn dragging_properties_scrolls_without_repeating_layout_every_frame() {
+        for camera in [false, true] {
+            let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+            if camera {
+                crate::view3d::inspect(&mut app, crate::view3d::Subject::Camera);
+            }
+            let mut h = egui_kittest::Harness::builder().with_size(vec2(1440.0, 600.0)).build_eframe(|cc| {
+                MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+                app
+            });
+            h.run_steps(5);
+            let body = h.state().ui.dock.body_rect(Panel::Properties).unwrap();
+            let thumb = idle_thumb(&h, body);
+            let from = thumb.center();
+            let to = from + vec2(0.0, (body.bottom() - thumb.bottom()) / 2.0);
+            let button = |pos, pressed| egui::Event::PointerButton { pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE };
+            h.event(egui::Event::PointerMoved(from));
+            h.step();
+            h.event(button(from, true));
+            h.step();
+            let mut repeats = 0;
+            for step in 1..=8 {
+                h.event(egui::Event::PointerMoved(from.lerp(to, step as f32 / 8.0)));
+                h.step();
+
+                // Number fields skip painting in a discarded pass. The first move still shows the focal length
+                if camera && step == 1 {
+                    let value = h.state().session.view3d.focal_length.to_string();
+                    crate::properties::layout_tests::painted_matching_text(&h, body, Some(&value));
+                }
+                let output = &h.output().platform_output;
+                repeats = if output.num_completed_passes > 1 { repeats + 1 } else { 0 };
+                assert!(repeats < 3, "Repeated scroll layout on camera={camera}");
+            }
+            h.event(button(to, false));
+            h.run_steps(3);
+            assert!(idle_thumb(&h, body).top() > thumb.top());
+        }
     }
 
     fn assert_scrolls(

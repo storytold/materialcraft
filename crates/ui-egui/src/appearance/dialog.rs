@@ -1,26 +1,25 @@
 //! Dialog spacing follows New Graph. The shell supplies the outer margin, the
-//! body adds a regular inset and section gaps. Related fields use the item gap.
+//! body adds a regular inset and section gaps. Related controls use a tight gap.
 
 pub(crate) mod actions;
 mod alert;
+mod captions;
 pub(crate) use alert::alert;
 mod forms;
 mod panes;
+mod window;
+pub(crate) use window::Window;
 
-use craft_ui::contract::{Gap, InspectorLabelColumn, LabelScheme, Pad, PadEdges, Show as _, ShowContainer as _};
-use craft_ui::form::FieldGroup;
+use craft_ui::contract::{Gap, InspectorLabelColumn, LabelScheme, LeastWidth, Pad, PadEdges, Show as _, ShowContainer as _};
+use craft_ui::display::Text;
+use craft_ui::form::{Field, FieldGroup};
 use craft_ui::layout_components::Stack;
 use craft_ui::runtime::env::{Env, Label, with_values};
+use craft_ui::style::TypeRole;
 
 use super::{is_graphite, panel_divider};
 pub(crate) use forms::show_form;
-pub(crate) use panes::{pane, rail, room};
-
-/// The shared prompt bodies start immediately after the title. Ruled leaves the
-/// same section gap as our padded forms. Restore the title fill in prompt_band.
-pub(crate) fn prompt_style(values: &mut craft_ui::runtime::env::AppValues) {
-    values.set(craft_ui::dialog::DialogHeaderLook::Ruled);
-}
+pub(crate) use panes::{pane, rail, room, title_inset};
 
 /// A floating tool panel uses the same inset as New Graph's gallery header.
 pub(crate) fn popover<'a>(ui: &egui::Ui, popup: craft_ui::popover::Popover<'a>) -> craft_ui::popover::Popover<'a> {
@@ -38,7 +37,7 @@ pub(crate) fn field_group(ui: &egui::Ui, label: impl Into<Label>) -> FieldGroup 
 }
 
 pub(crate) fn inspector_group(label: impl Into<Label>) -> FieldGroup {
-    FieldGroup::new(label).labels(LabelScheme::Inspector).gap(Gap::Item)
+    FieldGroup::new(label).labels(LabelScheme::Inspector).gap(Gap::Tight)
 }
 
 pub(crate) fn sections() -> Stack<'static> {
@@ -54,17 +53,34 @@ pub(crate) fn inset_sides() -> Stack<'static> {
     body().pad_edges(PadEdges::Inline)
 }
 
-/// In a tabbed body the side margins already belong to the parent.
-pub(crate) fn inset_ends() -> Stack<'static> {
-    body().pad_edges(PadEdges::Block)
+/// Only the part of the toolbar below the shell's margin consumes body space.
+pub(crate) fn header_height(env: &Env) -> f32 {
+    (crate::toolbar::row_height(&env.tokens) - title_inset(env)).max(0.0)
+}
+
+/// A toolbar starts at the title edge and extends through the side margins.
+pub(crate) fn header_row(ui: &mut egui::Ui, env: &Env) -> egui::Rect {
+    let height = crate::toolbar::row_height(&env.tokens);
+
+    // Measuring at full width would stretch a compact dialog across the screen
+    let room = ui.available_rect_before_wrap();
+    let top = room.top();
+    ui.allocate_space(egui::vec2(0.0, height));
+    egui::Rect::from_x_y_ranges(room.x_range(), top..=top + height).expand2(egui::vec2(env.tokens.space.pad.dialog, 0.0))
+}
+
+/// The shell supplies the side margins. Untabbed pages have the same
+/// vertical inset as the space on either side of a section divider.
+pub(crate) fn page() -> Stack<'static> {
+    sections().pad(Pad::Dialog).pad_edges(PadEdges::Block)
 }
 
 pub(crate) fn columns_width(env: &Env) -> f32 {
     env.tokens.size.dialog.columns - 2.0 * env.tokens.space.pad.dialog
 }
 
-/// Export and About share the same tab inset and field columns.
-pub(crate) fn tabbed<T: Default>(ui: &mut egui::Ui, mut content: impl FnMut(&mut egui::Ui) -> T) -> T {
+/// Keep input columns aligned across sections, including after a tab switch.
+pub(crate) fn columns<T: Default>(ui: &mut egui::Ui, mut content: impl FnMut(&mut egui::Ui) -> T) -> T {
     const LABEL_SHARE: f32 = 0.22;
     let env = Env::of(ui);
     if !is_graphite(&env) {
@@ -77,20 +93,53 @@ pub(crate) fn tabbed<T: Default>(ui: &mut egui::Ui, mut content: impl FnMut(&mut
         |values| {
             values.set(labels);
         },
-        |ui| inset_sides().labels(LabelScheme::Inspector).show(ui, |ui, _| content(ui)),
+        |ui| {
+            // Keep the intrinsic height to prevent a scroll area filling the viewport
+            let width = ui.available_width();
+            let layout = inset_sides();
+            let layout = if ui.is_sizing_pass() || craft_ui::runtime::measure::active(ui.ctx()) || !width.is_finite() {
+                layout
+            } else {
+                layout.least_width(LeastWidth::Points(width.round() as u16))
+            };
+            layout.labels(LabelScheme::Inspector).show(ui, |ui, _| content(ui))
+        },
     );
     form.inner.unwrap_or_default()
 }
 
-/// A short form needs only the body padding above its actions. A scrollable
-/// form can use the returned bounds to separate its pinned footer.
-pub(crate) fn form(ui: &mut egui::Ui, mut content: impl FnMut(&mut egui::Ui)) -> egui::Rect {
+/// Add the page inset above and below an untabbed form.
+pub(crate) fn form(ui: &mut egui::Ui, mut content: impl FnMut(&mut egui::Ui)) {
     if !is_graphite(&Env::of(ui)) {
-        content(ui);
-        return ui.min_rect();
+        return content(ui);
     }
 
-    body().labels(LabelScheme::Inspector).show(ui, |ui, _| content(ui)).output.rect
+    columns(ui, |ui| {
+        page().show(ui, |ui, _| content(ui));
+    });
+}
+
+/// Short forms have room for a full-width field below each bold label, as in New Graph.
+pub(crate) fn named_field(ui: &mut egui::Ui, label: &'static str, mut control: impl FnMut(&mut egui::Ui)) {
+    if is_graphite(&Env::of(ui)) {
+        fields().fill_width().show(ui, |ui, _| {
+            Text::new(label).role(TypeRole::BodyStrong).show(ui);
+            control(ui);
+        });
+    } else {
+        Field::new(label).show(ui, |ui, _| control(ui));
+    }
+}
+
+/// Longer forms keep labeled rows together under a common heading.
+pub(crate) fn field_section(ui: &mut egui::Ui, label: &'static str, mut content: impl FnMut(&mut egui::Ui)) {
+    if is_graphite(&Env::of(ui)) {
+        named_field(ui, label, |ui| {
+            inspector_group(label).show(ui, |ui, _| content(ui));
+        });
+    } else {
+        FieldGroup::new(label).show(ui, |ui, _| content(ui));
+    }
 }
 
 /// In a column of distinct sections give the divider a full gap on both sides.
@@ -100,11 +149,6 @@ pub(crate) fn separator(ui: &mut egui::Ui) {
     if is_graphite(&env) && line.is_positive() && ui.is_rect_visible(line) {
         ui.painter().rect_filled(line, 0, panel_divider(&env));
     }
-}
-
-/// A section rule divides the gap evenly, without taking space from the next group.
-pub(crate) fn section_rule(ui: &egui::Ui, row: egui::Rect) {
-    panel_rule(ui, row, Env::of(ui).tokens.space.gap.section);
 }
 
 /// A full-width separator inside the dialog's frame, independent of the form's inset.
@@ -121,12 +165,6 @@ pub(crate) fn rule(ui: &egui::Ui, body: egui::Rect, y: f32) {
     ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(clip).rect_filled(line, 0, panel_divider(&env));
 }
 
-/// The footer stays outside the scrollable body even when the last row is below the fold.
-pub(crate) fn footer_rule(ui: &egui::Ui, body: egui::Rect) {
-    let bottom = body.bottom().min(ui.clip_rect().bottom()).min(ui.max_rect().bottom());
-    rule(ui, body, bottom);
-}
-
 /// Divide panes right up to the title and footer. In a narrow dialog the
 /// panes stack, so their divider instead meets the two sides of the frame.
 pub(crate) fn split(ui: &egui::Ui, body: egui::Rect, a: egui::Rect, b: egui::Rect) {
@@ -141,61 +179,7 @@ pub(crate) fn split(ui: &egui::Ui, body: egui::Rect, a: egui::Rect, b: egui::Rec
 
     let x = (a.right().min(b.right()) + a.left().max(b.left())) * 0.5;
     let edge = env.tokens.stroke.thin;
-    let inset = panes::title_inset(&env);
-    let line = egui::Rect::from_x_y_ranges(x - edge * 0.5..=x + edge * 0.5, body.top() - inset..=body.bottom());
-    let clip = ui.clip_rect().expand2(egui::vec2(0.0, inset));
+    let line = egui::Rect::from_x_y_ranges(x - edge * 0.5..=x + edge * 0.5, body.y_range());
+    let clip = ui.clip_rect();
     ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(clip).rect_filled(line, 0, panel_divider(&env));
-}
-
-/// Separate a toolbar from its panel in the existing gap, keeping the controls' hit targets intact.
-pub(crate) fn panel_rule(ui: &egui::Ui, row: egui::Rect, gap: f32) {
-    let env = Env::of(ui);
-    let edge = env.tokens.stroke.thin;
-    if row.is_positive() && gap >= edge && is_graphite(&env) {
-        let top = row.bottom() + (gap - edge) * 0.5;
-        let rule = egui::Rect::from_x_y_ranges(row.x_range(), top..=top + edge);
-        ui.painter().rect_filled(rule, 0, panel_divider(&env));
-    }
-}
-
-/// Keep the shared dialogs' own layout, buttons, shortcuts and alert semantics.
-/// The kit couples its band to a tight row gap, so fill the top of the standard
-/// ruled frame behind its title, before the title and close control are painted.
-pub(crate) fn prompt_band(ui: &egui::Ui, layer: egui::LayerId) {
-    use craft_ui::style::{StyleCx, SurfaceKind, UiTokens, rgba_color};
-    use egui::Shape;
-
-    let env = Env::of(ui);
-    if !is_graphite(&env) || ui.is_sizing_pass() || craft_ui::runtime::measure::active(ui.ctx()) {
-        return;
-    }
-
-    let style = StyleCx::of_env(ui.ctx(), &env);
-    let surface = style.surface(SurfaceKind::Dialog);
-    let tokens = &env.tokens;
-    let edge = tokens.stroke.thin;
-    let height = style.control().height + 2.0 * tokens.space.pad.dialog;
-    let fill = rgba_color(tokens.color.surface.chrome);
-    let corners = egui::CornerRadius { sw: 0, se: 0, ..UiTokens::corner(tokens.shape.radius.surface - edge) };
-    ui.ctx().graphics_mut(|layers| {
-        let Some(list) = layers.get_mut(layer) else { return };
-        if list.next_idx().0 == 0 {
-            return;
-        }
-
-        list.mutate_shape(egui::layers::ShapeIdx(0), |frame| {
-            let Shape::Vec(parts) = &mut frame.shape else { return };
-            let Some(panel) = parts.iter().find_map(|part| match part {
-                Shape::Rect(rect) if rect.fill == surface.fill && rect.corner_radius == surface.radius => Some(rect.rect),
-                _ => None,
-            }) else {
-                return;
-            };
-
-            if panel.height() > height {
-                let bar = panel.shrink(edge).with_max_y(panel.top() + height);
-                parts.push(Shape::rect_filled(bar, corners, fill));
-            }
-        });
-    });
 }

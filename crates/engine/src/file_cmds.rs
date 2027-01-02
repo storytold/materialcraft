@@ -245,6 +245,15 @@ pub fn is_mcraft(path: &str) -> bool {
     has_extension(path, materialcraft_formats::project::EXT)
 }
 
+/// Report the headers for the current destination, defaulting to a native project.
+pub fn save_versions<'a>(package: &'a Package, path: Option<&str>) -> (&'a str, &'a str) {
+    if path.is_some_and(|path| !is_mcraft(path)) {
+        materialcraft_formats::sbs::output_versions(package)
+    } else {
+        materialcraft_formats::sbs::project_versions(package)
+    }
+}
+
 pub fn open_bytes(session: &mut Session, bytes: &[u8], name: Option<String>) -> Result<()> {
     open_bytes_linked(session, bytes, name, &|reference| materialcraft_formats::sbs::library::read(reference).ok())
 }

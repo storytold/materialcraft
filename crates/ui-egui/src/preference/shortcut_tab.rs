@@ -10,6 +10,10 @@ pub(super) enum ShortcutTab {
 impl ShortcutTab {
     pub(super) const ALL: [Self; 4] = [Self::Application, Self::Nodes, Self::Mouse, Self::Reference];
 
+    pub(super) fn resettable(self) -> bool {
+        matches!(self, Self::Application | Self::Mouse)
+    }
+
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Application => "Application shortcuts",

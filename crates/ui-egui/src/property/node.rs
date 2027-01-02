@@ -404,14 +404,9 @@ fn base_params_at(
 }
 
 fn size_control(app: &mut MaterialCraftApp, ui: &mut Ui, target: materialcraft_engine::GraphTarget, node: &materialcraft_engine::core::Node, connected: bool) {
-    use materialcraft_engine::core::SizeMode;
-
     let key = (target, node.id);
     let linked = app.node_controls.get(&key).and_then(|state| state.linked).unwrap_or(node.base.size[0] == node.base.size[1]);
-    let mode = match node.base.size_mode {
-        SizeMode::RelativeToInput if !connected => SizeMode::RelativeToParent,
-        mode => mode,
-    };
+    let mode = super::output_size::effective_mode(node.base.size_mode, connected);
     let next = super::output_size::show(
         app,
         ui,

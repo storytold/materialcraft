@@ -12,14 +12,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, document: u64) {
     let Some((_, package, path, modified)) = app.session.open_packages().into_iter().find(|(id, ..)| *id == document) else { return };
     let name = package.name.clone();
     let description = package.description.clone();
-    let location = path.map_or_else(|| tr("Not saved yet").to_string(), str::to_string);
+    let location = path.map(str::to_owned);
 
     section(ui, "package-information", tr("Package"), |ui| {
         let Ok(package) = app.session.package(document) else { return };
-        let (format, updater) = materialcraft_engine::formats::sbs::output_versions(package);
+        let (format, updater) = materialcraft_engine::file_cmds::save_versions(package, location.as_deref());
         let custom = package.sbs_version.as_deref();
         caption::compound(ui, |ui| {
-            read_only_field(ui, "location", "Location", &location);
+            read_only_field(ui, "location", "Location", location.as_deref().unwrap_or_else(|| tr("Not saved yet")));
             read_only_field(ui, "status", "Status", tr(if modified { "Modified" } else { "Unmodified" }));
             read_only_field(ui, "version", "Package version", &package.version.to_string());
             if custom.is_none()

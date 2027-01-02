@@ -275,6 +275,7 @@ pub(crate) fn os_request(app: &mut MaterialCraftApp, ctx: &egui::Context, reques
                 };
 
                 if !focused {
+                    crate::appearance::dialog::Window::Home.reset(ctx);
                     app.ui.windows.home = false;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

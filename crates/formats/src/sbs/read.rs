@@ -8,6 +8,14 @@ pub fn read_sbs(bytes: &[u8], name: &str, linked: &dyn Fn(&str) -> Option<Vec<u8
     super::SbsDocument::parse(bytes)?.read(name, linked)
 }
 
+/// An explicit override requires both matching headers and a saved original version.
+pub fn read_version_override<'a>(root: XmlNode<'a, '_>) -> Option<(&'a str, &'a str)> {
+    let original = super::xml::child_element(root, "materialcraftVersionOverride")?.attribute("original")?;
+    let version = child_value(root, "formatVersion")?;
+
+    (super::valid_version_override(version) && child_value(root, "updaterVersion") == Some(version)).then_some((version, original))
+}
+
 pub(super) fn read_document(
     doc: &craft_sbs::PackageDocument<'_>,
     name: &str,
@@ -43,13 +51,23 @@ pub(super) fn read_document(
     let mut pkg = Package::new(&package_name);
     pkg.description = child_value(doc.root(), "desc").unwrap_or_default().into();
     pkg.metadata = super::port_metadata::read_entries(doc.root(), &reader.dependencies);
-    pkg.format_version = doc.format_version().filter(|version| !version.trim().is_empty()).map(str::to_string);
-    if let Some(original) = super::xml::child_element(doc.root(), "materialcraftVersionOverride").and_then(|tag| tag.attribute("original"))
-        && let Some(version) = pkg.format_version.as_deref()
-        && super::valid_version_override(version)
-        && child_value(doc.root(), "updaterVersion") == Some(version)
+
+    let header = doc.format_version().filter(|version| !version.trim().is_empty());
+    if let Some((version, original)) = read_version_override(doc.root()) {
+        pkg.sbs_version = Some(version.to_owned());
+        pkg.format_version = Some(original.to_owned());
+    } else if header == Some(super::constant::SBS_SCHEMA)
+        && let Some(original) = doc
+            .root()
+            .children()
+            .filter_map(|node| node.pi())
+            .find(|pi| pi.target == super::constant::PROJECT_VERSION_PI)
+            .and_then(|pi| pi.value)
+            .filter(|version| super::write::is_release(version))
     {
-        pkg.sbs_version = pkg.format_version.replace(original.to_owned());
+        pkg.format_version = Some(original.to_owned());
+    } else {
+        pkg.format_version = header.map(str::to_owned);
     }
 
     let mut graph_elements: Vec<(String, XmlNode)> = Vec::new();

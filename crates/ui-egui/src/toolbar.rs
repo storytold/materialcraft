@@ -8,7 +8,7 @@ mod status_readout;
 pub(crate) mod table;
 
 use button_navigation::ButtonNavigation;
-pub(crate) use button_navigation::{collection_cursor, finish, navigation, remember_dock_focus, request_hand};
+pub(crate) use button_navigation::{button_cursor, collection_cursor, finish, navigation, remember_dock_focus, request_hand};
 use craft_theme::{ControlSize, CustomVariant, Variant, variant::Tone};
 use craft_ui::bars::{Bar, BarKind, StatusMessage};
 use craft_ui::buttons::{ActiveLook, Button, IconButton, ToggleButton};
@@ -145,15 +145,10 @@ fn button_style<C: craft_ui::contract::Component>(cx: &StyleCx<'_>, key: C::Styl
         }
     }
     if cx.variant == DOCK_BUTTON {
-        let accent = crate::appearance::graphite::style_palette(cx).accent;
-        colors.line.grip = accent.dock_glyph;
+        let palette = crate::appearance::graphite::style_palette(cx);
+        colors.line.grip = palette.dock_glyph;
         if cx.mode() == craft_theme::Mode::Light {
-            // Keep the pinned state distinct from the title bar
-            colors.surface.title = accent.fill;
-            colors.accent.fill = accent.pinned;
-            colors.accent.fill_hover = accent.pinned_hover;
-            colors.accent.fill_pressed = accent.pinned_hover;
-            colors.text.disabled = accent.dock_disabled;
+            colors.text.disabled = palette.toolbar_disabled;
         }
     } else if matches!(face, Face::Glyph | Face::Menu | Face::Toggle) {
         let palette = crate::appearance::graphite::style_palette(cx);
@@ -191,15 +186,8 @@ fn glyph_look(tokens: &craft_theme::Tokens) -> craft_theme::VariantLook {
     look
 }
 
-fn dock_look(tokens: &craft_theme::Tokens) -> craft_theme::VariantLook {
-    let mut look = glyph_look(tokens);
-    look.text.hover = ACTIVE_GLYPH;
-    look.text.pressed = ACTIVE_GLYPH;
-    look
-}
-
 const TOOL_BUTTON: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.tool", glyph_look));
-pub(crate) const DOCK_BUTTON: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.dock", dock_look));
+pub(crate) const DOCK_BUTTON: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.dock", glyph_look));
 const MENU_TOOL: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.menu-tool", glyph_look));
 const SELECTED_MENU_TOOL: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.menu-tool-on", glyph_look));
 
@@ -301,6 +289,20 @@ pub(crate) fn looks() -> Looks {
         compact.tokens = &tokens;
         Kbd::style(&compact, key)
     });
+    looks.style::<craft_ui::sections::TitleRow<'_>>(|cx, key| {
+        use craft_ui::sections::{TitleActionLook, TitleRow};
+        if !crate::appearance::is_graphite_style(cx) || key.action_look != TitleActionLook::Corner {
+            return TitleRow::style(cx, key);
+        }
+
+        // Keep the entire title-height square clickable around the small glyph
+        let mut tokens = cx.tokens.tokens().as_ref().clone();
+        tokens.size.icon.glyph_sm = tokens.space.pad.regular;
+        let tokens = UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
+        let mut title = *cx;
+        title.tokens = &tokens;
+        TitleRow::style(&title, key)
+    });
     looks.style::<craft_ui::tile_grid::Tile<'_>>(|cx, key| {
         use craft_ui::tile_grid::Tile;
         if !crate::appearance::is_graphite_style(cx) {
@@ -310,7 +312,10 @@ pub(crate) fn looks() -> Looks {
         let mut tokens = cx.tokens.tokens().as_ref().clone();
         let hover = crate::appearance::graphite::style_palette(cx).asset_hover;
         let tint = craft_ui::list::HoverTint::new(craft_ui::style::rgba_color(hover).into());
-        tokens.color.state.hover = if cx.env::<craft_ui::list::HoverTint>() == tint { hover } else { tokens.color.state.pressed };
+
+        // Light cards darken on hover while dark tiles brighten
+        let brighten = cx.mode() == craft_theme::Mode::Dark && cx.env::<craft_ui::list::HoverTint>() == tint;
+        tokens.color.state.hover = if brighten { hover } else { tokens.color.state.pressed };
         tokens.color.status.bad.on_neutral = tokens.color.text.normal;
         if key.caption == craft_ui::tile_grid::CaptionPlace::None {
             tokens.shape.radius.control = 0.0;
@@ -327,12 +332,18 @@ pub(crate) fn looks() -> Looks {
     // An inactive dock tab delegates its close target to the shared panel tab
     looks.style::<craft_ui::tabs::Tab<'_>>(|cx, key| {
         use craft_ui::tabs::{Tab, TabKind};
-        if key.kind != TabKind::Panel || !crate::appearance::is_graphite_style(cx) {
+        let header = key.kind == TabKind::Text && cx.env::<dialog_tabs::HeaderTabs>().0;
+        if !header && (key.kind != TabKind::Panel || !crate::appearance::is_graphite_style(cx)) {
             return Tab::style(cx, key);
         }
 
         let mut tokens = cx.tokens.tokens().as_ref().clone();
-        tokens.size.icon.md = cx.control_of(ControlSize::Sm).height;
+        if header {
+            // A text tab in Row mode adds one regular pad to the control height
+            tokens.space.pad.regular = (row_height(&tokens) - cx.control().height).max(0.0);
+        } else {
+            tokens.size.icon.md = cx.control_of(ControlSize::Sm).height;
+        }
         let tokens = craft_ui::style::UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
         let mut sized = *cx;
         sized.tokens = &tokens;
@@ -385,6 +396,17 @@ pub(crate) fn looks() -> Looks {
     looks
 }
 
+/// Use the options bar height for docked rows, including those with a framed field.
+pub(crate) fn row_height(tokens: &craft_theme::Tokens) -> f32 {
+    tokens.size.bar.options
+}
+
+/// Keep the search field and its adjacent actions aligned in panel toolbars.
+pub(crate) fn panel_row() -> craft_ui::layout_components::Row {
+    use craft_ui::contract::{Gap, Pad, PadEdges};
+    craft_ui::layout_components::Row::new().fill_width().center_line().pad(Pad::Control).pad_edges(PadEdges::Inline).gap(Gap::Tight)
+}
+
 /// Common tool row. Let Craft measure the padding with the button, including at larger densities.
 pub(crate) fn tools<'a>(label: &'static str) -> Bar<'a> {
     Bar::new(tr(label), BarKind::Tool).control_size(ControlSize::Sm)
@@ -401,8 +423,7 @@ pub(crate) fn section<'a>(ui: &Ui, label: &'static str) -> Bar<'a> {
 pub(crate) fn panel_header<R>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> R) -> R {
     let room = ui.available_rect_before_wrap();
     let env = craft_ui::runtime::env::Env::of(ui);
-    let control = StyleCx::of_env(ui.ctx(), &env).control_of(ControlSize::Sm);
-    let height = control.height.max(field_height(&env.tokens)) + 2.0 * env.tokens.space.pad.control;
+    let height = row_height(&env.tokens);
     if !room.is_finite() || room.height() <= height || ui.layout().main_dir != egui::Direction::TopDown || room.top() != ui.max_rect().top() {
         return show(ui);
     }

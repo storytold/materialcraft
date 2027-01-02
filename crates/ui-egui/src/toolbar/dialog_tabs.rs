@@ -10,6 +10,32 @@ use craft_ui::tabs::{Tab, TabKind, TabStrip, TextTabHeight, TextTabLook};
 
 use crate::i18n::tr;
 
+mod header_tabs;
+pub(super) use header_tabs::HeaderTabs;
+
+/// Use the dialog's top margin as part of the first row, as in Preferences.
+pub(crate) fn header(ui: &mut egui::Ui, room: egui::Rect, show: impl FnOnce(&mut egui::Ui)) {
+    let env = Env::of(ui);
+    if !crate::appearance::is_graphite(&env) {
+        show(ui);
+        return;
+    }
+
+    let bar = crate::appearance::dialog::header_row(ui, &env).shrink2(egui::vec2(env.tokens.space.pad.control, 0.0));
+    let mut header = ui.new_child(egui::UiBuilder::new().id_salt("dialog tabs").max_rect(bar));
+    let clip = ui.clip_rect();
+    let viewport = egui::Rect::from_x_y_ranges(bar.x_range(), clip.y_range());
+    header.set_clip_rect(bar.intersect(viewport).intersect(ui.ctx().content_rect()));
+    crate::appearance::dialog::rule(ui, room, bar.bottom() - env.tokens.stroke.thin * 0.5);
+    with_values(
+        &mut header,
+        |values| {
+            values.set(HeaderTabs(true));
+        },
+        show,
+    );
+}
+
 /// Scope the dialog category style to the window, including library-owned strips.
 pub(crate) fn styled<T>(ui: &mut egui::Ui, show: impl FnOnce(&mut egui::Ui) -> T) -> T {
     if !crate::appearance::is_graphite(&Env::of(ui)) {

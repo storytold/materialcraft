@@ -40,7 +40,6 @@ pub(super) fn params(target: GraphTarget, mut parameters: JsonValue) -> JsonValu
 /// Inspector data borrowed from the immutable graph snapshot taken before edits.
 struct Snapshot<'a> {
     graph: &'a Graph,
-    output_size: Option<(SizeMode, [i32; 2])>,
     seed: f64,
     seed_driven: bool,
     seed_mode: ParameterInheritance,
@@ -81,7 +80,6 @@ impl<'a> Snapshot<'a> {
             .collect();
         Snapshot {
             graph,
-            output_size: graph.output_size_function.is_none().then(|| graph.output_size_setting()),
             seed: graph.seed as f64,
             seed_driven: graph.seed_function.is_some(),
             seed_mode: graph.seed_mode,
@@ -542,30 +540,32 @@ pub(super) fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: Gra
 }
 
 /// Graph-local exponents are independent of the toolbar's parent resolution and axis lock.
-fn output_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot<'_>) {
+fn output_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Graph) {
     let label = tr("Output size");
-    let Some((mode, size)) = graph.output_size else {
-        super::caption::variable_line(ui, label, |ui| driver_controls(app, ui, target, BaseParameter::OutputSize, true));
-        Text::new(tr("Controlled by a function")).shade(Shade::Muted).show(ui);
-        return;
-    };
-
-    let current = match mode {
+    let driven = graph.output_size_function.is_some();
+    let accepts_input = graph.nodes.iter().any(|node| matches!(node.def.as_str(), "input_color" | "input_grayscale"));
+    let (mode, size) = graph.output_size_setting();
+    let effective = super::output_size::effective_mode(mode, accepts_input);
+    let current = match effective {
         SizeMode::Absolute => ParameterInheritance::Absolute,
         SizeMode::RelativeToParent => ParameterInheritance::RelativeToParent,
         SizeMode::RelativeToInput => ParameterInheritance::RelativeToInput,
     };
-    let effective = mode;
-    let accepts_input =
-        current == ParameterInheritance::RelativeToInput || graph.graph.nodes.iter().any(|node| matches!(node.def.as_str(), "input_color" | "input_grayscale"));
     let mut picked = None;
     super::caption::variable_line(ui, label, |ui| {
-        driver_controls(app, ui, target, BaseParameter::OutputSize, false);
+        driver_controls(app, ui, target, BaseParameter::OutputSize, driven);
         picked = super::parameter_control::inheritance_menu(ui, label, current, accepts_input, None).picked;
     });
     if let Some(mode) = picked {
-        let value = super::output_size::initial(effective, size, mode);
-        edit_commit::run_alone(app, "graph.outputSize", params(target, json!({"inheritance": mode, "value": value})));
+        let mut patch = json!({"inheritance": mode});
+        if !driven {
+            patch["value"] = json!(super::output_size::initial(effective, size, mode));
+        }
+        edit_commit::run_alone(app, "graph.outputSize", params(target, patch));
+    }
+    if driven {
+        Text::new(tr("Controlled by a function")).shade(Shade::Muted).show(ui);
+        return;
     }
 
     let id = egui::Id::unique(("materialcraft.properties.output-size-link", target));
@@ -651,7 +651,7 @@ fn image_context(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
 /// The local settings inherited by the graph's nodes.
 fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, graph: &Snapshot<'_>) {
     section(ui, "graph-base", tr("Base parameters"), |ui| {
-        output_size(app, ui, target, graph);
+        output_size(app, ui, target, graph.graph);
         output_format(app, ui, target, graph.format);
         pixel_size(app, ui, target);
         image_context(app, ui, target);

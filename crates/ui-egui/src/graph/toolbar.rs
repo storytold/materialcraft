@@ -40,9 +40,15 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     {
         // The bar holds both callbacks but runs them separately
         let shared = std::cell::RefCell::new(&mut *app);
-        let _ = crate::toolbar::tools("Graph tools")
-            .trailing(|ui, _| trailing(&mut shared.borrow_mut(), ui, pattern))
-            .show(ui, |ui, _| tools_row(&mut shared.borrow_mut(), ui));
+        let env = Env::of(ui);
+        let bar = crate::toolbar::tools("Graph tools").trailing(|ui, _| trailing(&mut shared.borrow_mut(), ui, pattern));
+        let contents = |ui: &mut egui::Ui, _: &mut craft_ui::contract::BodyCx<'_>| tools_row(&mut shared.borrow_mut(), ui);
+        if crate::appearance::is_graphite(&env) {
+            let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), crate::toolbar::row_height(&env.tokens)));
+            bar.pad_edges(craft_ui::contract::PadEdges::Inline).show_at(ui, rect, contents);
+        } else {
+            bar.show(ui, contents);
+        }
     }
 
     if !app.ui.prefs.show_node_toolbar || function {
@@ -314,6 +320,16 @@ pub(super) fn import_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, strip: 
     }
 }
 
+/// The two measured groups share the bar's full height, including the search field.
+fn tool_line(ui: &egui::Ui) -> Row {
+    let env = Env::of(ui);
+    if crate::appearance::is_graphite(&env) {
+        Row::new().center_line().least_height(craft_ui::contract::LeastHeight::Points(crate::toolbar::row_height(&env.tokens)))
+    } else {
+        Row::new()
+    }
+}
+
 fn tools_row(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let prefs = &app.ui.prefs;
     let inputs = [
@@ -327,7 +343,7 @@ fn tools_row(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         prefs.display_node_badges,
     ];
     MemoView::new("graph-tools", GraphControls { inputs, app }, |controls, ui| {
-        Row::new().gap(Gap::Tight).show(ui, |ui, _| graph_tools(controls.app, ui));
+        tool_line(ui).gap(Gap::Tight).show(ui, |ui, _| graph_tools(controls.app, ui));
     })
     .shown_out_of_view()
     .show(ui);
@@ -550,7 +566,7 @@ fn alignment_items() -> Vec<BarItem> {
 /// Keep Stack above the alignment grid so a translated caption cannot shift the first button.
 pub(super) fn alignment_panel(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     const PER_ROW: usize = 3;
-    crate::appearance::dialog::fields().show(ui, |ui, _| {
+    Stack::new().gap(Gap::Tight).show(ui, |ui, _| {
         Row::new().show(ui, |ui, _| stack_checkbox(app, ui));
         for row in alignment_items().chunks(PER_ROW) {
             BarItems::new(row.to_vec()).glyphs(GlyphRole::Tool).show(ui);
@@ -603,7 +619,7 @@ fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, pattern: bool) {
     let inputs = (version, parent, missing_root);
     MemoView::new("graph-search", GraphControls { inputs, app }, |controls, ui| {
         let (_, parent, missing_root) = controls.inputs;
-        Row::new().show(ui, |ui, _| {
+        tool_line(ui).show(ui, |ui, _| {
             if parent {
                 option_button(IconSpec::svg(IconId::new("return_parent"))).command("ui.graph.parent").label(tr("Return to parent graph")).show(ui);
             }

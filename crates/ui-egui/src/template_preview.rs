@@ -12,6 +12,7 @@ use materialcraft_render::Maps;
 #[path = "template_preview/studio.rs"]
 mod studio;
 use studio::Studio;
+pub(super) use studio::sphere_bounds;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::{preview_cache_settings::PreviewCacheSettings, preview_disk_cache::PreviewDiskCache};

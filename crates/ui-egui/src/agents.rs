@@ -164,8 +164,7 @@ impl Agents {
         self.link.is_none()
     }
 
-    /// The AI Agents page as if the person had made these edits (`shown` as the page shows them).
-    #[cfg(test)]
+    /// Restore the AI Agents page's staged values. Only Apply or OK can save them.
     pub(crate) fn stage_page(&mut self, shown: &AgentPrefs) {
         let mut draft = SettingsDraft::default();
         let _ = draft.replace(&json!({ PAGE: shown }));

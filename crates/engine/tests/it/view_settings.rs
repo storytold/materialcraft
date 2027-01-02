@@ -260,12 +260,41 @@ fn the_2d_view_starts_showing_srgb_values_of_all_channels_with_the_zoom_kept() {
     assert_eq!(view["histogramChannel"], "luminance");
     assert_eq!(view["histogramBits"], 0);
     assert_eq!(view["backgroundMix"], 0.5);
+    assert_eq!(view["canvas"], json!({"mode":"match3d", "color":null, "alpha":1.0}));
     for off in ["tiled", "histogram", "information", "checkerboard", "premultiplied", "physicalSize", "uv", "histogramSqrt"] {
         assert_eq!(view[off], false, "{off}");
     }
     for unset in ["sampler", "histogramSelection", "background"] {
         assert!(view[unset].is_null(), "{unset}");
     }
+}
+
+#[test]
+fn the_canvas_follows_the_workspace_and_background_images_follow_their_packages() {
+    let mut session = new_session();
+    let first = session.document_id;
+    let canvas = json!({"mode":"color", "color":[0.25, 0.5, 1.0], "alpha":0.75});
+    execute(&mut session, "view.2d", &json!({"canvas":canvas, "background":"source.png", "backgroundMix":0.25})).unwrap();
+    execute(&mut session, "file.newPackage", &json!({})).unwrap();
+
+    assert_eq!(serde_json::to_value(session.view2d.canvas).unwrap(), canvas);
+    assert!(session.view2d.background.is_none());
+    execute(&mut session, "view.2d", &json!({"canvas":{"mode":"theme"}})).unwrap();
+    execute(&mut session, "package.activate", &json!({"document":first})).unwrap();
+    let view = &execute(&mut session, "session.inspect", &json!({})).unwrap()["view2d"];
+
+    assert_eq!(view["canvas"]["mode"], "theme");
+    assert_eq!(view["canvas"]["color"], canvas["color"]);
+    assert_eq!(view["canvas"]["alpha"], canvas["alpha"]);
+    assert_eq!(view["background"], "source.png");
+    assert_eq!(view["backgroundMix"], 0.25);
+
+    execute(&mut session, "package.closeAll", &json!({"discard":true})).unwrap();
+    assert!(execute(&mut session, "view.2d", &json!({"canvas":{"color":null}, "background":"other.png"})).is_err());
+    let result = execute(&mut session, "view.2d", &json!({"canvas":{"mode":"color"}})).unwrap();
+    assert_eq!(result["canvas"], canvas);
+    execute(&mut session, "file.newPackage", &json!({})).unwrap();
+    assert_eq!(serde_json::to_value(session.view2d.canvas).unwrap(), canvas);
 }
 
 #[test]
@@ -319,6 +348,13 @@ fn a_rejected_2d_display_setting_changes_nothing() {
         json!({"checkerboard": true, "background": 7}),
         json!({"checkerboard": true, "backgroundMix": "half"}),
         json!({"checkerboard": true, "backgroundMix": null}),
+        json!({"tiled": true, "canvas": null}),
+        json!({"tiled": true, "canvas": {"mode": "studio"}}),
+        json!({"tiled": true, "canvas": {"color": [0.5, "red", 1.0]}}),
+        json!({"tiled": true, "canvas": {"color": [0.5, 1.0]}}),
+        json!({"tiled": true, "canvas": {"color": [0.5, f64::MAX, 1.0]}}),
+        json!({"tiled": true, "canvas": {"mode": "theme", "alpha": false}}),
+        json!({"canvas": {"mode": "theme"}, "backgroundMix": "half"}),
     ] {
         assert!(execute(&mut session, "view.2d", &rejected).is_err(), "{rejected}");
         assert_eq!(session.view2d, before, "{rejected}");

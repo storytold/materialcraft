@@ -2,7 +2,10 @@
 
 use super::Panel;
 use super::title_actions::{self, PanelTitleAction, PanelTitleTarget};
-use crate::{MaterialCraftApp, i18n::trf};
+use crate::{
+    MaterialCraftApp,
+    i18n::{tr, trf},
+};
 use craft_behavior::IconId;
 use craft_i18n::Direction;
 use craft_theme::{Rgba, Tokens, Variant};
@@ -10,6 +13,7 @@ use craft_ui::buttons::{IconButton, PressFocus};
 use craft_ui::contract::{MemoView, Meta, Outbox, Props as _, Show as _};
 use craft_ui::primitives::{Glyph, IconSpec, paint_icon};
 use craft_ui::runtime::env::Env;
+use craft_ui::runtime::windows::{WindowAction, WindowHost};
 use craft_ui::style::UiTokens;
 use egui::emath::GuiRounding as _;
 
@@ -87,6 +91,33 @@ pub(crate) fn pixel_rect(ui: &egui::Ui, layer: egui::LayerId, rect: egui::Rect) 
     screen.inverse() * (screen * rect).round_to_pixels(ui.ctx().pixels_per_point())
 }
 
+/// Continue the floating title colour around the window, independent of the dock's internal dividers.
+pub(crate) fn window_edge(ui: &egui::Ui) -> egui::Stroke {
+    let env = Env::of_root(ui.ctx());
+    egui::Stroke::new(env.tokens.stroke.thin, craft_ui::style::rgba_color(crate::appearance::dock_title_fill(&env)))
+}
+
+/// Leave the title buttons out of the OS drag so the compositor cannot swallow their release.
+pub(crate) fn move_window(ui: &egui::Ui, title: egui::Rect) {
+    if title.is_positive() && ui.interact(title, ui.make_persistent_id("window move"), egui::Sense::DRAG).drag_started_by(egui::PointerButton::Primary) {
+        WindowHost::of(ui.ctx()).act(ui.ctx().viewport_id(), WindowAction::StartMove);
+    }
+}
+
+/// The white rail meets the body at a hairline, with a stronger mark for the selected tab in a group.
+pub(crate) fn title_rule(env: &Env, painter: &egui::Painter, rect: egui::Rect, selected: bool) {
+    if !crate::appearance::is_porcelain(env) {
+        return;
+    }
+
+    let (width, color) = if selected {
+        (env.tokens.stroke.focus, craft_ui::style::rgba_color(env.tokens.color.accent.fill))
+    } else {
+        (env.tokens.stroke.thin, crate::appearance::panel_divider(env))
+    };
+    painter.rect_filled(rect.with_min_y(rect.bottom() - width), 0.0, color);
+}
+
 /// Give a lone dock tab the panel's bold caption while the dock retains its tab, menu, focus and drag target.
 /// The rail spans the whole panel, including the portion outside the dock's optional host-items slot.
 pub(crate) fn caption(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: PanelTitleTarget, title: &str, rect: egui::Rect, focused: bool) {
@@ -94,11 +125,16 @@ pub(crate) fn caption(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: Pan
     let mut bar = ui.new_child(egui::UiBuilder::new().id_salt("panel title").max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     bar.set_clip_rect(rect);
     let env = Env::of(&bar);
+
     // Align title icons to the same inset whether or not the dock has a pin action
-    let pad = env.tokens.space.pad.control + env.tokens.space.gap.tight;
+    let pad = crate::appearance::heading_inset(&env.tokens);
     bar.painter().rect_filled(rect, 0.0, craft_ui::style::rgba_color(crate::appearance::dock_title_fill(&env)));
-    let (action, edge) = trailing(app, &mut bar, target, title, rect);
-    let face = egui::Rect::from_min_max(rect.min + egui::vec2(pad, 0.0), egui::pos2(edge - pad, rect.bottom()));
+    title_rule(&env, bar.painter(), rect, false);
+    let (action, free) = trailing(app, &mut bar, target, title, rect);
+    if bar.ctx().viewport_id() != egui::ViewportId::ROOT && !WindowHost::of(bar.ctx()).positions_reported() {
+        move_window(&bar, free);
+    }
+    let face = free.shrink2(egui::vec2(pad, 0.0));
     heading(&bar, bar.painter(), target, title, face, true);
     if focused && keyboard_navigation(bar.ctx()) && face.is_positive() {
         focus_ring(&env, bar.painter(), face, crate::appearance::dock_title_ink(&env, true));
@@ -138,6 +174,7 @@ pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: Panel
     if focused {
         painter.rect_stroke(rect, 0.0, egui::Stroke::new(env.tokens.stroke.focus, craft_ui::style::rgba_color(fill)), egui::StrokeKind::Middle);
     }
+    title_rule(&env, &painter, rect, active);
 
     if let Some(close) = close {
         if over_close && !graphite {
@@ -149,9 +186,9 @@ pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: Panel
         if graphite {
             use crate::appearance::motion::{Trigger, blend, fade};
             use craft_ui::style::rgba_color;
-            let hot = crate::appearance::graphite::ACTIVE_GLYPH;
+            let hot = crate::appearance::graphite::toolbar_highlight_ink(&env.tokens);
             let t = fade(ui.ctx(), &env, ui.make_persistent_id(("tab-close", target)), over_close, Trigger::Hover);
-            let rest = crate::appearance::graphite::palette(&env).accent.dock_glyph;
+            let rest = crate::appearance::graphite::palette(&env).dock_glyph;
             spec = spec.data_color(blend(rgba_color(rest), rgba_color(hot), t).into());
         }
         paint_icon(&painter, &env.tokens, env.direction, glyph, &spec);
@@ -173,7 +210,17 @@ pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: Panel
 }
 
 /// Only the panel kind is a heading. Preserve the user's spelling, acronyms and separators in its subject.
-pub(crate) fn display_title(title: &str) -> String {
+pub(crate) fn display_title(env: &Env, target: PanelTitleTarget, title: &str) -> String {
+    if crate::appearance::is_porcelain(env) {
+        if target.panel() == Panel::View2d
+            && let Some((subject, _)) = title.rsplit_once(" - ")
+        {
+            return format!("{subject} - {}", tr("2D View"));
+        }
+
+        return title.to_owned();
+    }
+
     match title.rsplit_once(" - ") {
         Some((subject, panel)) => format!("{subject} - {}", craft_i18n::to_display_upper(panel)),
         None => craft_i18n::to_display_upper(title),
@@ -181,6 +228,12 @@ pub(crate) fn display_title(title: &str) -> String {
 }
 
 pub(crate) fn heading(bar: &egui::Ui, painter: &egui::Painter, target: PanelTitleTarget, title: &str, rect: egui::Rect, active: bool) {
+    let env = Env::of(bar);
+    paint_heading(&env, painter, title_actions::glyph(target), display_title(&env, target, title), rect, active);
+}
+
+/// Window and dock titles share the glyph, weight, spacing and capital alignment.
+pub(crate) fn paint_heading(env: &Env, painter: &egui::Painter, icon_name: &'static str, title: String, rect: egui::Rect, active: bool) {
     use craft_ui::primitives::{ContentPainterCx, TextRun};
     use craft_ui::style::{Ink, TypeRole};
 
@@ -188,25 +241,24 @@ pub(crate) fn heading(bar: &egui::Ui, painter: &egui::Painter, target: PanelTitl
         return;
     }
 
-    let env = Env::of(bar);
     let side = env.tokens.size.icon.sm;
     let icon = egui::Rect::from_center_size(egui::pos2(rect.left() + side / 2.0, rect.center().y), egui::Vec2::splat(side));
-    let mut glyph = IconSpec::svg(IconId::new(title_actions::glyph(target)));
-    let strong = active && crate::appearance::is_graphite(&env) || crate::appearance::accent_dock(&env);
-    let title_color = craft_ui::style::rgba_color(crate::appearance::dock_title_ink(&env, active));
+    let mut glyph = IconSpec::svg(IconId::new(icon_name));
+    let strong = active && crate::appearance::is_graphite(env) || crate::appearance::is_porcelain(env);
+    let title_color = craft_ui::style::rgba_color(crate::appearance::dock_title_ink(env, active));
     if strong {
         glyph = glyph.data_color(title_color.into());
     }
     paint_icon(painter, &env.tokens, env.direction, icon, &glyph);
     let text = egui::Rect::from_min_max(egui::pos2(icon.right() + env.tokens.space.pad.control, rect.top()), rect.max);
     if text.is_positive() {
-        // Paint on the existing tab layer so its accessible name and hit target stay with the dock.
+        // Paint on the existing tab layer so its accessible name and hit target stay with the dock
         let ink = if active { Ink::OnPanel } else { Ink::Muted };
-        ContentPainterCx::new(painter.with_clip_rect(text), &env, ink).with_draw(|draw| {
-            // Craft's Section title centres the capitals of its BodyStrong face.
+        ContentPainterCx::new(painter.with_clip_rect(text), env, ink).with_draw(|draw| {
+            // Craft's Section title centres the capitals of its BodyStrong face
             let role = TypeRole::BodyStrong;
             let capitals = draw.layout(&TextRun::new("H").role(role), f32::INFINITY);
-            let mut run = TextRun::new(display_title(title)).role(role).elide();
+            let mut run = TextRun::new(title).role(role).elide();
             if strong {
                 run = run.data_color(title_color.into());
             }
@@ -224,12 +276,18 @@ fn dimensions(ui: &egui::Ui, height: f32) -> (f32, f32, f32) {
     (side, env.tokens.space.gap.tight, (height - side) * 0.5)
 }
 
-pub(crate) fn trailing(app: &MaterialCraftApp, ui: &mut egui::Ui, target: PanelTitleTarget, title: &str, rect: egui::Rect) -> (Option<PanelTitleAction>, f32) {
+pub(crate) fn trailing(
+    app: &MaterialCraftApp,
+    ui: &mut egui::Ui,
+    target: PanelTitleTarget,
+    title: &str,
+    rect: egui::Rect,
+) -> (Option<PanelTitleAction>, egui::Rect) {
     let rect = pixel_rect(ui, ui.layer_id(), rect);
     let controls = TitleButtons::new(app, target, title, true);
     let sizes = dimensions(ui, rect.height());
     let width = controls.width(sizes);
-    let bounds = egui::Rect::from_min_max(egui::pos2((rect.right() - width).max(rect.left()), rect.top()), rect.right_bottom());
+    let bounds = rect.with_min_x((rect.right() - width).max(rect.left()));
     let mut buttons = ui.new_child(egui::UiBuilder::new().id_salt("title actions").max_rect(bounds).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let mut actions = Vec::new();
 
@@ -242,7 +300,7 @@ pub(crate) fn trailing(app: &MaterialCraftApp, ui: &mut egui::Ui, target: PanelT
     })
     .shown_out_of_view()
     .show(&mut buttons);
-    (actions.pop(), bounds.left())
+    (actions.pop(), rect.with_max_x(bounds.left()))
 }
 
 pub(crate) fn show(

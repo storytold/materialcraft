@@ -4,8 +4,7 @@ use materialcraft_engine::geom::view::PARAMETERS;
 use super::{scene_browser::SceneBrowser, scene_item::SceneItem, scene_row::SceneRow};
 use crate::{MaterialCraftApp, i18n::tr};
 
-#[derive(Default)]
-pub(super) struct SceneRows(pub(super) Vec<SceneRow>);
+pub(super) struct SceneRows(pub(super) Vec<SceneRow>, f32);
 
 impl SceneRows {
     fn leaf(&mut self, item: SceneItem, depth: usize, icon: &'static str, name: String) {
@@ -18,9 +17,9 @@ impl SceneRows {
         open
     }
 
-    pub(super) fn of(app: &MaterialCraftApp) -> Self {
+    pub(super) fn of(app: &MaterialCraftApp, height: f32) -> Self {
         let browser = &app.view3d.browser;
-        let mut rows = Self::default();
+        let mut rows = Self(Vec::new(), height);
         if !rows.branch(browser, SceneItem::Root, 0, "mc-tree", tr("Root").to_string()) {
             return rows;
         }
@@ -81,4 +80,8 @@ impl DisplayOrder<SceneItem> for SceneRows {
     }
 }
 
-impl ItemSource<SceneItem> for SceneRows {}
+impl ItemSource<SceneItem> for SceneRows {
+    fn size_hint(&self, _: usize) -> craft_behavior::SizeHint {
+        craft_behavior::SizeHint::Height(self.1)
+    }
+}

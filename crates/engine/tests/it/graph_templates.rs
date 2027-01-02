@@ -88,6 +88,7 @@ fn graph_icons_follow_renames_and_survive_portable_publication() {
         assert!(execute(&mut s, "graph.attributes", &json!({"icon":name, "label":"Bad"})).is_err());
         assert!(s.graph().unwrap().attributes.label.is_empty());
     }
+
     execute(&mut s, "graph.attributes", &json!({"icon":"badge", "materialModel":"lambert", "hideInLibrary":true})).unwrap();
     execute(&mut s, "resource.attributes", &json!({"resource":"badge","identifier":"newBadge","hideInLibrary":false})).unwrap();
     assert_eq!(s.graph().unwrap().icon, "newBadge");

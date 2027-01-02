@@ -151,37 +151,97 @@ fn sniffs_sbs() {
     assert!(!is_sbs(b""));
 }
 
+fn assert_versions(bytes: &[u8], original: &str) {
+    let document = roxmltree::Document::parse(std::str::from_utf8(bytes).unwrap()).unwrap();
+
+    assert_eq!(super::xml::child_value(document.root_element(), "formatVersion"), Some(original));
+    assert_eq!(super::xml::child_value(document.root_element(), "updaterVersion"), Some(env!("CARGO_PKG_VERSION")));
+}
+
 #[test]
-fn first_sbs_save_declares_the_graph_schema_and_current_updater() {
+fn first_save_records_the_release_in_both_project_formats() {
     let unversioned = read_sbs(b"<package><content/></package>", "unversioned.sbs", &no_linked_files).unwrap().pkg;
+
     for package in [Package::new("New file"), unversioned] {
         assert!(package.format_version.is_none());
 
-        let text = String::from_utf8(write_sbs(&package).unwrap()).unwrap();
-        let document = roxmltree::Document::parse(&text).unwrap();
-        assert_eq!(super::xml::child_value(document.root_element(), "formatVersion"), Some("1.1.0.202401"));
-        assert_eq!(super::xml::child_value(document.root_element(), "updaterVersion"), Some(env!("CARGO_PKG_VERSION")));
+        let archive = crate::project::ProjectFiles::build(&package, "new.mcraft", true).unwrap();
+        let standalone = write_sbs(&package).unwrap();
+        let reopened = read_sbs(&standalone, "new.sbs", &no_linked_files).unwrap().pkg;
+
+        assert_versions(&standalone, "1.1.0.202401");
+        assert_eq!(reopened.format_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        assert_versions(archive.xml().unwrap(), env!("CARGO_PKG_VERSION"));
+        assert!(package.format_version.is_none());
     }
 }
 
 #[test]
-fn later_sbs_saves_upgrade_release_headers_and_keep_existing_schema_revisions() {
-    for (baseline, saved) in [("0.0.7", "1.1.0.202401"), ("0.1.3", "1.1.0.202401"), ("1.1.0.202401", "1.1.0.202401"), ("1.1.0.202502", "1.1.0.202502")] {
+fn published_material_source_keeps_the_project_version() {
+    let mut package = sample_package();
+
+    for original in [None, Some("0.1.3")] {
+        package.format_version = original.map(str::to_owned);
+
+        let bytes = crate::material::write_material(&package, 0).unwrap();
+        let material = craft_mcmat::Material::open(&bytes, craft_mcmat::Limits::default()).unwrap();
+
+        assert_versions(&material.source, original.unwrap_or(env!("CARGO_PKG_VERSION")));
+        assert_eq!(package.format_version.as_deref(), original);
+    }
+}
+
+#[test]
+fn clearing_an_archive_override_restores_the_first_saved_release() {
+    let mut package = Package::new("Versioned");
+    package.format_version = Some("0.1.3".into());
+    package.sbs_version = Some("1.1.0.202601".into());
+
+    let archive = crate::project::ProjectFiles::build(&package, "custom.mcraft", true).unwrap();
+    let mut reopened = crate::project::read(&archive.zip().unwrap(), "custom.mcraft").unwrap().pkg;
+
+    assert_eq!(reopened.sbs_version, package.sbs_version);
+
+    reopened.sbs_version = None;
+    let archive = crate::project::ProjectFiles::build(&reopened, "cleared.mcraft", true).unwrap();
+
+    assert_versions(archive.xml().unwrap(), "0.1.3");
+    assert_versions(&write_sbs(&reopened).unwrap(), "1.1.0.202401");
+}
+
+#[test]
+fn later_saves_keep_the_original_format_and_refresh_only_the_updater() {
+    for (baseline, schema) in [
+        ("0.0.7", "1.1.0.202401"),
+        ("0.1.3", "1.1.0.202401"),
+        ("0.6.0-rc.1", "1.1.0.202401"),
+        ("1.1.0.202401", "1.1.0.202401"),
+        ("1.1.0.202502", "1.1.0.202502"),
+    ] {
         let old = format!(r#"<package><identifier v="Older file"/><formatVersion v="{baseline}"/><updaterVersion v="0.0.1"/><content/></package>"#);
         let mut package = read_sbs(old.as_bytes(), "older.sbs", &no_linked_files).unwrap().pkg;
+
         assert_eq!(package.format_version.as_deref(), Some(baseline));
+
+        let archive = crate::project::ProjectFiles::build(&package, "saved.mcraft", true).unwrap();
+        package = crate::project::read(&archive.zip().unwrap(), "saved.mcraft").unwrap().pkg;
+
+        assert_versions(archive.xml().unwrap(), baseline);
+        assert_eq!(package.format_version.as_deref(), Some(baseline));
+
         for _ in 0..3 {
             // Snapshot/restore and subsequent saves must retain the baseline too
             package = serde_json::from_slice(&serde_json::to_vec(&package).unwrap()).unwrap();
             let bytes = write_sbs(&package).unwrap();
-            let document = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
-
-            assert_eq!(super::xml::child_value(document.root_element(), "formatVersion"), Some(saved));
-            assert_eq!(super::xml::child_value(document.root_element(), "updaterVersion"), Some(env!("CARGO_PKG_VERSION")));
-
             package = read_sbs(&bytes, "saved.sbs", &no_linked_files).unwrap().pkg;
-            assert_eq!(package.format_version.as_deref(), Some(saved));
+
+            assert_versions(&bytes, schema);
+            assert_eq!(package.format_version.as_deref(), Some(baseline));
         }
+
+        let restored = crate::project::ProjectFiles::build(&package, "restored.mcraft", true).unwrap();
+
+        assert_versions(restored.xml().unwrap(), baseline);
     }
 }
 

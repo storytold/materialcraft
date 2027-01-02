@@ -15,6 +15,14 @@ use materialcraft_engine::core::{MAX_SIZE_LOG2, MIN_SIZE_LOG2, ParameterInherita
 /// The two halves of the relative track cover reciprocal scale factors, so the centre is always 1:1.
 const RELATIVE_LIMIT: i32 = 12;
 
+/// Without an image input the size inherits the parent, even for a stored input-relative default.
+pub(super) fn effective_mode(mode: SizeMode, has_input: bool) -> SizeMode {
+    match mode {
+        SizeMode::RelativeToInput if !has_input => SizeMode::RelativeToParent,
+        mode => mode,
+    }
+}
+
 pub(super) fn initial(current: SizeMode, size: [i32; 2], mode: ParameterInheritance) -> [i32; 2] {
     const DEFAULT_ABSOLUTE_EXPONENT: i32 = 8;
     match (current, mode) {

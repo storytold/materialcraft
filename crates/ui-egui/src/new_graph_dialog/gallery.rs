@@ -19,7 +19,7 @@ use craft_ui::{
         focus::{self, FocusTarget},
         keys,
     },
-    style::{DataColor, StyleCx, UiTokens, rgba_color},
+    style::{DataColor, StyleCx, rgba_color},
 };
 use egui::{Align2, Response, Sense, Stroke, StrokeKind, TextStyle, UiBuilder};
 use materialcraft_engine::samples::CATEGORIES;
@@ -138,8 +138,7 @@ fn project_details(ui: &mut Ui, app: &MaterialCraftApp, card: &CatalogEntry, det
     let names = match &card.source {
         Some(source) => app.session.package(source.document).ok().and_then(|p| p.graph_by_name(&source.path)).map(|(_, graph)| output_names(graph)),
         None => {
-            // Keep only the text for a built-in card, without retaining the
-            // graph's nodes, function bodies or textures after inspection.
+            // Cache only the text to release the inspected graph and textures
             let key = ui.scope_id().with(("project-outputs", &card.id));
             let cached = ui.data(|data| data.get_temp::<String>(key));
             cached.or_else(|| {
@@ -158,23 +157,19 @@ fn project_details(ui: &mut Ui, app: &MaterialCraftApp, card: &CatalogEntry, det
     }
 }
 
-fn toolbar(ui: &mut Ui, rect: Rect, draft: &mut NewGraph, cards: &[CatalogEntry]) {
-    let row = |x: f32, w: f32| Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height()));
+fn toolbar(ui: &mut Ui, draft: &mut NewGraph, cards: &[CatalogEntry]) {
     let mut options = vec![Entry::new(None, tr("All templates"))];
     options.extend(CATEGORIES.iter().map(|&category| Entry::new(Some(category.to_owned()), tr(category))));
     let extra: std::collections::BTreeSet<_> =
         cards.iter().filter(|card| card.source.is_some() && !CATEGORIES.contains(&card.category.as_str())).map(|card| &card.category).collect();
     options.extend(extra.into_iter().map(|category| Entry::new(Some(category.clone()), category.clone())));
-    let caption = Text::new(tr("Category")).role(TypeRole::BodyStrong).show_at(ui, row(rect.left(), 62.0));
-    let left = caption.rect.right() + Env::of(ui).tokens.space.gap.inline;
-    let _ =
-        Select::new(tr("Category"), Bind::bound(&mut draft.category), &options).show_picker_at(ui, row(left, (rect.right() - left - 62.0).clamp(42.0, 200.0)));
+    let _ = Select::new(tr("Category"), Bind::bound(&mut draft.category), &options).sizing(Sizing::FillWidth).show_picker(ui);
 
-    let menu = |ui: &mut Ui, icon: &'static str, name: &'static str, x: f32, selected: bool| {
+    let menu = |ui: &mut Ui, icon: &'static str, name: &'static str, selected: bool| {
         let button = option_button(IconSpec::svg(IconId::new(icon))).label(tr(name)).tooltip(tr(name));
-        crate::toolbar::selectable_menu_tool(ui, button, selected).show_at(ui, row(x, 24.0)).response
+        crate::toolbar::selectable_menu_tool(ui, button, selected).show(ui).response
     };
-    let source = menu(ui, "mc-filter", "Project filter", rect.right() - 52.0, draft.source.is_some());
+    let source = menu(ui, "mc-filter", "Project filter", draft.source.is_some());
     dropdown::values(ui, tr("Project filter"), &source, |ui| {
         for (key, label) in [(None, "All projects"), (Some("bundled"), "Built-in projects"), (Some("personal"), "Personal projects")] {
             if MenuItem::new(tr(label)).check(draft.source == key).show(ui).ran {
@@ -182,7 +177,7 @@ fn toolbar(ui: &mut Ui, rect: Rect, draft: &mut NewGraph, cards: &[CatalogEntry]
             }
         }
     });
-    let view = menu(ui, "mc-grid", "Template view", rect.right() - 24.0, false);
+    let view = menu(ui, "mc-grid", "Template view", false);
     dropdown::values(ui, tr("Template view"), &view, |ui| {
         for (list, grouping, label) in [
             (false, None, "Thumbnails"),
@@ -210,21 +205,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, draft: &
     let divider = rect.with_min_x(rect.right() - edge);
     ui.painter().rect_filled(divider, 0, ink);
     let panel = rect.with_max_x(divider.left());
-    let height = tokens.size.control.sm.max(21.0);
-    let tools = panel.shrink2(vec2(tokens.space.pad.dialog, tokens.space.pad.regular + tokens.space.gap.row));
-    let bar = tools.with_max_y(tools.top() + height);
-    toolbar(ui, bar, draft, cards);
-    let canvas = panel.with_min_y(bar.bottom() + tokens.space.gap.section);
+    let bar = panel.with_max_y(panel.top() + crate::toolbar::row_height(tokens));
+    crate::toolbar::panel_row().show_at(ui, bar, |ui, _| toolbar(ui, draft, cards));
+    let canvas = panel.with_min_y(bar.bottom());
     let rule = Rect::from_x_y_ranges(panel.x_range(), canvas.top() - edge..=canvas.top());
     ui.painter().rect_filled(rule, 0, ink);
 
-    // Keep a scrolled row from painting over the rounded corner of the dialog
-    let corner = UiTokens::corner(tokens.shape.radius.surface - edge);
-    let bottom = canvas.with_min_y(canvas.bottom() - f32::from(corner.sw));
-    let rounding = egui::CornerRadius { sw: corner.sw, ..egui::CornerRadius::ZERO };
-    ui.painter().rect_filled(bottom, rounding, rgba_color(tokens.color.surface.canvas));
-    let viewport = canvas.with_max_y(bottom.top());
-    let (activated, details) = library::asset_pane(ui, viewport, |ui| templates(app, ui, viewport, draft, cards));
+    let (activated, details) =
+        library::asset_pane(ui, canvas, |ui| crate::sidebar::with_tree_selection(ui, &env, |ui| templates(app, ui, canvas, draft, cards)));
     if let Some(details) = details {
         template_panel(ui, app, details);
     }
@@ -353,8 +341,12 @@ fn templates<'a>(app: &mut MaterialCraftApp, ui: &mut Ui, viewport: Rect, draft:
                     // Paint the tree guide above the full-width row fill, like the Explorer
                     let inset = control.pad_x + control.icon * 0.5;
                     let start = if rtl { line.right() - inset } else { line.left() + inset };
-                    let selected = draft.list && row.first().is_some_and(|card| card.id == draft.template);
-                    let ink = if selected { tokens.color.text.on_selected } else { tokens.color.line.control_edge };
+                    let ink = if draft.list && row.first().is_some_and(|card| card.id == draft.template) {
+                        crate::sidebar::selection_mark(ui.painter(), &env, line);
+                        crate::sidebar::selected_ink(&env)
+                    } else {
+                        tokens.color.line.control_edge
+                    };
                     let stroke = Stroke::new(tokens.stroke.thin, rgba_color(ink));
                     crate::sidebar::branch(ui.painter(), line, start, if rtl { -arm } else { arm }, rows.peek().is_some(), stroke);
                 }
@@ -476,21 +468,20 @@ fn cell<'a>(
             .description(detail)
             .selected(selected)
             .trailing_space(option_button(IconSpec::svg(IconId::new("mc-info"))));
-        let response = library::asset_row(row, |cx, rect| picture(app, cx, rect, card, true)).show_at(ui, rect).response;
+        let response = library::asset_row(row, |cx, rect| picture(app, cx, rect, card, PictureStyle::List)).show_at(ui, rect).response;
 
         // Indentation reserves room for the guide, while the project gallery remains a list
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_role(egui::accesskit::Role::ListItem));
         response
     } else {
-        // The Library tile paints hover and selection over an otherwise transparent surface
-        let tokens = &Env::of(ui).tokens;
-        ui.painter().rect_filled(rect, UiTokens::corner(tokens.shape.radius.control), library::template_fill(&tokens.color));
+        let env = Env::of(ui);
+        let style = if crate::template_card::paint_backdrop(&env, ui.painter(), rect) { PictureStyle::Card } else { PictureStyle::Asset };
         library::asset_tile(name.to_owned())
             .id(id)
             .accessible_name(label.clone())
             .description(detail)
             .selected(selected)
-            .thumb(ThumbAspect::SQUARE, |cx, rect| picture(app, cx, rect, card, false))
+            .thumb(ThumbAspect::SQUARE, |cx, rect| picture(app, cx, rect, card, style))
             .show_at(ui, rect)
             .response
     };
@@ -509,13 +500,20 @@ fn cell<'a>(
     response
 }
 
-fn picture(app: &mut MaterialCraftApp, cx: &ContentPainterCx, picture: Rect, card: &CatalogEntry, list: bool) {
+mod picture_style;
+use picture_style::PictureStyle;
+
+fn picture(app: &mut MaterialCraftApp, cx: &ContentPainterCx, picture: Rect, card: &CatalogEntry, style: PictureStyle) {
     if let Some(source) = &card.source
         && let Ok(package) = app.session.package(source.document)
         && let Some(image) = crate::thumbs::GraphIcon::from_package(package, &source.icon)
     {
         image.paint_tile(cx, picture);
-    } else if list || card.source.is_some() || matches!(card.id.as_str(), "empty" | "scan_metal" | "scan_gloss") || card.capabilities.contains(&"imageInputs") {
+    } else if matches!(style, PictureStyle::List)
+        || card.source.is_some()
+        || matches!(card.id.as_str(), "empty" | "scan_metal" | "scan_gloss")
+        || card.capabilities.contains(&"imageInputs")
+    {
         // The scan cards use the camera icon even with editable sources in their graphs
         let glyph = match card.id.as_str() {
             "empty" => "mc-new",
@@ -527,7 +525,10 @@ fn picture(app: &mut MaterialCraftApp, cx: &ContentPainterCx, picture: Rect, car
             "convolution" => "mc-grid",
             _ => "mc-graph",
         };
-        library::asset_glyph(cx, picture, IconId::new(glyph));
+        match style {
+            PictureStyle::Asset => library::asset_glyph(cx, picture, IconId::new(glyph)),
+            PictureStyle::Card | PictureStyle::List => library::icon_art(cx, picture, IconId::new(glyph)),
+        }
     } else if !app.thumbs.paint_template(cx, picture, &card.id) {
         app.ui.new_graph_previews_pending += 1;
     }

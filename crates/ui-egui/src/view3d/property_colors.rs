@@ -48,6 +48,16 @@ pub(crate) fn refresh(app: &mut MaterialCraftApp, command: &str) {
     }
 }
 
+fn open_target(app: &mut MaterialCraftApp, ctx: &egui::Context, target: ColorTarget) {
+    dialog::Window::ColorEditor.reset(ctx);
+    app.view3d.property_colors.editor = Some((app.session.document_id, target));
+    app.view3d.property_colors.material_editor = None;
+}
+
+pub(crate) fn open_image_background(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+    open_target(app, ctx, ColorTarget::ImageBackground);
+}
+
 pub(super) fn row(app: &mut MaterialCraftApp, ui: &mut Ui, target: ColorTarget) {
     let (enabled, color) = target.read(app);
     let mut modes = app.view3d.property_colors.modes[target as usize];
@@ -55,8 +65,7 @@ pub(super) fn row(app: &mut MaterialCraftApp, ui: &mut Ui, target: ColorTarget) 
     let mut control = ColorControl::new(egui::Id::unique((app.session.document_id, target)), color, Channels::Swatch, false);
     crate::properties::caption::compound_field(ui, label).id_salt(target.key()).enabled(enabled).show(ui, |ui, _| {
         if control.row(app, ui, label, &mut modes) {
-            app.view3d.property_colors.editor = Some((app.session.document_id, target));
-            app.view3d.property_colors.material_editor = None;
+            open_target(app, ui.ctx(), target);
         }
     });
     target.edits(app, control.events);
@@ -64,6 +73,7 @@ pub(super) fn row(app: &mut MaterialCraftApp, ui: &mut Ui, target: ColorTarget) 
 }
 
 pub(crate) fn open(app: &mut MaterialCraftApp, ui: &Ui, owner: impl std::hash::Hash + std::fmt::Debug) {
+    dialog::Window::ColorEditor.reset(ui.ctx());
     app.view3d.property_colors.material_editor = Some(ui.scope_id().with(("property-color", app.session.document_id, app.session.graph, owner)));
     app.view3d.property_colors.editor = None;
 }
@@ -86,10 +96,12 @@ fn input(
 
     ui.push_id(id, |ui| {
         if control.row(app, ui, label, &mut modes) {
+            dialog::Window::ColorEditor.reset(ui.ctx());
             app.view3d.property_colors.material_editor = Some(id);
             app.view3d.property_colors.editor = None;
         }
-        // A measurement pass must not consume the pick before the real editor can apply it.
+
+        // Keep the sample for the real editor during measurement
         if craft_ui::runtime::measure::effect(ui.ctx(), "Property color sample")
             && let Some(sample) = app.view3d.property_colors.pick.take(id)
         {
@@ -396,6 +408,7 @@ pub(crate) fn windows(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let Some((owner, target)) = app.view3d.property_colors.editor else { return };
     let (enabled, color) = target.read(app);
     if document != owner || !enabled {
+        dialog::Window::ColorEditor.reset(ui.ctx());
         app.view3d.property_colors.editor = None;
         return;
     }
@@ -410,7 +423,7 @@ pub(crate) fn windows(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 }
 
-/// Both the graph inspector and the 3D controls open this live, modeless editor.
+/// The graph inspector and both viewports open this live, modeless editor.
 /// A dock can override chrome and field colors, so restore the window theme here.
 fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, modes: &mut ColorModes) -> bool {
     let mut open = true;
@@ -421,12 +434,14 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, m
     let gap = if graphite { Gap::Section } else { Gap::Item };
     let padding = if graphite { 2.0 * tokens.space.pad.regular } else { 0.0 };
     let width = dialog::columns_width(&env) + padding;
-    let height = tokens.size.plot.width + tokens.space.gap.item + tokens.size.thumb.md + padding;
+    let vertical = if graphite { tokens.space.pad.dialog } else { 0.0 };
+    let height = tokens.size.plot.width + tokens.space.gap.item + tokens.size.thumb.md + 2.0 * vertical;
 
     // Use both panes for the resize floor even when the measuring dock stacks them
-    let title = craft_ui::style::StyleCx::of_env(ui.ctx(), &env).control().height + 2.0 * tokens.space.pad.dialog + tokens.stroke.thin + tokens.space.gap.row;
+    let title = tokens.size.bar.title;
     let footer = tokens.space.gap.section + tokens.size.dialog.button_height + tokens.space.pad.regular + tokens.space.pad.dialog;
     let minimum = egui::vec2(width + 2.0 * tokens.space.pad.dialog, height + title + footer);
+    let height = if graphite { height - dialog::title_inset(&env) } else { height };
     let room = ui.ctx().content_rect().shrink(tokens.space.inset.screen).size().max(egui::Vec2::ZERO);
     let mut dialog = Dialog::new(tr("Color Editor"))
         .id_salt(("property-color-editor", control.id))
@@ -453,7 +468,7 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, m
         })
     });
 
-    dialog.show(ui, |ui, _| {
+    dialog::Window::ColorEditor.show(ui, dialog, |ui, _| {
         let tokens = &Env::of(ui).tokens;
         let stacked = ui.available_width() < 2.0 * (tokens.size.plot.width + padding);
 
@@ -476,7 +491,7 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, m
             let body = if graphite { dialog::body() } else { dialog::fields().fill_width().pad(Pad::None) };
             body.show(ui, |ui, _| contents(ui))
         } else {
-            Row::new().fill_width().gap(gap).pad(pad).pad_edges(PadEdges::Block).show(ui, |ui, _| contents(ui))
+            Row::new().fill_width().gap(gap).pad(if graphite { Pad::Dialog } else { pad }).pad_edges(PadEdges::Block).show(ui, |ui, _| contents(ui))
         };
         let body = content.output.rect;
         if let Some((plane, fields)) = content.inner {
@@ -484,7 +499,6 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, m
             let band = if stacked { plane } else { plane.shrink2(egui::vec2(tokens.size.handle.sm, 0.0)) };
             dialog::split(ui, body, band, fields);
         }
-        dialog::footer_rule(ui, body);
     });
     open
 }
@@ -555,7 +569,7 @@ fn color_tools(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorContr
 }
 
 fn color_fields(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, modes: &mut ColorModes) {
-    dialog::inspector_group(tr("Color channels")).show(ui, |ui, _| {
+    dialog::inspector_group(tr("Color channels")).gap(Gap::Item).show(ui, |ui, _| {
         with_values(
             ui,
             |values| {

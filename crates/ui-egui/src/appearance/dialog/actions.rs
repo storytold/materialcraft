@@ -3,7 +3,7 @@
 use craft_behavior::Proposal;
 use craft_host::target::Os;
 use craft_ui::buttons::{Button, DialogButtonSize};
-use craft_ui::contract::{Container, Gap, LeastWidth, Props as _, RowAlign, Show as _, ShowContainer as _, Sizing, drafts_parse};
+use craft_ui::contract::{BodyCx, Container, Gap, LeastWidth, Props as _, RowAlign, Show as _, ShowContainer as _, Sizing, drafts_parse};
 use craft_ui::dialog::Dialog;
 use craft_ui::layout_components::Row;
 use craft_ui::runtime::env::{Env, InDialogButtonRow, with_values};
@@ -12,8 +12,21 @@ use craft_ui::runtime::{focus, measure};
 use craft_ui::sections::{DialogRole, FooterBar, FooterButton};
 use egui::{Rect, Ui};
 
-/// The shell already supplies the section gap above the actions.
-pub(crate) fn inset(ui: &mut Ui, room: Rect, mut content: impl FnMut(&mut Ui)) {
+/// A pinned page footer owns its separator. A short prompt shares the same
+/// margins and controls, but has no divider between the message and actions.
+pub(crate) fn page(ui: &mut Ui, room: Rect, content: impl FnMut(&mut Ui)) {
+    let env = Env::of(ui);
+    if super::is_graphite(&env) && !ui.is_sizing_pass() && !measure::active(ui.ctx()) {
+        let gap = env.tokens.space.gap.section;
+        let clip = ui.clip_rect();
+        ui.set_clip_rect(clip.with_min_y(clip.top() - gap));
+        super::rule(ui, room, room.top() - gap);
+        ui.set_clip_rect(clip);
+    }
+    prompt(ui, room, content);
+}
+
+pub(crate) fn prompt(ui: &mut Ui, room: Rect, mut content: impl FnMut(&mut Ui)) {
     let env = Env::of(ui);
     if !super::is_graphite(&env) {
         return content(ui);
@@ -46,7 +59,7 @@ pub(crate) fn with_buttons<'a>(
 
     let mut bar = configure(Dialog::new("").buttons(buttons));
     dialog.close_on_enter(false).footer(move |ui, cx| {
-        inset(ui, cx.dialog().rect, |ui| Container::footer(&mut bar, ui, cx.dialog()));
+        page(ui, cx.dialog().rect, |ui| Container::footer(&mut bar, ui, cx.dialog()));
     })
 }
 
@@ -58,11 +71,11 @@ pub(crate) fn grouped<'a, const N: usize>(
     mut buttons: [FooterButton; N],
     enter: bool,
     mut leading: impl FnMut(&mut Ui) + 'a,
-    mut apply: impl FnMut(&FooterButton) -> bool + 'a,
+    mut apply: impl FnMut(&FooterButton, &mut BodyCx<'_>) -> bool + 'a,
 ) -> Dialog<'a> {
     let env = Env::of(ui);
     if !super::is_graphite(&env) {
-        return dialog.buttons(buttons).close_on_enter(enter).footer(move |ui, _| leading(ui)).close_guard(move |button, _| apply(button));
+        return dialog.buttons(buttons).close_on_enter(enter).footer(move |ui, _| leading(ui)).close_guard(apply);
     }
 
     if env.os == Os::Windows {
@@ -70,7 +83,7 @@ pub(crate) fn grouped<'a, const N: usize>(
     }
     dialog.close_on_enter(false).footer(move |ui, cx| {
         let mut picked = None;
-        inset(ui, cx.dialog().rect, |ui| {
+        page(ui, cx.dialog().rect, |ui| {
             let row = Row::new().fill_width().gap(Gap::Section).align(RowAlign::SpaceBetween).wrap(true);
             row.show(ui, |ui, _| {
                 with_values(
@@ -86,11 +99,20 @@ pub(crate) fn grouped<'a, const N: usize>(
         if let Some(button) = picked {
             if button.role() == DialogRole::Cancel {
                 cx.request_close();
-            } else if apply(button) && button.closes() {
+            } else if apply(button, cx.dialog()) && button.closes() {
                 cx.request_close_as(CloseReason::Activated);
             }
         }
     })
+}
+
+/// Right-align a group that has no leading action.
+pub(crate) fn trailing<'a>(ui: &mut Ui, buttons: &'a [FooterButton], enter: bool) -> Option<&'a FooterButton> {
+    let mut picked = None;
+    Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
+        picked = button_group(ui, buttons, enter);
+    });
+    picked
 }
 
 /// FooterBar fixes the gap between its own buttons. Give each action its own
@@ -114,7 +136,7 @@ pub(super) fn button_group<'a>(ui: &mut Ui, buttons: &'a [FooterButton], enter: 
             values.set(size);
         },
         |ui| {
-            Row::new().gap(Gap::Section).align(RowAlign::EndEachLine).wrap(true).show(ui, |ui, _| {
+            Row::new().gap(Gap::Tight).align(RowAlign::EndEachLine).wrap(true).show(ui, |ui, _| {
                 for (index, button) in buttons.iter().enumerate() {
                     let accept = button.role() == DialogRole::Accept;
                     let action = button.clone().enabled(button.is_enabled() && (!accept || parses));

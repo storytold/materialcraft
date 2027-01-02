@@ -491,7 +491,17 @@ impl Thumbs {
         };
         let state = store.state(ctx, &TemplateSource, &key, &request, Priority::VISIBLE);
         if let Some(image) = state.shown() {
-            crate::library::asset_picture(cx, picture, image, None);
+            let style = cx.style_cx();
+            if style.mode() == craft_theme::Mode::Light
+                && crate::appearance::is_graphite_style(&style)
+                && materialcraft_engine::samples::starter(id).is_some_and(|card| card.graph_type == "material")
+            {
+                // Clip out the baked studio shadow without changing the shared thumbnail
+                let sphere = template_preview::sphere_bounds(picture);
+                cx.picture(image.id, sphere, template_preview::sphere_bounds(image.uv()), sphere.width() / 2.0);
+            } else {
+                crate::library::asset_picture(cx, picture, image, None);
+            }
             true
         } else {
             let tokens = cx.style_cx().tokens;

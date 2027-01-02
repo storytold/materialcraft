@@ -14,6 +14,16 @@ pub(crate) mod graphite;
 pub(crate) mod motion;
 pub(crate) use graphite::{graph_theme, is_graphite, is_graphite_style};
 
+/// Icons and captions sit at the same inset on a dock, a graph tab and a dialog title.
+pub(crate) fn heading_inset(tokens: &craft_theme::Tokens) -> f32 {
+    tokens.space.pad.control + tokens.space.gap.tight
+}
+
+/// Each side of a divider gets half the combined outer and inner field padding.
+pub(crate) fn field_divider_inset(tokens: &craft_theme::Tokens) -> f32 {
+    (tokens.space.pad.regular + tokens.space.pad.control) * 0.5
+}
+
 /// Preserve the IDs already stored in preferences and used by automation.
 const PRO: &str = "craft.pro";
 const ARTCRAFT: &str = "craft.artcraft";
@@ -26,7 +36,20 @@ fn theme(id: &str) -> ThemeId {
 /// Keep MaterialCraft's library tile size and match PhotoCraft's dock columns and compact type.
 /// Built once, so the root keeps one identity for the token cache.
 fn app_sizes() -> &'static Arc<AppSizes> {
-    static SIZES: LazyLock<Arc<AppSizes>> = LazyLock::new(|| Arc::new(AppSizes::parse_or_default(include_bytes!("sizes.json"))));
+    static SIZES: LazyLock<Arc<AppSizes>> = LazyLock::new(|| {
+        let mut sizes = AppSizes::parse_or_default(include_bytes!("sizes.json"));
+
+        // Use the same overridden preset for both title bars
+        for (density, preset) in [(Size::Compact, &mut sizes.compact), (Size::Comfortable, &mut sizes.comfortable)] {
+            let title = preset
+                .get("size.bar.title")
+                .or_else(|| sizes.all.get("size.bar.title"))
+                .cloned()
+                .unwrap_or_else(|| craft_theme::SizeValue::Number(craft_theme::sizes::builtin(density).base.size.bar.title));
+            preset.insert("size.bar.dialog_title".into(), title);
+        }
+        Arc::new(sizes)
+    });
     &SIZES
 }
 
@@ -78,8 +101,7 @@ pub(crate) fn brightness_labels() -> [&'static str; Brightness::ALL.len()] {
 
 /// Internal panel boundaries match the Library even when the dialog title rule is transparent.
 pub(crate) fn panel_divider(env: &craft_ui::runtime::env::Env) -> egui::Color32 {
-    let line = &env.tokens.color.line;
-    craft_ui::style::rgba_color(if is_graphite(env) { line.border } else { line.divider })
+    craft_ui::style::rgba_color(if is_graphite(env) { graphite::palette(env).divider } else { env.tokens.color.line.divider })
 }
 
 /// Raw egui popups sit beside Craft menus and use their panel, edge and radius.
@@ -114,7 +136,9 @@ pub(crate) fn app_theme(id: &ThemeId, mode: Mode, accent: Accent) -> Option<craf
         theme.pins.get_mut(mode).colors.extend([
             (ColorToken::SurfaceBackground, palette.raised),
             (ColorToken::SurfaceChrome, palette.panel),
-            (ColorToken::LineDivider, palette.raised),
+            (ColorToken::SurfaceTitle, palette.dock_title),
+            (ColorToken::LineDivider, palette.divider),
+            (ColorToken::LineBorder, palette.raised),
         ]);
         return Some(theme);
     }
@@ -129,20 +153,16 @@ pub(crate) struct InspectorThemes {
     pub header: craft_ui::contract::ThemeScope,
     pub choices: craft_ui::contract::ThemeScope,
     pub choices_pressed: craft_ui::contract::ThemeScope,
-    pub number_underline: Option<craft_theme::Rgba>,
+    pub underline_numbers: bool,
 }
 
-pub(crate) fn accent_dock(env: &craft_ui::runtime::env::Env) -> bool {
+pub(crate) fn is_porcelain(env: &craft_ui::runtime::env::Env) -> bool {
     is_graphite(env) && env.view().mode() == Mode::Light
 }
 
-/// Only the dock rail changes. Dialogs and the Library use the original title surface.
 pub(crate) fn dock_title_fill(env: &craft_ui::runtime::env::Env) -> craft_theme::Rgba {
-    if accent_dock(env) {
-        return env.tokens.color.accent.fill;
-    }
     if is_graphite(env) {
-        return env.tokens.color.surface.title;
+        return graphite::palette(env).dock_title;
     }
 
     let canvas = env.tokens.color.surface.canvas;
@@ -158,22 +178,18 @@ pub(crate) fn dock_title_fill(env: &craft_ui::runtime::env::Env) -> craft_theme:
 
 pub(crate) fn dock_title_ink(env: &craft_ui::runtime::env::Env, active: bool) -> craft_theme::Rgba {
     let text = &env.tokens.color.text;
-    match (accent_dock(env), active) {
-        (true, true) => graphite::ACTIVE_GLYPH,
-        (true, false) => text.on_accent_fill,
-        (false, true) => text.normal,
-        (false, false) => text.muted,
-    }
+    if active { text.normal } else { text.muted }
 }
 
 /// Selected and hovered tabs share their shades across graph documents and panel groups.
 pub(crate) fn dock_tab_fill(env: &craft_ui::runtime::env::Env, active: bool) -> craft_theme::Rgba {
     let colors = &env.tokens.color;
-    match (accent_dock(env), active) {
-        (true, true) => colors.accent.fill_hover,
-        (true, false) => graphite::palette(env).accent.tab_hover,
-        (false, true) => colors.surface.background,
-        (false, false) => colors.surface.control,
+    if !active {
+        colors.surface.control
+    } else if is_porcelain(env) {
+        graphite::palette(env).accent.tree_selection
+    } else {
+        colors.surface.background
     }
 }
 
@@ -188,6 +204,7 @@ pub(crate) fn dock_themes(ui: &egui::Ui, prefs: &Prefs) -> (craft_ui::contract::
         if let Some(scopes) = data.get_temp::<(ThemeScope, ThemeScope)>(key) {
             return Some(scopes);
         }
+
         let theme = app_theme(&id, mode, prefs.accent)?;
         let mut shell = theme.clone();
         if let Some(level) = Brightness::matching(&id, mode.into()) {
@@ -196,8 +213,8 @@ pub(crate) fn dock_themes(ui: &egui::Ui, prefs: &Prefs) -> (craft_ui::contract::
             colors.insert(craft_theme::ColorToken::SurfaceBackground, window);
             colors.insert(craft_theme::ColorToken::LineDivider, window);
             if mode == Mode::Light {
-                // The dock's tab strip and its empty drag area use the shell panel fill.
-                colors.insert(craft_theme::ColorToken::SurfacePanel, graphite::accent_fill(level, prefs.accent));
+                // The dock's tab strip and its empty drag area use the shell panel fill
+                colors.insert(craft_theme::ColorToken::SurfacePanel, window);
             }
         }
         shell.pins.get_mut(mode).colors.insert(craft_theme::ColorToken::LineBorder, craft_theme::Rgba::TRANSPARENT);
@@ -270,13 +287,7 @@ pub(crate) fn inspector_themes(ui: &egui::Ui, prefs: &Prefs) -> InspectorThemes 
         let disclosure = if graphite { text } else { craft_theme::ensure_contrast(accent, band, craft_theme::non_text_contrast_min(contrast)) };
         pins.insert(ColorToken::TextNormal, text);
         pins.insert(ColorToken::TextMuted, disclosure);
-        let themes = InspectorThemes {
-            body,
-            choices,
-            choices_pressed,
-            header: ThemeScope::new().theme(Arc::new(theme)),
-            number_underline: graphite.then_some(colors.surface.sunken),
-        };
+        let themes = InspectorThemes { body, choices, choices_pressed, header: ThemeScope::new().theme(Arc::new(theme)), underline_numbers: graphite };
         data.insert_temp(key, themes.clone());
         Some(themes)
     })
@@ -324,6 +335,7 @@ pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
 
     // Graphs draw the same socket and label above the wire as on direct hover
     root.values.set(craft_ui::runtime::drag::CustomDropMark::for_payload::<craft_ui::graph::WireDrag>());
+    root.values.set(craft_ui::dialog::DialogHeaderLook::Flat);
 
     if let Some(level) = level {
         root.control_motion = Some(&motion::CONTROLS);
@@ -333,7 +345,6 @@ pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
         root.values.set(craft_ui::buttons::ActiveLook::Solid);
         root.values.set(craft_ui::style::TrackFill::Accent);
         root.sizes = graphite::sizes().clone();
-        root.values.set(craft_ui::dialog::DialogHeaderLook::Band);
         root.values.set(craft_ui::runtime::env::LayerSize::Root);
     } else {
         root = root.accents(prefs.accent.seeds());

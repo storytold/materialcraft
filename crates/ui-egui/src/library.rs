@@ -48,7 +48,7 @@ mod editor_strip;
 mod filter_rule;
 mod library_target;
 mod library_tile_face;
-pub(crate) use library_tile_face::{icon_art as asset_glyph, picture as asset_picture, template_fill};
+pub(crate) use library_tile_face::{glyph as asset_glyph, icon_art, light_card, picture as asset_picture, template_fill};
 mod library_types;
 mod library_user_items;
 mod rule_field;
@@ -467,7 +467,6 @@ fn search_controls(app: &mut MaterialCraftApp, ui: &mut Ui, canvas: LibraryCanva
     // Multi-row bars provide a bounded row, so the search field uses only the space the actions leave
     let rows = std::num::NonZeroU8::MIN.saturating_add(1);
     crate::toolbar::section(ui, "Library tools").rows(rows).pad(Pad::None).gap(Gap::None).show(ui, |ui, _| {
-        let row = Row::new().fill_width().pad(Pad::Control).gap(Gap::Tight);
         let contents = |ui: &mut Ui, _: &mut craft_ui::contract::BodyCx<'_>| {
             let hint = match canvas {
                 LibraryCanvas::Function => tr("Search functions"),
@@ -514,11 +513,11 @@ fn search_controls(app: &mut MaterialCraftApp, ui: &mut Ui, canvas: LibraryCanva
         };
         if crate::appearance::is_graphite(&env) {
             // Centre the field and buttons on the same line as the adjacent folder tools
-            let height = tokens.size.control.sm + 2.0 * tokens.space.pad.control;
+            let height = crate::toolbar::row_height(tokens);
             let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
-            row.center_line().pad_edges(craft_ui::contract::PadEdges::Inline).show_at(ui, rect, contents);
+            crate::toolbar::panel_row().show_at(ui, rect, contents);
         } else {
-            row.show(ui, contents);
+            Row::new().fill_width().pad(Pad::Control).gap(Gap::Tight).show(ui, contents);
         }
     });
 }
@@ -654,11 +653,6 @@ fn set_open(app: &mut MaterialCraftApp, category: &str, open: bool) {
     }
 }
 
-/// How many entries a category holds, its sub-categories included
-fn count(entries: &[LibraryEntry], category: &str) -> usize {
-    entries.iter().filter(|entry| entry.category == category || entry.category.strip_prefix(category).is_some_and(|rest| rest.starts_with('/'))).count()
-}
-
 /// One row of the category tree.
 struct CategoryRow {
     /// The category key the row selects.
@@ -676,11 +670,11 @@ struct CategoryRow {
 /// The tree's rows in display order, keyed by category: Favorites, the known categories with the sub-categories and
 /// user filters of the open ones, then the categories packages add in the order the entries first name them, then the
 /// user's folders with their filters.
-struct CategoryRows(Vec<CategoryRow>);
+struct CategoryRows(Vec<CategoryRow>, f32);
 
 impl CategoryRows {
     /// The rows for `entries` under the app's expanded set.
-    fn of(app: &MaterialCraftApp, entries: &[LibraryEntry]) -> Self {
+    fn of(app: &MaterialCraftApp, entries: &[LibraryEntry], height: f32) -> Self {
         let row = |label: &str, category: &str, depth: usize, open: Option<bool>, count: usize| CategoryRow {
             category: category.to_string(),
             label: tr(label).to_string(),
@@ -705,31 +699,43 @@ impl CategoryRows {
             }
         };
 
+        // Count both visible levels once and keep package categories in first-seen order
+        let mut counts = HashMap::<&str, usize>::new();
+        let mut extra = Vec::new();
+        for entry in entries {
+            let category = entry.category.as_str();
+            let mut separators = category.match_indices('/');
+            let top = separators.next().map_or(category, |(end, _)| &category[..end]);
+            let total = counts.entry(top).or_default();
+            if *total == 0 && !top.is_empty() && !CATEGORIES.iter().any(|(name, _)| *name == top) {
+                extra.push(top);
+            }
+            *total += 1;
+
+            if top.len() < category.len() && app.ui.library_expanded.contains(top) {
+                let sub = separators.next().map_or(category, |(end, _)| &category[..end]);
+                *counts.entry(sub).or_default() += 1;
+            }
+        }
+        let count = |category: &str| counts.get(category).copied().unwrap_or_default();
+
         let mut rows = vec![row("Favorites", FAVORITES, 0, None, app.ui.library_favorites.len())];
         for (top, subs) in CATEGORIES {
             let groups = !subs.is_empty() || user.children(top).next().is_some();
             let open = groups.then(|| app.ui.library_expanded.contains(*top));
-            rows.push(row(top, top, 0, open, count(entries, top)));
+            rows.push(row(top, top, 0, open, count(top)));
             if open == Some(true) {
                 for sub in *subs {
                     let category = format!("{top}/{sub}");
-                    rows.push(row(sub, &category, 1, None, count(entries, &category)));
+                    rows.push(row(sub, &category, 1, None, count(&category)));
                 }
                 users(top, 1, &mut rows);
             }
         }
 
-        let mut extra: Vec<&str> = Vec::new();
-        for entry in entries {
-            let top = entry.category.split('/').next().unwrap_or("");
-            if !top.is_empty() && !CATEGORIES.iter().any(|(name, _)| *name == top) && !extra.contains(&top) {
-                extra.push(top);
-            }
-        }
-
-        rows.extend(extra.into_iter().map(|top| row(top, top, 0, None, count(entries, top))));
+        rows.extend(extra.into_iter().map(|top| row(top, top, 0, None, count(top))));
         users("", 0, &mut rows);
-        CategoryRows(rows)
+        CategoryRows(rows, height)
     }
 }
 
@@ -759,7 +765,11 @@ impl DisplayOrder<String> for CategoryRows {
     }
 }
 
-impl ItemSource<String> for CategoryRows {}
+impl ItemSource<String> for CategoryRows {
+    fn size_hint(&self, _: usize) -> craft_behavior::SizeHint {
+        craft_behavior::SizeHint::Height(self.1)
+    }
+}
 
 /// Draw known categories first, followed by categories supplied by packages.
 #[derive(craft_ui::contract::MemoProps)]
@@ -772,7 +782,7 @@ struct CategoryTree<'a> {
 }
 
 fn category_tree(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &[LibraryEntry]) {
-    let rows = CategoryRows::of(app, entries);
+    let rows = CategoryRows::of(app, entries, crate::sidebar::navigation_height(ui.ctx(), &Env::of(ui)));
     let selection = rows.index_of(&app.ui.library_category).map_or_else(Selection::default, |_| Selection::single(app.ui.library_category.clone()));
     let list = List::<String>::new(tr("Library categories"))
         .id(tree_actions::list_id())
@@ -1301,6 +1311,7 @@ fn draw_items(
         let compact = names_beside(icons);
         let lines = if icons == LibraryIcons::Small { 2 } else { 1 };
         let caption = ui.scope_id().with("library-asset-caption");
+        let cards = crate::appearance::is_porcelain(&env).then(|| ui.painter().clone());
         let out = tile_grid(&env, icons, labels, size)
             .select(SelectMode::Single)
             .selection(Bind::given(selection))
@@ -1310,6 +1321,9 @@ fn draw_items(
             .drag_payload(environment_drag)
             .show_items(ui, &rows, &mut |id, item| {
                 let Some(entry) = rows.get(id) else { return Tile::new("") };
+                if let Some(painter) = &cards {
+                    light_card(&env, painter, item.rect);
+                }
                 if keyboard && item.row.lead {
                     focus = item.rect;
                 }

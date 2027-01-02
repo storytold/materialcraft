@@ -133,18 +133,22 @@ mod end_merge_tests {
 
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("source.sbs");
-        let schema = sbs::output_format_version(None);
-        for confined in [false, true] {
+
+        for (confined, original) in [(false, Some("0.1.3")), (true, Some("0.1.3")), (false, None), (true, None)] {
             let mut session = materialcraft_engine::new_session();
-            let xml = String::from_utf8(sbs::write_sbs(&session.pkg).unwrap()).unwrap().replacen(schema, "0.1.3", 1);
+            let xml = String::from_utf8(sbs::write_sbs(&session.pkg).unwrap()).unwrap();
+            let header = format!(r#"<formatVersion v="{}"/>"#, sbs::output_versions(&session.pkg).0);
+            let old_header = original.map(|version| format!(r#"<formatVersion v="{version}"/>"#)).unwrap_or_default();
+            let xml = xml.replace(&header, &old_header);
             std::fs::write(&file, xml).unwrap();
+
             let key = file.canonicalize().unwrap().to_string_lossy().into_owned();
             session.load_warnings.push("unrelated import error".into());
             file_cmds::open_file(&mut session, &key).unwrap();
             let mut denied = Headless::new(session, Filesystem::Denied);
 
             assert!(denied.save(None).is_err());
-            assert_eq!(denied.session.pkg.format_version.as_deref(), Some("0.1.3"));
+            assert_eq!(denied.session.pkg.format_version.as_deref(), original);
 
             let mut writer = if confined {
                 let workspace = crate::AuthorizedWorkspace::new(Some(dir.path()), Some(dir.path())).unwrap();
@@ -152,13 +156,19 @@ mod end_merge_tests {
             } else {
                 Headless::new(denied.into_session(), Filesystem::TrustedLocal)
             };
+
             writer.save(confined.then_some("source.sbs")).unwrap();
             let mut saved = writer.into_session();
+            let reopened = sbs::read_sbs(&std::fs::read(&file).unwrap(), &key, &|_| None).unwrap();
 
-            assert_eq!(saved.pkg.format_version.as_deref(), Some(schema));
+            let expected = original.or(Some(materialcraft_engine::VERSION));
+            assert_eq!(saved.pkg.format_version.as_deref(), expected);
+            assert_eq!(reopened.pkg.format_version.as_deref(), expected);
+
             saved.activate_document(0).unwrap();
+
             assert_eq!(saved.load_warnings, ["unrelated import error"]);
-            assert_eq!(saved.pkg.dependencies[&key].format_version.as_deref(), Some(schema));
+            assert_eq!(saved.pkg.dependencies[&key].format_version.as_deref(), expected);
         }
     }
 
@@ -171,8 +181,9 @@ mod end_merge_tests {
         let mut old = Package::new("Old");
         old.format_version = Some("0.1.3".into());
         old.graphs.push(materialcraft_engine::samples::template("pbr", "Old", 4).unwrap());
-        let bytes = String::from_utf8(sbs::write_sbs(&old).unwrap()).unwrap().replacen(sbs::output_format_version(None), "0.1.3", 1);
+        let bytes = sbs::write_sbs(&old).unwrap();
         std::fs::write(&path, bytes).unwrap();
+
         let key = path.canonicalize().unwrap().to_string_lossy().into_owned();
         let mut session = materialcraft_engine::new_session();
         file_cmds::open_file(&mut session, &key).unwrap();
@@ -181,19 +192,23 @@ mod end_merge_tests {
         execute(&mut session, "graph.instance.add", &json!({"document":linked, "graph":"Old"})).unwrap();
         execute(&mut session, "package.close", &json!({"document":linked})).unwrap();
         session.modified = false;
+
         let mut replacement = Package::new("New");
         replacement.graphs.push(materialcraft_engine::samples::template("pbr", "Replacement", 4).unwrap());
         file_cmds::open_bytes(&mut session, &sbs::write_sbs(&replacement).unwrap(), None).unwrap();
 
         let workspace = crate::AuthorizedWorkspace::new(None, Some(dir.path())).unwrap();
         let mut writer = Headless::confined(session, workspace);
+
         writer.save(Some("source.sbs")).unwrap();
         let mut saved = writer.into_session();
         let cached = &saved.package(0).unwrap().dependencies[&key];
 
         assert_eq!(cached.graphs[0].name, "Replacement");
-        assert_eq!(cached.format_version.as_deref(), Some(sbs::output_format_version(None)));
+        assert_eq!(cached.format_version.as_deref(), Some(materialcraft_engine::VERSION));
+
         saved.activate_document(0).unwrap();
+
         assert!(saved.modified);
         assert!(saved.load_warnings.is_empty());
     }

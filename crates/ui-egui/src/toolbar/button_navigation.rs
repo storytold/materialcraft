@@ -47,7 +47,7 @@ pub(crate) fn remember_dock_focus(button: &egui::Response) {
 
 /// Use Craft's actual press target so a covered button or a disabled segment
 /// cannot claim the cursor. A captured drag has no hover target.
-fn button_cursor(ui: &Ui) {
+pub(crate) fn button_cursor(ui: &Ui) {
     use craft_behavior::OwnerClass;
     use craft_ui::runtime::{overlay, pointer};
 
@@ -76,7 +76,7 @@ fn button_cursor(ui: &Ui) {
         None => control.sense == egui::Sense::click() || member,
         Some(part) => {
             // Mirror the action parts in craft-ui buttons, choice, text, panels and docks
-            const ACTIONS: &[&str] = &["item", "more", "segment", "arrow", "clear", "action", "dismiss", "step_up", "step_down"];
+            const ACTIONS: &[&str] = &["button", "item", "more", "segment", "arrow", "clear", "action", "dismiss", "step_up", "step_down"];
             const PANEL: &[&str] = &["fold", "close", "panel_menu", "collapse", "float", "chevron", "overflow", "end"];
             let key = part.key.name();
             (control.sense.senses_click() || member) && (ACTIONS.contains(&key) || PANEL.contains(&key))
@@ -103,11 +103,9 @@ pub(crate) fn request_hand(ctx: &egui::Context) {
     }
 }
 
-/// Run after all cursor requests so explicit cursors take priority.
 /// Button faces and checkbox wells clip their own paint. Put the ring outside the
 /// focused control, in its own layer, once all the toolbar and dialog rows are laid out.
 pub(crate) fn finish(ui: &Ui) {
-    button_cursor(ui);
     let ctx = ui.ctx();
     let env = craft_ui::runtime::env::Env::of(ui);
     if !env.view().get::<ButtonNavigation>().0 || !crate::appearance::is_graphite(&env) || !ctx.input(|i| i.focused) {

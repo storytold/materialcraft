@@ -3,7 +3,7 @@
 
 use craft_behavior::{IconId, Selection, keyed};
 use craft_ui::buttons::IconButton;
-use craft_ui::contract::{Bind, Gap, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Gap, LabelScheme, PopupKind, Props as _, RowAlign, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::{Shade, Spinner, Text};
 use craft_ui::form::Field;
@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use super::{psd_entry::PsdEntry, psd_export_action::PsdExportAction, psd_layer::PsdLayer};
 use crate::MaterialCraftApp;
+use crate::appearance::dialog;
 use crate::i18n::tr;
 use crate::native_dialogs::GraphRef;
 
@@ -80,6 +81,7 @@ pub(crate) fn picked_file(app: &mut MaterialCraftApp, path: String) {
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let Some(mut panel) = app.graph.psd_export.take() else { return };
     if panel.graph != GraphRef::active(app) {
+        dialog::Window::PsdExport.reset(ui.ctx());
         return;
     }
 
@@ -96,7 +98,8 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let tokens = &env.tokens;
     let size = egui::vec2(tokens.size.dialog.wrap, 12.0 * (tokens.size.control.md + tokens.space.gap.row));
     let ready = !busy && !cfg!(target_arch = "wasm32") && !panel.file.trim().is_empty() && layer_count(&panel.entries) > 0;
-    let button = FooterButton::new(tr("Export"), DialogRole::Accept).enabled(ready).stays_open(true);
+    let cancel = FooterButton::new(tr("Cancel"), DialogRole::Cancel);
+    let accept = FooterButton::new(tr("Export"), DialogRole::Accept).enabled(ready).stays_open(true);
     let dialog = Dialog::new(tr("PSD Exporter"))
         .id_salt("psd-export")
         .modeless()
@@ -105,25 +108,34 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         .overlay(|overlay| overlay.body_scroll(false))
         .opened(Bind::bound(&mut open));
     let mut requested = false;
-    let dialog = crate::appearance::dialog::actions::with_buttons(ui, dialog, [button], |bar| {
-        let bar = bar.close_on_enter(false).on_pick(|_, _| requested = true);
-        if !busy {
-            return bar;
-        }
-
-        bar.footer(|ui, _| {
-            Spinner::new().show(ui);
-            Text::new(tr("Exporting...")).shade(Shade::Muted).show(ui);
-        })
-    });
-    let shown = dialog.show(ui, |ui, _| {
+    let dialog = dialog::actions::grouped(
+        ui,
+        dialog,
+        [cancel, accept],
+        false,
+        |ui| {
+            Row::new().gap(Gap::Tight).show(ui, |ui, _| {
+                if busy {
+                    Spinner::new().show(ui);
+                    Text::new(tr("Exporting...")).shade(Shade::Muted).show(ui);
+                }
+            });
+        },
+        |button, _| {
+            requested = button.role() == DialogRole::Accept;
+            true
+        },
+    );
+    let shown = dialog::Window::PsdExport.show(ui, dialog, |ui, _| {
         if !crate::appearance::is_graphite(&env) {
             return body(ui, &mut panel);
         }
 
-        let content = crate::appearance::dialog::body().fill().show(ui, |ui, _| body(ui, &mut panel));
-        crate::appearance::dialog::footer_rule(ui, content.output.rect);
-        content.inner.flatten()
+        dialog::inset_sides()
+            .fill()
+            .show(ui, |ui, _| dialog::page().fill().labels(LabelScheme::Inspector).show(ui, |ui, _| body(ui, &mut panel)).inner.flatten())
+            .inner
+            .flatten()
     });
     let action = shown.inner.flatten().or_else(|| (requested && ready && !panel.file.trim().is_empty()).then_some(PsdExportAction::Export));
     match action {
@@ -166,34 +178,16 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter) -> Option<PsdExportAction> {
         }
     });
 
-    let tools = Row::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
+    Row::new().fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, _| {
         Text::new(tr("Layers")).role(TypeRole::BodyStrong).show(ui);
-        let group = tr("Add group");
-        if IconButton::new(IconSpec::svg(IconId::new("folder"))).label(group).tooltip(group).show(ui).clicked() {
-            action = Some(PsdExportAction::AddGroup);
-        }
-
-        let add = tr("Add layer");
-        let button = IconButton::new(IconSpec::svg(IconId::new("plus"))).label(add).tooltip(add).popup(PopupKind::Menu).show(ui);
-        crate::toolbar::dropdown::show(ui, add, &button.response, |ui| {
-            if MenuItem::new(tr("Add layers from graph selection")).show(ui).ran {
-                action = Some(PsdExportAction::AddSelection);
-            }
-        });
-        let remove = tr("Remove");
-        let button = IconButton::new(IconSpec::svg(IconId::new("trash"))).label(remove).tooltip(remove).popup(PopupKind::Menu).show(ui);
-        crate::toolbar::dropdown::show(ui, remove, &button.response, |ui| {
-            if MenuItem::new(tr("Remove selection")).enabled(!panel.selected.items.is_empty()).show(ui).ran {
-                action = Some(PsdExportAction::RemoveSelection);
-            }
-
-            if MenuItem::new(tr("Remove all layers")).enabled(!panel.entries.is_empty()).show(ui).ran {
-                action = Some(PsdExportAction::RemoveAll);
+        Row::new().gap(Gap::Tight).show(ui, |ui, _| {
+            if let Some(tool) = layer_tools(ui, panel) {
+                action = Some(tool);
             }
         });
     });
 
-    crate::appearance::dialog::section_rule(ui, tools.output.rect);
+    dialog::separator(ui);
     let rows = rows(&panel.entries);
     let source = keyed(&rows, |row: &(RowKey, &str, usize, bool)| row.0);
     let _ = List::new(tr("Layers"))
@@ -206,6 +200,34 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter) -> Option<PsdExportAction> {
             if group { row.icon(IconSpec::svg(IconId::new("folder"))) } else { row }
         });
 
+    action
+}
+
+fn layer_tools(ui: &mut Ui, panel: &PsdExporter) -> Option<PsdExportAction> {
+    let mut action = None;
+    let group = tr("Add group");
+    if IconButton::new(IconSpec::svg(IconId::new("folder"))).label(group).tooltip(group).show(ui).clicked() {
+        action = Some(PsdExportAction::AddGroup);
+    }
+
+    let add = tr("Add layer");
+    let button = IconButton::new(IconSpec::svg(IconId::new("plus"))).label(add).tooltip(add).popup(PopupKind::Menu).show(ui);
+    crate::toolbar::dropdown::show(ui, add, &button.response, |ui| {
+        if MenuItem::new(tr("Add layers from graph selection")).show(ui).ran {
+            action = Some(PsdExportAction::AddSelection);
+        }
+    });
+    let remove = tr("Remove");
+    let button = IconButton::new(IconSpec::svg(IconId::new("trash"))).label(remove).tooltip(remove).popup(PopupKind::Menu).show(ui);
+    crate::toolbar::dropdown::show(ui, remove, &button.response, |ui| {
+        if MenuItem::new(tr("Remove selection")).enabled(!panel.selected.items.is_empty()).show(ui).ran {
+            action = Some(PsdExportAction::RemoveSelection);
+        }
+
+        if MenuItem::new(tr("Remove all layers")).enabled(!panel.entries.is_empty()).show(ui).ran {
+            action = Some(PsdExportAction::RemoveAll);
+        }
+    });
     action
 }
 
@@ -397,6 +419,9 @@ mod tests {
         harness.run_steps(3);
         assert_eq!(harness.get(By::new().role(Role::TreeItem).label("First layer")).accesskit_node().is_selected(), Some(true));
         let footer = harness.get(By::new().role(Role::Button).label("Export")).rect();
+        let cancel = harness.get(By::new().role(Role::Button).label("Cancel")).rect();
+        let browse = harness.get(By::new().role(Role::Button).label("Browse…")).rect();
+        assert_eq!(footer.union(cancel).right(), browse.right(), "the actions should end at the file field's edge");
 
         harness.get(By::new().role(Role::Button).label("Add group")).click();
         harness.run_steps(3);
@@ -411,6 +436,9 @@ mod tests {
         harness.run_steps(3);
         assert!(harness.query(By::new().role(Role::TreeItem).label("Group 1")).is_none());
         assert_eq!(layer_count(&harness.state().graph.psd_export.as_ref().unwrap().entries), 2);
+        harness.get(By::new().role(Role::Button).label("Cancel")).click();
+        harness.run_steps(3);
+        assert!(harness.state().graph.psd_export.is_none(), "Cancel should drop the layer draft even when Export is disabled");
     }
 
     #[test]

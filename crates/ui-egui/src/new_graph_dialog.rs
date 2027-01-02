@@ -176,58 +176,61 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     // The gallery needs room for a complete tile beside the form
     const GALLERY_SIZE: egui::Vec2 = egui::Vec2::new(774.0, 671.0);
     const GALLERY_MINIMUM: egui::Vec2 = egui::Vec2::new(480.0, 360.0);
-    const FUNCTION_SIZE: egui::Vec2 = egui::Vec2::new(380.0, 286.0);
-    const FUNCTION_MINIMUM: egui::Vec2 = egui::Vec2::new(280.0, 278.0);
-    const FUNCTION_CHOOSER_SIZE: egui::Vec2 = egui::Vec2::new(380.0, 355.0);
-    const FUNCTION_CHOOSER_MINIMUM: egui::Vec2 = egui::Vec2::new(280.0, 340.0);
 
     let (size, minimum) = if !function {
         // Four large Library tiles beside the form at the default scale
         (GALLERY_SIZE, GALLERY_MINIMUM)
-    } else if cards.len() > 1 {
-        (FUNCTION_CHOOSER_SIZE, FUNCTION_CHOOSER_MINIMUM)
     } else {
-        (FUNCTION_SIZE, FUNCTION_MINIMUM)
+        const MIN_FUNCTION_WIDTH_POINTS: f32 = 280.0;
+        let env = Env::of(ui);
+        let tokens = &env.tokens;
+        let fields = if cards.len() > 1 { 3.0 } else { 2.0 };
+
+        // Reserve two validation lines at the minimum height
+        let footer = tokens.size.dialog.button_height + tokens.space.pad.dialog + tokens.space.pad.regular;
+        let height = tokens.size.bar.title + fields * FIELD_STEP + 2.0 * tokens.typography.body.line_height + footer;
+        (vec2(tokens.size.dialog.wrap, height), vec2(MIN_FUNCTION_WIDTH_POINTS, height))
     };
     let room = dialog::room(ui);
     let title =
         if function { crate::i18n::dialog_title("New Function Graph", "New function graph") } else { crate::i18n::dialog_title("New Graph", "New graph") };
 
     let mut open = true;
-    let shown = Dialog::new(title)
+    let window = Dialog::new(title)
         .id_salt(("project-creation", function))
         .opened(Bind::bound(&mut open))
         .resizable(true)
-        .overlay(|window| window.body_scroll(false).min_size(minimum.min(room)).size(size.min(room)))
-        .show(ui, |ui, _| {
-            let body = ui.available_rect_before_wrap();
+        .overlay(|window| window.body_scroll(false).min_size(minimum.min(room)).size(size.min(room)));
+    let kind = if function { dialog::Window::NewFunction } else { dialog::Window::NewGraph };
+    let shown = kind.show(ui, window, |ui, _| {
+        let body = ui.available_rect_before_wrap();
 
-            // Only the placed pass knows where to register interactive surfaces
-            if craft_ui::runtime::measure::active(ui.ctx()) || ui.is_sizing_pass() {
-                return (false, false);
-            }
+        // Only the placed pass knows where to register interactive surfaces
+        if craft_ui::runtime::measure::active(ui.ctx()) || ui.is_sizing_pass() {
+            return (false, false);
+        }
 
-            let env = Env::of(ui);
-            let pane = dialog::pane(&env, body);
-            let outer = env.tokens.space.pad.regular;
+        let env = Env::of(ui);
+        let outer = env.tokens.space.pad.regular;
 
-            // The shell supplies the outer margin so only the split needs an inset
-            const WIDE_SPLIT_POINTS: f32 = 580.0;
-            const FORM_WIDTH_POINTS: f32 = 285.0;
-            const MAX_FORM_SHARE: f32 = 0.42;
-            let split = if body.width() < WIDE_SPLIT_POINTS { outer } else { outer + env.tokens.space.pad.dialog };
-            let width = FORM_WIDTH_POINTS.min(body.width() * MAX_FORM_SHARE);
-            let start = if function { body.left() + outer } else { body.right() - width - split };
-            let right = pane.with_min_x(start).with_max_x(body.right() - outer);
-            let activated = if function {
-                false
-            } else {
-                let left = dialog::rail(&env, body, right.left() - split, false);
-                gallery::show(app, ui, left, &mut draft, &cards)
-            };
-            let (create, cancel) = form(app, ui, right, &mut draft, &cards);
-            (activated || create, cancel)
-        });
+        // The shell supplies the outer margin so only the split needs an inset
+        const WIDE_SPLIT_POINTS: f32 = 580.0;
+        const FORM_WIDTH_POINTS: f32 = 285.0;
+        const MAX_FORM_SHARE: f32 = 0.42;
+        let split = if body.width() < WIDE_SPLIT_POINTS { outer } else { outer + env.tokens.space.pad.dialog };
+        let width = FORM_WIDTH_POINTS.min(body.width() * MAX_FORM_SHARE);
+        let start = if function { body.left() + outer } else { body.right() - width - split };
+        let top = if crate::appearance::is_graphite(&env) { body.top() } else { body.top() - dialog::title_inset(&env) };
+        let right = Rect::from_min_max(pos2(start, top), body.max - vec2(outer, outer));
+        let activated = if function {
+            false
+        } else {
+            let left = dialog::rail(&env, body, right.left() - split, false);
+            gallery::show(app, ui, left, &mut draft, &cards)
+        };
+        let (create, cancel) = form(app, ui, right, &mut draft, &cards);
+        (activated || create, cancel)
+    });
 
     let (create, cancel) = shown.inner.unwrap_or_default();
     if !open || cancel {
@@ -243,14 +246,23 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
         draft.store(&mut app.ui);
     }
+    if !open {
+        kind.reset(ui.ctx());
+    }
     app.ui.windows.new_graph = open;
 }
 
+const FIELD_STEP: f32 = 71.0;
+
 fn form(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, draft: &mut NewGraph, cards: &[CatalogEntry]) -> (bool, bool) {
+    const MIN_CONTROL_HEIGHT_POINTS: f32 = 19.0;
     let tokens = &Env::of(ui).tokens;
-    let control = tokens.size.control.sm.max(19.0);
+    let control = tokens.size.control.sm.max(MIN_CONTROL_HEIGHT_POINTS);
+
+    // Centre Graph name on the same line as the template category
+    let rect = rect.with_min_y(rect.top() + (crate::toolbar::row_height(tokens) - control) * 0.5);
     let rows = if draft.kind == GraphKind::Function && cards.len() == 1 { 3.0 } else { 4.0 };
-    let step = 71.0_f32.min(rect.height() / rows).max(2.0 * control + tokens.space.gap.section);
+    let step = FIELD_STEP.min(rect.height() / rows).max(2.0 * control + tokens.space.gap.section);
     let slot = |row: usize| Rect::from_min_size(rect.min + vec2(0.0, step * row as f32), vec2(rect.width(), control));
     let field = |row: usize| slot(row).translate(vec2(0.0, control + tokens.space.gap.section));
 
@@ -295,7 +307,7 @@ fn form(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect, draft: &mut NewGrap
     let issue = draft.problem(app, cards);
 
     // Keeping the buttons in this column leaves the gallery its full height
-    let gap = tokens.space.gap.section;
+    let gap = tokens.space.gap.tight;
     let button = vec2(tokens.size.dialog.button.min((rect.width() - gap) / 2.0), tokens.size.dialog.button_height.max(control));
     let cancel = Rect::from_min_size(rect.max - button, button);
     let create = cancel.translate(vec2(-gap - button.x, 0.0));

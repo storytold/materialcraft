@@ -11,6 +11,7 @@ use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
 use craft_ui::value_drag::Slider;
 use egui::Ui;
+use materialcraft_engine::CanvasMode;
 use serde_json::json;
 
 use super::output_choice::OutputChoice;
@@ -23,9 +24,8 @@ use crate::i18n::tr;
 enum Act {
     /// Run `view.2d` with these parameters.
     View(serde_json::Value),
-    /// Choose a background image file.
-    #[cfg(not(target_arch = "wasm32"))]
-    Background,
+    /// Choose the canvas background, including reopening the active color.
+    Background(CanvasMode),
     /// Save the shown image to a file.
     #[cfg(not(target_arch = "wasm32"))]
     Save,
@@ -44,15 +44,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let mut acts = Vec::new();
 
     crate::toolbar::section(ui, "2D view tools").show(ui, |ui, _| {
-        let files = (view.background.is_some(), full_image, Outbox::new(&mut acts));
-        MemoView::new("image-files", files, |(_background, full_image, acts), ui| {
+        if let Some(mode) = background_menu(ui, view.canvas.mode) {
+            acts.push(Act::Background(mode));
+        }
+
+        let files = (full_image, Outbox::new(&mut acts));
+        MemoView::new("image-files", files, |(full_image, acts), ui| {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let name = tr("Background Image");
-                if option_button(icon("mc-background")).label(name).tooltip(name).selected(*_background).show(ui).clicked() {
-                    acts.send(Act::Background);
-                }
-
                 let save = tr("Save Image...");
                 if option_button(icon("mc-save")).label(save).tooltip(save).enabled(*full_image).show(ui).clicked() {
                     acts.send(Act::Save);
@@ -110,8 +109,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
             Act::View(parameters) => {
                 app.run("view.2d", parameters);
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            Act::Background => background_image(app),
+            Act::Background(mode) => super::select_background(app, ui, mode),
             #[cfg(not(target_arch = "wasm32"))]
             Act::Save => super::save_image(app),
             Act::Copy => {
@@ -121,11 +119,28 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     }
 }
 
-/// Choose the image file to cross-fade with the picture
-#[cfg(not(target_arch = "wasm32"))]
-fn background_image(app: &mut MaterialCraftApp) {
-    let dialog = craft_host::PickRequest::open("import").title(tr("Load Background Image")).filter("Images", materialcraft_engine::formats::IMAGE_EXTENSIONS);
-    crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::BackgroundImage);
+fn background_menu(ui: &mut Ui, current: CanvasMode) -> Option<CanvasMode> {
+    let label = |mode| match mode {
+        CanvasMode::Match3d => tr("Match 3D View"),
+        CanvasMode::Theme => tr("Theme Background"),
+        CanvasMode::Color => tr("Uniform Color"),
+    };
+    let name = tr("2D background");
+    let button = option_button(icon("mc-background")).label(name).tooltip(name).choice(label(current));
+    let opener = crate::toolbar::menu_tool(ui, button).show(ui);
+    if !craft_ui::runtime::measure::effect(ui.ctx(), "2D background menu") {
+        return None;
+    }
+
+    let mut chosen = None;
+    crate::toolbar::dropdown::values(ui, name, &opener.response, |ui| {
+        for mode in [CanvasMode::Match3d, CanvasMode::Theme, CanvasMode::Color] {
+            if MenuItem::new(label(mode)).radio_mark(mode == current).show(ui).ran {
+                chosen = Some(mode);
+            }
+        }
+    });
+    chosen
 }
 
 /// Put the image on the clipboard as the view draws it; `None` when nothing was copied (no image, a refused buffer, a
@@ -184,21 +199,12 @@ fn output_menu(ui: &mut Ui, app: &MaterialCraftApp, shown: Option<&Shown>, enabl
     chosen
 }
 
-/// The row under the toolbar while a background image is loaded: close it, load another, and the cross-fade between the
-/// picture (left) and the background image (right) with the reset to the middle
+/// An image loaded through `view.2d` can still be mixed with the source or cleared.
 fn background_row(ui: &mut Ui, acts: &mut Vec<Act>, mix: f32) {
     crate::toolbar::tools("Background image tools").show(ui, |ui, _| {
         let close = tr("Close");
         if option_button(icon("mc-close")).label(close).tooltip(close).show(ui).clicked() {
             acts.push(Act::View(json!({"background": serde_json::Value::Null})));
-        }
-
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let load = tr("Load Background Image");
-            if option_button(icon("mc-folder")).label(load).tooltip(load).show(ui).clicked() {
-                acts.push(Act::Background);
-            }
         }
 
         let source = tr("Source Image");

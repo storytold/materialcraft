@@ -124,7 +124,7 @@ fn build(level: Brightness, accent: Accent) -> Arc<ThemeDef> {
         craft_theme::theme_for(&defaults.theme, level.mode(), defaults, &mut |id| craft_theme::builtins().iter().find(|t| &t.id == id).cloned());
     theme.id = super::theme(level.id());
     let pins = theme.pins.get_mut(level.mode());
-    let palette::Palette { window, canvas, panel, raised, pressed, muted, text, accent, .. } = level.palette_for(accent);
+    let palette::Palette { window, canvas, panel, raised, pressed, muted, disabled, text, accent, .. } = level.palette_for(accent);
     let fill = accent.fill;
     let on_accent = level.on_accent();
 
@@ -151,7 +151,7 @@ fn build(level: Brightness, accent: Accent) -> Arc<ThemeDef> {
     pins.colors.extend([
         (SurfaceBackground, window),
         (SurfaceChrome, window),
-        (SurfaceTitle, level.title_surface()),
+        (SurfaceTitle, window),
         (SurfacePanel, panel),
         (SurfaceCanvas, canvas),
         (SurfaceRaised, raised),
@@ -163,7 +163,7 @@ fn build(level: Brightness, accent: Accent) -> Arc<ThemeDef> {
         (SurfacePrimaryDisabled, raised),
         // Full-width chrome replaces the inset header rule
         (LineDivider, Rgba::TRANSPARENT),
-        (LineBorder, raised),
+        (LineBorder, window),
         (LineControlEdge, control_edge),
         // The accent slider uses the button edge for its unfilled rail
         (LineButtonEdge, track),
@@ -175,7 +175,7 @@ fn build(level: Brightness, accent: Accent) -> Arc<ThemeDef> {
         (OverlayCaret, text),
         (TextMuted, muted),
         (TextFaint, muted),
-        (TextDisabled, muted),
+        (TextDisabled, disabled),
         (TextOnSelected, on_accent),
         (TextOnPicture, on_accent),
         (TextOnPrimary, on_accent),
@@ -252,17 +252,26 @@ pub(crate) fn graph_theme(ui: &egui::Ui, prefs: &Prefs) -> ThemeScope {
 
     let mode = env.view().mode();
     let ink = env.tokens.color.text.normal;
-    let key = egui::Id::unique(("graphite-canvas", env.tokens.key()));
+
+    // Theme default and Graphite blue share tokens but use different Light wires
+    let key = egui::Id::unique(("graphite-canvas", env.tokens.key(), prefs.accent));
     ui.data_mut(|data| {
         if let Some(scope) = data.get_temp::<ThemeScope>(key) {
             return Some(scope);
         }
 
-        // Accents are tuned for field wells. A wire must also stand out on the canvas.
+        // Keep Light's default wires quieter than the controls while honoring an explicit accent
         let colors = &env.tokens.color;
-        let wire = craft_theme::ensure_contrast(colors.accent.fill, colors.surface.canvas, craft_theme::non_text_contrast_min(env.view().contrast()));
+        const LIGHT_DEFAULT_WIRE: Rgba = crate::theme::rgb(0x35597b);
+        let wire = if mode == Mode::Light && prefs.accent == Accent::Theme { LIGHT_DEFAULT_WIRE } else { colors.accent.fill };
+        let wire = craft_theme::ensure_contrast(wire, colors.surface.canvas, craft_theme::non_text_contrast_min(env.view().contrast()));
         let mut theme = super::app_theme(&super::selection(prefs).0, mode, prefs.accent)?;
-        theme.pins.get_mut(mode).colors.extend([(LineMark, wire), (AccentIndicator, ink), (LineBorder, Rgba::TRANSPARENT), (TextMuted, ink)]);
+        let pins = &mut theme.pins.get_mut(mode).colors;
+        pins.extend([(LineMark, wire), (AccentIndicator, ink), (LineBorder, Rgba::TRANSPARENT), (TextMuted, ink)]);
+        if mode == Mode::Light {
+            pins.extend([(SurfaceRaised, palette(&env).window), (SurfaceShadow, colors.surface.shadow.with_alpha(63))]);
+        }
+
         let scope = ThemeScope::new().theme(Arc::new(theme));
         data.insert_temp(key, scope.clone());
         Some(scope)

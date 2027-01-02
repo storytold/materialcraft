@@ -1,7 +1,7 @@
 use super::{SBS_ENTRY, bad, references, remap};
 use crate::{Result, sbs};
 use materialcraft_core::{Package, ResourceBytes};
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::io::{Cursor, Seek, Write};
@@ -126,6 +126,23 @@ impl ProjectFiles {
         preserve_links: bool,
         workers: usize,
     ) -> Result<(Self, BTreeMap<String, String>)> {
+        let write_root = if archive { sbs::write_project_source } else { sbs::write_linked_sbs };
+        Self::build_files(package, filename, archive, preserve_links, workers, write_root)
+    }
+
+    /// A published material embeds a native source but packages its resources separately.
+    pub(crate) fn material_source(package: &Package) -> Result<Self> {
+        Self::build_files(package, craft_mcmat::SOURCE_ENTRY, false, false, 1, sbs::write_project_source).map(|(files, _)| files)
+    }
+
+    fn build_files(
+        package: &Package,
+        filename: &str,
+        archive: bool,
+        preserve_links: bool,
+        workers: usize,
+        write_root: fn(&Package) -> Result<Vec<u8>>,
+    ) -> Result<(Self, BTreeMap<String, String>)> {
         let filename = crate::safe_file_name(filename);
         let stem = filename.rsplit_once('.').map_or(filename.as_str(), |(stem, _)| stem);
         let entry = if archive { SBS_ENTRY.to_string() } else { format!("{stem}.sbs") };
@@ -149,7 +166,7 @@ impl ProjectFiles {
 
         let mut result = Self { entry: entry.clone(), files: BTreeMap::new(), sidecars: BTreeMap::new() };
         let prepared = Self::prepare_package(&mut result.files, package, &entry, &names, preserve_links && !archive)?;
-        let mut root = sbs::write_linked_sbs(&prepared)?;
+        let mut root = write_root(&prepared)?;
         if archive && references(&prepared).iter().any(|path| !path.starts_with("sbs://")) {
             sbs::check_size(root.len() + super::EXTERNAL_PACKAGES.len(), craft_sbs::MAX_SBS_BYTES)?;
             root.extend_from_slice(super::EXTERNAL_PACKAGES);
@@ -181,13 +198,17 @@ impl ProjectFiles {
         Ok((result, names))
     }
 
-    fn prepare_package(
+    fn prepare_package<'a>(
         files: &mut BTreeMap<String, ResourceBytes>,
-        package: &Package,
+        package: &'a Package,
         file: &str,
         names: &BTreeMap<String, String>,
         preserve_links: bool,
-    ) -> Result<Package> {
+    ) -> Result<Cow<'a, Package>> {
+        if names.is_empty() && package.resources.is_empty() {
+            return Ok(Cow::Borrowed(package));
+        }
+
         let mut package = package.clone();
         let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
         remap(&mut package, names, folder);
@@ -225,7 +246,7 @@ impl ProjectFiles {
             resource.source = relative;
         }
 
-        Ok(package)
+        Ok(Cow::Owned(package))
     }
 
     pub fn zip(&self) -> Result<Vec<u8>> {

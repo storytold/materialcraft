@@ -834,6 +834,8 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                         crate::settings::apply_brightness(&mut ui, level);
                     }
 
+                    crate::appearance::dialog::Window::reset_closed(ctx, &app.ui.windows, &ui.windows);
+
                     // Keep the unsaved draft while Preferences stays open
                     let (was_open, preferences) = (app.ui.windows.preferences, std::mem::take(&mut app.ui.preferences));
                     app.ui = ui;
