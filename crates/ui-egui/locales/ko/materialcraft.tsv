@@ -1,0 +1,1565 @@
+# 한국어 (ko) interface catalog for MaterialCraft, kept in this repository until craft-i18n has a MaterialCraft catalog.
+# Columns, separated by a TAB:  context <TAB> English source text <TAB> translation
+# Clean room: original translations of MaterialCraft's own interface text. AI-written, not reviewed by a native speaker.
+	1-click	원클릭
+	16 bit floating point	16비트 부동 소수점
+	16 bits	16비트
+	16 bits per channel	채널당 16비트
+	2D View	2D 뷰
+	2D view	2D 뷰
+	2D view display	2D 뷰 표시
+	2D view tools	2D 뷰 도구
+	2Pow	2의 거듭제곱
+	32 bit floating point	32비트 부동 소수점
+	32 bits float	32비트 부동 소수점
+	3D View	3D 뷰
+	3D pan limit (mesh radii)	3D 팬 한도(메시 반지름 기준)
+	3D pan speed	3D 팬 속도
+	3D view	3D 뷰
+	3D view display	3D 뷰 표시
+	3D view menu	3D 뷰 메뉴
+	3D view state	3D 뷰 상태
+	3D view tools	3D 뷰 도구
+	3D view/HDRI environments	3D 뷰/HDRI 환경
+	3D view/HDRI tools	3D 뷰/HDRI 도구
+	8 bits	8비트
+	8 bits per channel	채널당 8비트
+	A bitmap resource of the package, resampled to the node size.	패키지의 비트맵 리소스를 노드 크기에 맞게 리샘플링합니다.
+	A color image input of the graph.	그래프의 색상 이미지 입력입니다.
+	A grayscale image input of the graph.	그래프의 회색조 이미지 입력입니다.
+	A reroute point for wires.	링크의 경로를 바꾸는 지점입니다.
+	A saved default is in use	저장된 기본값을 사용 중입니다
+	A selected value is driven by a function.	선택한 값 중 하나가 함수로 제어됩니다.
+	A single color or gray value.	단일 색상 또는 회색 값입니다.
+	A typed value input of the graph.	그래프의 형식이 지정된 값 입력입니다.
+	A wire supplies the background. Disconnect it to use the stored color.	링크가 배경을 제공합니다. 저장된 색상을 사용하려면 연결을 해제하세요.
+	ACTIONS	동작
+	AI Agents	AI 에이전트
+	Abbe number	아베 수
+	About MaterialCraft...	MaterialCraft 정보...
+	About {name}	{name} 정보
+	Absorption color	흡수 색상
+	Absorption distance	흡수 거리
+	Absorption uses a one-unit slab approximation. Thin walls use only the transmission tint.	흡수에는 1단위 두께의 판 근사를 사용합니다. 얇은 벽에는 투과 색조만 사용합니다.
+	Acceleration	가속
+	Accent color	강조 색상
+	Actual pixels	실제 픽셀
+	Add (Linear dodge)	더하기(선형 닷지)
+	Add Comment	주석 추가
+	Add Filter	필터 추가
+	Add Frame	프레임 추가
+	Add Navigation pin	탐색 핀 추가
+	Add Node	노드 추가
+	Add Sub	더하기/빼기
+	Add To Favorites	즐겨찾기에 추가
+	Add a filter to this folder to show entries here	항목을 표시하려면 이 폴더에 필터를 추가하세요
+	Add a new filter	새 필터 추가
+	Add annotation	주석 항목 추가
+	Add argument	인수 추가
+	Add comment	주석 추가
+	Add folder	폴더 추가
+	Add frame around the selection	선택 항목 둘레에 프레임 추가
+	Add group	그룹 추가
+	Add item	항목 추가
+	Add layer	레이어 추가
+	Add layers from graph selection	그래프 선택 항목에서 레이어 추가
+	Add metadata	메타데이터 추가
+	Add navigation pin	탐색 핀 추가
+	Add node	노드 추가
+	Add nodes at the pointer. You can reuse the same shortcut in each graph type.	포인터 위치에 노드를 추가합니다. 같은 단축키를 각 그래프 유형에서 다시 사용할 수 있습니다.
+	Add option	옵션 추가
+	Add parameter	매개변수 추가
+	Add rule	규칙 추가
+	Add shortcut for {label}	{label}에 단축키 추가
+	Add to graph	그래프에 추가
+	Add value input	값 입력 추가
+	Addressing	주소 지정 방식
+	Adjust hue, saturation and lightness around the midpoint of each slider.	각 슬라이더의 중간점을 기준으로 색조, 채도, 명도를 조정합니다.
+	Agent access changed before the mesh was ready	메시가 준비되기 전에 에이전트 액세스 권한이 변경되었습니다
+	Agents can't connect: Allow Agent Control is off.	에이전트가 연결할 수 없음: 에이전트 제어 허용이 꺼져 있습니다.
+	Align bottom	아래쪽 정렬
+	Align in a column	열로 정렬
+	Align in a row	행으로 정렬
+	Align middle	세로 가운데 정렬
+	Align top	위쪽 정렬
+	All Craft apps	모든 Craft 앱
+	All Craft apps...	모든 Craft 앱...
+	All formats (*.mcraft *.sbs *.mcmat)	모든 형식(*.mcraft *.sbs *.mcmat)
+	All material settings	모든 머티리얼 설정
+	All materials share graph assignments, UVs, height settings, normal convention and mesh diagnostics.	그래프 할당, UV, 높이 설정, 노멀 규칙, 메시 진단은 모든 머티리얼이 공유합니다.
+	All templates	모든 템플릿
+	Allow GPU filters	GPU 필터 허용
+	Allows this graph to be the root of an MCMAT file. Use Export material to publish it.	이 그래프를 MCMAT 파일의 루트로 사용할 수 있게 합니다. 게시하려면 머티리얼 내보내기를 사용하세요.
+	Alpha (swatch only)	알파(색상 견본 전용)
+	Alpha blend	알파 혼합
+	Alpha blending	알파 혼합
+	Alpha channel	알파 채널
+	Alpha interpretation	알파 해석
+	Alpha is saved with the swatch only. It does not affect the render.	알파는 색상 견본에만 저장되며 렌더링에는 영향을 주지 않습니다.
+	Alpha weight	알파 가중치
+	Amber	호박색
+	Ambient Light	주변광
+	Ambient occlusion	앰비언트 오클루전
+	Ambient occlusion opacity	앰비언트 오클루전 불투명도
+	Ambient occlusion rays	앰비언트 오클루전 광선 수
+	An AI agent can't do this	AI 에이전트는 이 작업을 할 수 없습니다
+	An AI agent can't export from this window: it writes outside the agent folders	AI 에이전트는 이 창에서 내보낼 수 없습니다. 에이전트 폴더 밖에 파일을 쓰기 때문입니다
+	An AI agent opened	AI 에이전트가 연 파일:
+	An AI agent saved	AI 에이전트가 저장한 파일:
+	An export is running	내보내기가 진행 중입니다
+	An input already uses this identifier.	이 식별자는 이미 다른 입력에서 사용 중입니다.
+	An open-source Crafting App by the ArtCraft team and community.	ArtCraft 팀과 커뮤니티가 만든 오픈 소스 Crafting App입니다.
+	An output of the graph: a material channel (usage) or any image.	그래프의 출력입니다. 머티리얼 채널(용도) 또는 임의의 이미지입니다.
+	And	논리곱
+	Angle (degrees)	각도 (도)
+	Anisotropy	이방성
+	Anisotropy angle	이방성 각도
+	Anisotropy level	이방성 레벨
+	Application shortcuts	애플리케이션 단축키
+	Applies when preparing dependencies for a multi-package save. At least one worker stays active.	여러 패키지를 저장하기 위해 종속성을 준비할 때 적용됩니다. 작업자는 최소 하나가 활성 상태로 유지됩니다.
+	Apply angle	각도 적용
+	Apply height	높이 적용
+	Apply preset	사전 설정 적용
+	Apply width	너비 적용
+	Arc tangent 2	아크탄젠트 2
+	ArtCraft website...	ArtCraft 웹사이트...
+	Assign an image	이미지 할당
+	Assign an image with View in 3D view, or connect Output nodes with material usages	3D 뷰에서 보기로 이미지를 할당하거나, 출력 노드에 머티리얼 용도를 지정해 연결하세요
+	Assigned only	할당된 항목만
+	Atomic Node	원자 노드
+	Atomic nodes	원자 노드
+	Atomic sample	원자 샘플
+	Attributes	특성
+	Author URL	작성자 URL
+	Auto backup	자동 백업
+	Auto level	자동 레벨
+	Automatic (16-bit data, 8-bit color)	자동(16비트 데이터, 8비트 색상)
+	Automatic Clip Planes	자동 클리핑 평면
+	Automatic assignment	자동 할당
+	Automatic export when outputs change	출력이 변경되면 자동으로 내보내기
+	Automation documentation...	자동화 문서...
+	Autosave every (minutes, 0 = off)	자동 저장 간격(분, 0 = 끔)
+	Available CPU threads	사용 가능한 CPU 스레드
+	Awaiting result	결과 대기 중
+	Axis	축
+	Back	뒤
+	Backface culling	후면 컬링
+	Background Image	배경 이미지
+	Background Type	배경 유형
+	Background color	배경 색상
+	Background image tools	배경 이미지 도구
+	Bad function	잘못된 함수
+	Base	베이스
+	Base Name	기본 이름
+	Base color	베이스 컬러
+	Base parameters	기본 매개변수
+	Batch textures	텍스처 일괄 처리
+	Bell	종 모양
+	Bilinear	쌍선형
+	Bilinear with mipmaps	밉맵을 사용한 쌍선형
+	Bind to input	입력에 바인딩
+	Binormal	바이노멀
+	Bit depth	비트 심도
+	Bitmap resource	비트맵 리소스
+	Blank function	빈 함수
+	Blend	혼합
+	Blending	혼합
+	Blending mode	혼합 모드
+	Blends a foreground over a background with a blending mode, weighted by opacity and an optional mask.	혼합 모드를 사용하여 전경을 배경 위에 혼합합니다. 불투명도와 선택적 마스크로 가중치를 적용합니다.
+	Blinn	Blinn
+	Blue weight	파랑 가중치
+	Blurs	흐림
+	Blurs along one direction.	한 방향을 따라 흐리게 합니다.
+	Boolean	불리언
+	Bottom left	왼쪽 아래
+	Bottom right	오른쪽 아래
+	Bounding box	경계 상자
+	Bounding box size	경계 상자 크기
+	Box blur with fractional pixel coverage.	픽셀 일부만 덮는 경우도 반영하는 상자 흐림입니다.
+	Branch a link from an input	입력에서 링크 분기
+	Branch offset	분기 오프셋
+	Breadcrumb actions	이동 경로 동작
+	Bricks	벽돌
+	Browse all templates	모든 템플릿 찾아보기
+	Build tileable materials, preview them in 2D and 3D, and export maps for your engine.	타일링 가능한 머티리얼을 만들고 2D와 3D로 미리 본 다음 사용하는 엔진에 맞게 맵을 내보내세요.
+	Builds a color image from any channels of two inputs.	두 입력의 임의 채널로 색상 이미지를 만듭니다.
+	Built-in projects	내장 프로젝트
+	Built-in stroke font (MaterialCraft only)	내장 선 글꼴(MaterialCraft 전용)
+	CATEGORY	카테고리
+	CPU ray tracer	CPU 레이 트레이서
+	CPU ray tracer (automatic)	CPU 레이 트레이서(자동)
+	CPU rendering is active. Path tracing, target samples and ground reflections require a compatible GPU. Saved settings are retained.	CPU 렌더링을 사용 중입니다. 패스 트레이싱, 목표 샘플 수, 바닥 반사에는 호환되는 GPU가 필요합니다. 저장된 설정은 유지됩니다.
+	CPU worker limit	CPU 작업자 한도
+	Cache	캐시
+	Cache maintenance	캐시 유지 관리
+	Camera	카메라
+	Camera Component	카메라 구성 요소
+	Camera pose	카메라 포즈
+	Camera tool	카메라 도구
+	Camera: drag to orbit, pan and zoom	카메라: 드래그하여 궤도 회전, 팬, 확대/축소
+	Cancel rendering	렌더링 취소
+	Capsule	캡슐
+	Cartesian	직교 좌표
+	Cast	형 변환
+	Ceil	올림
+	Changed	변경됨
+	Changing type resets the default and editor options.	유형을 변경하면 기본값과 편집기 옵션이 재설정됩니다.
+	Channels shown	표시된 채널
+	Channels shown: {channel}	표시된 채널: {channel}
+	Channels shuffle	채널 섞기
+	Check For Updates	업데이트 확인
+	Check at least one output to export	내보낼 출력을 하나 이상 선택하세요
+	Check for Updates…	업데이트 확인…
+	Check for updates...	업데이트 확인...
+	Child	하위
+	Child graphs of	하위 그래프:
+	Choose Export Folder	내보내기 폴더 선택
+	Choose Graph Icon	그래프 아이콘 선택
+	Choose Input Image	입력 이미지 선택
+	Choose a folder to export to	내보낼 폴더를 선택하세요
+	Choose a package	패키지 선택
+	Choose a root graph	루트 그래프를 선택하세요
+	Choose an export destination	내보낼 위치를 선택하세요
+	Choose an image file for this graph	이 그래프의 이미지 파일 선택
+	Choose an output of the expected type and connect it to a value source, such as a constant or variable input	예상 형식의 출력을 선택하고 상수나 변수 입력 같은 값 소스에 연결하세요
+	Clamp	클램프
+	Clamp intermediate values	중간값 클램프
+	Clean	정리
+	Clean Graph(s)	그래프 정리
+	Clear breadcrumb	이동 경로 지우기
+	Clear cache	캐시 지우기
+	Clear material assignments	머티리얼 할당 지우기
+	Clear recent packages	최근 패키지 목록 지우기
+	Close all	모두 닫기
+	Close editor	편집기 닫기
+	Close package	패키지 닫기
+	Close package(s)	패키지 닫기
+	Close {title}	{title} 닫기
+	Cloth	천
+	Coat	코트
+	Coat color	코트 색상
+	Coat index of refraction	코트 굴절률
+	Coat normal	코트 노멀
+	Coat opacity	코트 불투명도
+	Coat roughness	코트 러프니스
+	Coat specular level	코트 스페큘러 레벨
+	Color / luminosity	색상/광도
+	Color Editor	색상 편집기
+	Color burn	색상 번
+	Color channels	색상 채널
+	Color dodge	색상 닷지
+	Color output	색상 출력
+	Color preview	색상 미리 보기
+	Color sampler	색상 샘플러
+	Color space	색상 공간
+	Color space for {input}	{input}의 색 공간
+	Comment description	주석 설명
+	Common	공통
+	Community (Discord)	커뮤니티(Discord)
+	Community (Discord)...	커뮤니티(Discord)...
+	Component Usage	성분 용도
+	Component {number}	성분 {number}
+	Components	성분
+	Compositing	합성
+	Compositing graph	합성 그래프
+	Compute Outputs	출력 계산
+	Compute graph	그래프 계산
+	Computed {count} graph(s) in {ms} ms	그래프 {count}개를 {ms} ms 만에 계산했습니다
+	Computes a typed value with a function graph.	함수 그래프로 형식이 지정된 값을 계산합니다.
+	Computes every pixel with a function graph ($pos, $size; sample the inputs).	함수 그래프로 모든 픽셀을 계산합니다($pos, $size 사용, 입력 샘플링 가능).
+	Computing {width} × {height} · {done}/{total} nodes · {gpu} GPU operations	{width} × {height} 계산 중 · 노드 {done}/{total} · GPU 작업 {gpu}개
+	Computing...	계산 중...
+	Concrete	콘크리트
+	Condition	조건
+	Conditions	조건
+	Connect an image output to generate an icon	아이콘을 생성하려면 이미지 출력을 연결하세요
+	Connect an input to see its histogram	히스토그램을 보려면 입력을 연결하세요
+	Connectable	연결 가능
+	Connected	연결됨
+	Connected to	연결 대상:
+	Connection	연결
+	Connection status	연결 상태
+	Connections	연결
+	Consider image in sRGB color space.	이미지를 sRGB 색상 공간으로 간주합니다.
+	Consider image is alpha premultiplied.	이미지를 알파가 미리 곱해진 것으로 간주합니다.
+	Console	콘솔
+	Constant	상수
+	Constant value	상수 값
+	Control	제어
+	Controlled by a function	함수로 제어됨
+	Conversion	변환
+	Cook cache limit (MiB, 0 = off)	계산 캐시 제한(MiB, 0 = 끔)
+	Cooker	계산 엔진
+	Copper	구리색
+	Copy Image to Clipboard	이미지를 클립보드에 복사
+	Copy Render to Clipboard	렌더링을 클립보드에 복사
+	Copy color	색상 복사
+	Copy info to clipboard	정보를 클립보드에 복사
+	Copy selection	선택 항목 복사
+	Copy {setting} and inheritance to all ({value})	{setting} 및 상속을 모두에 복사({value})
+	Coral	코럴
+	Cores reserved for the UI	UI용으로 예약된 코어
+	Cosine	코사인
+	Could not apply the CPU worker limit. Using the available worker pool.	CPU 작업자 한도를 적용할 수 없습니다. 사용 가능한 작업자 풀을 사용합니다.
+	Could not copy the color	색상을 복사할 수 없습니다
+	Could not generate an icon. Check the graph outputs.	아이콘을 생성할 수 없습니다. 그래프 출력을 확인하세요.
+	Could not show the package file	패키지 파일을 표시할 수 없습니다
+	Couldn't export	내보낼 수 없습니다
+	Couldn't export the graph view	그래프 뷰를 내보낼 수 없습니다
+	Couldn't load	불러올 수 없음:
+	Couldn't open	열 수 없음:
+	Couldn't save	저장할 수 없음:
+	Create 3D Resource From Current Scene...	현재 장면으로 3D 리소스 만들기...
+	Create a graph input you can adjust in a published MCMAT material.	게시된 MCMAT 머티리얼에서 조정할 수 있는 그래프 입력을 만듭니다.
+	Create an icon from the current graph outputs	현재 그래프 출력으로 아이콘 만들기
+	Create choice list	선택 목록 만들기
+	Create function from stored value	저장된 값으로 함수 만들기
+	Create graph from selection	선택 항목으로 그래프 만들기
+	Create graph in	그래프를 만들 위치
+	Create nodes by dropping a wire on empty canvas	빈 캔버스에 링크를 놓아 노드 만들기
+	Create output size function	출력 크기 함수 만들기
+	Create random seed function	난수 시드 함수 만들기
+	Created	생성됨
+	Created 3D resource	3D 리소스를 만들었습니다:
+	Crescent	초승달
+	Cube	정육면체
+	Cull outside	바깥쪽 제외
+	Current setup	현재 구성
+	Current value unavailable	현재 값을 사용할 수 없습니다
+	Curve channel	곡선 채널
+	Cut selection	선택 항목 잘라내기
+	Cylinder	원기둥
+	DDS uses each output’s format and mipmaps. Bit depth applies to outputs set to Default.	DDS는 각 출력의 형식과 밉맵을 사용합니다. 비트 심도는 기본값으로 설정된 출력에 적용됩니다.
+	Darkening	어두워짐
+	Declared type	선언된 유형
+	Default (overridden)	기본값(재정의됨)
+	Default 3D view	기본 3D 뷰
+	Default color	기본 색상
+	Default environment	기본 환경
+	Default icon	기본 아이콘
+	Default lighting state	기본 조명 상태
+	Default value	기본값
+	Definition	정의
+	Degrees	도
+	Del	Del
+	Delete and relink	삭제 후 다시 연결
+	Delete input	입력 삭제
+	Delete link	링크 삭제
+	Delete preset	사전 설정 삭제
+	Delete selected links	선택한 링크 삭제
+	Delete selection	선택 항목 삭제
+	Dependencies	종속성
+	Details unavailable ({error})	세부 정보를 사용할 수 없음({error})
+	Diagnostic mode	진단 모드
+	Diffuse	디퓨즈
+	Diffuse roughness	디퓨즈 러프니스
+	DirectX (Y-)	DirectX (Y-)
+	Directional blur	방향 흐림
+	Directional warp	방향 왜곡
+	Disable selection	선택 항목 사용 안 함
+	Disabled	사용 안 함
+	Disc	원반
+	Disconnect a port	포트 연결 해제
+	Disconnected	연결 안 됨
+	Disk limit (MiB, 0 = off)	디스크 제한(MiB, 0 = 끔)
+	Dispersion scale	분산 배율
+	Displacement	변위
+	Displacement scale	변위 배율
+	Display Histogram	히스토그램 표시
+	Display UVs in 2D View	2D 뷰에 UV 표시
+	Display connector name	커넥터 이름 표시
+	Display node badges	노드 배지 표시
+	Display node format	노드 형식 표시
+	Display timings	소요 시간 표시
+	Displayed in Properties	속성에 표시됨
+	Distance metric	거리 측정 방식
+	Distorts the input along the slopes of a gradient map.	그레이디언트 맵의 기울기를 따라 입력을 왜곡합니다.
+	Distribute horizontally	가로로 분포
+	Distribute vertically	세로로 분포
+	Division	나눗셈
+	Dock at end of row	행 끝에 도킹
+	Dock at start of row	행 시작에 도킹
+	Documentation	문서
+	Documentation...	문서...
+	Documents and history	문서 및 기록
+	Does not contain	포함하지 않음
+	Dot Node	중계점 노드
+	Dot node	중계점 노드
+	Dot product	내적
+	Double-click a node to show it here	노드를 두 번 클릭하면 여기에 표시됩니다
+	Downloaded	다운로드됨:
+	Downloads the SBS and resources together in a ZIP.	SBS와 리소스를 하나의 ZIP 파일로 함께 다운로드합니다.
+	Drop an HDR environment here or onto the 3D view	HDR 환경을 여기나 3D 뷰에 놓으세요
+	Drop files to open	파일을 놓아 열기
+	Drop onto the 3D view to set its environment.	3D 뷰에 놓으면 환경으로 설정됩니다.
+	Drop to apply graph outputs	놓아서 그래프 출력 적용
+	Drop to set the environment	놓아서 환경 설정
+	Duplicate selection	선택 항목 복제
+	Duplicate selection without link	링크 없이 선택 항목 복제
+	Each open package has its own view. Save a separate .mcview file to reuse camera, lighting, renderer and material settings.	열려 있는 패키지마다 별도의 뷰가 있습니다. 카메라, 조명, 렌더러, 머티리얼 설정을 재사용하려면 별도의 .mcview 파일로 저장하세요.
+	Easings	이징
+	Edit Function As Text	함수를 텍스트로 편집
+	Edit exposed input	노출된 입력 편집
+	Edit function	함수 편집
+	Edit function as text	함수를 텍스트로 편집
+	Edit function graph...	함수 그래프 편집...
+	Edit graph	그래프 편집
+	Edit item	항목 편집
+	Edit matrix values	행렬 값 편집
+	Edit node graph	노드 그래프 편집
+	Edit node graph shortcut opens linked graphs	노드 그래프 편집 단축키로 연결된 그래프 열기
+	Edit output size function	출력 크기 함수 편집
+	Edit pinned annotation	고정된 주석 편집
+	Edit properties	속성 편집
+	Edit random seed function	난수 시드 함수 편집
+	Edit settings	설정 편집
+	Edit the Renderer properties	렌더러 속성 편집
+	Editing this value overrides the connection.	이 값을 편집하면 연결이 재정의됩니다.
+	Editor	편집기
+	Eligible filters can use the GPU. Other filters run on the CPU.	지원되는 필터는 GPU를 사용할 수 있습니다. 나머지 필터는 CPU에서 실행됩니다.
+	Else	그 외
+	Emission	방출
+	Emissive	이미시브
+	Empty function	빈 함수
+	Empty package	빈 패키지
+	Enable SSS	SSS 사용
+	Enable SSS in Renderer settings to preview scattering.	스캐터링을 미리 보려면 렌더러 설정에서 SSS를 사용하도록 설정하세요.
+	Enable backface culling	후면 컬링 사용
+	Enable displacement	변위 사용
+	Enable ground plane	바닥면 사용
+	Enable path tracer	패스 트레이서 사용
+	Enable physical size from graph	그래프의 실제 크기 사용
+	Enable reflections	반사 사용
+	Enable shadows	그림자 사용
+	Enabled	사용
+	Engine suspended: choose Suspend engine in the Tools menu again (Shift+Escape) to resume	엔진이 일시 중단됨: 다시 시작하려면 도구 메뉴에서 엔진 일시 중단을 다시 선택하세요(Shift+Escape)
+	Enter Material Name	머티리얼 이름 입력
+	Enter a hex RGB or RGBA color	16진수 RGB 또는 RGBA 색상을 입력하세요
+	Entry	항목
+	Environment	환경
+	Environment image	환경 이미지
+	Environment shown behind the mesh by default	기본적으로 메시 뒤에 환경 표시
+	Equal	같음
+	Euclidean	유클리드
+	Evaluation environment	평가 환경
+	Exit Condition	종료 조건
+	Expected an existing regular file.	이미 있는 일반 파일이어야 합니다.
+	Expected output	예상 출력
+	Explicit assignment	명시적 할당
+	Explorer	탐색기
+	Explorer tools	탐색기 도구
+	Exponential	지수 함수
+	Export Layered PSD	레이어 PSD 내보내기
+	Export Log	로그 내보내기
+	Export Material	머티리얼 내보내기
+	Export MaterialX	MaterialX 내보내기
+	Export Scene With Layers	레이어가 있는 장면 내보내기
+	Export Tessellated Mesh	테셀레이션된 메시 내보내기
+	Export as MaterialX...	MaterialX로 내보내기...
+	Export layered PSD...	레이어 PSD 내보내기...
+	Export log...	로그 내보내기...
+	Export material...	머티리얼 내보내기...
+	Export menu	내보내기 메뉴
+	Export options	내보내기 옵션
+	Export outputs	출력 내보내기
+	Export outputs...	출력 내보내기...
+	Export scene with layers...	레이어가 있는 장면 내보내기...
+	Export settings saved	내보내기 설정을 저장했습니다
+	Export tabs	내보내기 탭
+	Export tessellated mesh...	테셀레이션된 메시 내보내기...
+	Export the full graph view at 1:1 resolution	전체 그래프 뷰를 1:1 해상도로 내보내기
+	Exported a layered PSD with {count} layer(s) to {path}	레이어 {count}개가 있는 PSD를 {path}에 내보냈습니다
+	Exported color space	내보낸 색상 공간
+	Exported without shader connections	셰이더 연결 없이 내보냄
+	Exported {count} files	파일 {count}개를 내보냈습니다
+	Exported {count} files. {error}	파일 {count}개를 내보냈습니다. {error}
+	Exporting graph view	그래프 뷰 내보내는 중
+	Exporting graph view...	그래프 뷰 내보내는 중...
+	Exporting images	이미지 내보내는 중
+	Exporting material	머티리얼 내보내는 중
+	Exporting the layered PSD	레이어 PSD 내보내는 중
+	Exporting...	내보내는 중...
+	Expose Parameter	매개변수 노출
+	Expose as graph input	그래프 입력으로 노출
+	Expose graph in MCMAT	MCMAT에 그래프 노출
+	Exposed input	노출된 입력
+	Extension	확장자
+	FPS	FPS
+	FX-Map	FX-Map
+	FX-Map graph	FX-Map 그래프
+	FX-Map nodes	FX-Map 노드
+	Fabric	직물
+	Faces	면
+	Faces: {count}	면: {count}
+	Factor	계수
+	False	거짓
+	Far Clip Plane	원거리 클리핑 평면
+	Favorite	즐겨찾기
+	Filter by type...	유형별 필터...
+	Filtering	필터링
+	Filters	필터
+	Filters/Adjustments	필터/조정
+	Filters/Blending	필터/혼합
+	Filters/Blurs	필터/흐림
+	Filters/Channels	필터/채널
+	Filters/Effects	필터/효과
+	Filters/Normal map	필터/노멀 맵
+	Filters/Tiling	필터/타일링
+	Filters/Transforms	필터/변형
+	Find nodes	노드 찾기
+	Finishing the export before closing	닫기 전에 내보내기를 마무리하는 중입니다
+	Flatten alpha	알파 병합
+	Flip normal map Y (DirectX)	노멀 맵 Y 뒤집기(DirectX)
+	Float	부동 소수점
+	Float2	Float2
+	Float3	Float3
+	Float4	Float4
+	Floating	플로팅
+	Floor	내림
+	Focal Length (mm)	초점 거리(mm)
+	Focus the view on the selection or on the whole scene if the selection is empty	선택 항목에 뷰를 맞추고, 선택 항목이 없으면 전체 장면에 맞춥니다
+	Folder menu	폴더 메뉴
+	Foreground	전경
+	Frame Color	프레임 색상
+	Frame all	전체를 화면에 맞추기
+	Frame description	프레임 설명
+	Frame graph	그래프를 화면에 맞추기
+	Frame title	프레임 제목
+	Frames per second	초당 프레임 수
+	From file	파일에서
+	From file...	파일에서...
+	Front	앞
+	Function	함수
+	Function Graph	함수 그래프
+	Function JSON	함수 JSON
+	Function graph	함수 그래프
+	Function instance	함수 인스턴스
+	Function nodes	함수 노드
+	Function nodes/Comparison	함수 노드/비교
+	Function nodes/Control	함수 노드/제어
+	Function nodes/Operator	함수 노드/연산자
+	Function shortcuts also work in processors and parameter graphs that support the node.	함수 단축키는 해당 노드를 지원하는 프로세서와 매개변수 그래프에서도 작동합니다.
+	Functions/Color	함수/색상
+	Functions/Comparison	함수/비교
+	Functions/Constant	함수/상수
+	Functions/Conversion	함수/변환
+	Functions/Easings	함수/이징
+	Functions/Maths	함수/수학
+	Functions/Parity	함수/홀짝
+	Functions/Random	함수/난수
+	Functions/Various	함수/기타
+	Fuzz	퍼즈
+	FxMap nodes	FxMap 노드
+	GPU path tracer	GPU 패스 트레이서
+	GPU ray tracer	GPU 레이 트레이서
+	Gaussian	가우시안
+	Generating…	생성 중…
+	Get Boolean	불리언 값 읽기
+	Get Float	부동 소수점 값 읽기
+	Get Float2	Float2 값 읽기
+	Get Float3	Float3 값 읽기
+	Get Float4	Float4 값 읽기
+	Get Integer	정수 값 읽기
+	Get Integer2	Integer2 값 읽기
+	Get Integer3	Integer3 값 읽기
+	Get Integer4	Integer4 값 읽기
+	Get String	문자열 값 읽기
+	Give feedback...	의견 보내기...
+	Glossiness	글로시니스
+	Gradation	그레이디언트
+	Gradient (Dynamic)	그레이디언트(동적)
+	Gradient input	그레이디언트 입력
+	Gradient map	그레이디언트 맵
+	Graph	그래프
+	Graph appearance	그래프 모양
+	Graph base functions	그래프 기본 함수
+	Graph base functions have no image inputs. Sampling returns zero.	그래프 기본 함수에는 이미지 입력이 없습니다. 샘플링하면 0이 반환됩니다.
+	Graph context menu	그래프 컨텍스트 메뉴
+	Graph icon	그래프 아이콘
+	Graph icon preview	그래프 아이콘 미리 보기
+	Graph icon unavailable. Choose an image in this package.	그래프 아이콘을 사용할 수 없습니다. 이 패키지의 이미지를 선택하세요.
+	Graph instance	그래프 인스턴스
+	Graph items	그래프 항목
+	Graph menu	그래프 메뉴
+	Graph model · {model}. Choosing a shader overrides it.	그래프 모델 · {model}. 셰이더를 선택하면 재정의됩니다.
+	Graph name	그래프 이름
+	Graph path	그래프 경로
+	Graph tab closed	그래프 탭을 닫았습니다
+	Graph tabs	그래프 탭
+	Graph tools	그래프 도구
+	Graph type	그래프 유형
+	Graph type · {type}	그래프 유형 · {type}
+	Graph's size	그래프 크기
+	Graph...	그래프...
+	Grayscale conversion	회색조 변환
+	Grayscale input	회색조 입력
+	Greater	보다 큼
+	Greater or equal	크거나 같음
+	Green weight	녹색 가중치
+	Grid snap size	격자 스냅 크기
+	Grid snap size (units)	격자 스냅 크기(단위)
+	Ground	지면
+	Ground plane	바닥면
+	Grows white areas of a mask into a distance gradient; with a source, spreads its colors outward.	마스크의 흰색 영역을 거리 그레이디언트로 확장합니다. 소스가 있으면 소스의 색상을 바깥쪽으로 퍼뜨립니다.
+	H and V tiling	가로 및 세로 타일링
+	HDRI environments	HDRI 환경
+	HDRI tools	HDRI 도구
+	HSL	HSL
+	HSV	HSV
+	Half bell	반쪽 종 모양
+	Half the size	절반 크기
+	Hard light	하드 라이트
+	Height (%)	높이(%)
+	Height level	높이 레벨
+	Height scale	높이 배율
+	Height technique	높이 표현 방식
+	Hemisphere	반구
+	Hex	16진수
+	Hex color	16진수 색상
+	Highlight color	밝은 영역 색상
+	Histogram bit depth	히스토그램 비트 심도
+	Histogram channel	히스토그램 채널
+	Histogram plot	히스토그램 그래프
+	Hollow box	속이 빈 상자
+	Home screen...	홈 화면...
+	Horizontal tiling	가로 타일링
+	Hue strip	색조 띠
+	Identifier	식별자
+	If	조건
+	If...Else	If...Else
+	Ignore alpha	알파 무시
+	Image Information	이미지 정보
+	Image channels · {channels}	이미지 채널 · {channels}
+	Image copied to the clipboard	이미지를 클립보드에 복사했습니다
+	Image filtering	이미지 필터링
+	Image input	이미지 입력
+	Image options	이미지 옵션
+	Import Bitmap	비트맵 가져오기
+	Import SVG	SVG 가져오기
+	Import SVG...	SVG 가져오기...
+	Import bitmap...	비트맵 가져오기...
+	Import vector graphics...	벡터 그래픽 가져오기...
+	Imported	가져옴:
+	Include in Library scans	라이브러리 검색에 포함
+	Included parameters	포함된 매개변수
+	Index of refraction	굴절률
+	Information	정보
+	Inherit random seed	난수 시드 상속
+	Initial Value	초깃값
+	Inner box	안쪽 상자
+	Input	입력
+	Input 1	입력 1
+	Input 1 alpha	입력 1 알파
+	Input 1 blue	입력 1 파랑
+	Input 1 green	입력 1 녹색
+	Input 1 red	입력 1 빨강
+	Input 2	입력 2
+	Input 2 alpha	입력 2 알파
+	Input 2 blue	입력 2 파랑
+	Input 2 green	입력 2 녹색
+	Input 2 red	입력 2 빨강
+	Input color	색상 입력
+	Input grayscale	회색조 입력
+	Input image	입력 이미지
+	Input image 0	입력 이미지 0
+	Input name	입력 이름
+	Input parameters	입력 매개변수
+	Input portal	입력 포털
+	Input previews	입력 미리 보기
+	Input value	값 입력
+	Input x {factor}	입력 x {factor}
+	Inputs	입력
+	Insert a dot on a link	링크에 중계점 삽입
+	Insert reroute dot	경로 중계점 삽입
+	Inspect source	원본 살펴보기
+	Inspect source graph	원본 그래프 살펴보기
+	Instance	인스턴스
+	Instance parameters	인스턴스 매개변수
+	Integer	정수
+	Integer2	Integer2
+	Integer3	Integer3
+	Integer4	Integer4
+	Integration attributes	통합 특성
+	Intensity input	강도 입력
+	Interface scale	인터페이스 배율
+	Invalid displayed RGBA pixels	표시된 RGBA 픽셀이 올바르지 않습니다
+	Invalid image input	잘못된 이미지 입력
+	Invert output	출력 반전
+	Invert zoom in views	뷰의 확대/축소 방향 반전
+	Is defined	정의 여부
+	Items	항목
+	Iterate	반복
+	Iterations	반복 횟수
+	Keep a 2:1 aspect ratio	가로세로 비율 2:1 유지
+	Keep the template aspect ratio	템플릿의 가로세로 비율 유지
+	Keep the width and height the same	너비와 높이를 같게 유지
+	Key	키
+	LMB	왼쪽 버튼
+	Lambert	Lambert
+	Large Icons	큰 아이콘
+	Last Component	마지막 성분
+	Last compute	마지막 계산
+	Layout reset	레이아웃을 재설정했습니다
+	Learn	학습
+	Let AI agents use this window	AI 에이전트가 이 창을 사용하도록 허용
+	Level in high	입력 레벨 상한
+	Level in low	입력 레벨 하한
+	Level in mid	입력 레벨 중간
+	Level out high	출력 레벨 상한
+	Level out low	출력 레벨 하한
+	Levels view	레벨 보기 방식
+	Library categories	라이브러리 카테고리
+	Library category	라이브러리 카테고리
+	Library divider	라이브러리 구분선
+	Library entries	라이브러리 항목
+	Library entry	라이브러리 항목
+	Library folder tools	라이브러리 폴더 도구
+	Library preview cache	라이브러리 미리 보기 캐시
+	Library tools	라이브러리 도구
+	Light angle	조명 각도
+	Light tool	조명 도구
+	Light: drag to move Point Light 1 once created	조명: 포인트 라이트 1을 만든 후 드래그하여 이동
+	Light: drag to move Point Light 2	조명: 드래그하여 포인트 라이트 2 이동
+	Lights	조명
+	Lights the input with the relief of a height map.	높이 맵의 요철에 따라 입력에 조명을 비춥니다.
+	Limit values to Min and Max	값을 최소와 최대 사이로 제한
+	Limits the shared CPU worker pool after restart. The maximum uses the available thread count.	다시 시작한 후 공유 CPU 작업자 풀을 제한합니다. 최댓값은 사용 가능한 스레드 수입니다.
+	Linear interpolation	선형 보간
+	Link creation mode	링크 생성 모드
+	Link width and height	너비와 높이 연결
+	List Icons	목록 아이콘
+	Load Background Image	배경 이미지 불러오기
+	Load Mesh	메시 불러오기
+	Load State File	상태 파일 불러오기
+	Load State File With Mesh	메시와 함께 상태 파일 불러오기
+	Load State File With Mesh...	메시와 함께 상태 파일 불러오기...
+	Load State File...	상태 파일 불러오기...
+	Load mesh...	메시 불러오기...
+	Load warnings	불러오기 경고
+	Lock parent width and height	상위 너비와 높이 잠금
+	Lock point position	점 위치 잠금
+	Logarithm	로그
+	Logarithm base 2	밑이 2인 로그
+	Logical	논리
+	Loop	반복
+	Lower	보다 작음
+	Lower or equal	작거나 같음
+	MCF functions	MCF 함수
+	MCF functions/Primitives	MCF 함수/기본 형상
+	MCMAT	MCMAT
+	MISSING	누락됨
+	MMB	가운데 버튼
+	Maintain zoom	확대/축소 비율 유지
+	Make the image fit in the view	이미지를 뷰에 맞추기
+	Manage parameters	매개변수 관리
+	Maps a grayscale input through the colors of a row of a gradient image.	회색조 입력을 그레이디언트 이미지 한 행의 색상에 매핑합니다.
+	Maps grayscale values to colors along a gradient.	회색조 값을 그레이디언트의 색상에 매핑합니다.
+	Mask generators	마스크 생성기
+	Mask input	마스크 입력
+	Mat ball	머티리얼 볼
+	Match	일치 방식
+	Material	머티리얼
+	Material exported	머티리얼을 내보냈습니다
+	Material filters	머티리얼 필터
+	Material filters/1-click	머티리얼 필터/원클릭
+	Material filters/Blending	머티리얼 필터/혼합
+	Material filters/Effects	머티리얼 필터/효과
+	Material filters/PBR utilities	머티리얼 필터/PBR 유틸리티
+	Material filters/Scan processing	머티리얼 필터/스캔 처리
+	Material filters/Transforms	머티리얼 필터/변형
+	Material graph	머티리얼 그래프
+	Material model	머티리얼 모델
+	Material name	머티리얼 이름
+	MaterialCraft Material (*.mcmat)	MaterialCraft 머티리얼(*.mcmat)
+	MaterialCraft Project (*.mcraft)	MaterialCraft 프로젝트(*.mcraft)
+	MaterialCraft lost its graphics device and will close.	MaterialCraft에서 그래픽 장치를 사용할 수 없게 되어 앱을 종료합니다.
+	MaterialCraft material	MaterialCraft 머티리얼
+	MaterialCraft tried to save recovery copies in {folder}.	MaterialCraft에서 {folder}에 복구 사본을 저장하려고 했습니다.
+	MaterialCraft was started with --control; start it normally to change Let AI agents use this window	MaterialCraft가 --control 옵션으로 시작되었습니다. 'AI 에이전트가 이 창을 사용하도록 허용'을 변경하려면 일반 모드로 시작하세요
+	MaterialX	MaterialX
+	Materials	머티리얼
+	Maths	수학
+	Matte color	매트 색상
+	Matte level	매트 레벨
+	Max	최댓값
+	Max (Lighten)	최대(밝게)
+	Maximize panel	패널 최대화
+	Maximum distance	최대 거리
+	Maximum iterations	최대 반복 횟수
+	Maximum stored previews	저장할 미리 보기 최대 개수
+	Medium Icons	보통 아이콘
+	Medium dark	약간 어둡게
+	Memory for reusing previous node outputs. Open previews also hold their displayed images.	이전 노드 출력을 재사용하기 위한 메모리입니다. 열린 미리 보기도 표시된 이미지를 메모리에 유지합니다.
+	Mesh Info	메시 정보
+	Mesh parts	메시 부분
+	Mesh subset	메시 하위 집합
+	Mesh-based generators	메시 기반 생성기
+	Mesh-based generators/Mask generators	메시 기반 생성기/마스크 생성기
+	Mesh-based generators/Utilities	메시 기반 생성기/유틸리티
+	Mesh-based generators/Weathering	메시 기반 생성기/풍화
+	Meshes	메시
+	Metadata key	메타데이터 키
+	Metadata resource	메타데이터 리소스
+	Metadata type	메타데이터 유형
+	Metadata value	메타데이터 값
+	Metal	금속
+	Metallic	금속성
+	Metallic Roughness	금속성 러프니스
+	Metallic Roughness - Coated	금속성 러프니스 - 코팅
+	Metallic Roughness - SSS	금속성 러프니스 - SSS
+	Metalness	금속성
+	Meters per scene unit	장면 단위당 미터
+	Min	최솟값
+	Min (Darken)	최소(어둡게)
+	Min must not exceed Max.	최솟값은 최댓값보다 클 수 없습니다.
+	Mipmap level	밉맵 레벨
+	Mipmap mode	밉맵 모드
+	Mirror horizontally	좌우 반전
+	Mirror vertically	상하 반전
+	Missing function operation	함수 연산이 누락되었습니다
+	Missing node: {name}	누락된 노드: {name}
+	Missing resource	누락된 리소스
+	Mix of the Source Image and the Background Image	소스 이미지와 배경 이미지의 혼합 비율
+	Mixed values	혼합된 값
+	Modulo	나머지
+	More Library Tools	라이브러리 도구 더 보기
+	More alignment tools	정렬 도구 더 보기
+	More library tools	라이브러리 도구 더 보기
+	More meshes	메시 더 보기
+	More nodes	노드 더 보기
+	Move 2D view display bar	2D 뷰 표시 막대 이동
+	Move 3D view display bar	3D 뷰 표시 막대 이동
+	Move 3D view tools	3D 뷰 도구 이동
+	Move Parent Size toolbar	상위 크기 도구 모음 이동
+	Move Stack and alignment toolbar	쌓기 및 정렬 도구 모음 이동
+	Move a link from an input	입력에서 링크 이동
+	Move just the frame	프레임만 이동
+	Move quick nodes	빠른 노드 이동
+	Move the active light closer or farther	활성 조명을 더 가깝거나 멀게 이동
+	Move the pointer over the image to read its pixels	픽셀 값을 읽으려면 포인터를 이미지 위로 옮기세요
+	Move without snapping	스냅 없이 이동
+	Multi-switch	다중 전환
+	Multiplication	곱셈
+	NODES	노드
+	Navigation Pin	탐색 핀
+	Near Clip Plane	근거리 클리핑 평면
+	Nearest	최근접
+	Negation	부호 반전
+	New Graph...	새 그래프...
+	New copies include their own dependencies and stay separate from this graph.	새 복사본에는 자체 종속성이 포함되며 이 그래프와 별도로 유지됩니다.
+	New function graph	새 함수 그래프
+	New graph	새 그래프
+	New package	새 패키지
+	New random seed	새 난수 시드
+	Next pin	다음 핀
+	Night	밤
+	No automatic 3D channel	자동 3D 채널 없음
+	No current preview	현재 미리 보기 없음
+	No graph is open	열린 그래프가 없습니다
+	No graph with outputs	출력이 있는 그래프가 없습니다
+	No image is available yet. The renderer uses a fallback value.	아직 사용할 수 있는 이미지가 없습니다. 렌더러가 대체 값을 사용합니다.
+	No matching node	일치하는 노드 없음
+	No matching nodes	일치하는 노드 없음
+	No matching shortcuts	일치하는 단축키 없음
+	No output node defined	정의된 출력 노드 없음
+	No presets yet	아직 사전 설정이 없습니다
+	No recent packages	최근 패키지 없음
+	No result node selected	선택된 결과 노드 없음
+	No shadows	그림자 없음
+	No source connected	연결된 소스 없음
+	No source connected. Sampling returns zero.	연결된 소스가 없습니다. 샘플링하면 0이 반환됩니다.
+	No templates match these filters.	이 필터와 일치하는 템플릿이 없습니다.
+	No tiling	타일링 없음
+	Node Alignment Tools	노드 정렬 도구
+	Node Search	노드 검색
+	Node alignment tools	노드 정렬 도구
+	Node colour	노드 색상
+	Node creation shortcuts	노드 생성 단축키
+	Node details	노드 세부 정보
+	Node graph	노드 그래프
+	Node label	노드 레이블
+	Node toolbar	노드 도구 모음
+	Node type	노드 유형
+	Node-based procedural materials, built in pure Rust.	순수 Rust로 만든 노드 기반 절차적 머티리얼 도구입니다.
+	Noises	노이즈
+	Normal map	노멀 맵
+	Not	논리 부정
+	Not Equal	같지 않음
+	Not applied: the active graph or package changed while the file dialog was open	적용되지 않음: 파일 대화 상자가 열려 있는 동안 활성 그래프 또는 패키지가 변경되었습니다
+	Not equal	같지 않음
+	Not in MaterialCraft yet	아직 MaterialCraft에 없음
+	Not saved yet	아직 저장되지 않음
+	Not saved:	저장되지 않음:
+	Nothing in this category yet	이 카테고리에는 아직 항목이 없습니다
+	Nothing matches	일치하는 항목 없음
+	OFF: Keep the image size on screen	끔: 화면상의 이미지 크기 유지
+	ON: Maintain pixel size	켬: 픽셀 크기 유지
+	Off: agents can't use this window.	꺼짐: 에이전트가 이 창을 사용할 수 없습니다.
+	Offer in New while this package is open	이 패키지가 열려 있는 동안 새로 만들기에 표시
+	Offset gradation	오프셋 그레이디언트
+	Offsets the input along a direction, by an intensity map.	강도 맵을 기준으로 입력을 한 방향으로 이동시킵니다.
+	Once	한 번
+	Only the first 64 mesh groups can be assigned	처음 64개의 메시 그룹만 할당할 수 있습니다
+	Open Package	패키지 열기
+	Open Package...	패키지 열기...
+	Open a function graph or a processor's function to add this	이 항목을 추가하려면 함수 그래프나 프로세서의 함수를 여세요
+	Open a graph	그래프 열기
+	Open a graph to add this	이 항목을 추가하려면 그래프를 여세요
+	Open an FX-Map to add this	이 항목을 추가하려면 FX-Map을 여세요
+	Open dependencies	종속성 열기
+	Open graph	그래프 열기
+	Open in new tab	새 탭에서 열기
+	Open node search	노드 검색 열기
+	Open node search (Tab)	노드 검색 열기(Tab)
+	Open recent package	최근 패키지 열기
+	Open reference	참조 열기
+	Open the recovered .mcraft files in the subfolders of {folder}	{folder}의 하위 폴더에서 복구된 .mcraft 파일을 여세요
+	Open...	열기...
+	OpenGL (Y+)	OpenGL (Y+)
+	OpenPBR	OpenPBR
+	Opened	열림:
+	Opened with one warning. See the Console.	경고 1개와 함께 열었습니다. 콘솔을 확인하세요.
+	Opened with {count} warnings. See the Console.	경고 {count}개와 함께 열었습니다. 콘솔을 확인하세요.
+	Operator	연산자
+	Operators	연산자
+	Option label	옵션 레이블
+	Or	논리합
+	Orbit the camera	카메라 궤도 회전
+	Orbit the first light	첫 번째 조명 궤도 회전
+	Orthographic	직교
+	Other light	기타 조명
+	Output Size	출력 크기
+	Output format	출력 형식
+	Output height	출력 높이
+	Output name	출력 이름
+	Output node	출력 노드
+	Output previews	출력 미리 보기
+	Output size	출력 크기
+	Output width	출력 너비
+	Output “{name}” is not connected	출력 “{name}”이(가) 연결되지 않았습니다
+	Output's format	출력의 형식
+	Outputs	출력
+	Outputs · {names}	출력 · {names}
+	Overcast	흐린 하늘
+	Override Render Resolution	렌더링 해상도 재정의
+	Override SBS version	SBS 버전 재정의
+	PBR materials	PBR 머티리얼
+	PBR materials/Bricks	PBR 머티리얼/벽돌
+	PBR materials/Ground	PBR 머티리얼/지면
+	PBR materials/Paper	PBR 머티리얼/종이
+	PBR utilities	PBR 유틸리티
+	PSD	PSD
+	PSD Exporter	PSD 내보내기 도구
+	Package	패키지
+	Package menu	패키지 메뉴
+	Package root	패키지 루트
+	Pan	팬
+	Paraboloid	포물면
+	Parallax Occlusion	시차 오클루전
+	Parameter actions	매개변수 동작
+	Parameters	매개변수
+	Parent Size	상위 크기
+	Parent graph	상위 그래프
+	Parent height	상위 높이
+	Parent size	상위 크기
+	Parent size:	상위 크기:
+	Parent toolbar	상위 도구 모음
+	Parent width	상위 너비
+	Parent x {factor}	상위 x {factor}
+	Parity	홀짝
+	Paste color	색상 붙여넣기
+	Paste without link	링크 없이 붙여넣기
+	Path tools	패스 도구
+	Pattern offset	패턴 오프셋
+	Pattern rotation	패턴 회전
+	Pattern size	패턴 크기
+	Pattern variation	패턴 변화
+	Patterns	패턴
+	Pavement	포장면
+	Per pixel function	픽셀별 함수
+	Phong tessellation	Phong 테셀레이션
+	Phong tessellation factor	Phong 테셀레이션 계수
+	Physical size (cm)	실제 크기(cm)
+	Pick an image file (a mesh map baked in TextureCraft)	이미지 파일 선택(TextureCraft에서 베이크한 메시 맵)
+	Pick color from screen	화면에서 색상 선택
+	Pin	핀
+	Pinch	핀치
+	Pixel processor	픽셀 프로세서
+	Pixel size	픽셀 크기
+	Places patterns using Quadrant, Switch and Iterate nodes.	사분면, 전환, 반복 노드를 사용하여 패턴을 배치합니다.
+	Plane	평면
+	Plane (hi-res)	평면(고해상도)
+	Plot the square root of the counts, so small counts stay visible	개수의 제곱근으로 그려 적은 개수도 잘 보이게 합니다
+	Point Light 1	포인트 라이트 1
+	Point Light 2	포인트 라이트 2
+	Portable Network Graphics	Portable Network Graphics
+	Pow	거듭제곱
+	Preferences...	환경 설정...
+	Premultiplied	미리 곱한 알파
+	Premultiplied image	미리 곱한 이미지
+	Preset name	사전 설정 이름
+	Press a button…	버튼을 누르세요…
+	Press a mouse button with up to two keys. Backspace clears one shortcut and Esc cancels.	마우스 버튼을 누르세요. 키를 두 개까지 함께 누를 수 있습니다. Backspace 키는 단축키 하나를 지우고 Esc 키는 취소합니다.
+	Preview a node in 2D	2D로 노드 미리 보기
+	Previews rebuild as they come into view.	미리 보기는 화면에 나타날 때 다시 생성됩니다.
+	Previous pin	이전 핀
+	Primary image input	기본 이미지 입력
+	Primitives	기본 형상
+	Procedural material design	프로시저럴 머티리얼 디자인
+	Project	프로젝트
+	Project filter	프로젝트 필터
+	Project templates	프로젝트 템플릿
+	Project:	프로젝트:
+	Projection	투영
+	Projects	프로젝트
+	Quadrant	사분면
+	Quick nodes	빠른 노드
+	RGBA weights	RGBA 가중치
+	RMB	오른쪽 버튼
+	Radius and anisotropy approximate light passing through the surface.	반지름과 이방성은 표면을 통과하는 빛을 근사합니다.
+	Radius scale	반지름 배율
+	Raise the mesh by the height output	높이 출력만큼 메시를 올립니다
+	Random seed	난수 시드
+	Raw	원시 데이터
+	Raw surface	원시 표면
+	Ray traced	레이 트레이싱
+	Read-only. Use Save as to save a copy.	읽기 전용입니다. 복사본을 저장하려면 다른 이름으로 저장을 사용하세요.
+	Reading resource details	리소스 세부 정보 읽는 중
+	Reading the image	이미지 읽는 중
+	Reading the pixel	픽셀 읽는 중
+	Rebuild node thumbnails	노드 썸네일 다시 생성
+	Rebuild thumbnails	썸네일 다시 생성
+	Recent packages	최근 패키지
+	Recent packages list contains	최근 패키지 목록 개수
+	Recovery failed for {count} modified package(s).	수정된 패키지 {count}개를 복구하지 못했습니다.
+	Red shift takes effect when subsurface scattering is enabled.	빨강 이동은 서브서피스 스캐터링을 사용할 때 적용됩니다.
+	Red weight	빨강 가중치
+	Reexport outputs	출력 다시 내보내기
+	Reference	참고
+	Reflections opacity	반사 불투명도
+	Reflections roughness	반사 거칠기
+	Relative to input	입력 기준
+	Relative to parent	상위 기준
+	Release notes...	릴리스 정보...
+	Reload library	라이브러리 다시 불러오기
+	Reload package	패키지 다시 불러오기
+	Reload resources	리소스 다시 불러오기
+	Remaps the input range, midtones and output range.	입력 범위, 중간 톤, 출력 범위를 다시 매핑합니다.
+	Remaps values through a tone curve.	톤 곡선을 통해 값을 다시 매핑합니다.
+	Remove From Favorites	즐겨찾기에서 제거
+	Remove a graph or folder	그래프 또는 폴더 제거
+	Remove all layers	모든 레이어 제거
+	Remove all node shortcuts for this graph type	이 그래프 유형의 모든 노드 단축키 제거
+	Remove channel override	채널 재정의 제거
+	Remove function	함수 제거
+	Remove function and restore the stored value	함수를 제거하고 저장된 값 복원
+	Remove input	입력 제거
+	Remove material	머티리얼 제거
+	Remove metadata	메타데이터 제거
+	Remove option	옵션 제거
+	Remove output size function	출력 크기 함수 제거
+	Remove random seed function	난수 시드 함수 제거
+	Remove rule	규칙 제거
+	Remove selection	선택 항목 제거
+	Remove shortcut {number} for {label}	{label}의 단축키 {number} 제거
+	Remove the color sampler	색상 샘플러 제거
+	Remove unused nodes	사용하지 않는 노드 제거
+	Remove unused nodes for this graph and parameter functions	이 그래프와 매개변수 함수에서 사용하지 않는 노드 제거
+	Remove unused nodes for this graph only	이 그래프에서만 사용하지 않는 노드 제거
+	Remove usage	용도 제거
+	Remove {port}	{port} 제거
+	Rename a graph or folder	그래프 또는 폴더 이름 바꾸기
+	Render Time	렌더링 시간
+	Render copied to the clipboard	렌더링을 클립보드에 복사했습니다
+	Render height	렌더링 높이
+	Render mode	렌더링 모드
+	Render progress	렌더링 진행률
+	Render region	렌더링 영역
+	Render resolution	렌더링 해상도
+	Render resolution scale	렌더링 해상도 배율
+	Render width	렌더링 너비
+	Rendered frame	렌더링된 프레임
+	Renderer	렌더러
+	Rendering Parent Size {width} × {height}	상위 크기 {width} × {height} 렌더링 중
+	Rendering canceled	렌더링이 취소되었습니다
+	Rendering suspended	렌더링이 일시 중단되었습니다
+	Rendering · resized from {width} × {height}	렌더링 중 · {width} × {height}에서 크기 조정됨
+	Rendering · {width} × {height} draft	렌더링 중 · {width} × {height} 초안
+	Renders an SVG resource from the package.	패키지의 SVG 리소스를 렌더링합니다.
+	Replace Resource	리소스 바꾸기
+	Report a bug	버그 신고
+	Report a bug...	버그 신고...
+	Report a problem	문제 신고
+	Requires GPU viewport rendering	GPU 뷰포트 렌더링이 필요합니다
+	Reset Common Parameters	공통 매개변수 재설정
+	Reset Environment	환경 재설정
+	Reset Lights	조명 재설정
+	Reset Material	머티리얼 재설정
+	Reset Position	위치 재설정
+	Reset Scene	장면 재설정
+	Reset Selected	선택 항목 재설정
+	Reset all	모두 재설정
+	Reset all overrides	모든 재정의 초기화
+	Reset and view in 3D view	재설정하고 3D 뷰에서 보기
+	Reset and view outputs in 3D view	재설정하고 3D 뷰에서 출력 보기
+	Reset graph zoom	그래프 확대/축소 재설정
+	Reset layout	레이아웃 재설정
+	Reset override	재정의 초기화
+	Reset parameters	매개변수 재설정
+	Reset scene	장면 재설정
+	Reset shortcut for {label}	{label} 단축키 재설정
+	Reset the zoom by setting a 1:1 ratio between the image and the view.	이미지와 뷰의 비율을 1:1로 설정하여 확대/축소를 재설정합니다.
+	Reset to default	기본값으로 재설정
+	Reset to default value	기본값으로 재설정
+	Reset zoom to 1	확대/축소를 1로 재설정
+	Resetting the default material also clears shared graph assignments.	기본 머티리얼을 재설정하면 공유된 그래프 할당도 지워집니다.
+	Resource	리소스
+	Resource URL	리소스 URL
+	Resource menu	리소스 메뉴
+	Resources	리소스
+	Restore the default graph icon	기본 그래프 아이콘 복원
+	Result type	결과 유형
+	Return to parent graph	상위 그래프로 돌아가기
+	Ridged bell	골이 있는 종 모양
+	Right branch	오른쪽 분기
+	Right-click a node parameter > Expose as graph input	노드 매개변수를 마우스 오른쪽 버튼으로 클릭 > 그래프 입력으로 노출
+	Root	루트
+	Root graph	루트 그래프
+	Rotate 180°	180° 회전
+	Rotate 90° clockwise	시계 방향으로 90° 회전
+	Rotate 90° counter-clockwise	시계 반대 방향으로 90° 회전
+	Rotation Angle	회전 각도
+	Roughness	거칠기
+	Rounded cube	둥근 큐브
+	Rounded cylinder	둥근 원기둥
+	SBS Package Download (*.zip)	SBS 패키지 다운로드(*.zip)
+	SBS XML Package (*.sbs)	SBS XML 패키지(*.sbs)
+	SBS version	SBS 버전
+	SHORTCUT	단축키
+	SVG	SVG
+	SVG resource	SVG 리소스
+	Sample color	색상 샘플링
+	Sample count	샘플 수
+	Sample gray	회색 샘플링
+	Samplers	샘플러
+	Samples	샘플
+	Samples per pixel	픽셀당 샘플 수
+	Saturation and brightness	채도 및 밝기
+	Save A Copy	복사본 저장
+	Save Current State	현재 상태 저장
+	Save Current State As Default	현재 상태를 기본값으로 저장
+	Save Current State As Default, in the 3D view's Scene menu, saves the whole view here	3D 뷰의 장면 메뉴에 있는 “현재 상태를 기본값으로 저장”을 사용하면 전체 뷰가 여기에 저장됩니다
+	Save Current State...	현재 상태 저장...
+	Save Image	이미지 저장
+	Save Image...	이미지 저장...
+	Save Render	렌더링 저장
+	Save Render...	렌더링 저장...
+	Save a copy as...	복사본을 다른 이름으로 저장...
+	Save all	모두 저장
+	Save as...	다른 이름으로 저장...
+	Save changes to all {count} modified packages before quitting?\n“Don't Save” discards changes in all of them.	종료하기 전에 수정된 패키지 {count}개의 변경 사항을 모두 저장하시겠습니까?\n“저장 안 함”을 선택하면 모든 패키지의 변경 사항을 버립니다.
+	Save package	패키지 저장
+	Save preset	사전 설정 저장
+	Save selected element	선택한 요소 저장
+	Save settings	설정 저장
+	Save the package before reloading it	다시 불러오기 전에 패키지를 저장하세요
+	Saved as the default 3D view	기본 3D 뷰로 저장했습니다
+	Saving a render needs the desktop app; copy it to the clipboard instead	렌더링을 저장하려면 데스크톱 앱이 필요합니다. 대신 클립보드에 복사하세요
+	Scalar	스칼라
+	Scalar multiplication	스칼라 곱셈
+	Scan processing	스캔 처리
+	Scattering	스캐터링
+	Scattering color	스캐터링 색상
+	Scattering distance	스캐터링 거리
+	Scattering distance scale	스캐터링 거리 배율
+	Scene	장면
+	Scene browser	장면 브라우저
+	Scene stats	장면 통계
+	Search FX-Map nodes	FX-Map 노드 검색
+	Search actions or categories	동작 또는 카테고리 검색
+	Search by shortcut	단축키로 검색
+	Search for a node name, variable or UID. Press Enter to find the next match.	노드 이름, 변수 또는 UID를 검색합니다. 다음 일치 항목을 찾으려면 Enter 키를 누르세요.
+	Search functions	함수 검색
+	Search in fuzzy mode	유사 검색 모드
+	Search in recursive mode	하위 항목 포함 검색 모드
+	Search in the graph	그래프에서 검색
+	Search in the graph a node name, a variable or a UID	그래프에서 노드 이름, 변수 또는 UID 검색
+	Search nodes or categories	노드 또는 카테고리 검색
+	Search nodes...	노드 검색...
+	Search options	검색 옵션
+	Search results	검색 결과
+	Search the library	라이브러리 검색
+	Segment midpoint	구간 중간점
+	Select a node	노드 선택
+	Select a node to edit its parameters	매개변수를 편집할 노드를 선택하세요
+	Select a node with an image output in the graph	그래프에서 이미지 출력이 있는 노드를 선택하세요
+	Select all	모두 선택
+	Select an entry and click the star to add it to Favorites	항목을 선택하고 별표를 클릭하면 즐겨찾기에 추가됩니다
+	Select downstream nodes	다운스트림 노드 선택
+	Select mesh	메시 선택
+	Select output	출력 선택
+	Select upstream nodes	업스트림 노드 선택
+	Select: click the mesh (Shift+click with any tool)	선택: 메시를 클릭하세요(다른 도구에서는 Shift+클릭)
+	Selected max	선택한 최댓값
+	Selected node	선택한 노드
+	Selected nodes	선택한 노드
+	Selected pixels	선택한 픽셀
+	Selected range	선택한 범위
+	Selection tool	선택 도구
+	Send to TextureCraft	TextureCraft로 보내기
+	Sent to TextureCraft: find it on the shelf under My smart materials	TextureCraft로 보냈습니다. 셸프의 내 스마트 머티리얼에서 찾을 수 있습니다
+	Sequence	순차 실행
+	Set a node as the root	노드를 루트로 설정하세요
+	Set as output	출력으로 설정
+	Set as output node	출력 노드로 설정
+	Set as root	루트로 설정
+	Set the color space on the bitmap node or the input preview.	비트맵 노드 또는 입력 미리 보기에서 색 공간을 설정하세요.
+	Shader	셰이더
+	Shader, values and channel switches apply to this material.	셰이더, 값, 채널 스위치는 이 머티리얼에 적용됩니다.
+	Shadow color	그림자 색상
+	Shadow intensity	그림자 강도
+	Shadow mode	그림자 모드
+	Shadow opacity	그림자 불투명도
+	Shadow sample count	그림자 샘플 수
+	Sharpens local contrast with a four-neighbor Laplacian.	인접한 네 픽셀을 이용한 라플라시안으로 국소 대비를 선명하게 합니다.
+	Sheen color	쉰 색상
+	Sheen opacity	쉰 불투명도
+	Sheen roughness	쉰 러프니스
+	Shortcut categories	단축키 카테고리
+	Shortcut for {label}	{label} 단축키
+	Shortcut {number} for {label}	{label}의 단축키 {number}
+	Shortcuts are unavailable	단축키를 사용할 수 없습니다
+	Show Checkerboard	체커보드 표시
+	Show at startup	시작 시 표시
+	Show environment as background	환경을 배경으로 표시
+	Show function properties	함수 속성 표시
+	Show graph properties	그래프 속성 표시
+	Show in folder...	폴더에서 보기...
+	Show node properties	노드 속성 표시
+	Show nodes for other graph types	다른 그래프 유형의 노드 표시
+	Show nodes not in MaterialCraft yet	아직 MaterialCraft에 없는 노드 표시
+	Show the library as a list	라이브러리를 목록으로 표시
+	Show the parent size	상위 크기 표시
+	Show the positions of created point lights	만든 포인트 라이트의 위치 표시
+	Showing	표시 중:
+	Shown in the 2D and 3D views	2D 뷰와 3D 뷰에 표시됨
+	Shown in the 2D view	2D 뷰에 표시됨
+	Shown in the 3D view	3D 뷰에 표시됨
+	Shown on the mesh	메시에 표시되는 항목
+	Sine	사인
+	Small Icons	작은 아이콘
+	Smooth	매끄럽게
+	Snap selected nodes to grid	선택한 노드를 격자에 스냅
+	Snap to grid	격자에 스냅
+	Snap to the grid	격자에 스냅
+	Soft light	소프트 라이트
+	Source Image	원본 이미지
+	Source alpha	원본 알파
+	Source graph unavailable	원본 그래프를 사용할 수 없습니다
+	Source input	원본 입력
+	Source node unavailable	원본 노드를 사용할 수 없습니다
+	Source normals	원본 노멀
+	Specific parameters	개별 매개변수
+	Specular	스페큘러
+	Specular Glossiness	스페큘러 광택
+	Specular edge color	스페큘러 가장자리 색상
+	Specular level	스페큘러 레벨
+	Sphere	구
+	Sphere 2 tiles	구(타일 2개)
+	Spline & Path tools	스플라인 및 패스 도구
+	Spline & Path tools/Path tools	스플라인 및 패스 도구/패스 도구
+	Spline & Path tools/Spline tools	스플라인 및 패스 도구/스플라인 도구
+	Spline tools	스플라인 도구
+	Sqrt	제곱근
+	Square root	제곱근
+	Stack	쌓기
+	Start export	내보내기 시작
+	Start from a template	템플릿으로 시작
+	Starts with	다음으로 시작
+	Status bar	상태 표시줄
+	Step	단계
+	Step must be greater than zero.	단계는 0보다 커야 합니다.
+	Stone	석재
+	Stop color	정지점 색상
+	Stop editing pinned annotation	고정된 주석 편집 중지
+	Stored only. Mesh subdivision supports height displacement without Phong smoothing.	저장만 됩니다. 메시 세분화는 Phong 스무딩 없이 높이 변위를 지원합니다.
+	Stored value	저장된 값
+	Stored value. Open this graph to evaluate the driver.	저장된 값입니다. 드라이버를 평가하려면 이 그래프를 여세요.
+	Straight	스트레이트
+	String	문자열
+	Studio Backdrop	스튜디오 배경막
+	Subsurface	서브서피스
+	Subsurface scattering is off. Enable SSS in Renderer settings and Scatter on this material.	서브서피스 스캐터링이 꺼져 있습니다. 렌더러 설정에서 SSS를, 이 머티리얼에서 스캐터링을 사용하도록 설정하세요.
+	Subtract from a box selection	상자 선택에서 빼기
+	Subtraction	뺄셈
+	Sunset	노을
+	Suspend engine	엔진 일시 중단
+	Swap links	링크 교체
+	Switch	전환
+	Swizzle Float1	스위즐 Float1
+	Swizzle Float2	스위즐 Float2
+	Swizzle Float3	스위즐 Float3
+	Swizzle Float4	스위즐 Float4
+	Swizzle Integer1	스위즐 Integer1
+	Swizzle Integer2	스위즐 Integer2
+	Swizzle Integer3	스위즐 Integer3
+	Swizzle Integer4	스위즐 Integer4
+	Tab key shows the node search	Tab 키로 노드 검색 표시
+	Tag	태그
+	Tags	태그
+	Tangent	탄젠트
+	Target samples per pixel	픽셀당 목표 샘플 수
+	Technical requirements...	기술 요구 사항...
+	Template	템플릿
+	Template Data	템플릿 데이터
+	Template view	템플릿 보기
+	Tessellation + Displacement	테셀레이션 + 변위
+	Tessellation factor	테셀레이션 계수
+	Texture depth	텍스처 비트 심도
+	Texture generators	텍스처 생성기
+	Texture generators/Noises	텍스처 생성기/노이즈
+	Texture generators/Patterns	텍스처 생성기/패턴
+	TextureCraft	TextureCraft
+	Textures	텍스처
+	The 3D mesh export could not start. Please try again.	3D 메시 내보내기를 시작할 수 없습니다. 다시 시도하세요.
+	The 3D mesh export stopped. Please try again.	3D 메시 내보내기가 중지되었습니다. 다시 시도하세요.
+	The 3D view could not be read from the GPU. Please try again.	GPU에서 3D 뷰를 읽을 수 없습니다. 다시 시도하세요.
+	The 3D view could not read a material image from the GPU	3D 뷰가 GPU에서 머티리얼 이미지를 읽을 수 없습니다
+	The 3D view has not drawn a mesh yet	3D 뷰가 아직 메시를 그리지 않았습니다
+	The 3D view is pinned. Unpin it to change the assignment.	3D 뷰가 고정되어 있습니다. 할당을 변경하려면 고정을 해제하세요.
+	The AI agent settings were not saved	AI 에이전트 설정이 저장되지 않았습니다
+	The background image could not be shown	배경 이미지를 표시할 수 없습니다
+	The built-in default is in use	내장 기본값을 사용 중입니다
+	The camera currently overrides the renderer resolution.	현재 카메라가 렌더러 해상도를 재정의하고 있습니다.
+	The camera resolution takes priority over the renderer while the override is enabled.	재정의를 사용하는 동안에는 카메라 해상도가 렌더러보다 우선합니다.
+	The clipboard contains no hex color	클립보드에 16진수 색상이 없습니다
+	The copies are numbered files in	복사본은 다음 위치에 번호가 붙은 파일로 저장됩니다:
+	The default 3D material currently overrides the graph model.	현재 기본 3D 머티리얼이 그래프 모델을 재정의하고 있습니다.
+	The displayed 3D mesh could not be read from the GPU	GPU에서 표시된 3D 메시를 읽을 수 없습니다
+	The export package changed. Reopen the Export window	내보낼 패키지가 변경되었습니다. 내보내기 창을 다시 여세요
+	The export stopped unexpectedly	내보내기가 예기치 않게 중지되었습니다
+	The export worker could not start. Retrying automatically.	내보내기 작업자를 시작할 수 없습니다. 자동으로 다시 시도합니다.
+	The file dialog could not be shown	파일 대화 상자를 표시할 수 없습니다
+	The first matching 3D usage takes precedence	일치하는 첫 번째 3D 용도가 우선합니다
+	The full-resolution image is not ready yet	전체 해상도 이미지가 아직 준비되지 않았습니다
+	The graph changed. Generate the icon again.	그래프가 변경되었습니다. 아이콘을 다시 생성하세요.
+	The graph uses {model}. The preview uses {shader} to show its connected layers.	그래프는 {model}을(를) 사용합니다. 미리 보기에서는 연결된 레이어를 표시하기 위해 {shader}을(를) 사용합니다.
+	The graph view export stopped: another graph was opened	그래프 뷰 내보내기가 중지되었습니다. 다른 그래프가 열렸습니다
+	The graph view export stopped: the canvas moved or changed size	그래프 뷰 내보내기가 중지되었습니다. 캔버스가 이동했거나 크기가 변경되었습니다
+	The graph view export stopped: the graph changed while it was captured	그래프 뷰 내보내기가 중지되었습니다. 캡처하는 동안 그래프가 변경되었습니다
+	The graph view export stopped: the graph view changed size	그래프 뷰 내보내기가 중지되었습니다. 그래프 뷰의 크기가 변경되었습니다
+	The graph view export stopped: the material graph canvas is no longer visible	그래프 뷰 내보내기가 중지되었습니다. 머티리얼 그래프 캔버스가 더 이상 표시되지 않습니다
+	The graph view is too large to export at 1:1	그래프 뷰가 너무 커서 1:1로 내보낼 수 없습니다
+	The image could not be copied	이미지를 복사할 수 없습니다
+	The image could not be read from the GPU	GPU에서 이미지를 읽을 수 없습니다
+	The input could not be added.	입력을 추가할 수 없습니다.
+	The instanced graph is missing	인스턴스의 원본 그래프가 없습니다
+	The interface could not start completely: {error}	인터페이스를 완전히 시작할 수 없습니다: {error}
+	The log could not be saved	로그를 저장할 수 없습니다
+	The material could not be added.	머티리얼을 추가할 수 없습니다.
+	The mesh has no parts	메시에 파트가 없습니다
+	The open graph has no view to export	열린 그래프에 내보낼 뷰가 없습니다
+	The open package changed before the 3D resource could be created	3D 리소스를 만들기 전에 열린 패키지가 변경되었습니다
+	The owning graph is no longer available	이 항목이 속한 그래프를 더 이상 사용할 수 없습니다
+	The pixel under the color sampler	색상 샘플러 아래의 픽셀
+	The pixel under the pointer	포인터 아래의 픽셀
+	The preview generates UV coordinates when needed.	미리 보기에서는 필요한 경우 UV 좌표를 생성합니다.
+	The previous 3D mesh export is still in progress	이전 3D 메시 내보내기가 아직 진행 중입니다
+	The previous render export is still in progress	이전 렌더링 내보내기가 아직 진행 중입니다
+	The render could not be copied: {reason}	렌더링을 복사할 수 없습니다: {reason}
+	The render export could not start. Please try again.	렌더링 내보내기를 시작할 수 없습니다. 다시 시도하세요.
+	The render export stopped. Please try again.	렌더링 내보내기가 중지되었습니다. 다시 시도하세요.
+	The switch and value belong to this material. All materials share graph assignments.	스위치와 값은 이 머티리얼에 속합니다. 그래프 할당은 모든 머티리얼이 공유합니다.
+	The template could not be inspected.	템플릿을 검사할 수 없습니다.
+	The updated image has not been drawn yet	업데이트된 이미지가 아직 그려지지 않았습니다
+	The view center is outside the range for placing a node	뷰 중심이 노드를 배치할 수 있는 범위를 벗어났습니다
+	The visibility condition could not be evaluated. Check the expression and its input names.	표시 조건을 평가할 수 없습니다. 표현식과 입력 이름을 확인하세요.
+	These session values affect all open graphs and are excluded from saved projects.	이 세션 값은 열려 있는 모든 그래프에 적용되며 저장된 프로젝트에는 포함되지 않습니다.
+	These wheel controls are fixed. Edit mouse buttons and trackpad gestures under Mouse.	이 휠 컨트롤은 변경할 수 없습니다. 마우스 버튼과 트랙패드 제스처는 마우스 탭에서 편집하세요.
+	Thin walled	얇은 벽
+	Thin-film	박막
+	This function can't use this node	이 함수에서는 이 노드를 사용할 수 없습니다
+	This graph exposes no inputs	이 그래프에는 노출된 입력이 없습니다
+	This graph has no outputs	이 그래프에는 출력이 없습니다
+	This input is unavailable on the current shader.	현재 셰이더에서는 이 입력을 사용할 수 없습니다.
+	This material exceeds the GPU limit of four RGB and six scalar maps. CPU rendering keeps all inputs. Path tracing and ground reflections are unavailable for this frame.	이 머티리얼은 RGB 맵 4개와 스칼라 맵 6개라는 GPU 한도를 초과합니다. CPU 렌더링은 모든 입력을 유지합니다. 이 프레임에서는 패스 트레이싱과 바닥 반사를 사용할 수 없습니다.
+	This model uses no image channels.	이 모델은 이미지 채널을 사용하지 않습니다.
+	This shader has no parameters	이 셰이더에는 매개변수가 없습니다
+	This shortcut changed while Preferences was open	환경 설정이 열려 있는 동안 이 단축키가 변경되었습니다
+	Thorn	가시
+	Tiled view	타일 보기
+	Tiles	타일
+	Tiling	타일링
+	Tiling region	타일링 영역
+	Tiny Icons	아주 작은 아이콘
+	Title Visible	제목 표시
+	To Float	Float로 변환
+	To Float2	Float2로 변환
+	To Float3	Float3으로 변환
+	To Float4	Float4로 변환
+	To Integer	Integer로 변환
+	To Integer2	Integer2로 변환
+	To Integer3	Integer3으로 변환
+	To Integer4	Integer4로 변환
+	Toggle a node or extend a box selection	노드 선택 전환 또는 상자 선택 확장
+	Toggle icon label	아이콘 레이블 표시/숨기기
+	Toggle repeated tiling on or off	반복 타일링 켜기/끄기
+	Top left	왼쪽 위
+	Top right	오른쪽 위
+	Torus	토러스
+	Transform matrix	변형 행렬
+	Transformation	변형
+	Transformation 2D	2D 변형
+	Transforms	변형
+	Transforms the input with an offset and a 2 by 2 matrix.	오프셋과 2×2 행렬로 입력을 변형합니다.
+	Transmission	투과
+	Transmissive	투과성
+	Transparency (alpha)	투명도(알파)
+	Triangles	삼각형
+	Troubleshooting...	문제 해결...
+	True	참
+	Turn the environment	환경 회전
+	Turns	회전수
+	Tutorials	자습서
+	Tutorials...	자습서...
+	Twice the size	두 배 크기
+	Two-finger scroll	두 손가락 스크롤
+	UV	UV
+	UV Tile	UV 타일
+	UV scale U	UV 배율 U
+	UV scale V	UV 배율 V
+	UVs	UV
+	Unassigned	할당되지 않음
+	Unavailable	사용할 수 없음
+	Unavailable image {name}	사용할 수 없는 이미지 {name}
+	Undo history (steps)	실행 취소 기록(단계)
+	Uniform Color	단색
+	Uniform color	단색
+	Unknown model. The 3D view shader is used until you choose a supported model.	알 수 없는 모델입니다. 지원되는 모델을 선택할 때까지 3D 뷰 셰이더를 사용합니다.
+	Unknown option	알 수 없는 옵션
+	Unlit	조명 없음
+	Unnamed	이름 없음
+	Unpin the 2D view to inspect another image	다른 이미지를 살펴보려면 2D 뷰 고정을 해제하세요
+	Unresolved	확인되지 않음
+	Unresolved resource	확인되지 않은 리소스
+	Unsaved Changes	저장하지 않은 변경 사항
+	Unspecified	지정되지 않음
+	Unsupported parameter type	지원되지 않는 매개변수 유형
+	Unsupported preview mask	지원되지 않는 미리 보기 마스크
+	Up to 3 inputs	입력 최대 3개
+	Update Available	업데이트 사용 가능
+	Updates are managed by ArtCraft Launcher	업데이트는 ArtCraft Launcher에서 관리합니다
+	Updating	업데이트 중
+	Usage	용도
+	Usages	용도
+	Use + to add an alternative and × to remove it. Select the pencil to edit a shortcut. Esc cancels recording.	+를 사용하여 대체 단축키를 추가하고 ×를 사용하여 제거합니다. 단축키를 편집하려면 연필을 선택하세요. Esc 키를 누르면 입력이 취소됩니다.
+	Use Save as for:	다른 이름으로 저장을 사용해야 하는 항목:
+	Use connected value	연결된 값 사용
+	Use graph value	그래프 값 사용
+	Use graph value for {label} in {group}	{group}의 {label}에 그래프 값 사용
+	Use letters, digits and underscores for the identifier.	식별자에는 문자, 숫자, 밑줄을 사용하세요.
+	Use source value	원본 값 사용
+	Use stored value	저장된 값 사용
+	Use the built-in default	내장 기본값 사용
+	Use the physical size to display the image	실제 크기를 사용하여 이미지 표시
+	Use this parameter; off reads as if the material had none	이 매개변수를 사용합니다. 끄면 머티리얼에 이 매개변수가 없는 것으로 처리합니다
+	Use view shader	뷰 셰이더 사용
+	Use viewport resolution	뷰포트 해상도 사용
+	Use {group} {label}	{group} {label} 사용
+	Used range	사용된 범위
+	User Data	사용자 데이터
+	User project	사용자 프로젝트
+	Utilities	유틸리티
+	Value inputs	값 입력
+	Value processor	값 프로세서
+	Value type	값 유형
+	Values	값
+	Values/Constant	값/상수
+	Variable name	변수 이름
+	Various	기타
+	Vector	벡터
+	Vector Float2	벡터 Float2
+	Vector Float3	벡터 Float3
+	Vector Float4	벡터 Float4
+	Vector Graphic	벡터 그래픽
+	Vector Integer2	벡터 Integer2
+	Vector Integer3	벡터 Integer3
+	Vector Integer4	벡터 Integer4
+	Vector graphics	벡터 그래픽
+	Versions to keep	보관할 버전 수
+	Vertex Color	정점 색상
+	Vertical tiling	세로 타일링
+	Vertices	정점
+	Vertices: {count}	정점: {count}
+	View Outputs In 3D View	3D 뷰에서 출력 보기
+	View files exclude mesh data, graph assignments, pins and selections. Loading keeps the current mesh unless you choose to restore a known mesh.	뷰 파일에는 메시 데이터, 그래프 할당, 고정, 선택 항목이 포함되지 않습니다. 알려진 메시를 복원하도록 선택하지 않는 한 불러올 때 현재 메시가 유지됩니다.
+	View in 2D view	2D 뷰에서 보기
+	View in 3D view	3D 뷰에서 보기
+	View modes	보기 모드
+	View output in 2D view	2D 뷰에서 출력 보기
+	View outputs in 3D view	3D 뷰에서 출력 보기
+	View outputs in 3D view when opening a graph	그래프를 열 때 3D 뷰에서 출력 보기
+	View settings exclude mesh data, graph assignments and selections.	뷰 설정에는 메시 데이터, 그래프 할당, 선택 항목이 포함되지 않습니다.
+	Viewpoint	시점
+	Views	뷰
+	Visible if	표시 조건
+	Warp angle	왜곡 각도
+	Waves	물결
+	Weathering	풍화
+	Weighted sum of the RGBA channels.	RGBA 채널의 가중 합입니다.
+	Welcome to MaterialCraft	MaterialCraft에 오신 것을 환영합니다
+	What's new	새로운 기능
+	What's new...	새로운 기능...
+	Wheel	휠
+	When enabled, nodes that would overlap when aligned will neatly stack.	사용하면 정렬할 때 겹칠 노드를 가지런히 쌓습니다.
+	While loop	While 반복
+	Width (%)	너비(%)
+	Window access	창 액세스
+	Wire overridden	링크 값 재정의됨
+	Wireframe	와이어프레임
+	Wood	목재
+	Zoom at the pointer	포인터 위치에서 확대/축소
+	Zoom the graph and the views	그래프와 뷰 확대/축소
+	a dialog	대화 상자
+	a file dialog	파일 대화 상자
+	an AI agent is using the window; press the button again once it has finished	AI 에이전트가 창을 사용 중입니다. 작업이 끝나면 버튼을 다시 누르세요
+	an update window	업데이트 창
+	bits	비트
+	color space	색상 공간
+	direction	방향
+	function nodes	개의 함수 노드
+	in turns	(회전수)
+	matching node(s)	개의 일치하는 노드
+	missing node(s), see the Console	개의 누락된 노드, 콘솔을 확인하세요
+	node(s) failed	개의 노드에서 오류 발생
+	node(s) removed from this graph. See Console for details.	개의 노드를 이 그래프에서 제거했습니다. 자세한 내용은 콘솔을 참조하세요.
+	not available yet	아직 사용할 수 없음
+	overridden	재정의됨
+	packages saved	개의 패키지를 저장했습니다
+	physical size	실제 크기
+	placeholder node(s) stand in for nodes MaterialCraft doesn't have yet (see the warnings above)	개의 자리 표시자 노드가 아직 MaterialCraft에 없는 노드를 대신합니다(위 경고 참조)
+	sRGB	sRGB
+	the unsaved-changes prompt	저장하지 않은 변경 사항 확인 메시지
+	turns	회전
+	unavailable	사용할 수 없음
+	unused	사용 안 됨
+	{count} GPU operations	GPU 연산 {count}개
+	{count} bytes	{count}바이트
+	{count} node(s) failed: see the graph	노드 {count}개가 실패했습니다. 그래프를 확인하세요
+	{enabled} of {count} nodes enabled	노드 {enabled}/{count}개 사용 중
+	{format} export isn't available yet	{format} 내보내기는 아직 지원되지 않습니다
+	{graph}: {warning}	{graph}: {warning}
+	{label} inheritance: {mode}	{label} 상속: {mode}
+	{label}:	{label}:
+	{label}: {samples}	{label}: {samples}
+	{label}: {seconds} s	{label}: {seconds}초
+	{name}: {count} entries	{name}: 항목 {count}개
+	{node} failed: {error}	{node} 실패: {error}
+	{n} cm	{n} cm
+	{n} mm	{n} mm
+	{pixels} px	{pixels} px
+	{scale} %	{scale} %
+	{scale}%	{scale}%
+	{text} is already the shortcut of {command}	{text}은(는) 이미 {command}의 단축키입니다
+	{width} × {height} draft	{width} × {height} 초안
+	{width} × {height} px	{width} × {height} px
