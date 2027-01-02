@@ -19,7 +19,8 @@ pub struct Language {
 }
 
 /// The languages the interface offers; the first is the fallback.
-pub static LANGUAGES: [Language; 2] = [Language { code: "en", name: "English" }, Language { code: "ar", name: "العربية" }];
+pub static LANGUAGES: [Language; 3] =
+    [Language { code: "en", name: "English" }, Language { code: "ar", name: "العربية" }, Language { code: "ru", name: "Русский" }];
 
 /// The embedded catalogs, offering only [`LANGUAGES`].
 static I18N: LazyLock<Arc<I18n>> = LazyLock::new(|| {
@@ -103,5 +104,12 @@ mod tests {
     fn arabic_is_embedded_without_a_checkout() {
         let arabic = super::I18N.from_code("ar").filter(|lang| super::I18N.code(*lang) == "ar");
         assert!(arabic.is_some_and(|lang| super::I18N.t(lang, "2D View") == "عرض ثنائي الأبعاد"));
+    }
+
+    /// A plain source build, with no craft-i18n checkout, also carries the Russian catalog.
+    #[test]
+    fn russian_is_embedded_without_a_checkout() {
+        let russian = super::I18N.from_code("ru").filter(|lang| super::I18N.code(*lang) == "ru");
+        assert!(russian.is_some_and(|lang| super::I18N.t(lang, "2D View") != "2D View"));
     }
 }
