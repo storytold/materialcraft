@@ -27,10 +27,7 @@ impl Draft {
     /// `committed` with the fields the user changed in the draft, down to nested fields, so Apply keeps what a command
     /// changed meanwhile in the fields the user left alone. A field both changed takes the draft's value.
     pub(super) fn merged_prefs(&self, committed: &Prefs) -> Prefs {
-        let values = (serde_json::to_value(&self.base_prefs), serde_json::to_value(&self.prefs), serde_json::to_value(committed));
-        let (Ok(base), Ok(draft), Ok(mut merged)) = values else { return self.prefs.clone() };
-        merge_changed(&base, draft, &mut merged);
-        serde_json::from_value(merged).unwrap_or_else(|_| self.prefs.clone())
+        merge_values(&self.base_prefs, &self.prefs, committed)
     }
 
     /// `committed` with the shortcut entries the user added, changed or reset in the draft, so Apply keeps a shortcut
@@ -38,6 +35,14 @@ impl Draft {
     pub(super) fn merged_overrides(&self, committed: &craft_keymap::Overrides) -> craft_keymap::Overrides {
         merge_shortcuts(&self.base_overrides, &self.overrides, committed)
     }
+}
+
+/// Apply a change to the current values without replacing fields the edit left alone.
+pub(super) fn merge_values<T: Clone + serde::Serialize + serde::de::DeserializeOwned>(before: &T, after: &T, current: &T) -> T {
+    let values = (serde_json::to_value(before), serde_json::to_value(after), serde_json::to_value(current));
+    let (Ok(base), Ok(draft), Ok(mut merged)) = values else { return after.clone() };
+    merge_changed(&base, draft, &mut merged);
+    serde_json::from_value(merged).unwrap_or_else(|_| after.clone())
 }
 
 pub(crate) fn merge_shortcuts(base: &craft_keymap::Overrides, draft: &craft_keymap::Overrides, committed: &craft_keymap::Overrides) -> craft_keymap::Overrides {
@@ -99,6 +104,12 @@ pub(crate) struct State {
     pub(super) recorded: Option<super::shortcut_edit::ShortcutEdit>,
     /// The staged copy, while the window is open.
     pub(super) draft: Option<Draft>,
+    /// Start a new history only on opening. Apply replaces the draft in the same window.
+    pub(super) start_history: bool,
+    /// Apply may bring in changes made outside the dialog. Start the next edit there.
+    pub(super) applied: bool,
+    /// The draft changed and is waiting for its current gesture to settle.
+    pub(super) pending_edit: bool,
     /// The framework preferences window's own state.
     pub(super) window: craft_ui::patterns::preferences::PreferencesState,
 }

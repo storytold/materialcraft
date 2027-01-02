@@ -4,10 +4,11 @@ mod button_navigation;
 pub(crate) mod checkbox;
 pub(crate) mod dialog_tabs;
 pub(crate) mod dropdown;
+mod status_readout;
 pub(crate) mod table;
 
 use button_navigation::ButtonNavigation;
-pub(crate) use button_navigation::{collection_cursor, finish, navigation, remember_dock_focus, request_hand};
+pub(crate) use button_navigation::{button_cursor, collection_cursor, finish, navigation, remember_dock_focus, request_hand};
 use craft_theme::{ControlSize, CustomVariant, Variant, variant::Tone};
 use craft_ui::bars::{Bar, BarKind, StatusMessage};
 use craft_ui::buttons::{ActiveLook, Button, IconButton, ToggleButton};
@@ -17,6 +18,7 @@ use craft_ui::primitives::IconSpec;
 use craft_ui::style::{GlyphRole, StyleCx, SurfaceKind, UiTokens};
 use craft_ui::value_drag::AngleDial;
 use egui::Ui;
+pub(crate) use status_readout::StatusReadout;
 
 use crate::MaterialCraftApp;
 use crate::appearance::graphite::ACTIVE_GLYPH;
@@ -143,15 +145,10 @@ fn button_style<C: craft_ui::contract::Component>(cx: &StyleCx<'_>, key: C::Styl
         }
     }
     if cx.variant == DOCK_BUTTON {
-        let accent = crate::appearance::graphite::style_palette(cx).accent;
-        colors.line.grip = accent.dock_glyph;
+        let palette = crate::appearance::graphite::style_palette(cx);
+        colors.line.grip = palette.dock_glyph;
         if cx.mode() == craft_theme::Mode::Light {
-            // Keep the pinned state distinct from the title bar
-            colors.surface.title = accent.fill;
-            colors.accent.fill = accent.pinned;
-            colors.accent.fill_hover = accent.pinned_hover;
-            colors.accent.fill_pressed = accent.pinned_hover;
-            colors.text.disabled = accent.dock_disabled;
+            colors.text.disabled = palette.toolbar_disabled;
         }
     } else if matches!(face, Face::Glyph | Face::Menu | Face::Toggle) {
         let palette = crate::appearance::graphite::style_palette(cx);
@@ -189,15 +186,8 @@ fn glyph_look(tokens: &craft_theme::Tokens) -> craft_theme::VariantLook {
     look
 }
 
-fn dock_look(tokens: &craft_theme::Tokens) -> craft_theme::VariantLook {
-    let mut look = glyph_look(tokens);
-    look.text.hover = ACTIVE_GLYPH;
-    look.text.pressed = ACTIVE_GLYPH;
-    look
-}
-
 const TOOL_BUTTON: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.tool", glyph_look));
-pub(crate) const DOCK_BUTTON: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.dock", dock_look));
+pub(crate) const DOCK_BUTTON: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.dock", glyph_look));
 const MENU_TOOL: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.menu-tool", glyph_look));
 const SELECTED_MENU_TOOL: Variant = Variant::Custom(CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.menu-tool-on", glyph_look));
 
@@ -299,6 +289,20 @@ pub(crate) fn looks() -> Looks {
         compact.tokens = &tokens;
         Kbd::style(&compact, key)
     });
+    looks.style::<craft_ui::sections::TitleRow<'_>>(|cx, key| {
+        use craft_ui::sections::{TitleActionLook, TitleRow};
+        if !crate::appearance::is_graphite_style(cx) || key.action_look != TitleActionLook::Corner {
+            return TitleRow::style(cx, key);
+        }
+
+        // Keep the entire title-height square clickable around the small glyph
+        let mut tokens = cx.tokens.tokens().as_ref().clone();
+        tokens.size.icon.glyph_sm = tokens.space.pad.regular;
+        let tokens = UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
+        let mut title = *cx;
+        title.tokens = &tokens;
+        TitleRow::style(&title, key)
+    });
     looks.style::<craft_ui::tile_grid::Tile<'_>>(|cx, key| {
         use craft_ui::tile_grid::Tile;
         if !crate::appearance::is_graphite_style(cx) {
@@ -308,7 +312,10 @@ pub(crate) fn looks() -> Looks {
         let mut tokens = cx.tokens.tokens().as_ref().clone();
         let hover = crate::appearance::graphite::style_palette(cx).asset_hover;
         let tint = craft_ui::list::HoverTint::new(craft_ui::style::rgba_color(hover).into());
-        tokens.color.state.hover = if cx.env::<craft_ui::list::HoverTint>() == tint { hover } else { tokens.color.state.pressed };
+
+        // Light cards darken on hover while dark tiles brighten
+        let brighten = cx.mode() == craft_theme::Mode::Dark && cx.env::<craft_ui::list::HoverTint>() == tint;
+        tokens.color.state.hover = if brighten { hover } else { tokens.color.state.pressed };
         tokens.color.status.bad.on_neutral = tokens.color.text.normal;
         if key.caption == craft_ui::tile_grid::CaptionPlace::None {
             tokens.shape.radius.control = 0.0;
@@ -325,12 +332,18 @@ pub(crate) fn looks() -> Looks {
     // An inactive dock tab delegates its close target to the shared panel tab
     looks.style::<craft_ui::tabs::Tab<'_>>(|cx, key| {
         use craft_ui::tabs::{Tab, TabKind};
-        if key.kind != TabKind::Panel || !crate::appearance::is_graphite_style(cx) {
+        let header = key.kind == TabKind::Text && cx.env::<dialog_tabs::HeaderTabs>().0;
+        if !header && (key.kind != TabKind::Panel || !crate::appearance::is_graphite_style(cx)) {
             return Tab::style(cx, key);
         }
 
         let mut tokens = cx.tokens.tokens().as_ref().clone();
-        tokens.size.icon.md = cx.control_of(ControlSize::Sm).height;
+        if header {
+            // A text tab in Row mode adds one regular pad to the control height
+            tokens.space.pad.regular = (row_height(&tokens) - cx.control().height).max(0.0);
+        } else {
+            tokens.size.icon.md = cx.control_of(ControlSize::Sm).height;
+        }
         let tokens = craft_ui::style::UiTokens::new(tokens.into(), cx.mode(), cx.contrast(), cx.density());
         let mut sized = *cx;
         sized.tokens = &tokens;
@@ -383,6 +396,17 @@ pub(crate) fn looks() -> Looks {
     looks
 }
 
+/// Use the options bar height for docked rows, including those with a framed field.
+pub(crate) fn row_height(tokens: &craft_theme::Tokens) -> f32 {
+    tokens.size.bar.options
+}
+
+/// Keep the search field and its adjacent actions aligned in panel toolbars.
+pub(crate) fn panel_row() -> craft_ui::layout_components::Row {
+    use craft_ui::contract::{Gap, Pad, PadEdges};
+    craft_ui::layout_components::Row::new().fill_width().center_line().pad(Pad::Control).pad_edges(PadEdges::Inline).gap(Gap::Tight)
+}
+
 /// Common tool row. Let Craft measure the padding with the button, including at larger densities.
 pub(crate) fn tools<'a>(label: &'static str) -> Bar<'a> {
     Bar::new(tr(label), BarKind::Tool).control_size(ControlSize::Sm)
@@ -392,6 +416,26 @@ pub(crate) fn tools<'a>(label: &'static str) -> Bar<'a> {
 pub(crate) fn section<'a>(ui: &Ui, label: &'static str) -> Bar<'a> {
     let bar = tools(label);
     if crate::appearance::is_graphite(&craft_ui::runtime::env::Env::of(ui)) { bar } else { bar.surface(SurfaceKind::Background) }
+}
+
+/// Offer the first toolbar of a panel just one row. Its memoized controls can then replay when only
+/// the space below changes. Keep the panel's own scope, clip and width for focus, popups and overflow.
+pub(crate) fn panel_header<R>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> R) -> R {
+    let room = ui.available_rect_before_wrap();
+    let env = craft_ui::runtime::env::Env::of(ui);
+    let height = row_height(&env.tokens);
+    if !room.is_finite() || room.height() <= height || ui.layout().main_dir != egui::Direction::TopDown || room.top() != ui.max_rect().top() {
+        return show(ui);
+    }
+
+    ui.set_max_height(height);
+    let result = show(ui);
+
+    // Changing the height resets the cursor to the top of the stack. Restore the actual row advance
+    let next = ui.cursor().top();
+    ui.set_max_height((room.bottom() - next).max(0.0));
+    ui.add_space(next - ui.cursor().top());
+    result
 }
 
 /// Finish the last toolbar row inside its own padding, without shifting the content below it.
@@ -416,6 +460,10 @@ pub(crate) fn option_toggle<'a>(label: &'static str, value: &'a mut bool, icon: 
 /// The body of the shell's status slot: the engine state or the last status message, and the engine readout at the
 /// end.
 pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
+    StatusReadout::capture(app, ui.ctx()).show(app, ui);
+}
+
+fn show_status(app: &MaterialCraftApp, ui: &mut Ui, readout: String) {
     let busy = !app.cooker.suspended && app.cooker.busy();
     let exporting = crate::graph::view_export::progress(app);
     let message = if exporting.is_some() {
@@ -435,7 +483,6 @@ pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>)
         StatusMessage::new(app.status.clone())
     };
 
-    let readout = readout(app);
     Bar::new(tr("Status bar"), BarKind::Status)
         .trailing(move |ui, _| {
             if let Some(done) = exporting {
@@ -451,42 +498,7 @@ pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>)
         });
 }
 
-/// Show the available CPU capacity and the route of the selected node's displayed result.
+#[cfg(test)]
 pub(crate) fn readout(app: &MaterialCraftApp) -> String {
-    let cache = match app.session.cache.try_lock() {
-        Ok(cache) => format!("{} MiB", cache.bytes() >> 20),
-        Err(std::sync::TryLockError::WouldBlock) => tr("Updating").to_owned(),
-        Err(std::sync::TryLockError::Poisoned(_)) => tr("Unavailable").to_owned(),
-    };
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let route = if let [id] = app.session.selection.as_slice() {
-        let result = crate::view2d::displayed_node(app, *id);
-        let backend = match result {
-            Some(node) if node.error.is_some() => tr("Error"),
-            Some(node) => match node.backend() {
-                "gpu" => tr("GPU"),
-                "cache" => tr("Cache"),
-                _ => tr("CPU"),
-            },
-            None => tr("Awaiting result"),
-        };
-        format!("  |  {}: {backend}", tr("Selected node"))
-    } else {
-        String::new()
-    };
-    let graph_gpu = if app.cooker.busy() || app.session.dirty || app.session.cooked.nodes.is_empty() {
-        String::new()
-    } else {
-        let gpu: usize = app.session.cooked.gpu_work.operations.values().sum();
-        format!(" · {}", crate::i18n::trf("{count} GPU operations", &[("count", &gpu)]))
-    };
-    format!(
-        "{}: {threads}  |  {}: {:.0} ms{graph_gpu}{route}  |  {}: {cache}  |  {} {}",
-        tr("Available CPU threads"),
-        tr("Last compute"),
-        app.session.cooked.ms,
-        tr("Cache"),
-        tr("Version"),
-        materialcraft_engine::VERSION,
-    )
+    StatusReadout::capture(app, &egui::Context::default()).text()
 }

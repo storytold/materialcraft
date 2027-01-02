@@ -44,6 +44,146 @@ fn snapshot(harness: &mut Harness<'_, MaterialCraftApp>, name: &str) {
 }
 
 #[test]
+fn package_version_override_updates_both_headers_and_restores_the_defaults() {
+    use egui::{Event, Key, Modifiers};
+
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.inspected_package = Some(app.session.document_id);
+    let mut h = panel(app, "package");
+    h.set_size(egui::vec2(WIDTH, 480.0));
+    h.run();
+
+    let headers = |h: &Harness<'_, MaterialCraftApp>| {
+        ["Format version", "Updater version"].map(|label| {
+            let field = h.get_by_role_and_label(Role::TextInput, label);
+            assert!(field.accesskit_node().is_disabled());
+            field.value().unwrap()
+        })
+    };
+    let defaults = headers(&h);
+    assert!(h.get_by_role_and_label(Role::TextInput, "SBS version").accesskit_node().is_disabled());
+    let section = h.get_by_role_and_label(Role::Group, "Package").rect();
+    let updater = h.get_by_role_and_label(Role::TextInput, "Updater version").rect();
+    let toggle = h.get_by_role_and_label(Role::CheckBox, "Override SBS version").rect();
+    assert!(matches!(divider_rows(&h, section).as_slice(), [y] if *y > updater.bottom() && *y < toggle.top()));
+    snapshot(&mut h, "package-defaults");
+
+    h.get_by_role_and_label(Role::CheckBox, "Override SBS version").focus();
+    h.run();
+    h.key_press(Key::Space);
+    h.run();
+    h.key_press(Key::Tab);
+    h.run();
+
+    assert!(h.get_by_role_and_label(Role::TextInput, "SBS version").is_focused());
+
+    let version = "1.1.0.202507";
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(Event::Text(version.into()));
+    h.key_press(Key::Enter);
+    h.run();
+
+    assert_eq!(headers(&h), [version; 2]);
+    snapshot(&mut h, "package-override");
+
+    h.get_by_role_and_label(Role::CheckBox, "Override SBS version").click();
+    h.run();
+
+    assert_eq!(headers(&h), defaults);
+    assert!(h.get_by_role_and_label(Role::TextInput, "SBS version").accesskit_node().is_disabled());
+}
+
+#[test]
+fn graph_icon_can_be_generated_cleared_and_restored_from_properties() {
+    use materialcraft_engine::core::{ComponentUsage, Value};
+
+    let mut session = materialcraft_engine::new_session();
+    let graph = session.graph_mut().unwrap();
+    let fill = graph.add_node("uniform", [0.0; 2]);
+    graph.node_mut(fill).unwrap().params.insert("color".into(), Value::Color([0.25, 0.5, 0.8, 1.0]));
+    let output = graph.add_node("output", [200.0, 0.0]);
+    graph.node_mut(output).unwrap().params.insert("usage".into(), Value::Enum(ComponentUsage::index("baseColor")));
+    graph.connect(fill, "output", output, "input").unwrap();
+
+    let mut h = panel(MaterialCraftApp::headless(session, UiState::default()), "graph-default-icon");
+    for label in ["BASE PARAMETERS", "ATTRIBUTES"] {
+        h.get_by_role_and_label(Role::Button, label).click();
+        h.run();
+    }
+
+    h.set_size(egui::vec2(WIDTH, 480.0));
+    h.event(egui::Event::PointerGone);
+    h.run();
+
+    assert!(h.query_by_role_and_label(Role::Button, "Clear").is_none());
+    snapshot(&mut h, "graph-empty");
+
+    h.get_by_role_and_label(Role::Button, "Generate").focus();
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    super::GraphIconJob::poll(h.state_mut());
+    h.run_steps(4);
+
+    let icon = h.state().session.graph().unwrap().icon.clone();
+    assert!(!icon.is_empty());
+    assert!(h.query_by_label("Graph icon preview").is_some());
+    snapshot(&mut h, "graph-icon");
+
+    h.get_by_role_and_label(Role::Button, "Clear").click();
+    h.run();
+
+    assert!(h.state().session.graph().unwrap().icon.is_empty());
+    assert!(h.query_by_role_and_label(Role::Button, "Clear").is_none());
+
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    h.run();
+
+    assert_eq!(h.state().session.graph().unwrap().icon, icon);
+    assert!(h.query_by_role_and_label(Role::Button, "Clear").is_some());
+}
+
+#[test]
+fn generating_a_graph_icon_replaces_the_bundled_bricks_preview_without_adding_an_asset() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/sbs/materials/pbr/bricks_001.mcraft");
+    app.run("file.open", json!({"path":file})).unwrap();
+    let package = &app.session.pkg;
+    let old = package.resource(&app.session.graph().unwrap().icon).unwrap().bytes.clone();
+    let count = package.resources.len();
+
+    let mut h = panel(app, "bricks-original");
+    for label in ["BASE PARAMETERS", "ATTRIBUTES"] {
+        h.get_by_role_and_label(Role::Button, label).click();
+        h.run();
+    }
+    h.set_size(egui::vec2(WIDTH, 480.0));
+    h.run();
+
+    h.get_by_role_and_label(Role::Button, "Generate").click();
+    h.run();
+    super::GraphIconJob::poll(h.state_mut());
+    h.event(egui::Event::PointerGone);
+    h.run_steps(5);
+
+    let session = &h.state().session;
+    let generated = session.pkg.resource(&session.graph().unwrap().icon).unwrap().bytes.clone();
+    assert_ne!(generated, old);
+    assert_eq!(session.pkg.resources.len(), count);
+    snapshot(&mut h, "bricks-generated");
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| temp.path().to_owned());
+    let copy = dir.join("bricks-generated.mcraft");
+
+    h.state_mut().run("file.saveCopyAs", json!({"path":copy})).unwrap();
+    let reopened = materialcraft_engine::formats::project::read(&std::fs::read(copy).unwrap(), "bricks-generated.mcraft").unwrap().pkg;
+
+    assert_eq!(reopened.resource(&reopened.graphs[0].icon).unwrap().bytes, generated);
+    assert_eq!(reopened.resources.len(), count);
+}
+
+#[test]
 fn the_active_graph_inspector_reflects_command_edits_and_undo_without_pointer_input() {
     let mut h = panel(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), "graph-seed");
     let seed = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::Slider, "Random seed").accesskit_node().numeric_value().unwrap();
@@ -56,6 +196,122 @@ fn the_active_graph_inspector_reflects_command_edits_and_undo_without_pointer_in
     h.state_mut().run("edit.undo", json!({})).unwrap();
     h.run_steps(2);
     assert_eq!(seed(&h), original);
+}
+
+#[test]
+fn graph_size_inheritance_stays_editable_while_a_function_drives_the_dimensions() {
+    use materialcraft_engine::core::{FunctionGraph, SizeMode, Value};
+
+    let mut h = panel(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), "graph-default");
+    let button = "Output size inheritance: Relative to parent";
+    h.get_by_role_and_label(Role::Button, button);
+    let function = FunctionGraph::constant(Value::Int2([1, 1]));
+    h.state_mut().run("graph.baseFunction", json!({"param":"outputsize","function":function})).unwrap();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "Edit output size function");
+    assert!(h.query_by_role_and_label(Role::Slider, "Width").is_none());
+    h.get_by_role_and_label(Role::Button, button).click();
+    h.run_steps(3);
+    snapshot(&mut h, "graph-function-size");
+    assert!(h.get_by_role_and_label(Role::MenuItemRadio, "Relative to input").accesskit_node().is_disabled());
+    h.get_by_role_and_label(Role::MenuItemRadio, "Absolute").click();
+    h.run_steps(3);
+    let graph = h.state().session.graph().unwrap();
+    assert_eq!(graph.output_size_setting().0, SizeMode::Absolute);
+    assert_eq!(graph.output_size_function.as_ref(), Some(&function));
+    h.get_by_role_and_label(Role::Button, "Remove output size function").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Slider, "Width");
+    h.get_by_role_and_label(Role::Button, "Output size inheritance: Absolute");
+}
+
+#[test]
+fn graph_size_can_inherit_an_image_input_when_one_is_present() {
+    let mut session = materialcraft_engine::new_session();
+    session.graph_mut().unwrap().add_node("input_color", [0.0; 2]);
+    let mut h = panel(MaterialCraftApp::headless(session, UiState::default()), "graph-image-input");
+    h.get_by_role_and_label(Role::Button, "Output size inheritance: Relative to input").click();
+    h.run_steps(3);
+    assert!(!h.get_by_role_and_label(Role::MenuItemRadio, "Relative to input").accesskit_node().is_disabled());
+}
+
+#[test]
+fn resizing_reuses_offscreen_graph_groups_until_the_reader_attaches() {
+    use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
+
+    let ctx = egui::Context::default();
+    MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let mut draw = |width, height| {
+        let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height)));
+        ctx.run_ui(egui::RawInput { screen_rect, ..Default::default() }, |ui| super::show(&mut app, ui))
+    };
+    let skipped = || last_pass_memo_runs(&ctx).iter().any(|(_, _, run)| *run == MemoRun::OutOfView);
+
+    draw(WIDTH, 200.0).drop_without_applying_deltas();
+    assert!(!skipped());
+    draw(WIDTH + 60.0, 200.0).drop_without_applying_deltas();
+    assert!(skipped());
+    draw(WIDTH + 60.0, 200.0).drop_without_applying_deltas();
+    assert!(!skipped());
+
+    draw(WIDTH + 60.0, 240.0).drop_without_applying_deltas();
+    assert!(skipped());
+
+    ctx.enable_accesskit();
+    let output = draw(WIDTH, 200.0);
+    let tree = output.platform_output.accesskit_update.as_ref().unwrap();
+
+    assert!(!skipped());
+    assert!(tree.nodes.iter().any(|(_, node)| node.role() == Role::Button && node.label() == Some("Add output")));
+    output.drop_without_applying_deltas();
+}
+
+#[test]
+fn an_expanded_graph_input_picks_up_the_finished_preview_and_its_scripted_menu() {
+    use materialcraft_engine::core::{FunctionGraph, Value};
+
+    let mut session = materialcraft_engine::new_session();
+    let graph = session.graph_mut().unwrap();
+    graph.size = [4; 2];
+    let id = graph.add_node("input_color", [0.0; 2]);
+    let node = graph.node_mut(id).unwrap();
+    node.params.insert("identifier".into(), Value::Text("Paint".into()));
+    node.functions.insert("default".into(), FunctionGraph::constant(Value::Color([0.5; 4])));
+    let mut h = panel(MaterialCraftApp::headless(session, UiState::default()), "graph-port-preview");
+    h.set_size(egui::vec2(WIDTH, 4200.0));
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Paint").click();
+    h.run();
+    h.event(egui::Event::PointerGone);
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(Role::Label, "Current value unavailable").is_some());
+
+    // Publishing this result leaves the document revision alone
+    h.state_mut().session.cook();
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(Role::Label, "Current value unavailable").is_none());
+    assert!(h.query_by_role_and_label(Role::Label, "Current value").is_some());
+
+    h.state_mut().hooks.parameter_menu = Some(crate::control_hooks::ParameterMenu { node: id, param: "default".into(), base: false, inheritance: false });
+    h.run_steps(3);
+    assert!(h.query_by_label("Use stored value").is_some());
+}
+
+#[test]
+fn keyboard_add_reveals_the_new_metadata_editor_in_the_active_graph() {
+    let mut h = panel(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), "graph-metadata");
+    h.set_size(egui::vec2(WIDTH, 600.0));
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "Add metadata").focus();
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+
+    let key = h.get_by_role_and_label(Role::TextInput, "Metadata key");
+    let value = h.get_by_role_and_label(Role::TextInput, "Metadata value");
+    assert!(key.is_focused());
+    assert!(h.ctx.content_rect().contains_rect(key.rect().union(value.rect())));
 }
 
 fn verify_resource_picker(node_definition: &str, import_label: &str, other_label: &str, expected_extension: &str, other_extension: &str) {
@@ -104,6 +360,22 @@ fn node_of(def: &str) -> Harness<'static, MaterialCraftApp> {
     let id = app.run("graph.node.add", json!({"def": def})).unwrap()["id"].as_u64().unwrap();
     app.run("graph.select", json!({"ids": [id]})).unwrap();
     panel(app, def)
+}
+
+#[test]
+fn expanding_the_selection_keeps_the_inspected_nodes_fields_in_place() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let other = app.run("graph.node.add", json!({"def": "uniform"})).unwrap()["id"].as_u64().unwrap();
+    let blur = app.run("graph.node.add", json!({"def": "blur"})).unwrap()["id"].as_u64().unwrap();
+    app.run("graph.select", json!({"ids":[blur]})).unwrap();
+    let mut h = panel(app, "single-blur");
+    let intensity = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::Slider, "Intensity").rect();
+    let before = intensity(&h);
+    h.state_mut().run("graph.select", json!({"ids":[blur, other]})).unwrap();
+    h.run_steps(4);
+    assert_eq!(h.state().session.selection.len(), 2);
+    assert_eq!(intensity(&h), before);
+    assert!(h.query_by_role_and_label(Role::Button, "Disable all").is_none());
 }
 
 #[test]
@@ -406,7 +678,7 @@ fn painted_text<'a>(h: &'a Harness<'_, MaterialCraftApp>, field: egui::Rect) -> 
     painted_matching_text(h, field, None)
 }
 
-fn painted_matching_text<'a>(h: &'a Harness<'_, MaterialCraftApp>, field: egui::Rect, label: Option<&str>) -> &'a egui::epaint::TextShape {
+pub(crate) fn painted_matching_text<'a>(h: &'a Harness<'_, MaterialCraftApp>, field: egui::Rect, label: Option<&str>) -> &'a egui::epaint::TextShape {
     fn readout<'a>(shape: &'a egui::Shape, field: egui::Rect, label: Option<&str>) -> Option<&'a egui::epaint::TextShape> {
         match shape {
             egui::Shape::Vec(shapes) => shapes.iter().find_map(|part| readout(part, field, label)),
@@ -746,6 +1018,30 @@ fn combined_grayscale_weights_replace_the_overridden_channel_sliders_until_reset
 }
 
 #[test]
+fn selecting_a_curve_point_makes_room_for_both_tangents_before_value_inputs() {
+    use materialcraft_engine::core::{Curve, CurvePoint, Value};
+    let mut h = graphite_node("curve");
+    let id = h.state().session.selection[0];
+    let middle = CurvePoint { left_broken: true, ..CurvePoint::new(0.5, 0.5) };
+    let value = Value::Curve(Curve { points: vec![CurvePoint::new(0.0, 0.0), middle, CurvePoint::new(1.0, 1.0)] });
+    h.state_mut().run("graph.node.param", json!({"id": id, "param": "curve", "value": value})).unwrap();
+    h.set_size(egui::vec2(WIDTH, 1800.0));
+    h.run();
+    let before = h.get_by_role_and_label(Role::Group, "Value inputs").rect();
+
+    h.get_by_role_and_label(Role::GraphicsObject, "Point 2 of 3").click();
+    h.run();
+
+    let left = h.get_by_role_and_label(Role::CheckBox, "Automatic left tangent");
+    let right = h.get_by_role_and_label(Role::CheckBox, "Automatic right tangent");
+    let last = h.get_by_role_and_label(Role::Slider, "Right tangent Y").rect();
+    let inputs = h.get_by_role_and_label(Role::Group, "Value inputs").rect();
+    assert!(left.accesskit_node().is_disabled() && !right.accesskit_node().is_disabled());
+    assert!(left.rect().is_positive() && right.rect().is_positive() && last.is_positive());
+    assert!(inputs.top() > before.top() && inputs.top() >= last.bottom());
+}
+
+#[test]
 fn curve_drag_through_a_rounded_level_updates_live_and_undoes_once() {
     use materialcraft_engine::core::{Curve, CurvePoint, NodeId, Value};
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
@@ -1037,6 +1333,10 @@ fn table_headings_stay_plain_and_only_an_active_dropdown_gets_an_accent_edge() {
     h.get_by_role_and_label(Role::Button, "Add item").click();
     h.run();
 
+    assert!(h.query_by_role_and_label(Role::ListItem, "any (RGBA)").is_some());
+    assert!(h.query_all_by_label("any · No automatic 3D channel").next().is_none());
+    snapshot(&mut h, "output-usages");
+
     for label in ["Components", "Usage", "Color space"] {
         let header = h.get_by_role_and_label(Role::ColumnHeader, label);
         let bounds = header.rect();
@@ -1052,7 +1352,8 @@ fn table_headings_stay_plain_and_only_an_active_dropdown_gets_an_accent_edge() {
 
     let field = h.get_by_role_and_label(Role::ComboBox, "Components");
     let bounds = field.rect();
-    // A table can also tint the row behind an otherwise unchanged field.
+
+    // A table can also tint the row behind an otherwise unchanged field
     let row_paint = |h: &Harness<'_, MaterialCraftApp>| {
         let row = bounds.expand2(egui::vec2(h.ctx.content_rect().width(), 0.0));
         painted_rects(h, row).into_iter().filter(|r| r.rect.contains(bounds.center()) && r.rect.width() > bounds.width()).collect::<Vec<_>>()
@@ -1075,7 +1376,8 @@ fn table_headings_stay_plain_and_only_an_active_dropdown_gets_an_accent_edge() {
     let accent = rgba_color(Env::of_root(&h.ctx).tokens.color.accent.fill);
     let active = |r: &egui::epaint::RectShape| r.stroke.color == accent && !r.stroke.is_empty();
     assert!(!idle.iter().any(active) && open.iter().any(active), "the open dropdown needs a focus edge");
-    // Only the arrow slot takes the accent fill. The text stays on the same background.
+
+    // Only the arrow slot takes the accent fill
     let background = |rects: &[egui::epaint::RectShape]| {
         rects.iter().find(|r| r.rect.contains(bounds.center()) && r.fill != egui::Color32::TRANSPARENT).expect("field background").fill
     };
@@ -1205,6 +1507,11 @@ fn output_properties_edit_ordered_channel_assignments_and_visibility() {
 
     let start = h.get_by_role_and_label(Role::ComboBox, "Components 2").rect();
     let end = h.get_by_role_and_label(Role::ComboBox, "Components").rect();
+    let table = h.get_by_role_and_label(Role::Table, "Usages").rect();
+    h.hover_at(egui::pos2((table.left() + start.left()) * 0.5, start.center().y));
+    h.run();
+    assert_eq!(craft_ui::runtime::cursor::current(&h.ctx), Some(craft_behavior::CursorIcon::Grab.into()));
+
     let grip_x = start.left() - (start.height() * 0.5);
     let press = egui::pos2(grip_x, start.center().y);
     let drop_at = egui::pos2(grip_x, end.top() + 1.0);

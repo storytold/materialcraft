@@ -208,7 +208,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                         let label_style = craft_ui::style::StyleCx::of_env(&label_ctx, &env);
                         crate::graph::CardFace::match_dot_ports(&kinds, &graph_wires, &label_style, |row| &cards[row].face, &[]);
                         let mut hover = PortHover::at_pointer(ui, &space.view, &rects, &kinds, &[]);
-                        let title_size = crate::graph::title_size(&label_style, space.view.zoom as f32, false);
+                        let title_size = crate::graph::title_size(&label_style, space.view.zoom as f32);
                         let mut pending_wires = None;
                         let mut nodes = NodeGraph::new(&rects, &kinds, &graph_wires)
                             .label(crate::i18n::tr("Function nodes"))
@@ -258,7 +258,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                             let over = hover.over(key.0 as usize, item.row.pointer_over || waking == Some(key.0 as usize));
                             let edge = fade(u64::from(ids[key.0 as usize]), over, item.row.selected);
                             if over && show_names {
-                                hover.card(&space.view, rects[key.0 as usize], kind, &label_style, false);
+                                hover.card(&space.view, rects[key.0 as usize], kind, &label_style);
                             }
                             if let Some(pass) = &mut overview {
                                 pass.row(

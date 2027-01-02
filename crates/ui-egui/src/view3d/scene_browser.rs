@@ -22,10 +22,11 @@ impl Default for SceneBrowser {
 }
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let rows = SceneRows::of(app);
+    let env = Env::of(ui);
+    let rows = SceneRows::of(app, crate::sidebar::navigation_height(ui.ctx(), &env));
     let selection = app.view3d.browser.selected.filter(|key| rows.index_of(key).is_some()).map_or_else(Selection::default, Selection::single);
     let tree = List::new(tr("Scene")).tree(true).select(SelectMode::Single).activate(ActivateOn::Click).selection(Bind::given(selection));
-    let graphite = crate::appearance::is_graphite(&Env::of(ui));
+    let graphite = crate::appearance::is_graphite(&env);
     let out = crate::sidebar::tree(ui, tree, &rows, |at| {
         let row = &rows.0[at];
         let item = ListRow::new(row.name.clone()).icon(IconId::new(row.icon).into()).depth(row.depth);

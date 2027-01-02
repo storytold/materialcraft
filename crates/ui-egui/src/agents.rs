@@ -164,8 +164,7 @@ impl Agents {
         self.link.is_none()
     }
 
-    /// The AI Agents page as if the person had made these edits (`shown` as the page shows them).
-    #[cfg(test)]
+    /// Restore the AI Agents page's staged values. Only Apply or OK can save them.
     pub(crate) fn stage_page(&mut self, shown: &AgentPrefs) {
         let mut draft = SettingsDraft::default();
         let _ = draft.replace(&json!({ PAGE: shown }));
@@ -279,6 +278,12 @@ impl Agents {
     /// The server's channel, for the captures and input waiters of each pass's UI phase.
     pub(crate) fn channel_mut(&mut self) -> Option<&mut ControlChannel> {
         self.channel.as_mut()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn attach_test_channel(&mut self, requests: std::sync::mpsc::Receiver<craft_automation::ControlRequest>) {
+        self.scope = Some(Arc::new(AgentScope::new(AgentFolders::default(), None).unwrap()));
+        self.channel = Some(ControlChannel::new(requests));
     }
 }
 

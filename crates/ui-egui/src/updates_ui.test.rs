@@ -197,6 +197,95 @@ fn escape_dismisses_a_running_check_without_reopening_its_dialog() {
 }
 
 #[test]
+fn update_caption_controls_resize_then_dismiss_without_starting_an_install() {
+    use egui::Role;
+
+    let mut offered = app();
+    open_prompt(&mut offered);
+    let (checking, release) = app_with_a_running_check();
+    for (app, title) in [(offered, "Update Available"), (checking, "Check For Updates")] {
+        let mut harness = window(app);
+        let size = |h: &egui_kittest::Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::Dialog, title).rect().size();
+        let press = |h: &mut egui_kittest::Harness<'_, MaterialCraftApp>, button: &str| {
+            h.get_by_role_and_label(Role::Dialog, title).get_by_role_and_label(Role::Button, button).click();
+            h.run_steps(5);
+        };
+        let original = size(&harness);
+        press(&mut harness, "Maximize");
+        assert!(size(&harness).x > original.x);
+        press(&mut harness, "Restore");
+        assert_eq!(size(&harness), original);
+        press(&mut harness, "Minimize");
+        assert!(size(&harness).y < original.y);
+        press(&mut harness, "Restore");
+        press(&mut harness, "Close");
+
+        assert!(harness.query_by_role_and_label(Role::Dialog, title).is_none());
+        let updater = harness.state().updates_rt.updater.as_ref().unwrap();
+        assert!(!updater.prompt_open() && !updater.is_installing());
+        assert_eq!(updater.status(), &Status::Idle);
+    }
+    drop(release);
+}
+
+#[test]
+fn rejecting_a_scripted_status_keeps_the_running_check() {
+    let mut harness = window(app());
+    scripted_status(harness.state_mut(), "checking", None, None).unwrap();
+    harness.run_steps(4);
+    assert!(harness.query_by_label_contains("Checking for updates").is_some());
+
+    assert!(scripted_status(harness.state_mut(), "invalid", None, None).is_err());
+    harness.run_steps(4);
+
+    assert!(harness.query_by_label_contains("Checking for updates").is_some());
+    assert_eq!(harness.state().updates_rt.updater.as_ref().unwrap().status(), &Status::Checking);
+}
+
+#[test]
+fn replacing_a_minimized_check_presents_the_new_offer() {
+    use egui::Role;
+
+    let mut harness = window(app());
+    scripted_status(harness.state_mut(), "checking", None, None).unwrap();
+    harness.run_steps(4);
+    let check = harness.get_by_role_and_label(Role::Dialog, "Check For Updates");
+    check.get_by_role_and_label(Role::Button, "Minimize").click();
+    harness.run_steps(4);
+
+    scripted_status(harness.state_mut(), "available", None, None).unwrap();
+    harness.run_steps(8);
+
+    assert!(harness.query_by_role_and_label(Role::Dialog, "Check For Updates").is_none());
+    let offer = harness.get_by_role_and_label(Role::Dialog, "Update Available");
+    assert!(offer.query_by_role_and_label(Role::Button, "Maximize").is_some());
+    assert!(!harness.state().updates_rt.updater.as_ref().unwrap().is_installing());
+}
+
+#[test]
+fn replacing_an_offer_does_not_leave_the_old_prompt_over_the_next_check() {
+    use egui::Role;
+
+    let mut offered = app();
+    open_prompt(&mut offered);
+    let mut harness = window(offered);
+    let prompt = harness.get_by_role_and_label(Role::Dialog, "Update Available");
+    prompt.get_by_role_and_label(Role::Button, "Minimize").click();
+    harness.run_steps(5);
+    assert!(harness.query_by_role_and_label(Role::Button, "Restore").is_some());
+
+    scripted_status(harness.state_mut(), "checking", None, None).unwrap();
+    harness.run_steps(4);
+
+    assert!(harness.query_by_role_and_label(egui::Role::Dialog, "Update Available").is_none());
+    assert!(harness.query_by_role_and_label(Role::Button, "Maximize").is_some());
+    assert!(harness.query_by_label_contains("Checking for updates").is_some());
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(4);
+    assert_eq!(crate::shell::modality::Modality::capture(harness.state(), &harness.ctx), crate::shell::modality::Modality::Free);
+}
+
+#[test]
 fn the_prompt_and_the_modal_results_hold_the_keyboard() {
     use crate::shell::modality::{Blocker, Modality};
 

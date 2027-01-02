@@ -2,10 +2,12 @@
 //! the prompts that report them, as craft-update's dialogs on the app's
 //! [`DialogHost`](craft_ui::dialog::DialogHost). A Nightly has no updater: the Launcher installs it.
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod layout;
+mod view;
 
-use craft_update::stack_dialogs::{CheckChoice, UpdateCheckDialog};
+use craft_ui::dialog::{DialogHost, StackDialog as _};
+use craft_ui::runtime::env::WindowKey;
+use craft_ui::shell::WindowDialogs;
+use craft_update::stack_dialogs::{CheckChoice, UpdateCheckDialog, UpdatePromptDialog};
 use craft_update::updater::{Action, CheckSource, Status, Updater};
 use std::sync::Arc;
 
@@ -20,13 +22,37 @@ pub(crate) struct Runtime {
     /// The context of the last frame, to wake the UI when a check is queued between frames
     repaint: Option<egui::Context>,
     held_check: Option<std::sync::mpsc::Sender<()>>,
+    /// Only between the dock body and the end of this same shell pass.
+    deferred: Option<DialogHost>,
+    /// The updater worker's decision for the offered release, through the check dialog.
+    installable: Option<bool>,
+    restart: bool,
 }
 
 impl Default for Runtime {
     fn default() -> Self {
         let updater = crate::os_window::stable_services_for(crate::os_window::identity())
             .then(|| Updater::new(&crate::UPDATE_APP, materialcraft_engine::VERSION).with_translator(translate));
-        Self { updater, startup_check: false, check_requested: false, repaint: None, held_check: None }
+        Self { updater, startup_check: false, check_requested: false, repaint: None, held_check: None, deferred: None, installable: None, restart: false }
+    }
+}
+
+/// The shell normally draws the host right after docking. Keep its update models
+/// and answers, but draw their visible windows with MaterialCraft's dialog frame.
+pub(crate) fn defer(app: &mut MaterialCraftApp, ui: &egui::Ui) {
+    let rt = &mut app.updates_rt;
+    let Some(updater) = &rt.updater else { return };
+    if rt.deferred.is_some() || ui.is_sizing_pass() || craft_ui::runtime::measure::active(ui.ctx()) {
+        return;
+    }
+
+    if updater.prompt_open() || !matches!(updater.status(), Status::Idle) {
+        WindowDialogs::of(ui.ctx(), &WindowKey::main()).with(|host| {
+            let active = (updater.prompt_open() && host.is_open::<UpdatePromptDialog>()) || (host.is_open::<UpdateCheckDialog>() && rt.installable.is_none());
+            if active && host.stack().ids().count() == 1 {
+                rt.deferred = Some(std::mem::take(host));
+            }
+        });
     }
 }
 
@@ -81,25 +107,44 @@ fn result_window_shows(status: &Status, prompt_open: bool) -> bool {
 /// The software-update prompt, dispatched by `windows::show`.
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    let host = craft_ui::shell::WindowDialogs::of(&ctx, &craft_ui::runtime::env::WindowKey::main());
+    let host = WindowDialogs::of(&ctx, &WindowKey::main());
     let clean = !crate::unsaved::needs_confirmation(&app.session);
-    let action = app.updates_rt.updater.as_mut().map(|updater| host.with(|host| updater.run_with_save(host, clean, false)));
+    let rt = &mut app.updates_rt;
+    let Some(updater) = rt.updater.as_mut() else { return };
+    let action = host.with(|host| {
+        // Read the worker's eligibility before Craft withdraws the check model
+        let handoff = updater.prompt_open() && rt.installable.is_none();
+        if handoff && !host.is_open::<UpdateCheckDialog>() {
+            host.open(UpdateCheckDialog::new(materialcraft_engine::VERSION));
+        }
+        let action = updater.run_with_save(host, clean, false);
+        if handoff && let Some(check) = host.get_mut::<UpdateCheckDialog>() {
+            check.set_available(updater.available().cloned());
+
+            // Only a button press can request installation
+            rt.installable = Some(check.confirm(&ctx) == Some(CheckChoice::Update));
+            check.set_available(None);
+        }
+        if !updater.prompt_open() {
+            rt.installable = None;
+        }
+        action
+    });
     match action {
-        Some(Action::OpenUrl(url)) => {
+        Action::OpenUrl(url) => {
             ctx.open_url(egui::OpenUrl::new_tab(url));
         }
-        Some(Action::Close) => {
+        Action::Close => {
+            rt.restart = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         _ => {}
     }
     let mut check_again = false;
-    let Some(updater) = app.updates_rt.updater.as_mut() else { return };
     let pending_prompt = updater.prompt_open();
     host.with(|host| {
         if result_window_shows(updater.status(), pending_prompt) {
-            // Opening another result window discards the previous answer. Read it first so
-            // Escape, the title close button and the footer all settle the same check.
+            // Read the answer before opening another result window discards it
             if let Some(choice) = host.take::<UpdateCheckDialog>().and_then(|result| result.ok()) {
                 match choice {
                     CheckChoice::Close => updater.dismiss_status(),
@@ -109,8 +154,10 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                         updater.request_install(clean);
                     }
                     CheckChoice::Download => {
-                        if let Some(release) = updater.available() {
-                            ctx.open_url(egui::OpenUrl::new_tab(release.html_url.clone()));
+                        if let Some(release) = updater.available()
+                            && let Action::OpenUrl(url) = craft_update::updater::download_action(&crate::UPDATE_APP, release)
+                        {
+                            ctx.open_url(egui::OpenUrl::new_tab(url));
                         }
                     }
                     _ => {}
@@ -129,7 +176,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                 dialog.set_installing(updater.is_installing());
                 dialog.set_message(updater.status_message());
             }
-        } else if host.get::<UpdateCheckDialog>().is_some() {
+        } else if !pending_prompt && host.get::<UpdateCheckDialog>().is_some() {
             host.close_by_id(craft_ui::dialog::dialog_id("updateDialog.check"));
         }
     });
@@ -138,18 +185,19 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     }
 }
 
-/// Installs a fresh updater with a scripted check source and requests a check (`ui.set {updateStatus}`); `available`
-/// offers a release, and the browser build answers an error.
+/// Replace the check source for `ui.update.status`. An invalid request keeps the current check running.
 pub(crate) fn scripted_status(app: &mut MaterialCraftApp, status: &str, version: Option<&str>, message: Option<&str>) -> Result<(), String> {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = (app, status, version, message);
         return Err("scripted update status is unavailable in the browser".into());
     }
+
     #[cfg(not(target_arch = "wasm32"))]
     {
         use std::sync::mpsc::channel;
-        app.updates_rt.held_check = None;
+
+        let mut held_check = None;
         let version = version.unwrap_or("99.0.0");
         let release = craft_update::Release {
             tag: format!("v{version}"),
@@ -171,8 +219,9 @@ pub(crate) fn scripted_status(app: &mut MaterialCraftApp, status: &str, version:
             }
             "checking" => {
                 let (tx, rx) = channel();
-                app.updates_rt.held_check = Some(tx);
-                // The source is shared across threads; the lock makes the receiver one.
+                held_check = Some(tx);
+
+                // The shared source needs synchronized access to the receiver
                 let rx = std::sync::Mutex::new(rx);
                 Arc::new(move || {
                     let _ = rx.lock().map(|rx| rx.recv());
@@ -188,11 +237,22 @@ pub(crate) fn scripted_status(app: &mut MaterialCraftApp, status: &str, version:
         if status == "available" {
             updater.offer(release);
         }
-        app.updates_rt.updater = Some(updater);
-        app.updates_rt.check_requested = true;
+
+        // Discard the old offer and eligibility before switching sources
         if let Some(ctx) = &app.updates_rt.repaint {
+            crate::appearance::dialog::Window::Update.reset(ctx);
+            WindowDialogs::of(ctx, &WindowKey::main()).with(|host| {
+                host.cancel::<UpdatePromptDialog>(ctx);
+                let _ = host.take::<UpdatePromptDialog>();
+            });
             ctx.request_repaint();
         }
+
+        app.updates_rt.held_check = held_check;
+        app.updates_rt.updater = Some(updater);
+        app.updates_rt.installable = None;
+        app.updates_rt.restart = false;
+        app.updates_rt.check_requested = true;
         Ok(())
     }
 }
@@ -200,6 +260,27 @@ pub(crate) fn scripted_status(app: &mut MaterialCraftApp, status: &str, version:
 /// Whether the update prompt shows; it is the updates source of `Modality::capture`.
 pub(crate) fn prompt_open(app: &MaterialCraftApp) -> bool {
     app.updates_rt.updater.as_ref().is_some_and(Updater::prompt_open)
+}
+
+/// Keep the updater on the same dialog host and layout as the rest of the window.
+pub(crate) fn with_dialog_words(ui: &mut egui::Ui, app: &mut MaterialCraftApp, show: impl FnOnce(&mut egui::Ui, &mut MaterialCraftApp)) {
+    if app.updates_rt.updater.as_ref().is_some_and(|updater| updater.prompt_open() || !matches!(updater.status(), Status::Idle)) {
+        return craft_ui::runtime::env::with_env(
+            ui,
+            |scope| {
+                scope.words = dialog_titles();
+            },
+            |ui| {
+                show(ui, app);
+                if let Some(mut host) = app.updates_rt.deferred.take() {
+                    let clean = !crate::unsaved::needs_confirmation(&app.session);
+                    view::show(ui, &mut app.updates_rt, &mut host, clean);
+                    WindowDialogs::of(ui.ctx(), &WindowKey::main()).with(|current| *current = host);
+                }
+            },
+        );
+    }
+    show(ui, app);
 }
 
 /// The shared update dialogs read their titles from the window's words when the shell draws them.

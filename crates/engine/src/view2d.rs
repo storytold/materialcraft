@@ -5,6 +5,11 @@ use serde_json::Value as Json;
 use crate::commands::{bad, boolp, strp, u64p};
 use crate::{HistogramChannel, Result};
 
+mod canvas_background;
+mod canvas_mode;
+pub use canvas_background::CanvasBackground;
+pub use canvas_mode::CanvasMode;
+
 const COMMAND: &str = "view.2d";
 
 /// What the 2D view shows and how it shows it
@@ -42,6 +47,8 @@ pub struct View2d {
     pub histogram_sqrt: bool,
     /// The selected part of the histogram, as fractions of its range
     pub histogram_selection: Option<[f32; 2]>,
+    /// The workspace background around the image
+    pub canvas: CanvasBackground,
     /// An image file stretched over the image and cross-faded with it
     pub background: Option<String>,
     /// How much of the background image shows, from 0 (the image alone) to 1 (the background alone); 0.5 is the middle
@@ -68,6 +75,7 @@ impl Default for View2d {
             histogram_bits: 0,
             histogram_sqrt: false,
             histogram_selection: None,
+            canvas: CanvasBackground::default(),
             background: None,
             background_mix: 0.5,
         }
@@ -132,6 +140,9 @@ impl View2d {
         if let Some(selection) = params.get("histogramSelection") {
             view.histogram_selection = fractions(selection, "histogramSelection", "`histogramSelection` is [low, high] in 0..1, or null to clear it")?
                 .map(|[first, second]| [first.min(second), first.max(second)]);
+        }
+        if let Some(canvas) = params.get("canvas") {
+            view.canvas = view.canvas.updated(canvas)?;
         }
         if let Some(background) = params.get("background") {
             view.background = match background {

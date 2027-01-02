@@ -22,6 +22,8 @@ pub struct UiState {
     /// Editing either parent dimension in the graph toolbar also sets the other.
     pub parent_size_linked: bool,
     pub image_camera: ImageCamera,
+    /// The 2D canvas follows the workspace, including when the active package changes.
+    pub image_background: materialcraft_engine::CanvasBackground,
     /// Library: the selected category path ("" = all) and the search text
     pub library_category: String,
     pub library_search: String,
@@ -127,6 +129,7 @@ impl Default for UiState {
             graph_camera: GraphCamera::default(),
             parent_size_linked: true,
             image_camera: ImageCamera::default(),
+            image_background: Default::default(),
             library_category: String::new(),
             library_search: String::new(),
             library_favorites: Vec::new(),

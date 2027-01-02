@@ -1,6 +1,7 @@
 //! The viewport's data colours: one set of values for every theme.
 
 use craft_theme::{Rgba, Tokens};
+use craft_ui::runtime::env::Env;
 use craft_ui::style::{StyleCx, TokenGroup};
 use egui::Color32;
 
@@ -29,8 +30,6 @@ pub(crate) struct ViewportInk {
     pub grid: Rgba,
     /// The tile edge and the UV lines.
     pub accent: Rgba,
-    /// A thin dark outline around a picture.
-    pub frame: Rgba,
 }
 
 impl ViewportInk {
@@ -39,8 +38,10 @@ impl ViewportInk {
         if !crate::appearance::is_graphite_style(cx) {
             return cx.token_group();
         }
+
         let colors = &cx.tokens.color;
-        let text = if craft_theme::contrast_ratio(colors.text.faint, colors.surface.canvas) >= 4.5 { colors.text.faint } else { colors.text.normal };
+        let surface = crate::appearance::graphite::style_palette(cx).preview;
+        let text = if craft_theme::contrast_ratio(colors.text.faint, surface) >= 4.5 { colors.text.faint } else { colors.text.normal };
         let mut ink = Self { text, text_shadow: colors.surface.shadow, ..Self::derive(cx.tokens) };
         craft_theme::TokenGroup::overlay(&mut ink, cx.tokens.groups());
         ink
@@ -59,15 +60,30 @@ impl ViewportInk {
             light: Rgba::rgb(0xff, 0xff, 0xff),
             grid: Rgba([0xa0, 0xa0, 0xa0, 96]),
             accent: tokens.color.accent.indicator,
-            frame: Rgba::rgb(0x00, 0x00, 0x00),
         }
     }
 }
 
-/// The same canvas surface surrounds the graph, Library entries, 2D image and 3D render.
-pub(crate) fn pasteboard(ui: &egui::Ui) -> craft_ui::canvas::PasteboardColor {
-    let env = craft_ui::runtime::env::Env::of(ui);
-    craft_ui::canvas::PasteboardColor::Custom(craft_ui::style::DataColor::new(color32(env.tokens.color.surface.canvas)))
+/// The default surround is independent of the graph and Library canvas.
+pub(crate) fn theme_background(env: &Env) -> Rgba {
+    if crate::appearance::is_graphite(env) { crate::appearance::graphite::palette(env).preview } else { env.tokens.color.surface.canvas }
+}
+
+/// Both canvases follow the camera's uniform color. A projected environment has no flat
+/// equivalent, so the 2D surround stays on the theme in that mode.
+pub(crate) fn preview_surface(env: &Env, view: &materialcraft_engine::View3d) -> Rgba {
+    if view.background == materialcraft_engine::geom::view::Background::Color {
+        craft_theme::Srgba::from_linear_rgb(view.background_color).to_rgba()
+    } else {
+        theme_background(env)
+    }
+}
+
+/// The canvas paints its ground even when the view has no document or pasteboard quads.
+pub(crate) fn preview_canvas<'a>(label: &'static str, surface: Rgba) -> craft_ui::canvas::Canvas<'a> {
+    use craft_ui::canvas::{Canvas, PasteboardColor};
+    let color = craft_ui::style::DataColor::new(color32(surface));
+    Canvas::new(label).ground(color).pasteboard(PasteboardColor::Custom(color))
 }
 
 /// An ink colour as egui paints it.
@@ -79,12 +95,11 @@ pub(crate) fn color32(rgba: Rgba) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craft_ui::runtime::env::Env;
     use craft_ui::style::StyleCx;
 
     #[test]
     fn viewport_lettering_reads_on_the_viewport_in_every_theme() {
-        // The runtime carries the root env the hook builds from the prefs; without it every pass reads the default theme.
+        // Without the installed runtime every pass reads the default theme
         let ctx = egui::Context::default();
         crate::MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
 
@@ -96,12 +111,17 @@ mod tests {
             eframe::App::raw_input_hook(&mut app, &ctx, &mut egui::RawInput::default());
 
             let (mut ratio, mut key) = (0.0, 0);
+
             // No painter takes this pass's font atlas upload
             ctx.run_ui(egui::RawInput::default(), |ui| {
                 let env = Env::of(ui);
                 let cx = StyleCx::of_env(ui.ctx(), &env);
                 key = cx.tokens.key();
-                ratio = craft_theme::contrast_ratio(ViewportInk::of(&cx).text, cx.tokens.color.surface.canvas);
+                let text = ViewportInk::of(&cx).text;
+                ratio = craft_theme::contrast_ratio(text, cx.tokens.color.surface.canvas);
+                if crate::appearance::is_graphite(&env) {
+                    assert!(craft_theme::contrast_ratio(text, theme_background(&env)) >= 4.5);
+                }
             })
             .textures_delta
             .clear();

@@ -37,8 +37,8 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "View output in 2D view",
             [],
             None,
-            "{node?, port?, channel? (rgba|r|g|b|a), tiled? (repeat the image across the view), checkerboard? (behind transparent pixels), premultiplied? (colors already multiplied by alpha), srgb? (values are sRGB encoded; false shows them as linear), physicalSize? (proportions of the graph's physical size), maintainZoom? (keep the zoom when the image size changes), uv? (overlay the 3D mesh's UV layout), information? (pixel readout panel), sampler? ([x, y] in 0..1 from the top-left corner, or null), histogram?, histogramChannel? (luminance|red|green|blue|rgb|alpha), histogramBits? (8|16|32, 0 follows the image), histogramSqrt?, histogramSelection? ([low, high] in 0..1, or null), background? (image file path stretched over the image and cross-faded with it, or null), backgroundMix? (0 = the image alone, 1 = the background alone, default 0.5)}",
-            has_package,
+            "{node?, port?, channel? (rgba|r|g|b|a), tiled? (repeat the image across the view), checkerboard? (behind transparent pixels), premultiplied? (colors already multiplied by alpha), srgb? (values are sRGB encoded; false shows them as linear), physicalSize? (proportions of the graph's physical size), maintainZoom? (keep the zoom when the image size changes), uv? (overlay the 3D mesh's UV layout), information? (pixel readout panel), sampler? ([x, y] in 0..1 from the top-left corner, or null), histogram?, histogramChannel? (luminance|red|green|blue|rgb|alpha), histogramBits? (8|16|32, 0 follows the image), histogramSqrt?, histogramSelection? ([low, high] in 0..1, or null), canvas? ({mode? (match3d|theme|color), color? ([r, g, b] linear 0..1, or null to clear), alpha? (0..1, swatch only)} shared across packages and usable alone without a package), background? (image file path stretched over the image and cross-faded with it, or null), backgroundMix? (0 = the image alone, 1 = the background alone, default 0.5)}",
+            always,
             view2d
         ),
         cmd!(
@@ -94,6 +94,11 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
 }
 
 fn view2d(session: &mut Session, params: &J) -> Result<J> {
+    // The canvas can be configured before opening a package. All image settings still need one
+    if !params.as_object().is_some_and(|fields| fields.len() == 1 && fields.contains_key("canvas")) {
+        has_package(session).map_err(|why| crate::EngineError::Disabled { cmd: "view.2d".into(), why })?;
+    }
+
     let node = match u64p(params, "node") {
         Some(id) => {
             session.graph()?.node(NodeId(id)).map_err(|_| bad("view.2d", format!("no node {id}")))?;

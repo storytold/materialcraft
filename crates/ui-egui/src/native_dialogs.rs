@@ -1,13 +1,14 @@
 //! The file pickers: asked through the host's file service and answered on a later frame. One pick is open at a time
 
 use craft_host::{Files, PickId, PickRequest, Picked};
-use materialcraft_engine::image::Image;
-use serde_json::Value;
-#[cfg(not(target_arch = "wasm32"))]
-use serde_json::json;
+use materialcraft_engine::{GraphTarget, image::Image};
+use serde_json::{Value, json};
 
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
+
+mod graph_icon_target;
+pub(crate) use graph_icon_target::GraphIconTarget;
 
 /// What the app does with an answered dialog
 pub(crate) enum Then {
@@ -15,12 +16,14 @@ pub(crate) enum Then {
     /// `document` is the package the request was for; `before_action` finishes a Save in the unsaved-changes prompt
     SavePackage {
         document: u64,
+        generation: u64,
         copy: bool,
         before_action: bool,
     },
     ImportBitmap(GraphRef),
     /// The SVG quick button's file: an SVG resource and its node in the graph
     ImportVector(GraphRef),
+    ImportGraphIcon(GraphIconTarget),
     ReplaceResource {
         document: u64,
         resource: Box<materialcraft_engine::core::Resource>,
@@ -47,8 +50,6 @@ pub(crate) enum Then {
     LoadViewState {
         with_mesh: bool,
     },
-    /// The image file the 2D view draws behind transparent pixels
-    BackgroundImage,
     /// Help ▸ Export log: diagnostic events without message details
     ExportLog(String),
     /// The parameters `graph.input.bind` runs with, before the path
@@ -58,6 +59,8 @@ pub(crate) enum Then {
     DownloadPackage {
         /// The package the save was for.
         document: u64,
+        /// Reloading or replacing the package can reuse its document id.
+        generation: u64,
         /// Save a copy.
         copy: bool,
         /// Finish a Save in the unsaved-changes prompt.
@@ -86,6 +89,7 @@ impl Then {
             Self::SavePackage { .. } | Self::DownloadPackage { .. } => crate::i18n::dialog_title("Save Package", "Save package"),
             Self::ImportBitmap(_) | Self::ImportResource { vector: false, .. } => tr("Import Bitmap"),
             Self::ImportVector(_) | Self::ImportResource { vector: true, .. } => tr("Import SVG"),
+            Self::ImportGraphIcon(_) => tr("Choose Graph Icon"),
             Self::ReplaceResource { .. } => tr("Replace Resource"),
             Self::ExportDestination(crate::export::ExportTab::Mcmat) => tr("Export Material"),
             Self::ExportDestination(_) => tr("Choose Export Folder"),
@@ -97,7 +101,6 @@ impl Then {
             Self::SaveViewState => tr("Save Current State"),
             Self::LoadViewState { with_mesh: true } => tr("Load State File With Mesh"),
             Self::LoadViewState { with_mesh: false } => tr("Load State File"),
-            Self::BackgroundImage => tr("Load Background Image"),
             Self::ExportLog(_) => tr("Export Log"),
             Self::BindInput(..) => tr("Choose Input Image"),
             #[cfg(not(target_arch = "wasm32"))]
@@ -174,6 +177,22 @@ pub(crate) fn ask(app: &mut MaterialCraftApp, mut request: PickRequest, then: Th
     start(app, then, |files| files.pick(request));
 }
 
+pub(crate) fn pick_graph_icon(app: &mut MaterialCraftApp, target: GraphTarget) {
+    crate::edit_commit::flush_pending_text(app);
+    let Some(owner) = GraphIconTarget::capture(app, target) else { return not_applied(app) };
+    let request = PickRequest::open("import").filter(tr("Images"), materialcraft_engine::formats::IMAGE_EXTENSIONS);
+    ask(app, request, Then::ImportGraphIcon(owner));
+}
+
+pub(crate) fn set_graph_icon_bytes(app: &mut MaterialCraftApp, target: GraphTarget, name: &str, bytes: Vec<u8>) {
+    crate::edit_commit::flush_pending_text(app);
+    let before = crate::history::before_pinned_edit(app, &json!({"document": target.document, "graph": target.graph}));
+    match materialcraft_engine::import_graph_icon_bytes(&mut app.session, target, name, bytes) {
+        Ok(_) => crate::history::after_pinned_edit(app, before),
+        Err(error) => app.toast(error.to_string(), true),
+    }
+}
+
 /// Asks the host to write `bytes` where the user picks (a download in the browser), then does `then` with the answer.
 /// The same one-pick rule as [`ask`] applies.
 pub(crate) fn save(app: &mut MaterialCraftApp, mut request: PickRequest, bytes: Vec<u8>, then: Then) {
@@ -219,18 +238,26 @@ fn start(app: &mut MaterialCraftApp, then: Then, pick: impl FnOnce(&dyn Files) -
     app.picks.insert(id, then);
 }
 
-pub(crate) fn save_dialog(app: &MaterialCraftApp) -> PickRequest {
-    let name = materialcraft_engine::formats::safe_file_name(&app.session.pkg.name);
+pub(crate) fn ask_package_save(app: &mut MaterialCraftApp, document: u64, copy: bool, before_action: bool) {
+    let Some(generation) = app.session.document_generation(document) else {
+        if before_action {
+            crate::unsaved::finish_save_dialog(app, false);
+        }
 
-    crate::windows::package_dialog(false).file_name(format!("{name}.{}", materialcraft_engine::formats::project::EXT))
+        return;
+    };
+
+    let name = materialcraft_engine::formats::safe_file_name(&app.session.pkg.name);
+    let request = crate::windows::package_dialog(false).file_name(format!("{name}.{}", materialcraft_engine::formats::project::EXT));
+    let then = Then::SavePackage { document, generation, copy, before_action };
+
+    ask(app, request, then);
 }
 
 /// File ▸ Save as and Save a copy as: choose where to write the active package
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_package(app: &mut MaterialCraftApp, copy: bool) {
-    let then = Then::SavePackage { document: app.session.document_id, copy, before_action: false };
-    let request = save_dialog(app);
-    ask(app, request, then);
+    ask_package_save(app, app.session.document_id, copy, false);
 }
 
 /// Help ▸ Export log: ask where to write a diagnostic event log
@@ -287,7 +314,23 @@ fn answer_picks(app: &mut MaterialCraftApp) {
     }
 }
 
+pub(crate) fn save_target_current(app: &mut MaterialCraftApp, document: u64, generation: u64) -> bool {
+    if app.session.document_generation(document) == Some(generation) {
+        return true;
+    }
+
+    not_applied(app);
+    false
+}
+
 fn answered(app: &mut MaterialCraftApp, then: Then, picked: Picked) {
+    if matches!(picked, Picked::Paths(_) | Picked::Saved { .. } | Picked::Downloaded(_))
+        && let Then::SavePackage { document, generation, .. } | Then::DownloadPackage { document, generation, .. } = &then
+        && !save_target_current(app, *document, *generation)
+    {
+        return cancelled(app, then);
+    }
+
     match picked {
         // A hosted browser page answers a package save with the file it made
         Picked::Saved { .. } if matches!(then, Then::DownloadPackage { .. }) => downloaded(app, then),
@@ -298,7 +341,8 @@ fn answered(app: &mut MaterialCraftApp, then: Then, picked: Picked) {
         },
         #[cfg(not(target_arch = "wasm32"))]
         Picked::Saved { path, .. } => chosen(app, then, &path),
-        // The browser reads and writes no paths: an open answers with the file's contents, a save with a download
+
+        // Browser picks return contents or downloads without filesystem paths
         #[cfg(target_arch = "wasm32")]
         Picked::Paths(_) | Picked::Saved { .. } => cancelled(app, then),
         Picked::Contents(files) => match files.into_iter().next() {
@@ -336,13 +380,14 @@ fn cancelled(app: &mut MaterialCraftApp, then: Then) {
 /// Save in the unsaved-changes prompt goes on
 fn downloaded(app: &mut MaterialCraftApp, then: Then) {
     let held_save = match then {
-        Then::DownloadPackage { document, copy, before_action, path, saved } => {
+        Then::DownloadPackage { document, copy, before_action, path, saved, .. } => {
             crate::web_files::PackageSave::downloaded(app, document, copy, &path, &saved);
             before_action
         }
         Then::SavePackage { before_action, .. } => before_action,
         _ => false,
     };
+
     if held_save {
         crate::unsaved::finish_save_dialog(app, true);
     }
@@ -363,6 +408,10 @@ fn chosen_bytes(app: &mut MaterialCraftApp, then: Then, name: &str, bytes: Vec<u
                 Ok(()) => crate::graph::import_bitmap_bytes(app, name, bytes),
                 Err(error) => app.toast(error.to_string(), true),
             }
+        }
+        Then::ImportGraphIcon(owner) => {
+            let Some(target) = owner.resolve(app) else { return not_applied(app) };
+            set_graph_icon_bytes(app, target, name, bytes);
         }
         Then::LoadMesh { document } => {
             if app.session.document_id == document {
@@ -396,7 +445,7 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
     let picked = path.display().to_string();
     match then {
         Then::OpenPackage => crate::windows::open_path(app, &picked),
-        Then::SavePackage { document, copy, before_action } => {
+        Then::SavePackage { document, copy, before_action, .. } => {
             let saved = save_to(app, document, copy, &picked);
             if before_action {
                 crate::unsaved::finish_save_dialog(app, saved);
@@ -415,6 +464,10 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
             } else {
                 not_applied(app);
             }
+        }
+        Then::ImportGraphIcon(owner) => {
+            let Some(target) = owner.resolve(app) else { return not_applied(app) };
+            app.run("graph.icon.import", json!({"document": target.document, "graph": target.graph, "path": picked}));
         }
         Then::ReplaceResource { document, resource } => {
             if !same_resource(app, document, &resource) {
@@ -487,7 +540,6 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
                 app.toast(text, false);
             }
         }
-        Then::BackgroundImage => crate::view2d::pick_background(app, &picked),
         Then::BindInput(mut parameters, target) => {
             let owner = materialcraft_engine::GraphTarget::resolve(&app.session, &parameters).ok();
             if owner.and_then(|owner| GraphRef::inspected(app, owner)).as_ref() != Some(&target) {

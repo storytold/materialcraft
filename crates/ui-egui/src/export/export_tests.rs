@@ -81,6 +81,9 @@ fn export_tabs_share_the_form_edges_and_keep_the_window_and_footer_in_place() {
     harness.run_steps(4);
 
     let dialog = harness.get_by_role_and_label(Role::Dialog, "Export Outputs").rect();
+    let title = harness.get_by_role_and_label(Role::Heading, "Export Outputs").rect();
+    let tabs = harness.get_by_role_and_label(Role::TabList, "Export tabs").rect();
+    assert_eq!(tabs.top(), title.bottom(), "the tab strip should meet the title bar");
     let save = harness.get_by_role_and_label(Role::Button, "Save settings").rect();
     let field = harness.get_by_role_and_label(Role::ComboBox, "Format").rect().x_range();
 

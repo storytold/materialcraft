@@ -3,9 +3,17 @@
 use craft_behavior::IconId;
 use craft_theme::Mix as _;
 use craft_ui::primitives::{CachedTexture, Checker, ContentPainterCx, IconSpec, PaintShape, TextRun, Wrap, fit_rect};
-use craft_ui::style::{DataColor, TypeRole, rgba_color};
+use craft_ui::runtime::env::Env;
+use craft_ui::style::{DataColor, TypeRole, UiTokens, rgba_color};
 use egui::emath::GuiRounding as _;
-use egui::{CornerRadius, Rect, pos2, vec2};
+use egui::{CornerRadius, Painter, Rect, pos2, vec2};
+use std::sync::Arc;
+
+/// The tile fades its hover and selection over this surface, leaving the preview untouched.
+pub(crate) fn light_card(env: &Env, painter: &Painter, rect: Rect) {
+    let tokens = &env.tokens;
+    painter.rect_filled(rect, UiTokens::corner(tokens.shape.radius.control), rgba_color(tokens.color.surface.panel));
+}
 
 /// The width of the stripe along a cell's start edge.
 const STRIPE: f32 = 2.0;
@@ -22,7 +30,7 @@ const GLYPH_MARGIN_FRACTION: f32 = 0.15;
 /// What a Small or Tiny cell paints beside its picture.
 pub(super) struct LibraryTileFace {
     /// The entry's name.
-    pub(super) name: String,
+    pub(super) name: Arc<str>,
     /// The lines the name may take before it is cut: two in Small, one in Tiny.
     pub(super) lines: u8,
     /// Category stripe in themes that use one.
@@ -67,7 +75,7 @@ pub(super) fn paint(cx: &ContentPainterCx, rect: Rect, face: &LibraryTileFace, p
     }
 
     let wrap = if face.lines > 1 { Wrap::Clamp(face.lines) } else { Wrap::Elide };
-    let run = TextRun::new(face.name.as_str()).role(TypeRole::Label).wrap(wrap);
+    let run = TextRun::new(face.name.as_ref()).role(TypeRole::Label).wrap(wrap);
     let run = if face.hue.is_none() {
         let style = cx.style_cx();
         let text = &style.tokens.color.text;
@@ -107,7 +115,7 @@ pub(crate) fn template_fill(colors: &craft_theme::ColorTokens) -> egui::Color32 
     rgba_color(colors.surface.raised).blend(picture_veil(colors))
 }
 
-pub(super) fn glyph(cx: &ContentPainterCx, rect: Rect, icon: IconId) {
+pub(crate) fn glyph(cx: &ContentPainterCx, rect: Rect, icon: IconId) {
     icon_surface(cx, rect);
     icon_art(cx, rect, icon);
 }

@@ -2,6 +2,7 @@
 use craft_behavior::CanvasView;
 use craft_behavior::kurbo::Point;
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, vec2};
+use egui_kittest::kittest::NodeT as _;
 use egui_kittest::{Harness, kittest::Queryable};
 use materialcraft_ui_egui::state::ImageCamera;
 use materialcraft_ui_egui::{MaterialCraftApp, UiState, view2d};
@@ -40,6 +41,58 @@ fn harness_sized(app: MaterialCraftApp, width: f32) -> Harness<'static, Material
 
 fn harness(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
     harness_sized(app, 900.0)
+}
+
+#[test]
+fn the_background_menu_opens_the_color_editor_and_keeps_its_color_separate_from_the_camera() {
+    use egui::{Key, accesskit::Role};
+    use materialcraft_engine::{CanvasMode, image::srgb_to_linear};
+
+    let mut app = app(true);
+    app.run("view.3d", json!({"background":"color", "backgroundColor":[0.0,1.0,0.0]})).unwrap();
+    let camera = app.session.view3d.clone();
+    let mut h = Harness::builder().with_size(vec2(1500.0, 940.0)).build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        app
+    });
+    h.run_steps(6);
+    let menu = |h: &mut Harness<'_, MaterialCraftApp>| {
+        h.get_by_label("2D background").click();
+        h.run_steps(4);
+    };
+    menu(&mut h);
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(5);
+    assert!(h.query_by_role_and_label(Role::Dialog, "Color Editor").is_some());
+    assert_eq!(h.state().session.view2d.canvas.color, Some(camera.background_color));
+
+    h.get_by_label("Hex color").click();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(2);
+    h.event(Event::Text("#0080ff".into()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(4);
+    let color = h.state().session.view2d.canvas;
+    assert_eq!(color.mode, CanvasMode::Color);
+    assert_eq!(color.color, Some([0.0, srgb_to_linear(128.0 / 255.0), 1.0]));
+    assert_eq!(h.state().session.view3d, camera);
+
+    h.get_by_role_and_label(Role::Dialog, "Color Editor").query_all_by_role_and_label(Role::Button, "Close").last().unwrap().click();
+    h.run_steps(4);
+    menu(&mut h);
+    h.get_by_label("Theme Background").click();
+    h.run_steps(4);
+    assert_eq!(h.state().session.view2d.canvas.mode, CanvasMode::Theme);
+    assert!(h.query_by_role_and_label(Role::Dialog, "Color Editor").is_none());
+    menu(&mut h);
+    h.get_by_label("Uniform Color").click();
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(Role::Dialog, "Color Editor").is_some());
+    assert_eq!(h.state().session.view2d.canvas, color);
 }
 
 #[test]
@@ -166,6 +219,25 @@ fn the_zoom_buttons_step_the_zoom_and_fit_fills_the_view_exactly() {
     let refitted = harness.state().ui.image_camera;
     assert!(refitted.fit);
     assert!((refitted.zoom - fitted.zoom).abs() < 1.0e-9, "{fitted:?} then {refitted:?}");
+}
+
+#[test]
+fn zoom_buttons_snap_both_ways_from_a_fractional_zoom_and_keep_the_center() {
+    let mut harness = harness(app(false));
+    let start = ImageCamera { center: [108.0, 135.0], zoom: 0.5895, fit: false };
+
+    for (button, stops) in [("Zoom out", [0.50, 0.25, 0.10]), ("Zoom in", [0.75, 1.0, 1.25])] {
+        harness.state_mut().ui.image_camera = start;
+        harness.run();
+
+        for expected in stops {
+            click(&mut harness, button);
+            let camera = harness.state().ui.image_camera;
+
+            assert_eq!(camera.zoom, expected, "{button}");
+            assert_eq!(camera.center, start.center);
+        }
+    }
 }
 
 #[test]
@@ -367,6 +439,28 @@ fn select_output_switches_between_the_graph_outputs() {
     click(&mut harness, "Select output");
     assert!(harness.query_by_label("Basecolor (basecolor)").is_none());
     assert!(harness.query_by_label("Roughness (roughness)").is_some());
+}
+
+#[test]
+fn toolbar_state_follows_external_view_changes_and_keyboard_actions_run_once() {
+    let mut harness = harness(app(true));
+    harness.run_steps(4);
+    harness.state_mut().run("view.2d", json!({"channel": "r", "maintainZoom": false, "uv": true})).unwrap();
+    harness.run_steps(3);
+
+    assert_eq!(harness.get_by_label("Channels shown").value().as_deref(), Some("Red"));
+    assert!(harness.get_by_label("Show Checkerboard").accesskit_node().is_disabled());
+    assert!(!harness.get_by_label("UV").accesskit_node().is_disabled());
+    harness.get_by_label("Maintain zoom").focus();
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Space);
+    harness.run_steps(4);
+    assert!(harness.state().session.view2d.maintain_zoom);
+
+    harness.state_mut().run("view.2d", json!({"channel": "rgba", "uv": false})).unwrap();
+    harness.run_steps(3);
+    assert!(!harness.get_by_label("Show Checkerboard").accesskit_node().is_disabled());
+    assert!(harness.get_by_label("UV").accesskit_node().is_disabled());
 }
 
 #[test]

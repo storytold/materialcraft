@@ -1,19 +1,23 @@
 use super::{graph_port::metadata_table, section};
 use crate::edit_commit::commit_only;
 use crate::{MaterialCraftApp, i18n::tr};
-use craft_ui::contract::{Bind, Entry, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
+use craft_ui::contract::{Bind, Entry, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel};
 use craft_ui::display::Text;
 use craft_ui::form::Field;
 use craft_ui::pickers::Select;
-use craft_ui::text::TextField;
 use materialcraft_engine::GraphTarget;
-use materialcraft_engine::core::GRAPH_TYPES;
+use materialcraft_engine::core::{GRAPH_TYPES, Graph};
 use serde_json::json;
 
 /// The attribute fields of a graph: identifier, the descriptive texts and whether the Library lists it; a material
 /// graph also shows its type.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget) {
     let Ok(graph) = target.get(&app.session).cloned() else { return };
+    fields(app, ui, target, &graph);
+    presentation(app, ui, target, &graph);
+}
+
+pub(super) fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, graph: &Graph) {
     let function = graph.function.is_some();
     let name = ("name", "Identifier", &graph.name);
     let label = ("label", "Label", &graph.attributes.label);
@@ -35,15 +39,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
 
     section(ui, "graph-attributes", tr("Attributes"), |ui| {
         for (key, label, current) in rows {
-            let _ = crate::properties::caption::field(ui, tr(label)).id_salt(key).show(ui, |ui, _| {
-                let mut field = TextField::new(tr(label), Bind::given(current.clone())).sizing(Sizing::FillWidth);
-                if key == "description" {
-                    field = field.lines(6);
-                }
-                let events = field.show(ui).events;
-                let command = if key == "name" { "graph.rename" } else { "graph.attributes" };
-                let _ = commit_only(app, &events, command, |text| json!({"document": target.document, "graph": target.graph, key: text}));
-            });
+            let mut field = super::caption::text_field(ui, tr(label), current).id_salt(key);
+            if key == "description" {
+                field = field.lines(6);
+            }
+            let events = field.show(ui).events;
+            let command = if key == "name" { "graph.rename" } else { "graph.attributes" };
+            let _ = commit_only(app, &events, command, |text| json!({"document": target.document, "graph": target.graph, key: text}));
         }
         if let Some(current) = graph_type {
             super::graph::physical_size(app, ui, target);
@@ -70,12 +72,15 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
             |listed| json!({"document": target.document, "graph": target.graph, "hideInLibrary": !listed}),
         );
     });
+}
+
+pub(super) fn presentation(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, graph: &Graph) {
     metadata_table::section(app, ui, metadata_table::Owner::Graph(target));
     section(ui, "graph-presentation", tr("Graph appearance"), |ui| {
-        if !function {
+        if graph.function.is_none() {
             material_model(app, ui, target, &graph.material_model);
         }
-        icon(app, ui, target, &graph.icon);
+        icon(app, ui, target, graph);
     });
     section(ui, "graph-template", tr("Template Data"), |ui| {
         let template = &graph.template;
@@ -88,15 +93,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
         );
         if template.enabled {
             for (key, label, text) in [("category", "Template category", &template.category), ("description", "Template description", &template.description)] {
-                let _ = super::caption::field(ui, tr(label)).id_salt(("template", key)).show(ui, |ui, _| {
-                    let mut field = TextField::new(tr(label), Bind::given(text.clone())).sizing(Sizing::FillWidth);
-                    if key == "description" {
-                        field = field.lines(3);
-                    }
-                    let events = field.show(ui).events;
-                    let _ =
-                        commit_only(app, &events, "graph.attributes", |text| json!({"document":target.document, "graph":target.graph, "template":{key:text}}));
-                });
+                let mut field = super::caption::text_field(ui, tr(label), text).id_salt(("template", key));
+                if key == "description" {
+                    field = field.lines(3);
+                }
+                let events = field.show(ui).events;
+                let _ = commit_only(app, &events, "graph.attributes", |text| json!({"document":target.document, "graph":target.graph, "template":{key:text}}));
             }
             Text::new(tr("New copies include their own dependencies and stay separate from this graph.")).show(ui);
         }
@@ -133,9 +135,19 @@ fn material_model(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTa
     }
 }
 
-fn icon(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, current: &str) {
+/// The [documented icon actions](https://experienceleague.adobe.com/en/docs/substance-3d-designer/using/substance-graphs/graph-parameters)
+/// use the package's image resources and MaterialCraft's own preview renderer.
+fn icon(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, graph: &Graph) {
+    use craft_ui::buttons::Button;
+    use craft_ui::display::{Picture, PictureSize};
+    use craft_ui::layout_components::Row;
+    use craft_ui::list::{ThumbAspect, ThumbSize};
     use materialcraft_engine::formats::{ResourceKind, resource_kind};
+
     let Ok(package) = target.package(&app.session) else { return };
+    let current = graph.icon.as_str();
+    let preview = crate::thumbs::GraphIcon::from_package(package, current);
+
     let mut entries = vec![Entry::new(String::new(), tr("Default icon"))];
     let mut found = current.is_empty();
     for resource in &package.resources {
@@ -144,16 +156,42 @@ fn icon(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, curr
             entries.push(Entry::new(resource.name.clone(), resource.sbs_path()));
         }
     }
+
     if !found {
         entries.push(Entry::new(current.to_owned(), current.to_owned()));
         Text::new(tr("Graph icon unavailable. Choose an image in this package.")).show(ui);
     }
-    let events = super::picker_field(
-        ui,
-        |ui| super::caption::field(ui, tr("Graph icon")).id_salt("icon"),
-        || Select::new(tr("Graph icon"), Bind::given(current.to_owned()), &entries),
-    );
-    let _ = crate::edit_commit::send(app, &events, "graph.attributes", |icon| json!({"document":target.document, "graph":target.graph, "icon":icon}));
+
+    let _ = super::caption::field(ui, tr("Graph icon")).id_salt("icon").show(ui, |ui, _| {
+        Row::new().fill_width().show(ui, |ui, _| {
+            if let Some(icon) = &preview {
+                Picture::painter(tr("Graph icon preview"), ThumbAspect::SQUARE, |cx, rect| icon.paint(cx, rect))
+                    .extent(PictureSize::Thumb(ThumbSize::Large))
+                    .show(ui);
+            }
+            let events = super::picker(ui, || Select::new(tr("Graph icon"), Bind::given(current.to_owned()), &entries));
+            let _ = crate::edit_commit::send(app, &events, "graph.attributes", |icon| super::graph::params(target, json!({"icon":icon})));
+        });
+    });
+
+    Row::new().wrap(true).show(ui, |ui, _| {
+        if Button::new(tr("Choose…")).tight().tooltip(tr("Choose an image file for this graph")).show(ui).clicked() {
+            crate::native_dialogs::pick_graph_icon(app, target);
+        }
+
+        if graph.function.is_none() {
+            let connected = graph.nodes.iter().any(|node| node.def == "output" && graph.input_of(node.id, "input").is_some());
+            let label = if app.graph_icon_job.is_some() { tr("Generating…") } else { tr("Generate") };
+            let help = if connected { tr("Create an icon from the current graph outputs") } else { tr("Connect an image output to generate an icon") };
+            if Button::new(label).tight().enabled(connected && app.graph_icon_job.is_none()).tooltip(help).show(ui).clicked() {
+                super::GraphIconJob::start(app, ui.ctx(), target);
+            }
+        }
+
+        if !current.is_empty() && Button::new(tr("Clear")).tight().tooltip(tr("Restore the default graph icon")).show(ui).clicked() {
+            app.run("graph.attributes", super::graph::params(target, json!({"icon": ""})));
+        }
+    });
 }
 
 /// The graph type picker. A type this version does not know stays selected under its id.

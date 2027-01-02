@@ -8,6 +8,7 @@ mod filter_map;
 mod function_graph;
 mod function_instance;
 mod graph_attributes;
+mod graph_icon;
 mod group_layout;
 mod image_input;
 mod input_bridge;
@@ -37,14 +38,17 @@ mod type_code;
 mod warnings;
 mod xml;
 
-pub use constant::SBS_EXT;
+pub use constant::{PROJECT_VERSION_PI, SBS_EXT};
 pub use layout_frame::LayoutFrame;
 pub use layout_item::LayoutItem;
 pub use library_layout::read_layout;
-pub use read::{is_sbs, read_sbs};
+pub use read::{is_sbs, read_sbs, read_version_override};
 pub use sbs_document::SbsDocument;
 pub use sbs_read::SbsRead;
-pub use write::{output_format_version, write_sbs};
+pub(crate) use write::{check_size, write_linked_sbs, write_project_source};
+pub use write::{
+    output_format_version, output_versions, project_format_version, project_version_instruction, project_versions, valid_version_override, write_sbs,
+};
 
 #[cfg(test)]
 mod tests;

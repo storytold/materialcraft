@@ -10,8 +10,6 @@
 //! once the guard finishes
 
 use craft_quit::{CloseAnswer, CloseGuard, CloseScope, GuardStep};
-use craft_ui::contract::Bind;
-use craft_ui::dialog::UnsavedChangesDialog;
 use craft_ui::shell::embed::CloseDecision;
 use serde_json::{Value, json};
 
@@ -39,6 +37,7 @@ pub(crate) struct Pending {
 pub fn close_requested(app: &mut MaterialCraftApp) -> CloseDecision {
     #[cfg(not(target_arch = "wasm32"))]
     if app.material_export.busy() {
+        app.discard_pending_os_quit();
         if !app.material_export.quit_after_export {
             app.material_export.quit_after_export = true;
             app.toast(crate::i18n::tr("Finishing the export before closing"), false);
@@ -108,6 +107,10 @@ pub fn guard(app: &mut MaterialCraftApp, action: Guarded) {
 }
 
 fn start(app: &mut MaterialCraftApp, action: Guarded, guard: CloseGuard<u64>, all_packages: bool) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if matches!(action, Guarded::Quit) {
+        app.discard_pending_os_quit();
+    }
     let step = guard.current().copied().map_or(GuardStep::Finished, GuardStep::Ask);
     advance(app, Pending { guard, all_packages, then: action, step, saving: false });
 }
@@ -166,6 +169,10 @@ fn advance(app: &mut MaterialCraftApp, mut pending: Pending) {
                 }
             }
             GuardStep::Cancelled => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if matches!(pending.then, Guarded::Quit) {
+                    app.discard_pending_os_quit();
+                }
                 app.pending_load = None;
                 return;
             }
@@ -195,7 +202,7 @@ fn save(app: &mut MaterialCraftApp, mut pending: Pending, document: u64) -> Opti
         return Some(pending);
     }
 
-    // One file dialog at a time: a Save that cannot ask stops the action with the package open
+    // A save blocked by another picker must leave the package open
     if crate::native_dialogs::pending(app) {
         pending.step = pending.guard.save_failed();
         return Some(pending);
@@ -203,8 +210,8 @@ fn save(app: &mut MaterialCraftApp, mut pending: Pending, document: u64) -> Opti
 
     pending.saving = true;
     app.unsaved = Some(pending);
-    let then = crate::native_dialogs::Then::SavePackage { document, copy: false, before_action: true };
-    crate::native_dialogs::ask(app, crate::native_dialogs::save_dialog(app), then);
+    crate::native_dialogs::ask_package_save(app, document, false, true);
+
     None
 }
 
@@ -264,24 +271,6 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 }
 
 fn question(ui: &mut egui::Ui, scope: CloseScope, name: &str, message: Option<String>) -> Option<CloseAnswer> {
-    if crate::appearance::is_graphite(&craft_ui::runtime::env::Env::of(ui)) {
-        return graphite_question(ui, scope, name, message);
-    }
-
-    let mut dialog = UnsavedChangesDialog::new(scope, name).title(crate::i18n::tr("Unsaved Changes"));
-    if let Some(message) = message {
-        dialog = dialog.message(message);
-    }
-
-    // `app.unsaved`'s Ask step is the open state
-    let mut open = true;
-    let question = craft_ui::runtime::env::with_values(ui, crate::appearance::dialog::prompt_style, |ui| dialog.opened(Bind::bound(&mut open)).show(ui));
-    crate::appearance::dialog::prompt_band(ui, question.response.layer_id);
-
-    question.answer.map(|answer| answer.answer)
-}
-
-fn graphite_question(ui: &mut egui::Ui, scope: CloseScope, name: &str, message: Option<String>) -> Option<CloseAnswer> {
     use craft_keymap::{Chord, Key, Mods};
     use craft_ui::dialog::DialogWords;
     use craft_ui::runtime::{env::Env, words::CommonWords};

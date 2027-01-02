@@ -23,7 +23,7 @@ pub fn write_material_with_resource_limit(package: &Package, entry: usize, maxim
         })?;
     }
 
-    let files = ProjectFiles::build(&snapshot, craft_mcmat::SOURCE_ENTRY, false)?;
+    let files = ProjectFiles::material_source(&snapshot)?;
     let resources = files.files.iter().filter(|(name, _)| **name != files.entry).map(|(name, bytes)| (name.as_str(), bytes.as_slice()));
     craft_mcmat::write(files.xml()?, resources).map_err(|err| FormatError::BadPackage(err.to_string()))
 }
@@ -188,6 +188,7 @@ mod tests {
     fn publication_checks_the_combined_bytes_of_distinct_source_assets() {
         const ASSET_BYTES: usize = 4096;
         let mut package = Package::new("Assets");
+        package.sbs_version = Some("1.1.0.202508".into());
         let mut graph = Graph::new("Root");
         for (index, name) in ["a", "b"].into_iter().enumerate() {
             package.resources.push(Resource::new(name, format!("{name}.bin"), ResourceBytes::new(vec![index as u8; ASSET_BYTES])));
@@ -205,6 +206,7 @@ mod tests {
 
         assert!(error.to_string().contains("material source assets exceed"));
         assert!(archive.len() < ASSET_BYTES);
+        assert_eq!(reopened.sbs_version, package.sbs_version);
         assert_eq!(reopened.resources.iter().map(|resource| resource.bytes.len()).sum::<usize>(), total as usize);
     }
 

@@ -1,9 +1,12 @@
 //! Help ▸ Home screen, also shown at startup: start a graph from a template, open a package or a
 //! recent one, and find the tutorials, documentation and community
 
-use craft_theme::Variant;
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
 use craft_ui::buttons::{Button, Link};
-use craft_ui::contract::{Bind, Gap, Props as _, RowAlign, Scroll, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Bind, Gap, MemoView, Outbox, Props as _, RowAlign, Scroll, Show as _, ShowContainer as _, Sizing};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::{Shade, Text};
 use craft_ui::layout_components::{Row, Stack};
@@ -27,81 +30,118 @@ const LINKS: [(&str, &[(&str, &str)]); 2] = [
 
 /// Home is modeless. Only a package or graph action closes the window.
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    const INITIAL_SIZE: egui::Vec2 = vec2(880.0, 540.0);
+    const MINIMUM_SIZE: egui::Vec2 = vec2(460.0, 320.0);
+    const MAX_RAIL_SHARE: f32 = 0.36;
+    const MAX_RAIL_WIDTH_POINTS: f32 = 184.0;
+
     let mut open = app.ui.windows.home;
     let mut startup = app.ui.prefs.show_home;
     let room = dialog::room(ui);
-    let shown = Dialog::new(tr("Home"))
+    let window = Dialog::new(tr("Home"))
         .id_salt("home")
         .modeless()
         .resizable(true)
-        .overlay(|overlay| overlay.body_scroll(false).min_size(vec2(460.0, 320.0).min(room)).size(vec2(880.0, 540.0).min(room)))
+        .overlay(|overlay| overlay.body_scroll(false).min_size(MINIMUM_SIZE.min(room)).size(INITIAL_SIZE.min(room)))
         .opened(Bind::bound(&mut open))
         .footer(|ui, cx| {
-            dialog::actions::inset(ui, cx.dialog().rect, |ui| {
+            dialog::actions::page(ui, cx.dialog().rect, |ui| {
                 Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
                     crate::toolbar::checkbox::bound(ui, tr("Show at startup"), &mut startup);
                 });
             });
-        })
-        .show(ui, |ui, _| {
-            if ui.is_sizing_pass() || craft_ui::runtime::measure::active(ui.ctx()) {
-                return None;
-            }
-
-            let body = ui.available_rect_before_wrap();
-            let env = Env::of(ui);
-            let tokens = &env.tokens;
-            let edge = tokens.stroke.thin;
-            let inset = tokens.space.gap.section;
-            let split = body.left() + (body.width() * 0.36).min(184.0);
-            let rail = dialog::rail(&env, body, split, true);
-            let painter = ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(rail.intersect(ui.ctx().content_rect()));
-            painter.rect_filled(rail, 0, rgba_color(tokens.color.surface.canvas));
-            painter.rect_filled(rail.with_min_x(split - edge), 0, crate::appearance::panel_divider(&env));
-
-            // Keep both scroll areas and the footer independent when the window is shortened
-            let pane = dialog::pane(&env, body);
-            let left = pane.with_max_x(split - inset);
-            let right = pane.with_min_x(split + inset);
-            let mut action = None;
-            scroll_pane(ui, left, "home-rail", |ui| rail_actions(ui, &mut action));
-            scroll_pane(ui, right, "home-page", |ui| page(ui, app, &mut action));
-            dialog::footer_rule(ui, body);
-            action
         });
+    let shown = dialog::Window::Home.show(ui, window, |ui, _| {
+        if ui.is_sizing_pass() || craft_ui::runtime::measure::active(ui.ctx()) {
+            return None;
+        }
+
+        let body = ui.available_rect_before_wrap();
+        let env = Env::of(ui);
+        let tokens = &env.tokens;
+        let edge = tokens.stroke.thin;
+        let inset = tokens.space.pad.dialog;
+
+        // Cap the navigation rail to leave room for the template gallery
+        let split = body.left() + (body.width() * MAX_RAIL_SHARE).min(MAX_RAIL_WIDTH_POINTS);
+        let rail = dialog::rail(&env, body, split, true);
+        let painter = ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(rail.intersect(ui.ctx().content_rect()));
+        painter.rect_filled(rail, 0, rgba_color(tokens.color.surface.canvas));
+        painter.rect_filled(rail.with_min_x(split - edge), 0, crate::appearance::panel_divider(&env));
+
+        // Keep both scroll areas and the footer independent when the window is shortened
+        let pane = dialog::pane(&env, body);
+        let left = pane.with_max_x(split - inset);
+        let right = pane.with_min_x(split + inset);
+        let mut action = None;
+        scroll_pane(ui, left, "home-rail", |ui| {
+            // Preserve the button IDs when a screen reader connects
+            // Apply heading roles to each new accessibility tree
+            let access_pass = ui.ctx().with_accesskit_parents(|_| ()).is_some().then(|| ui.ctx().cumulative_pass_nr());
+            let mut actions = Vec::new();
+            let inputs = (crate::i18n::current().code, access_pass, Outbox::new(&mut actions));
+            MemoView::new("home-actions", inputs, |(_, _, events), ui| {
+                let mut selected = None;
+                rail_actions(ui, &mut selected);
+                if let Some(selected) = selected {
+                    events.send(selected);
+                }
+            })
+            .shown_out_of_view()
+            .show(ui);
+            if let Some(selected) = actions.pop() {
+                action = Some(selected);
+            }
+        });
+        scroll_pane(ui, right, "home-page", |ui| page(ui, app, &mut action));
+        action
+    });
 
     app.ui.windows.home = open;
     app.ui.prefs.show_home = startup;
     if let Some(action) = shown.inner.flatten() {
         run_action(app, ui.ctx(), action);
     }
+    if !app.ui.windows.home {
+        dialog::Window::Home.reset(ui.ctx());
+    }
 }
 
 fn scroll_pane(ui: &mut Ui, area: Rect, id: &'static str, mut contents: impl FnMut(&mut Ui)) {
-    Stack::new().fill().scroll(Scroll::vertical()).id_salt(id).show_at(ui, area, |ui, _| {
+    // Requesting parent space for these fixed rectangles keeps Home repainting
+    Stack::new().scroll(Scroll::vertical()).id_salt(id).show_at(ui, area, |ui, _| {
         // Keep the padding between the scrollbar and the contents, even on narrow screens
         dialog::inset_sides().show(ui, |ui, _| contents(ui));
     });
 }
 
-fn heading(ui: &mut Ui, label: &'static str, role: TypeRole) {
-    let text = Text::new(tr(label)).role(role).show(ui);
-    ui.ctx().accesskit_node_builder(text.id, |node| node.set_role(egui::accesskit::Role::Heading));
+fn heading(ui: &mut Ui, label: &'static str) {
+    let text = Text::new(tr(label)).role(TypeRole::BodyStrong).show(ui);
+
+    // Wait for the scroll pane to register its own heading node
+    if ui.ctx().has_accesskit_node(text.id) {
+        ui.ctx().accesskit_node_builder(text.id, |node| node.set_role(egui::accesskit::Role::Heading));
+    }
 }
 
 fn rail_actions(ui: &mut Ui, action: &mut Option<StartAction>) {
-    dialog::fields().fill_width().show(ui, |ui, _| {
+    let group = || Stack::new().fill_width().gap(Gap::Tight);
+    group().show(ui, |ui, _| {
         if Button::new(tr("New Graph...")).variant(Variant::PRIMARY).sizing(Sizing::FillWidth).show(ui).clicked() {
             *action = Some(StartAction::New);
         }
-        if Button::new(tr("Open Package...")).variant(Variant::SECONDARY).sizing(Sizing::FillWidth).show(ui).clicked() {
+
+        // The pale rail and a neutral button share almost the same luminance
+        let open = if crate::appearance::is_porcelain(&Env::of(ui)) { Variant::look(Emphasis::Outline, Tone::Accent) } else { Variant::SECONDARY };
+        if Button::new(tr("Open Package...")).variant(open).sizing(Sizing::FillWidth).show(ui).clicked() {
             *action = Some(StartAction::Open);
         }
     });
+
     for (title, links) in LINKS {
         dialog::separator(ui);
-        Stack::new().fill_width().gap(Gap::None).show(ui, |ui, _| {
-            heading(ui, title, TypeRole::BodyStrong);
+        group().show(ui, |ui, _| {
+            heading(ui, title);
             for &(label, id) in links {
                 let button = Button::new(tr(label)).variant(Variant::GHOST).align(HAlign::Start).sizing(Sizing::FillWidth);
                 if button.show(ui).clicked() {
@@ -116,14 +156,14 @@ fn page(ui: &mut Ui, app: &MaterialCraftApp, action: &mut Option<StartAction>) {
     let header = || Row::new().fill_width().wrap(true).align(RowAlign::SpaceBetween);
     dialog::fields().fill_width().show(ui, |ui, _| {
         header().show(ui, |ui, _| {
-            heading(ui, "Welcome to MaterialCraft", TypeRole::Heading);
+            heading(ui, "Welcome to MaterialCraft");
             Text::new(format!("{} {}", tr("Version"), materialcraft_engine::VERSION)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
         });
         Text::new(tr("Build tileable materials, preview them in 2D and 3D, and export maps for your engine.")).shade(Shade::Muted).show(ui);
     });
     dialog::separator(ui);
     header().show(ui, |ui, _| {
-        heading(ui, "Start from a template", TypeRole::BodyStrong);
+        heading(ui, "Start from a template");
         if Link::new(tr("Browse all templates")).show(ui).clicked() {
             *action = Some(StartAction::MoreTemplates);
         }
@@ -139,7 +179,7 @@ fn page(ui: &mut Ui, app: &MaterialCraftApp, action: &mut Option<StartAction>) {
         use craft_ui::list::{List, ListRow};
 
         dialog::separator(ui);
-        heading(ui, "Recent packages", TypeRole::BodyStrong);
+        heading(ui, "Recent packages");
         if app.ui.recent.is_empty() {
             Text::new(tr("No recent packages")).shade(Shade::Muted).show(ui);
             return;
@@ -147,10 +187,15 @@ fn page(ui: &mut Ui, app: &MaterialCraftApp, action: &mut Option<StartAction>) {
 
         let source = craft_behavior::keyed(&app.ui.recent, |path| path.clone());
         let list = List::new(tr("Recent packages")).natural_height(true).select(SelectMode::Single).activate(ActivateOn::Click);
-        let out = list.show_items(ui, &source, &mut |path, _| {
-            let folder = std::path::Path::new(path).parent().map_or_else(String::new, |p| p.to_string_lossy().into_owned());
-            ListRow::new(file_name(path)).detail(folder).detail_after().tooltip(path.clone())
+        let env = Env::of(ui);
+        let out = crate::sidebar::with_tree_selection(ui, &env, |ui| {
+            list.show_items(ui, &source, &mut |path, _| {
+                let label = crate::windows::package_path_label(path);
+                let folder = std::path::Path::new(&label).parent().map_or_else(String::new, |p| p.to_string_lossy().into_owned());
+                ListRow::new(file_name(&label)).detail(folder).detail_after().tooltip(label)
+            })
         });
+
         for event in out.events {
             if let CollectionEvent::Activate(path) = event {
                 *action = Some(StartAction::OpenRecent(path.into()));
@@ -182,6 +227,7 @@ fn run_action(app: &mut MaterialCraftApp, ctx: &egui::Context, action: StartActi
                 begin_with(app, card);
             }
         }
+
         // Home offers no actions for pinned folders or removing files
         _ => {}
     }
@@ -202,7 +248,7 @@ fn file_name(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     use crate::{MaterialCraftApp, UiState};
 
@@ -228,6 +274,35 @@ mod tests {
             let rect = found.rect();
             assert!(rect.height() > 1.0 && window.contains_rect(rect), "{name} shows inside the window: {rect:?}");
         }
+    }
+
+    #[test]
+    fn both_home_panes_start_just_below_the_title() {
+        use egui::accesskit::Role;
+
+        let harness = home(&[]);
+        let title = harness.get_by_role_and_label(Role::Heading, "Home").rect();
+        let new_graph = harness.get_by_role_and_label(Role::Button, "New Graph...").rect();
+        let welcome = harness.get_by_role_and_label(Role::Heading, "Welcome to MaterialCraft").rect();
+        for first in [new_graph, welcome] {
+            let gap = first.top() - title.bottom();
+            assert!(gap > 0.0 && gap < welcome.height(), "the first row {first:?} should follow the title {title:?} without an empty row");
+        }
+    }
+
+    #[test]
+    fn settled_home_keeps_the_heading_and_its_link_in_the_same_pane() {
+        use egui::accesskit::Role;
+
+        let harness = home(&[]);
+        let dialog = harness.get_by_role_and_label(Role::Dialog, "Home");
+        let heading = harness.get_by_role_and_label(Role::Heading, "Learn");
+        let button = harness.get_by_role_and_label(Role::Button, "Tutorials");
+
+        assert!(dialog.query_all_by_role(Role::Group).any(|group| {
+            let pane = group.accesskit_node();
+            heading.accesskit_node().is_descendant_of(&pane) && button.accesskit_node().is_descendant_of(&pane)
+        }));
     }
 
     #[test]

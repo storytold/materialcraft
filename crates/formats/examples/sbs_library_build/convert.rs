@@ -114,8 +114,24 @@ pub fn package(text: &str, name: &str, identities: &BTreeMap<String, String>) ->
 
     let before = semantics(&document);
     let mut edits = Vec::new();
-    let format_version = materialcraft_formats::sbs::output_format_version(xml::value(root, "formatVersion"));
-    for (tag, version) in [("formatVersion", format_version), ("updaterVersion", env!("CARGO_PKG_VERSION"))] {
+    let (format_version, updater_version) = if let Some((version, _)) = materialcraft_formats::sbs::read_version_override(root) {
+        (version, version)
+    } else {
+        let imported = xml::value(root, "formatVersion");
+        if let Some(instruction) = materialcraft_formats::sbs::project_version_instruction(imported) {
+            // A stale instruction before the first element would shadow the new release
+            for node in root.children().filter(|node| node.pi().is_some_and(|pi| pi.target == materialcraft_formats::sbs::PROJECT_VERSION_PI)) {
+                edits.push(XmlEdit { range: node.range(), replacement: String::new() });
+            }
+
+            let offset = root.first_element_child().ok_or("package has no content")?.range().start;
+            edits.push(XmlEdit { range: offset..offset, replacement: instruction });
+        }
+
+        (materialcraft_formats::sbs::output_format_version(imported), env!("CARGO_PKG_VERSION"))
+    };
+
+    for (tag, version) in [("formatVersion", format_version), ("updaterVersion", updater_version)] {
         if xml::child(root, tag).is_none() {
             let offset = root.first_element_child().ok_or("package has no content")?.range().start;
             edits.push(XmlEdit { range: offset..offset, replacement: xml::leaf(tag, version) });
@@ -158,7 +174,7 @@ pub fn package(text: &str, name: &str, identities: &BTreeMap<String, String>) ->
                 xml::set(&mut edits, node, format_version);
             }
             "updaterVersion" if node.parent().is_some_and(|p| p.has_tag_name("package")) => {
-                xml::set(&mut edits, node, env!("CARGO_PKG_VERSION"));
+                xml::set(&mut edits, node, updater_version);
             }
             "dependency" => {
                 let filename = xml::child(node, "filename").ok_or("dependency has no filename")?;

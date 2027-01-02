@@ -1,6 +1,7 @@
 //! Shared styling for the Explorer, Library and Scene Browser trees.
 
 use std::hash::Hash;
+use std::sync::OnceLock;
 
 use craft_behavior::ItemSource;
 use craft_ui::contract::{CollectionResponse, ShowCollection as _, ShownRow};
@@ -15,15 +16,43 @@ pub(crate) const DISCLOSURE_STROKE: f32 = 1.6;
 const GROUP_ARM_ICONS: f32 = 0.4;
 pub(crate) const LEAF_ARM_ICONS: f32 = 1.4;
 
-/// The title already carries the full accent on light panels. Tint only the selected
-/// navigation row and keep its label, branch and disclosure in the panel's primary ink.
+/// Keep the label, branch and disclosure in the panel's primary ink on a pale selection.
 pub(crate) fn selection_tint(fill: craft_theme::Rgba) -> SelectedTint {
     SelectedTint::new(DataColor::new(rgba_color(fill)))
 }
 
-fn selected_ink(env: &Env) -> craft_theme::Rgba {
+/// All navigation trees follow dropdown rows, including changes to text size and density.
+pub(crate) fn navigation_height(ctx: &egui::Context, env: &Env) -> f32 {
+    StyleCx::of_env(ctx, env).menu_row_height()
+}
+
+pub(crate) fn selected_ink(env: &Env) -> craft_theme::Rgba {
     let text = &env.tokens.color.text;
-    if crate::appearance::accent_dock(env) { text.normal } else { text.on_selected }
+    if crate::appearance::is_porcelain(env) { text.normal } else { text.on_selected }
+}
+
+/// The light theme pairs a pale row with a solid accent mark at the leading edge.
+pub(crate) fn with_tree_selection<R>(ui: &mut Ui, env: &Env, show: impl FnOnce(&mut Ui) -> R) -> R {
+    if !crate::appearance::is_porcelain(env) {
+        return show(ui);
+    }
+
+    with_values(
+        ui,
+        |values| {
+            values.set(selection_tint(crate::appearance::graphite::palette(env).accent.tree_selection));
+        },
+        show,
+    )
+}
+
+pub(crate) fn selection_mark(painter: &egui::Painter, env: &Env, rect: Rect) {
+    let colors = &env.tokens.color;
+    let ink = if crate::appearance::is_porcelain(env) { colors.accent.fill } else { colors.text.on_selected };
+    let row = rect.shrink2(egui::vec2(0.0, env.tokens.space.pad.control));
+    let width = env.tokens.stroke.thin * 3.0;
+    let mark = if env.view().direction().is_rtl() { row.with_min_x(row.right() - width) } else { row.with_max_x(row.left() + width) };
+    painter.rect_filled(mark, 0.0, rgba_color(ink));
 }
 
 /// Keep the shared list's row layout, hit targets, rename editor and focus rings.
@@ -32,6 +61,17 @@ pub(crate) fn tree<K: Clone + Eq + Hash + Send + Sync + 'static>(
     ui: &mut Ui,
     list: List<'_, K>,
     rows: &dyn ItemSource<K>,
+    row: impl Fn(usize) -> ListRow<'static>,
+) -> CollectionResponse<K, RowEvent> {
+    tree_with_links(ui, list, rows, None, row)
+}
+
+/// A tree that keeps its display order can also keep its branch geometry across repaints.
+pub(crate) fn tree_with_links<K: Clone + Eq + Hash + Send + Sync + 'static>(
+    ui: &mut Ui,
+    list: List<'_, K>,
+    rows: &dyn ItemSource<K>,
+    links: Option<&OnceLock<Vec<Branch>>>,
     row: impl Fn(usize) -> ListRow<'static>,
 ) -> CollectionResponse<K, RowEvent> {
     let env = Env::of(ui);
@@ -46,15 +86,19 @@ pub(crate) fn tree<K: Clone + Eq + Hash + Send + Sync + 'static>(
     let control = StyleCx::of_env(ui.ctx(), &env).control();
     let rtl = env.view().direction().is_rtl();
     let mut disclosures = Vec::new();
-    let mut links = branch_links(rows);
-    let show = |ui: &mut Ui| {
+
+    // Selection ink can change independently of the branches
+    let mut selected = None;
+    let out = with_tree_selection(ui, &env, |ui| {
         list.tree_leaves(TreeLeaves::Aligned).show_items(ui, rows, &mut |_, cx| {
             // On narrow splits, elide the name before it runs behind the scrollbar
             let item = row(cx.at).label_least(LabelLeast::Short);
 
             // Selected icons need the lighter row's own foreground
             let item = if cx.row.selected { item } else { item.hue(muted, HueTarget::Icon) };
-            links[cx.at].selected = cx.row.selected;
+            if cx.row.selected {
+                selected = Some(cx.at);
+            }
             if rows.has_children(cx.at) {
                 let offset = control.pad_x + (cx.depth as f32 + 0.5) * control.icon;
                 let x = if rtl { cx.rect.right() - offset } else { cx.rect.left() + offset };
@@ -64,28 +108,28 @@ pub(crate) fn tree<K: Clone + Eq + Hash + Send + Sync + 'static>(
             }
             item
         })
-    };
-    let out = if crate::appearance::accent_dock(&env) {
-        with_values(
-            ui,
-            |values| {
-                values.set(selection_tint(crate::appearance::graphite::palette(&env).accent.tree_selection));
-            },
-            show,
-        )
-    } else {
-        show(ui)
-    };
-
-    ui.ctx().graphics_mut(|layers| {
-        let Some(shapes) = layers.get_mut(layer) else { return };
-        for i in start..shapes.next_idx().0 {
-            shapes.mutate_shape(egui::layers::ShapeIdx(i), |clipped| {
-                tree_shape(&mut clipped.shape, &disclosures);
-            });
-        }
     });
-    branches(ui, &env, rows, &out.shown, &links);
+
+    if !disclosures.is_empty() {
+        ui.ctx().graphics_mut(|layers| {
+            let Some(shapes) = layers.get_mut(layer) else { return };
+            for i in start..shapes.next_idx().0 {
+                shapes.mutate_shape(egui::layers::ShapeIdx(i), |clipped| {
+                    tree_shape(&mut clipped.shape, &disclosures);
+                });
+            }
+        });
+    }
+    if !out.shown.is_empty() {
+        let local;
+        let links = if let Some(links) = links {
+            links.get_or_init(|| branch_links(rows))
+        } else {
+            local = branch_links(rows);
+            &local
+        };
+        branches(ui, &env, rows, &out.shown, links, selected);
+    }
     out
 }
 
@@ -94,7 +138,6 @@ pub(crate) fn tree<K: Clone + Eq + Hash + Send + Sync + 'static>(
 pub(crate) struct Branch {
     pub(crate) parent: Option<usize>,
     pub(crate) continues: bool,
-    selected: bool,
 }
 
 /// Keep the last row at each depth on the current path. A peer continues its branch
@@ -116,14 +159,21 @@ pub(crate) fn branch_links<K>(rows: &dyn ItemSource<K>) -> Vec<Branch> {
 
 /// Keep the elbow to the left of the disclosure, at the same column for every sibling.
 /// The list retains all hit areas, focus and drag handling.
-fn branches<K: Eq>(ui: &Ui, env: &Env, rows: &dyn ItemSource<K>, shown: &[ShownRow<K>], links: &[Branch]) {
+fn branches<K: Eq>(ui: &Ui, env: &Env, rows: &dyn ItemSource<K>, shown: &[ShownRow<K>], links: &[Branch], selected: Option<usize>) {
     let control = StyleCx::of_env(ui.ctx(), env).control();
     let colors = &env.tokens.color;
     let rtl = env.view().direction().is_rtl();
     for item in shown {
         let Some(at) = rows.index_of(&item.key) else { continue };
+        if !item.visible_rect.is_positive() {
+            continue;
+        }
+
+        if selected == Some(at) {
+            selection_mark(&ui.painter().with_clip_rect(item.visible_rect), env, item.rect);
+        }
         let depth = rows.depth(at);
-        if depth == 0 || !item.visible_rect.is_positive() {
+        if depth == 0 {
             continue;
         }
 
@@ -140,7 +190,7 @@ fn branches<K: Eq>(ui: &Ui, env: &Env, rows: &dyn ItemSource<K>, shown: &[ShownR
             if rtl { item.rect.right() - offset } else { item.rect.left() + offset }
         };
         let x = column(depth);
-        let ink = if links[at].selected { selected_ink(env) } else { colors.line.control_edge };
+        let ink = if selected == Some(at) { selected_ink(env) } else { colors.line.control_edge };
         let stroke = egui::Stroke::new(env.tokens.stroke.thin, rgba_color(ink));
         let mut parent = links[at].parent;
         while let Some(ancestor) = parent {

@@ -56,6 +56,9 @@ fn read_project(entry: &Starter) -> Result<Package> {
     let mut read = project::read_files(&archive, &identity, None, &|_| None)?;
     let mut package = read.pkg;
 
+    // A new project starts its own version history, independent of the starter
+    package.format_version = None;
+
     // Drop the root snapshot before attaching the shared library graphs
     package.dependencies.remove(&format!("{}{}", project::dependency_prefix(&identity), archive.entry));
     read.warnings.extend(crate::linked_files::load_scoped(&mut package, None, &|_| None));

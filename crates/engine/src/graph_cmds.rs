@@ -34,7 +34,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Output size",
             [],
             None,
-            "{graph?, document?, value: [width, height], inheritance?: absolute|relativeToParent|relativeToInput} sets log2 dimensions or signed offsets from the parent",
+            "{graph?, document?, value?: [width, height], inheritance?: absolute|relativeToParent|relativeToInput} sets log2 dimensions or offsets. When a function supplies the size, pass only inheritance",
             always,
             output_size
         ),
@@ -136,12 +136,19 @@ fn open(session: &mut Session, parameters: &J) -> Result<J> {
 
 fn delete(s: &mut Session, p: &J) -> Result<J> {
     let i = graph_index(s, p)?;
+
     s.edit("Delete graph", |s| {
         s.pkg.folders = s.pkg.folder_paths().into_iter().collect();
-        s.pkg.graphs.remove(i);
+        let removed = s.pkg.graphs.remove(i);
+        if !removed.icon.is_empty() {
+            let external = crate::graph_property_commands::external_icon_paths(s, s.document_id, |name| name == removed.icon);
+            crate::graph_property_commands::release_icons(&mut s.pkg, std::collections::HashSet::from([removed.icon.clone()]), &external);
+        }
+
         if i < s.graph {
             s.graph -= 1;
         }
+
         s.material_preview.remove_graph(i);
         s.clear_preview_results();
         s.clipboard = None;
@@ -150,6 +157,7 @@ fn delete(s: &mut Session, p: &J) -> Result<J> {
         s.selection.clear();
         s.annotation_selection = None;
         s.view2d.node = None;
+
         Ok(json!({"graphs": s.pkg.graphs.len()}))
     })
 }
@@ -191,8 +199,8 @@ fn output_size(session: &mut Session, parameters: &J) -> Result<J> {
     const MIN_OFFSET: i32 = -12;
     let target = crate::GraphTarget::resolve(session, parameters)?;
     let graph = target.get(session)?;
-    if graph.function.is_some() || graph.output_size_function.is_some() {
-        return Err(bad(COMMAND, "a function supplies the output size"));
+    if graph.function.is_some() {
+        return Err(bad(COMMAND, "a function graph has no output size"));
     }
 
     // A value-only edit retains the file's inheritance mode, including an implicit input mode
@@ -204,8 +212,16 @@ fn output_size(session: &mut Session, parameters: &J) -> Result<J> {
         Some(value) if value == "relativeToInput" => SizeMode::RelativeToInput,
         Some(_) => return Err(bad(COMMAND, "expected absolute, relativeToInput or relativeToParent")),
     };
-    let value: [i32; 2] = serde_json::from_value(parameters["value"].clone()).map_err(|_| bad(COMMAND, "expected two integer exponents"))?;
     let minimum = if mode == SizeMode::Absolute { MIN_SIZE_LOG2 as i32 } else { MIN_OFFSET };
+    let value: [i32; 2] = match (graph.output_size_function.is_some(), parameters.get("value")) {
+        (true, Some(_)) => return Err(bad(COMMAND, "a function supplies the output size")),
+        (true, None) if parameters.get("inheritance").is_some() => {
+            // Absolute exponents cannot retain negative fallback offsets
+            current.1.map(|axis| axis.max(minimum))
+        }
+        (false, Some(value)) => serde_json::from_value(value.clone()).map_err(|_| bad(COMMAND, "expected two integer exponents"))?,
+        _ => return Err(bad(COMMAND, "expected a size value or the inheritance of a size function")),
+    };
     if value.iter().any(|axis| !(minimum..=MAX_SIZE_LOG2 as i32).contains(axis)) {
         return Err(bad(COMMAND, "output size exponent out of range"));
     }

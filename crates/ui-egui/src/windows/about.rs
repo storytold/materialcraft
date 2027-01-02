@@ -6,7 +6,7 @@ use page::Page;
 
 use craft_behavior::IconId;
 use craft_ui::buttons::Button;
-use craft_ui::contract::{Bind, Entry, Gap, LeastWidth, Props as _, Remember as _, Show as _, ShowContainer as _, Sizing, clicked};
+use craft_ui::contract::{Bind, Entry, Gap, LeastWidth, Props as _, Remember as _, Show as _, ShowContainer as _, Sizing, clicked, overlay::OverlayFit};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::{Picture, PictureSize, Shade, Text};
 use craft_ui::form::Field;
@@ -32,10 +32,19 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let title = words.title.fill(&[("app", name)]);
     let mut open = true;
     let window = Dialog::new(title.clone()).automation_key("about").opened(Bind::bound(&mut open)).least_width(LeastWidth::WideDialog).collection_body();
+    let env = Env::of(ui);
+
+    // Scroll the credits table inside the tab frame to keep the footer stationary
+    let window = if crate::appearance::is_graphite(&env) {
+        let size = egui::vec2(env.tokens.size.dialog.table, 9.0 * crate::toolbar::row_height(&env.tokens));
+        window.default_body_size(size).overlay(|overlay| overlay.fit(OverlayFit::Resizable).fit_saved_layer_size_to_room(true))
+    } else {
+        window
+    };
     let close = FooterButton::new(words.close.clone(), DialogRole::Accept);
     let window = dialog::actions::with_buttons(ui, window, [close], |bar| {
         bar.close_on_enter(true).footer(|ui, _| {
-            Row::new().gap(Gap::Section).wrap(true).show(ui, |ui, _| {
+            Row::new().gap(Gap::Tight).wrap(true).show(ui, |ui, _| {
                 let mut link = |label, url: &str| {
                     if clicked(&Button::new(tr(label)).show(ui)) {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
@@ -49,25 +58,26 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             });
         })
     });
-    window.show(ui, |ui, cx| {
+    dialog::Window::About.show(ui, window, |ui, cx| {
         let mut page = if cx.appeared() { Page::default() } else { cx.memory::<Page>().clone() };
         let room = ui.available_rect_before_wrap();
-        dialog::tabbed(ui, |ui| {
+        dialog::columns(ui, |ui| {
             let tabs = [AboutTab::About, AboutTab::Contributors, AboutTab::Models];
             let details = |key| match key {
                 AboutTab::Contributors => (&words.contributors_tab, &words.contributors_hint, "about.tab.contributors"),
                 AboutTab::Models => (&words.models_tab, &words.models_hint, "about.tab.models"),
                 _ => (&words.about_tab, &words.about_hint, "about.tab.about"),
             };
-            let strip = dialog_tabs::named(
-                ui,
-                title.clone(),
-                &tabs,
-                &mut page.tab,
-                |key| details(key).0.clone(),
-                |key, tab| tab.tooltip(details(key).1.clone()).automation_key(details(key).2),
-            );
-            dialog::rule(ui, room, strip.bottom());
+            dialog_tabs::header(ui, room, |ui| {
+                dialog_tabs::named(
+                    ui,
+                    title.clone(),
+                    &tabs,
+                    &mut page.tab,
+                    |key| details(key).0.clone(),
+                    |key, tab| tab.tooltip(details(key).1.clone()).automation_key(details(key).2),
+                );
+            });
             match page.tab {
                 AboutTab::Contributors => {
                     let themes = crate::appearance::inspector_themes(ui, &app.ui.prefs);
@@ -75,7 +85,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                         properties::with_choice_style(ui, &themes, |ui| controls(ui, &words, &mut page));
                     });
                     dialog::separator(ui);
-                    dialog::inset_ends().show(ui, |ui, _| credits::people(ui, &words, &mut page));
+                    dialog::sections().show(ui, |ui, _| credits::people(ui, &words, &mut page));
                 }
                 AboutTab::Models => {
                     dialog::sections().show(ui, |ui, _| credits::models(ui, &words));
@@ -84,13 +94,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             }
         });
 
-        // Keep the separator inside the body even when a child overflows
+        // Keep the content clear of the footer when space permits
         let gap = Env::of(ui).tokens.space.gap.section;
         let remaining = room.bottom() - ui.min_rect().bottom();
         if remaining > 0.0 {
             ui.add_space(gap.min(remaining));
         }
-        dialog::footer_rule(ui, room.with_max_y(room.bottom().min(ui.min_rect().bottom())));
         *cx.memory::<Page>() = page;
     });
     app.ui.windows.about = open;
@@ -108,14 +117,14 @@ fn identity_page(ui: &mut Ui, app: &MaterialCraftApp, words: &AboutWords, name: 
         Row::new().gap(Gap::Section).fill_width().show(ui, |ui, _| {
             Picture::svg(name, include_bytes!("../../../../assets/app-icon/materialcraft-small.svg")).extent(PictureSize::Thumb(ThumbSize::Large)).show(ui);
             dialog::fields().fill_width().show(ui, |ui, _| {
-                Text::new(name).role(TypeRole::Heading).show(ui);
+                Text::new(name).role(TypeRole::BodyStrong).show(ui);
                 SelectableText::new(version.clone(), &version).multiline().id_salt("version").show(ui);
                 Text::new("MIT OR Apache-2.0").shade(Shade::Muted).show(ui);
             });
         });
     });
     dialog::separator(ui);
-    dialog::inset_ends().gap(Gap::Item).show(ui, |ui, _| {
+    dialog::fields().fill_width().show(ui, |ui, _| {
         Text::new(tr("Node-based procedural materials, built in pure Rust.")).show(ui);
         Text::new(tr("An open-source Crafting App by the ArtCraft team and community.")).shade(Shade::Muted).show(ui);
     });
@@ -130,7 +139,7 @@ fn controls(ui: &mut Ui, words: &AboutWords, page: &mut Page) {
     let views =
         [Entry::new(false, words.grab_bag.clone()).full_key("about.credits.grabBag"), Entry::new(true, words.table.clone()).full_key("about.credits.table")];
     let sorts = credits::columns(words).map(|column| Entry::new(column.sort, column.option.clone()));
-    dialog::field_group(ui, words.contributors_tab.clone()).gap(Gap::Item).show(ui, |ui, _| {
+    dialog::field_group(ui, words.contributors_tab.clone()).show(ui, |ui, _| {
         Field::new(words.show.clone()).show(ui, |ui, _| {
             let _ = properties::button_choices(ui, words.show.clone(), Bind::bound(&mut page.names), &names);
         });

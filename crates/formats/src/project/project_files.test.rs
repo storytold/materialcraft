@@ -47,6 +47,27 @@ fn parallel_save_keeps_dependency_paths_and_all_member_bytes() {
 }
 
 #[test]
+fn version_override_changes_only_the_project_root() {
+    let package = linked_packages();
+    let mut custom = package.clone();
+    custom.sbs_version = Some("1.1.0.202508".into());
+
+    for (name, archive) in [("root.sbs", false), ("root.mcraft", true)] {
+        let mut original = ProjectFiles::build(&package, name, archive).unwrap();
+        let mut saved = ProjectFiles::build(&custom, name, archive).unwrap();
+        let root = saved.files.remove(&saved.entry).unwrap();
+        let document = craft_sbs::PackageDocument::parse(root.as_slice()).unwrap();
+
+        for field in ["formatVersion", "updaterVersion"] {
+            assert_eq!(craft_sbs::xml::child_value(document.root(), field), custom.sbs_version.as_deref());
+        }
+        assert_ne!(root, original.files.remove(&original.entry).unwrap());
+        assert_eq!(saved.files, original.files);
+        assert_eq!(saved.sidecars, original.sidecars);
+    }
+}
+
+#[test]
 fn parallel_save_reports_the_first_missing_resource_in_path_order() {
     let mut package = linked_packages();
     for name in ["Second", "First"] {
@@ -58,4 +79,35 @@ fn parallel_save_reports_the_first_missing_resource_in_path_order() {
         let Err(error) = ProjectFiles::build_with_workers(&package, "root.sbs", true, false, workers) else { panic!("saved an incomplete dependency") };
         assert!(error.to_string().contains("First"), "{error}");
     }
+}
+
+#[test]
+fn inline_icons_count_toward_the_expanded_archive_limit() {
+    let mut package = Package::new("Large");
+    package.graphs.push(Graph::new("Tile"));
+    let mut png = Cursor::new(Vec::new());
+    image::RgbImage::new(8, 8).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    package.resources.push(Resource::new("preview", "preview.png", ResourceBytes::new(png.into_inner())));
+
+    // Distinct archive members can share a small test allocation
+    let chunk = ResourceBytes::new(vec![0; 4 << 20]);
+    let limit = super::super::MAX_TOTAL_EXPANDED_BYTES as usize;
+    for index in 1..limit / chunk.len() {
+        package.resources.push(Resource::new(format!("part{index}"), "part.bin", chunk.clone()));
+    }
+    package.resources.push(Resource::new("last", "last.bin", ResourceBytes::new(vec![0])));
+
+    // Adjust just the final member to fill the space left by the serialized XML
+    let files = ProjectFiles::build(&package, "large.mcraft", true).unwrap();
+    let used: usize = files.files.values().map(ResourceBytes::len).sum();
+    package.resources.last_mut().unwrap().bytes = ResourceBytes::new(vec![0; limit - used + 1]);
+
+    let full = ProjectFiles::build(&package, "large.mcraft", true).unwrap();
+
+    assert_eq!(full.files.values().map(ResourceBytes::len).sum::<usize>(), limit);
+
+    package.graphs[0].icon = "preview".into();
+
+    assert!(ProjectFiles::build(&package, "large.mcraft", true).is_err());
+    assert!(ProjectFiles::build(&package, "large.sbs", false).is_ok());
 }

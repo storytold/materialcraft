@@ -8,6 +8,14 @@ pub fn read_sbs(bytes: &[u8], name: &str, linked: &dyn Fn(&str) -> Option<Vec<u8
     super::SbsDocument::parse(bytes)?.read(name, linked)
 }
 
+/// An explicit override requires both matching headers and a saved original version.
+pub fn read_version_override<'a>(root: XmlNode<'a, '_>) -> Option<(&'a str, &'a str)> {
+    let original = super::xml::child_element(root, "materialcraftVersionOverride")?.attribute("original")?;
+    let version = child_value(root, "formatVersion")?;
+
+    (super::valid_version_override(version) && child_value(root, "updaterVersion") == Some(version)).then_some((version, original))
+}
+
 pub(super) fn read_document(
     doc: &craft_sbs::PackageDocument<'_>,
     name: &str,
@@ -19,7 +27,7 @@ pub(super) fn read_document(
     let package_name = doc.package_name(name);
 
     // Include one probe byte so a valid inline asset can use the exact retained limit
-    let inflation_work = std::cell::Cell::new(resource_budget.map_or(0, |budget| budget.get().saturating_add(1)));
+    let inflation_work = std::cell::Cell::new(resource_budget.map_or(crate::MAX_RESOURCE, std::cell::Cell::get).saturating_add(1));
     let mut reader = SbsReader {
         inflation_work,
         resource_budget,
@@ -43,7 +51,25 @@ pub(super) fn read_document(
     let mut pkg = Package::new(&package_name);
     pkg.description = child_value(doc.root(), "desc").unwrap_or_default().into();
     pkg.metadata = super::port_metadata::read_entries(doc.root(), &reader.dependencies);
-    pkg.format_version = doc.format_version().filter(|version| !version.trim().is_empty()).map(str::to_string);
+
+    let header = doc.format_version().filter(|version| !version.trim().is_empty());
+    if let Some((version, original)) = read_version_override(doc.root()) {
+        pkg.sbs_version = Some(version.to_owned());
+        pkg.format_version = Some(original.to_owned());
+    } else if header == Some(super::constant::SBS_SCHEMA)
+        && let Some(original) = doc
+            .root()
+            .children()
+            .filter_map(|node| node.pi())
+            .find(|pi| pi.target == super::constant::PROJECT_VERSION_PI)
+            .and_then(|pi| pi.value)
+            .filter(|version| super::write::is_release(version))
+    {
+        pkg.format_version = Some(original.to_owned());
+    } else {
+        pkg.format_version = header.map(str::to_owned);
+    }
+
     let mut graph_elements: Vec<(String, XmlNode)> = Vec::new();
     if let Some(content) = content {
         reader.collect_items(content, "", &mut pkg, &mut graph_elements, linked)?;
@@ -54,6 +80,11 @@ pub(super) fn read_document(
     // Name every graph first so instances can refer to graphs defined later in the file
     let mut names: Vec<String> = Vec::new();
     for (path, graph) in &graph_elements {
+        // Reserve unresolved references before any inline image can claim their names
+        if let Some(icon) = child_value(*graph, "materialcraftGraphIcon").filter(|name| !name.is_empty()) {
+            reader.used_resource_names.insert(icon.to_owned());
+        }
+
         let identifier = child_value(*graph, "identifier").unwrap_or("").trim();
         let name = if identifier.is_empty() { "Graph" } else { identifier }.to_string();
         reader.graph_names.insert(path.clone());
@@ -63,8 +94,10 @@ pub(super) fn read_document(
         names.push(name);
     }
 
-    for ((path, graph), name) in graph_elements.iter().zip(names) {
-        let mut graph = reader.read_graph(*graph, name);
+    let mut checked_icons = HashMap::new();
+    for ((path, element), name) in graph_elements.iter().zip(names) {
+        let mut graph = reader.read_graph(*element, name);
+        super::graph_icon::read(&mut reader, &mut pkg, &mut graph, *element, &mut checked_icons);
         graph.folder = path.rsplit_once('/').map_or("", |(folder, _)| folder).into();
         pkg.graphs.push(graph);
     }

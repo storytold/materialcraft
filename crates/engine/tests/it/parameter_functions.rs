@@ -40,6 +40,41 @@ fn choice_function_constants_must_fit_in_a_signed_integer() {
 }
 
 #[test]
+fn graph_output_inheritance_reinterprets_the_same_function_and_undo_restores_the_offsets() {
+    use materialcraft_engine::core::SizeMode;
+
+    let mut session = new_session();
+    command(&mut session, "graph.size", json!({"width": 16, "height": 16}));
+    let source = node(&mut session, "uniform");
+    command(&mut session, "graph.outputSize", json!({"inheritance":"relativeToParent","value":[-1, 2]}));
+    let function = FunctionGraph::constant(Value::Int2([2, 1]));
+    command(&mut session, "graph.baseFunction", json!({"param":"outputsize","function": function}));
+    let original = session.graph().unwrap().clone();
+    let dimensions = |session: &mut Session| {
+        let cooked = session.cook();
+        let image = cooked.image(source, 0).unwrap();
+        [image.width(), image.height()]
+    };
+    let relative = dimensions(&mut session);
+    let absolute = json!({"inheritance":"absolute"});
+    command(&mut session, "graph.outputSize", absolute);
+    let graph = session.graph().unwrap();
+    assert_eq!(graph.output_size_function.as_ref(), Some(&function));
+    assert_eq!(graph.output_size_setting(), (SizeMode::Absolute, [0, 2]));
+    assert_eq!(dimensions(&mut session), [4, 2]);
+    assert_eq!(relative, [64, 32]);
+
+    let bytes = formats::sbs::write_sbs(&session.pkg).unwrap();
+    let loaded = formats::sbs::read_sbs(&bytes, "graph-size.sbs", &|_| None).unwrap();
+    let reopened = Session::new(loaded.pkg);
+    assert!(reopened.graph().unwrap().output_size_function.is_some());
+    assert_eq!(reopened.graph().unwrap().output_size_setting(), session.graph().unwrap().output_size_setting());
+    command(&mut session, "edit.undo", json!({}));
+    assert_eq!(session.graph().unwrap(), &original);
+    assert_eq!(dimensions(&mut session), relative);
+}
+
+#[test]
 fn output_size_function_controls_resolution_and_survives_sbs() {
     let mut session = new_session();
     command(&mut session, "graph.size", json!({"width": 64, "height": 64}));

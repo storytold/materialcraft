@@ -32,9 +32,8 @@ release push. An org admin runs craftrules `release/signing-setup.md` steps 1-2 
 
    Those twelve (`APPLE_*` and `KEYCHAIN_PASSWORD`, `AZURE_*`) are all a signed release needs;
    `GITHUB_TOKEN` is provided by Actions.
-4. Add the repo to the org's **Default runner group** (Settings → Actions → Runner groups). The
-   macOS job (`macos-15-xlarge`) and the FreeBSD job (`github-ubuntu-16core`) run on larger runners,
-   which only serve repos in that group; outside it they wait for a runner forever, with no error.
+4. Add the repo to the org's **Default runner group** (Settings → Actions → Runner groups)
+   so the macOS job can use the `macos-15-xlarge` runner.
 
 ### 2. Set the version
 
@@ -46,7 +45,25 @@ cargo xtask version set 0.2.0       # or 0.2.0-rc.1 for a pre-release
 ```
 
 `set` rewrites `[workspace.package] version` in the root `Cargo.toml` (the single source of truth)
-and refreshes `Cargo.lock`. Commit, push, and wait for CI on `main` to pass.
+and refreshes `Cargo.lock`. A release bump by itself leaves bundled projects unchanged.
+
+Compare bundled projects with the preceding release tag. For `.mcraft`, compare the unpacked
+`package.sbs` (including embedded graph icons) and resource contents. Ignore ZIP compression,
+timestamps and the two version fields. Apply any corrections to the current archives and
+verify that every other byte of the unpacked files stays the same. If the corrections land
+before the version bump, use the upcoming release for new and edited content.
+
+| Project in this release | `formatVersion` | `updaterVersion` |
+| --- | --- | --- |
+| New bundled project | First shipping release | First shipping release |
+| Existing project with edited content | Keep original | Release shipping the edit |
+| Unchanged project | Keep original | Keep previous |
+
+The first bundled `.mcraft` archives shipped in `0.5.1`. This includes `functions.mcraft`,
+which the library references as `sbs://functions.sbs`. Its saved headers can be older than
+the workspace version. Check a fresh export separately from the bundled file.
+
+Commit, push, and wait for CI on `main` to pass.
 
 ### 3. Review the release trust boundary, then cut the release
 
@@ -80,8 +97,10 @@ reviewed=$(git rev-parse origin/main)   # record this before the review above, a
 git push origin "$reviewed:refs/heads/release"
 ```
 
-That push runs `release.yml`, and also `freebsd.yml` and `windows-arm64.yml` (build, test, install
-checks). A version with a hyphen becomes a pre-release. To test without bumping, dispatch
+That push runs `release.yml`, which builds the FreeBSD packages, and `windows-arm64.yml`.
+The separate FreeBSD build and test workflow (`freebsd.yml`) runs manually.
+
+A version with a hyphen becomes a pre-release. To test without bumping, dispatch
 `release.yml` on `release` with `version` set (e.g. `0.2.0-rc.1`); a dispatch on any other branch
 is a dry run (Linux, Flatpak, FreeBSD and web build; the signing jobs are refused by the
 environment, so no draft is made).
@@ -104,7 +123,13 @@ gh run view $RID -R storytold/materialcraft --log | grep -E "status: Accepted|st
     org's publisher; install, open a `.mcraft` by double-click, `materialcraft-cli --version` from the
     install dir, uninstall.
   - macOS: `spctl -a -vvv -t install materialcraft-<v>-macos-universal.dmg` says *Notarized
-    Developer ID*; the app opens with no Gatekeeper prompt.
+    Developer ID*. Copy the app to `/Applications` and check that it opens without a Gatekeeper
+    prompt. Save a graph with a connection as a local `.mcraft` and quit. Double-click that one
+    file in Finder and check the connection. Close the package, leave the app running and
+    double-click the file again. Both opens should show the saved graph. Drop a second package
+    on the Dock icon and open both packages together from Finder. Each should appear once.
+    Make an edit, choose Quit from the Dock and choose Quit again while the save prompt is up.
+    Cancel once and check that the edit remains and the prompt stays closed.
   - Linux: `sha256sum -c SHA256SUMS.txt --ignore-missing`, then run the AppImage and install the
     `.deb` or `.rpm`; `materialcraft --version`, `materialcraft-cli --version`.
   - Web: unzip `materialcraft-web-<v>.zip`, serve it (`python3 -m http.server`), open it in a
@@ -165,7 +190,7 @@ All file names are `materialcraft-<version>-<platform>-<arch>.<ext>`, written to
 | Windows x64, x86, arm64 | `-windows-<arch>.msi`, `-windows-<arch>-portable.zip` | `packaging/windows/package.ps1` |
 | Linux x86_64, aarch64 (Ubuntu 22.04, glibc 2.35) | `.AppImage` + `.AppImage.zsync`, `.deb`, `.rpm`, `.tar.gz` | `packaging/linux/package.sh` |
 | Flatpak x86_64, aarch64 | `-linux-<arch>.flatpak`, repackaged from the Linux tarball | `packaging/linux/flatpak-bundle.sh` |
-| FreeBSD x86_64 (15.1 VM on `github-ubuntu-16core`, shared 15.1-STABLE target) | `-freebsd-x86_64.tar.gz` | `packaging/freebsd/package.sh` |
+| FreeBSD x86_64, aarch64 (15.1 VM on `ubuntu-latest`, shared 15.1-STABLE target) | `-freebsd-<arch>.pkg`, `-freebsd-<arch>.tar.gz` | `packaging/freebsd/package.sh` + `craft-common-actions/actions/freebsd-package` |
 | Web | `materialcraft-web-<version>.zip` (trunk, `wasm-release` profile; hosting notes in `packaging/web/README.md`) | `packaging/web/package.sh` |
 
 For macOS, `<arch>` is `aarch64` for Apple silicon, `x86_64` for Intel, or `universal` during the transition.

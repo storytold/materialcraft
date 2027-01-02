@@ -84,5 +84,13 @@ xtask/  layers | wasm | ci | version | ico | icns
 - MCP: `materialcraft-cli mcp` (`apps/materialcraft-cli`) is the agent entry point. `--headless --read-root DIR --write-root DIR` (aliases `--automation-read-root` / `--automation-write-root`) is a session without a window that refuses to start without both roots. Plain `mcp` drives the open window through its `agent-connection.json` while agents may use MaterialCraft and works headlessly when consent is off. Without the `AI-MCP` flag, the person saves `connectAgents` through Apply or OK in Edit › Preferences › AI Agents › Let AI agents use this window. With the flag, the launcher's switch decides. See `allowed_now` in `crates/automation/src/agents.rs` and the window integration in `crates/ui-egui/src/agents.rs`. Client setup: `docs/control-protocol.md` > Setting up an MCP client.
 - `session.inspect` lists open packages, graphs, nodes, parameters, connections, cook diagnostics, output sizes and means, and view state.
 
+### Project version history
+
+- In `.mcraft`, set both `formatVersion` and `updaterVersion` to the workspace release on first save. Preserve an existing `formatVersion` across saves, Save As and conversions. Only `updaterVersion` follows the saving release.
+- Standalone `.sbs` files declare an SBS schema revision in `formatVersion`. Keep the first MaterialCraft release in the `materialcraft-project-version` processing instruction. An explicit SBS version override sets both headers until cleared and preserves the original version separately.
+- Leave unchanged bundled files alone when bumping the workspace version. This includes `assets/sbs/functions.mcraft`, addressed as `sbs://functions.sbs`. For a new bundled project, use its first shipping release for both fields. For an existing project, update only `updaterVersion` when its content changes.
+- Check the previous release tag before changing bundled headers. Compare unpacked XML, including graph icons, and resources while ignoring the two version fields and ZIP metadata. See [the release checklist](docs/releasing.md#2-set-the-version).
+- Apply the same rules, including any override, to `source.sbs` in a generated `.mcmat`. By default it keeps the project's `formatVersion` and records the publishing release in `updaterVersion`. The `material.json` version belongs to the shared container format.
+
 ### Checks
 `cargo fmt --all`; `cargo test -p <crate> --release`; `cargo clippy -p <crate> --all-targets -- -D warnings`; `cargo xtask layers`; `cargo xtask wasm` for crates in L0-L5; `cargo test -p materialcraft-engine --test session panic_hunt` for commands (the crash-input sweep).

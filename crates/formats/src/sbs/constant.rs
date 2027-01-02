@@ -2,8 +2,16 @@ pub use craft_sbs::SBS_EXT;
 pub(super) use craft_sbs::{MAX_XML_NODES, SELF_DEPENDENCY};
 
 pub(super) const UPDATER_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(super) const SBS_SCHEMA: &str = "1.1.0.202401";
+
+/// Processing instruction carrying a project's original release in standalone SBS.
+pub const PROJECT_VERSION_PI: &str = "materialcraft-project-version";
 
 pub(super) const MAX_WARNINGS: usize = 600;
+
+// Size ordinary graphs once, but bound speculative storage before validating the nodes
+// Larger graphs grow normally as the reader accepts more nodes
+pub(super) const MAX_INITIAL_NODES: usize = 256;
 
 pub(super) const SELF_DEPENDENCY_UID: u64 = craft_sbs::FIRST_UID + 1;
 pub(super) const NODE_HALF_SIZE: [f32; 2] = [50.0, 40.0];

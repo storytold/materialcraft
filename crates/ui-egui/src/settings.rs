@@ -101,9 +101,36 @@ mod tests {
     }
 
     fn open(files: &Arc<MemoryFiles>, legacy: &Path) -> (SettingsStore<UiState>, craft_settings::LoadReport) {
-        // `Location::Memory` reads and writes nothing; a folder over in-memory files exercises the TOML document.
+        // `Location::Memory` reads and writes nothing; a folder over in-memory files exercises the TOML document
         let options = OpenOptions::new(Location::Dir(PathBuf::from("/settings"))).files(files.clone()).legacy(vec![eframe_legacy(legacy.to_path_buf())]);
         SettingsStore::open_with(options)
+    }
+
+    #[test]
+    fn the_2d_background_and_last_independent_color_survive_restarting_without_a_project() {
+        use materialcraft_engine::{CanvasMode, new_session};
+        use serde_json::json;
+
+        let files = Arc::new(MemoryFiles::new());
+        let legacy = Path::new("/eframe/app.ron");
+        let mut app = crate::MaterialCraftApp::headless(new_session(), UiState::default());
+        app.run("package.closeAll", json!({"discard":true})).unwrap();
+        let rgb = [0.04, 0.12, 0.2];
+        app.run("view.2d", json!({"canvas":{"mode":"color", "color":rgb}})).unwrap();
+        for (mode, expected) in [("color", CanvasMode::Color), ("theme", CanvasMode::Theme), ("match3d", CanvasMode::Match3d)] {
+            app.run("view.2d", json!({"canvas":{"mode":mode}})).unwrap();
+            let (mut store, _) = open(&files, legacy);
+            store.update(|ui| ui.clone_from(&app.ui));
+            store.flush().unwrap();
+
+            let (loaded, report) = open(&files, legacy);
+            assert_eq!(report.source, Source::File);
+            let mut session = new_session();
+            materialcraft_engine::execute(&mut session, "package.closeAll", &json!({"discard":true})).unwrap();
+            app = crate::MaterialCraftApp::headless(session, loaded.get().clone());
+            assert_eq!(app.session.view2d.canvas.mode, expected);
+            assert_eq!(app.session.view2d.canvas.color, Some(rgb));
+        }
     }
 
     #[test]

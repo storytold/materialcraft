@@ -5,12 +5,13 @@ use std::sync::Arc;
 use crate::toolbar::{option_button, option_toggle};
 use craft_behavior::IconId;
 use craft_ui::buttons::{PopupMark, ToggleButton};
-use craft_ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, MemoView, Outbox, PopupKind, Props as _, Show as _, ShowContainer as _};
 use craft_ui::menu::MenuItem;
 use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
 use craft_ui::value_drag::Slider;
 use egui::Ui;
+use materialcraft_engine::CanvasMode;
 use serde_json::json;
 
 use super::output_choice::OutputChoice;
@@ -23,9 +24,8 @@ use crate::i18n::tr;
 enum Act {
     /// Run `view.2d` with these parameters.
     View(serde_json::Value),
-    /// Choose a background image file.
-    #[cfg(not(target_arch = "wasm32"))]
-    Background,
+    /// Choose the canvas background, including reopening the active color.
+    Background(CanvasMode),
     /// Save the shown image to a file.
     #[cfg(not(target_arch = "wasm32"))]
     Save,
@@ -38,53 +38,66 @@ fn icon(name: &'static str) -> IconSpec<'static> {
 }
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown>) {
-    let view = app.session.view2d.clone();
+    let view = &app.session.view2d;
     let full_image = shown.is_some_and(|image| image.refining_to.is_none());
+    let outputs = shown.is_some_and(|image| OutputChoice::available(app, image));
     let mut acts = Vec::new();
 
     crate::toolbar::section(ui, "2D view tools").show(ui, |ui, _| {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let name = tr("Background Image");
-            if option_button(icon("mc-background")).label(name).tooltip(name).selected(view.background.is_some()).show(ui).clicked() {
-                acts.push(Act::Background);
-            }
-
-            let save = tr("Save Image...");
-            if option_button(icon("mc-save")).label(save).tooltip(save).enabled(full_image).show(ui).clicked() {
-                acts.push(Act::Save);
-            }
+        if let Some(mode) = background_menu(ui, view.canvas.mode) {
+            acts.push(Act::Background(mode));
         }
 
-        let copy = tr("Copy Image to Clipboard");
-        if option_button(icon("mc-copy")).label(copy).tooltip(copy).enabled(full_image).show(ui).clicked() {
-            acts.push(Act::Copy);
-        }
+        let files = (full_image, Outbox::new(&mut acts));
+        MemoView::new("image-files", files, |(full_image, acts), ui| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let save = tr("Save Image...");
+                if option_button(icon("mc-save")).label(save).tooltip(save).enabled(*full_image).show(ui).clicked() {
+                    acts.send(Act::Save);
+                }
+            }
 
-        if let Some(parameters) = output_menu(ui, app, shown) {
+            let copy = tr("Copy Image to Clipboard");
+            if option_button(icon("mc-copy")).label(copy).tooltip(copy).enabled(*full_image).show(ui).clicked() {
+                acts.send(Act::Copy);
+            }
+        })
+        .shown_out_of_view()
+        .show(ui);
+
+        // Open menus read the current document's live outputs, even between similarly sized images
+        if let Some(parameters) = output_menu(ui, app, shown, outputs) {
             acts.push(Act::View(parameters));
         }
 
-        // Only the Scene menu can enable UV display
-        let mut uv = view.uv;
-        let mut arrow = icon("chevron_down");
-        if view.uv && crate::appearance::is_graphite(&craft_ui::runtime::env::Env::of(ui)) {
-            arrow = arrow.data_color(craft_ui::style::rgba_color(crate::appearance::graphite::ACTIVE_GLYPH).into());
-        }
-        ToggleButton::new("UV", Bind::bound(&mut uv)).trailing_icon(arrow).tooltip("UV").enabled(view.uv).show(ui);
-        if uv != view.uv {
-            acts.push(Act::View(json!({"uv": uv})));
-        }
+        let panels = ([view.uv, view.information, view.histogram], Outbox::new(&mut acts));
+        MemoView::new("image-panels", panels, |(switches, acts), ui| {
+            let [enabled, information, histogram] = *switches;
 
-        for (glyph, name, parameter, on) in
-            [("mc-info", "Image Information", "information", view.information), ("mc-histogram", "Display Histogram", "histogram", view.histogram)]
-        {
-            let mut value = on;
-            option_toggle(tr(name), &mut value, icon(glyph)).tooltip(tr(name)).show(ui);
-            if value != on {
-                acts.push(Act::View(json!({parameter: value})));
+            // Only the Scene menu can enable UV display
+            let mut uv = enabled;
+            let mut arrow = icon("chevron_down");
+            if enabled && crate::appearance::is_graphite(&craft_ui::runtime::env::Env::of(ui)) {
+                arrow = arrow.data_color(craft_ui::style::rgba_color(crate::appearance::graphite::ACTIVE_GLYPH).into());
             }
-        }
+            ToggleButton::new("UV", Bind::bound(&mut uv)).trailing_icon(arrow).tooltip("UV").enabled(enabled).show(ui);
+            if uv != enabled {
+                acts.send(Act::View(json!({"uv": uv})));
+            }
+
+            for (glyph, name, parameter, on) in
+                [("mc-info", "Image Information", "information", information), ("mc-histogram", "Display Histogram", "histogram", histogram)]
+            {
+                let mut value = on;
+                option_toggle(tr(name), &mut value, icon(glyph)).tooltip(tr(name)).show(ui);
+                if value != on {
+                    acts.send(Act::View(json!({parameter: value})));
+                }
+            }
+        })
+        .shown_out_of_view()
+        .show(ui);
     });
 
     if view.background.is_some() {
@@ -96,8 +109,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
             Act::View(parameters) => {
                 app.run("view.2d", parameters);
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            Act::Background => background_image(app),
+            Act::Background(mode) => super::select_background(app, ui, mode),
             #[cfg(not(target_arch = "wasm32"))]
             Act::Save => super::save_image(app),
             Act::Copy => {
@@ -107,11 +119,28 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     }
 }
 
-/// Choose the image file to cross-fade with the picture
-#[cfg(not(target_arch = "wasm32"))]
-fn background_image(app: &mut MaterialCraftApp) {
-    let dialog = craft_host::PickRequest::open("import").title(tr("Load Background Image")).filter("Images", materialcraft_engine::formats::IMAGE_EXTENSIONS);
-    crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::BackgroundImage);
+fn background_menu(ui: &mut Ui, current: CanvasMode) -> Option<CanvasMode> {
+    let label = |mode| match mode {
+        CanvasMode::Match3d => tr("Match 3D View"),
+        CanvasMode::Theme => tr("Theme Background"),
+        CanvasMode::Color => tr("Uniform Color"),
+    };
+    let name = tr("2D background");
+    let button = option_button(icon("mc-background")).label(name).tooltip(name).choice(label(current));
+    let opener = crate::toolbar::menu_tool(ui, button).show(ui);
+    if !craft_ui::runtime::measure::effect(ui.ctx(), "2D background menu") {
+        return None;
+    }
+
+    let mut chosen = None;
+    crate::toolbar::dropdown::values(ui, name, &opener.response, |ui| {
+        for mode in [CanvasMode::Match3d, CanvasMode::Theme, CanvasMode::Color] {
+            if MenuItem::new(label(mode)).radio_mark(mode == current).show(ui).ran {
+                chosen = Some(mode);
+            }
+        }
+    });
+    chosen
 }
 
 /// Put the image on the clipboard as the view draws it; `None` when nothing was copied (no image, a refused buffer, a
@@ -145,8 +174,7 @@ pub(crate) fn copy_image(app: &mut MaterialCraftApp, context: &egui::Context) ->
 
 /// Choose what the view shows: another output of the graph when an output node is shown, else another output of the
 /// shown node. Returns the `view.2d` parameters of the row picked this pass.
-fn output_menu(ui: &mut Ui, app: &MaterialCraftApp, shown: Option<&Shown>) -> Option<serde_json::Value> {
-    let enabled = shown.is_some_and(|image| OutputChoice::available(app, image));
+fn output_menu(ui: &mut Ui, app: &MaterialCraftApp, shown: Option<&Shown>, enabled: bool) -> Option<serde_json::Value> {
     let name = tr("Select output");
 
     // The icon draws its own arrow
@@ -171,21 +199,12 @@ fn output_menu(ui: &mut Ui, app: &MaterialCraftApp, shown: Option<&Shown>) -> Op
     chosen
 }
 
-/// The row under the toolbar while a background image is loaded: close it, load another, and the cross-fade between the
-/// picture (left) and the background image (right) with the reset to the middle
+/// An image loaded through `view.2d` can still be mixed with the source or cleared.
 fn background_row(ui: &mut Ui, acts: &mut Vec<Act>, mix: f32) {
     crate::toolbar::tools("Background image tools").show(ui, |ui, _| {
         let close = tr("Close");
         if option_button(icon("mc-close")).label(close).tooltip(close).show(ui).clicked() {
             acts.push(Act::View(json!({"background": serde_json::Value::Null})));
-        }
-
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let load = tr("Load Background Image");
-            if option_button(icon("mc-folder")).label(load).tooltip(load).show(ui).clicked() {
-                acts.push(Act::Background);
-            }
         }
 
         let source = tr("Source Image");

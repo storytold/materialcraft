@@ -13,6 +13,16 @@ use std::f32::consts::PI;
 /// The four stratified taps keep fine threads visible at ordinary screen density.
 const TAPS: [[f32; 2]; 4] = [[0.125, 0.375], [0.625, 0.125], [0.375, 0.875], [0.875, 0.625]];
 
+// The unit sphere sits just above center to leave space for the studio shadow
+const HALF_SPAN: f32 = 1.04;
+const TOP: f32 = 1.016;
+
+/// Map the sphere's bounds into a tile or its region of a texture atlas.
+pub(in super::super) fn sphere_bounds(rect: egui::Rect) -> egui::Rect {
+    let center = rect.lerp_inside(egui::vec2(0.5, TOP / (2.0 * HALF_SPAN)));
+    egui::Rect::from_center_size(center, rect.size() / HALF_SPAN)
+}
+
 pub(in super::super) struct Studio {
     key: Vec3,
     fill: Vec3,
@@ -57,17 +67,18 @@ impl Studio {
         let mut rgba = Vec::new();
         let side = usize::try_from(side).ok()?;
         rgba.try_reserve_exact(side.checked_mul(side)?.checked_mul(4)?).ok()?;
-        let step = 2.08 / side as f32;
+        let step = 2.0 * HALF_SPAN / side as f32;
         for row in 0..side {
             if cancel.is_cancelled() {
                 return None;
             }
+
             for col in 0..side {
                 let mut sum = Vec3::ZERO;
                 let mut coverage = 0.0;
                 for [dx, dy] in TAPS {
-                    let x = (col as f32 + dx) * step - 1.04;
-                    let y = 1.016 - (row as f32 + dy) * step;
+                    let x = (col as f32 + dx) * step - HALF_SPAN;
+                    let y = TOP - (row as f32 + dy) * step;
                     let depth = 1.0 - x * x - y * y;
                     if depth > 0.0 {
                         let p = Vec3::new(x, y, depth.sqrt());

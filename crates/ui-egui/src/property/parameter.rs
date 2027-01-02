@@ -691,8 +691,11 @@ fn literal_at(
             let channels = [CurveChannel::new(label, ChannelColor::Accent)];
             let ctx = ui.ctx().clone();
 
+            // Keep the selection for measurements that reuse the plot without running its body
+            let mut selected = ui.data(|data| data.get_temp::<Option<usize>>(key).flatten());
             let output = CurveEditor::new(label, Bind::given(shape))
                 .channels(&channels)
+                .selection(selected)
                 .handles(PointHandles::Round)
                 .fields(false)
                 .bars(false)
@@ -700,8 +703,12 @@ fn literal_at(
                 .max_points(CURVE_MAX_POINTS)
                 .sampler(|points: &[[f32; 2]]| curve_preview(&ctx, curve, points))
                 .show(ui);
+            if !craft_ui::runtime::measure::active(&ctx) && !ui.is_sizing_pass() && selected != output.selected {
+                selected = output.selected;
+                ui.data_mut(|data| data.insert_temp(key, selected));
+            }
             let events = output.edit.events;
-            if let Some(index) = output.selected
+            if let Some(index) = selected
                 && events.is_empty()
             {
                 ui.push_id((key, index), |ui| curve_controls::show(app, ui, curve, index, out));

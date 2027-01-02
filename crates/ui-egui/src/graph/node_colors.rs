@@ -61,6 +61,10 @@ pub(crate) struct NodeColors {
 impl NodeColors {
     fn derive(tokens: &Tokens) -> Self {
         let highlight = graphite::highlight_ink(tokens);
+
+        // Dark dots need less opacity on a light canvas to keep the wires prominent
+        let (minor_alpha, major_alpha) = if highlight == graphite::DARK_INK { (45, 75) } else { (87, 112) };
+
         Self {
             header_instance: Rgba::rgb(0xa2, 0x3f, 0x4a),
             header_title: tokens.color.text.on_picture,
@@ -94,8 +98,8 @@ impl NodeColors {
             fx_root_color: Rgba::rgb(255, 215, 0),
             grid_line: highlight.with_alpha(22),
             // Graphite keeps the palette's muted ink on TextFaint while the canvas promotes TextMuted to primary
-            grid_dot: tokens.color.text.faint.with_alpha(87),
-            major_dot: tokens.color.text.faint.with_alpha(112),
+            grid_dot: tokens.color.text.faint.with_alpha(minor_alpha),
+            major_dot: tokens.color.text.faint.with_alpha(major_alpha),
             wire_selected: tokens.color.accent.indicator,
             wire: tokens.color.line.mark,
             selected_caption: tokens.color.text.normal,

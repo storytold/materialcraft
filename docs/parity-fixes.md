@@ -11337,7 +11337,9 @@ Save both Alveolus roots, then open each saved file as a user package in the ref
 
 On the same saved Alveolus graph, revisions `1.1.0.201600`, `1.1.0.202101`, `1.1.0.202401` and `1.1.0.202502` all open. The three-part values `0.0.7`, `0.1.3`, `0.4.1`, `1.0.0` and `1.1.0` all fail. Explicitly enabling or disabling automatic package updates gives the same results for `0.1.3`, `0.4.1` and `1.1.0.202502`. A separate original uniform graph and an original Gaussian stamp both open with the dated revision and fail with `0.1.3`.
 
-MaterialCraft now writes schema `1.1.0.202401` on a first save or when replacing a three-part numeric app-release header. Files with other declared revisions retain them. The updater field records the saving workspace release. Save the intact graphs through the ordinary writer and open those exact bytes in both applications. In each app compare the reopened output with that app’s original graph output. The MaterialCraft comparison uses the preceding release-mode cooker for both inputs to isolate serialization.
+The standalone SBS writer declares schema `1.1.0.202401` on a first save or when replacing a three-part numeric app-release header. Files with other declared revisions retain them. The updater field records the saving workspace release. The [current writer](control-protocol.md#control-protocol-and-mcp) also keeps the original release in an XML processing instruction. The measurements below predate that addition.
+
+To reproduce the comparison, save the intact graphs through the historical writer and open those exact bytes in both applications. In each app compare the reopened output with that app’s original graph output. The MaterialCraft comparison uses the preceding release-mode cooker for both inputs to isolate serialization.
 
 | Reopened graph | Renders | Reference before and after save | MaterialCraft before and after save | Maximum error |
 |---|---:|---:|---:|---:|

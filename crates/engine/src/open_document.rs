@@ -157,6 +157,9 @@ impl OpenDocument {
             history
         );
 
+        // Keep the canvas with the workspace across document exchanges
+        std::mem::swap(&mut self.view2d.canvas, &mut session.view2d.canvas);
+
         // A worker from the previous document must never publish into this one
         session.cook_epoch = session.cook_epoch.wrapping_add(1);
         session.clear_preview_results();

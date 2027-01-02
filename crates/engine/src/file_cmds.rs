@@ -245,6 +245,15 @@ pub fn is_mcraft(path: &str) -> bool {
     has_extension(path, materialcraft_formats::project::EXT)
 }
 
+/// Report the headers for the current destination, defaulting to a native project.
+pub fn save_versions<'a>(package: &'a Package, path: Option<&str>) -> (&'a str, &'a str) {
+    if path.is_some_and(|path| !is_mcraft(path)) {
+        materialcraft_formats::sbs::output_versions(package)
+    } else {
+        materialcraft_formats::sbs::project_versions(package)
+    }
+}
+
 pub fn open_bytes(session: &mut Session, bytes: &[u8], name: Option<String>) -> Result<()> {
     open_bytes_linked(session, bytes, name, &|reference| materialcraft_formats::sbs::library::read(reference).ok())
 }
@@ -437,7 +446,7 @@ fn verified_library_reference(session: &Session, root: &std::path::Path, source:
     let mut pending = vec![source.to_string()];
     while let Some(key) = pending.pop() {
         let package = session.pkg.dependencies.get(&key)?;
-        if package.graphs.is_empty() || !package.resources.is_empty() {
+        if package.graphs.is_empty() {
             return None;
         }
 
@@ -449,6 +458,14 @@ fn verified_library_reference(session: &Session, root: &std::path::Path, source:
                 read_package_bytes(&bytes, package_uri, &linked_files(package_uri)).ok()?.pkg
             }
         };
+
+        // Inline previews become private resources on import
+        // Preserve the file link for any edited icon or ordinary asset
+        if package.resources != reference.resources
+            || package.resources.iter().any(|resource| !resource.source.is_empty() || !package.graphs.iter().any(|graph| graph.icon == resource.name))
+        {
+            return None;
+        }
 
         let mut normalized = (**package).clone();
         for instance in normalized.graphs.iter_mut().flat_map(|graph| graph.instances_mut()).filter(|instance| !instance.package.is_empty()) {
@@ -783,21 +800,25 @@ pub fn add_resource_into(s: &mut Session, file: &str, bytes: Vec<u8>, name: Opti
 }
 
 pub(crate) fn resource_name(package: &Package, folder: &str, base: &str) -> String {
-    let occupied: std::collections::BTreeSet<_> = package
+    resource_name_avoiding(package, folder, base, std::iter::empty())
+}
+
+pub(crate) fn resource_name_avoiding<'a>(package: &Package, folder: &str, base: &str, reserved: impl Iterator<Item = &'a str>) -> String {
+    let folders = package.folder_paths();
+    let mut occupied: std::collections::BTreeSet<_> = package
         .resources
         .iter()
-        .map(|resource| resource.name.clone())
-        .chain(
-            package
-                .folder_paths()
-                .into_iter()
-                .filter_map(|path| path.rsplit_once('/').filter(|(parent, _)| *parent == folder).map(|(_, name)| name.to_string())),
-        )
-        .chain(package.graphs.iter().filter(|graph| graph.folder == folder).map(|graph| graph.name.clone()))
+        .map(|resource| resource.name.as_str())
+        .chain(folders.iter().filter_map(|path| path.rsplit_once('/').filter(|(parent, _)| *parent == folder).map(|(_, name)| name)))
+        .chain(package.graphs.iter().filter(|graph| graph.folder == folder).map(|graph| graph.name.as_str()))
         .collect();
+    for name in reserved {
+        occupied.insert(name);
+    }
+
     (0..=occupied.len())
         .map(|index| if index == 0 { base.to_string() } else { format!("{base}_{index}") })
-        .find(|name| !occupied.contains(name))
+        .find(|name| !occupied.contains(name.as_str()))
         .unwrap_or_else(|| base.to_string())
 }
 

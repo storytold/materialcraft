@@ -109,12 +109,6 @@ const LAYERS_MARGIN: f64 = 20.0;
 /// How far above a frame its title reaches, in graph units: the fit keeps the title in view.
 const FRAME_TITLE: f32 = 32.0;
 
-/// Keep labels legible until the card itself becomes too small to contain them.
-pub(super) fn node_text(zoom: f32) -> NodeTextBounds {
-    let card_side = super::node_kind::NODE_W * zoom;
-    NodeTextBounds::default().title(7.0_f32.min(card_side), 16.0).footer(5.5_f32.min(card_side), 13.0)
-}
-
 /// The pass's nodes, in `graph.nodes` order: the framework graph's `NodeId(i)` is entry `i` of every list here, and
 /// none is sorted or filtered apart from the others.
 struct NodeList<'a> {
@@ -226,6 +220,12 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     // Hold one snapshot for the whole pass so the kinds can borrow their authored data
     let Ok(graph) = app.session.graph() else { return };
+
+    // Port hints, annotation handles and view badges use the exact pointer position
+    if !graph.nodes.is_empty() || !graph.frames.is_empty() || !graph.comments.is_empty() || !graph.pins.is_empty() {
+        craft_ui::runtime::pointer::follows_pointer(&ctx, viewport);
+    }
+
     if app.graph.material_topology.as_ref().is_none_or(|cached| !cached.matches(app, graph)) {
         app.graph.material_topology = Some(Arc::new(CanvasTopology::new(app, graph)));
         app.graph.material_view = None;
@@ -233,7 +233,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let Some(topology) = app.graph.material_topology.clone() else { return };
     let mut list = node_list(app, graph, &topology, &layers, moving, graphite);
 
-    // A sizing pass does not publish its camera. Preserve the Explorer jump for the visible canvas
+    // Preserve the Explorer jump until the visible canvas publishes its camera
     if !craft_ui::runtime::measure::active(&ctx)
         && let Some((target, node)) = app.graph.center_output.take()
         && target == materialcraft_engine::GraphTarget::active(&app.session)
@@ -307,9 +307,15 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                         crate::graph::CardFace::match_dot_ports(&kinds, &list.topology.wires, &label_style, |row| &list.kinds[row].face, &list.kinds);
                         let mut hover =
                             if exporting { PortHover::default() } else { PortHover::at_pointer(ui, &space.view, &list.positions, &kinds, &list.kinds) };
-                        let title_size = crate::graph::title_size(&label_style, space.view.zoom as f32, true);
+                        let transform = crate::state::graph_transform(&space.view);
+                        let title_size = crate::graph::title_size(&label_style, transform.scale);
+
+                        // Craft takes footer bounds in screen points. Follow the title's pixel rounding at every zoom
+                        let caption = title_size * transform.scale;
                         let mut pending_wires = None;
-                        let mut graph = NodeGraph::new(&list.positions, &kinds, &list.topology.wires)
+                        let graph = NodeGraph::new(&list.positions, &kinds, &list.topology.wires)
+                            .zoom(transform)
+                            .text_bounds(NodeTextBounds::default().footer(caption, caption))
                             .label(tr("Node graph"))
                             .command_scope(crate::graph::editor_target::EditorTarget::Material.node_scope())
                             .space(SpaceAction::None)
@@ -320,12 +326,10 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             .port_labels(craft_ui::graph::PortLabels::Hidden)
                             .backdrops(&backdrops)
                             .notes(&notes)
-                            .text_bounds(node_text(space.view.zoom as f32))
                             .annotation_selection(Bind::given(layers.selected()))
                             .takes_drop(DropKind::new(DropPlace::Spot, |_: &GraphDragPayload, _| true))
                             .takes_drop(DropKind::new(DropPlace::Spot, |target: &ExplorerTarget, _| matches!(target, ExplorerTarget::Resource { .. })))
                             .takes_drop(DropKind::new(DropPlace::Spot, |_: &LibraryDrag, _| true));
-                        graph = graph.zoom(crate::state::graph_transform(&space.view));
                         let thumbnails = app.thumbs.cards(&ctx);
                         let mut paint = CardPaint::new(graphite);
                         let fade = card_edge_fade(app, &label_ctx, &env);
@@ -337,7 +341,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             let over = !exporting && hover.over(at, item.row.pointer_over);
                             paint.add_material(item.rect, kinds[at], dragging || !over, item.row.selected && !bypassed);
                             if over && app.ui.prefs.display_connector_names {
-                                hover.card(&space.view, list.positions[at], kinds[at], &label_style, true);
+                                hover.card(&space.view, list.positions[at], kinds[at], &label_style);
                             }
                             let edge = fade(list.topology.ids[at].0, over, item.row.selected);
                             kind.face.prepare(over, item.row.selected, failed, title_size, edge);
@@ -389,6 +393,8 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
         publish(app, &mut list, &view, &response.annotation_rects);
         if graphite && app.ui.prefs.display_node_badges && !exporting {
             view_indicators::paint(app, ui, canvas_rect, view.zoom as f32, list.topology, &response);
+        } else {
+            view_indicators::hide_hint(ui, &response);
         }
 
         app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);
