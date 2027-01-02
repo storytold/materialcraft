@@ -1,0 +1,1757 @@
+# Русский (ru) interface catalog for MaterialCraft, kept in this repository until craft-i18n has a Russian MaterialCraft catalog.
+# Columns, separated by a TAB:  context <TAB> English source text <TAB> translation
+# Clean room: original translations of MaterialCraft's own interface text.
+	1-click	В один щелчок
+	16 bit floating point	16 бит, с плавающей запятой
+	16 bits	16 бит
+	16 bits per channel	16 бит на канал
+	2D View	2D-вид
+	2D view	2D-вид
+	2D view display	Отображение 2D-вида
+	2D view tools	Инструменты 2D-вида
+	2Pow	Степень двойки
+	32 bit floating point	32 бита, с плавающей запятой
+	32 bits float	32 бита, с плавающей запятой
+	3D View	3D-вид
+	3D pan limit (mesh radii)	Предел панорамирования в 3D (радиусы сетки)
+	3D pan speed	Скорость панорамирования в 3D
+	3D view	3D-вид
+	3D view display	Отображение 3D-вида
+	3D view menu	Меню 3D-вида
+	3D view state	Состояние 3D-вида
+	3D view tools	Инструменты 3D-вида
+	3D view/HDRI environments	3D-вид/Окружения HDRI
+	3D view/HDRI tools	3D-вид/Инструменты HDRI
+	8 bits	8 бит
+	8 bits per channel	8 бит на канал
+	A bitmap resource of the package, resampled to the node size.	Растровый ресурс пакета, пересчитанный под размер узла.
+	A color image input of the graph.	Цветное входное изображение графа.
+	A grayscale image input of the graph.	Входное изображение графа в оттенках серого.
+	A reroute point for wires.	Точка перенаправления связей.
+	A saved default is in use	Используется сохранённое значение по умолчанию
+	A selected value is driven by a function.	Одно из выбранных значений управляется функцией.
+	A single color or gray value.	Один цвет или значение серого.
+	A typed value input of the graph.	Типизированное входное значение графа.
+	A wire supplies the background. Disconnect it to use the stored color.	Фон задаётся по связи. Отсоедините её, чтобы использовать сохранённый цвет.
+	ACTIONS	ДЕЙСТВИЯ
+	AI Agents	ИИ-агенты
+	Abbe number	Число Аббе
+	About MaterialCraft...	О программе MaterialCraft...
+	Absolute	Абсолютный
+	Absorption color	Цвет поглощения
+	Absorption distance	Расстояние поглощения
+	Absorption uses a one-unit slab approximation. Thin walls use only the transmission tint.	Поглощение рассчитывается приближённо, как для пластины толщиной в одну единицу. Тонкие стенки используют только оттенок пропускания.
+	Acceleration	Ускорение
+	Accent color	Акцентный цвет
+	Actual pixels	Реальные пиксели
+	Add	Добавить
+	Add (Linear dodge)	Сложение (линейное осветление)
+	Add Comment	Добавить комментарий
+	Add Filter	Добавить фильтр
+	Add Frame	Добавить рамку
+	Add Navigation pin	Добавить навигационную метку
+	Add Node	Добавить узел
+	Add Sub	Сложение и вычитание
+	Add To Favorites	Добавить в избранное
+	Add a filter to this folder to show entries here	Добавьте фильтр в эту папку, чтобы здесь появились записи
+	Add a new filter	Добавить новый фильтр
+	Add annotation	Добавить аннотацию
+	Add argument	Добавить аргумент
+	Add color input	Добавить цветной вход
+	Add comment	Добавить комментарий
+	Add folder	Добавить папку
+	Add frame around the selection	Добавить рамку вокруг выделения
+	Add grayscale input	Добавить вход в оттенках серого
+	Add group	Добавить группу
+	Add item	Добавить элемент
+	Add layer	Добавить слой
+	Add layers from graph selection	Добавить слои из выделения в графе
+	Add metadata	Добавить метаданные
+	Add navigation pin	Добавить навигационную метку
+	Add node	Добавить узел
+	Add nodes at the pointer. You can reuse the same shortcut in each graph type.	Добавляйте узлы у указателя. Одно и то же сочетание можно использовать в каждом типе графа.
+	Add option	Добавить вариант
+	Add output	Добавить выход
+	Add parameter	Добавить параметр
+	Add rule	Добавить правило
+	Add shortcut for {label}	Добавить сочетание для {label}
+	Add to graph	Добавить в граф
+	Add value input	Добавить входное значение
+	Addressing	Адресация
+	Adjust hue, saturation and lightness around the midpoint of each slider.	Настройка тона, насыщенности и светлоты относительно середины каждого ползунка.
+	Adjustments	Коррекция
+	Agent access changed before the mesh was ready	Доступ агентов изменился до того, как сетка была готова
+	Agents can't connect: Allow Agent Control is off.	Агенты не могут подключиться: «Разрешить управление агентами» выключено.
+	Align bottom	Выровнять по нижнему краю
+	Align in a column	Выстроить в столбец
+	Align in a row	Выстроить в строку
+	Align left	Выровнять по левому краю
+	Align middle	Выровнять по середине
+	Align top	Выровнять по верхнему краю
+	Alignment	Выравнивание
+	All	Все
+	All Craft apps	Все приложения Craft
+	All Craft apps...	Все приложения Craft...
+	All formats (*.mcraft *.sbs *.mcmat)	Все форматы (*.mcraft *.sbs *.mcmat)
+	All material settings	Все настройки материалов
+	All materials share graph assignments, UVs, height settings, normal convention and mesh diagnostics.	Все материалы используют общие назначения графа, UV, настройки высоты, соглашение о нормалях и диагностику сетки.
+	All templates	Все шаблоны
+	Allow GPU filters	Разрешить фильтры на GPU
+	Allows this graph to be the root of an MCMAT file. Use Export material to publish it.	Позволяет этому графу быть корневым в файле MCMAT. Чтобы опубликовать его, используйте «Экспорт материала».
+	Alpha	Альфа
+	Alpha (swatch only)	Альфа (только образец)
+	Alpha blend	Альфа-смешивание
+	Alpha blending	Альфа-смешивание
+	Alpha channel	Альфа-канал
+	Alpha interpretation	Интерпретация альфы
+	Alpha is saved with the swatch only. It does not affect the render.	Альфа сохраняется только с образцом. На рендер она не влияет.
+	Alpha weight	Вес альфы
+	Amber	Янтарный
+	Ambient Light	Окружающий свет
+	Ambient occlusion	Затенение окружения
+	Ambient occlusion opacity	Непрозрачность фонового затенения
+	Ambient occlusion rays	Лучи затенения окружения
+	An AI agent can't do this	ИИ-агент не может это сделать
+	An AI agent can't export from this window: it writes outside the agent folders	ИИ-агент не может экспортировать из этого окна: запись идёт за пределы папок агента
+	An AI agent opened	ИИ-агент открыл
+	An AI agent saved	ИИ-агент сохранил
+	An export is running	Выполняется экспорт
+	An input already uses this identifier.	Другой вход уже использует этот идентификатор.
+	An open-source Crafting App by the ArtCraft team and community.	Приложение с открытым кодом для творчества от команды ArtCraft и сообщества.
+	An output of the graph: a material channel (usage) or any image.	Выход графа: канал материала (вариант использования) или любое изображение.
+	And	И
+	Angle	Угол
+	Angle (degrees)	Угол (градусы)
+	Anisotropy	Анизотропия
+	Anisotropy angle	Угол анизотропии
+	Anisotropy level	Уровень анизотропии
+	Any	Любой
+	Appearance	Оформление
+	Application shortcuts	Сочетания клавиш приложения
+	Applies when preparing dependencies for a multi-package save. At least one worker stays active.	Действует при подготовке зависимостей во время сохранения нескольких пакетов. Хотя бы один рабочий поток остаётся активным.
+	Apply	Применить
+	Apply angle	Применить угол
+	Apply height	Применить высоту
+	Apply preset	Применить набор
+	Apply width	Применить ширину
+	Arc tangent 2	Арктангенс 2
+	ArtCraft website...	Сайт ArtCraft...
+	Assign an image	Назначить изображение
+	Assign an image with View in 3D view, or connect Output nodes with material usages	Покажите изображение через «Показать в 3D-виде» или подключите выходные узлы материала
+	Assigned only	Только назначенные
+	Atomic Node	Атомарный узел
+	Atomic nodes	Атомарные узлы
+	Atomic sample	Атомарный пример
+	Attributes	Атрибуты
+	Author	Автор
+	Author URL	URL автора
+	Auto backup	Автоматическая резервная копия
+	Auto level	Автоуровни
+	Automatic	Автоматически
+	Automatic (16-bit data, 8-bit color)	Автоматически (16-битные данные, 8-битный цвет)
+	Automatic Clip Planes	Автоматические плоскости отсечения
+	Automatic assignment	Автоматическое назначение
+	Automatic export when outputs change	Автоматический экспорт при изменении выходов
+	Automatic left tangent	Автоматическая левая касательная
+	Automatic right tangent	Автоматическая правая касательная
+	Automation documentation...	Документация по автоматизации...
+	Autosave every (minutes, 0 = off)	Автосохранение каждые (минут, 0 = выкл.)
+	Available CPU threads	Доступные потоки CPU
+	Awaiting result	Ожидание результата
+	Axes	Оси
+	Axis	Ось
+	Back	Назад
+	Backface culling	Отсечение задних граней
+	Background Color	Цвет фона
+	Background Image	Фоновое изображение
+	Background Type	Тип фона
+	Background color	Цвет фона
+	Background image tools	Инструменты фонового изображения
+	Bad function	Неверная функция
+	Base	Основа
+	Base Name	Базовое имя
+	Base and specular	Основа и блик
+	Base color	Базовый цвет
+	Base parameters	Базовые параметры
+	Batch textures	Пакетный экспорт
+	Bell	Колокол
+	Bilinear	Билинейная
+	Bilinear with mipmaps	Билинейная с мип-картами
+	Bind to input	Привязать ко входу
+	Binormal	Бинормаль
+	Bit depth	Разрядность
+	Bitmap	Растр
+	Bitmap resource	Растровый ресурс
+	Blank function	Пустая функция
+	Blend	Смешивание
+	Blending	Смешивание
+	Blending mode	Режим смешивания
+	Blends a foreground over a background with a blending mode, weighted by opacity and an optional mask.	Смешивает передний план с фоном в выбранном режиме смешивания с учётом непрозрачности и необязательной маски.
+	Blue	Синий
+	Blue weight	Вес синего
+	Blur	Размытие
+	Blurs	Размытия
+	Blurs along one direction.	Размывает в одном направлении.
+	Boolean	Логический
+	Bottom	Снизу
+	Bottom left	Снизу слева
+	Bottom right	Снизу справа
+	Bounding box	Ограничивающий прямоугольник
+	Bounding box size	Размер ограничивающего параллелепипеда
+	Box blur with fractional pixel coverage.	Прямоугольное размытие с дробным покрытием пикселей.
+	Branch a link from an input	Ответвить связь от входа
+	Branch offset	Смещение ветви
+	Breadcrumb actions	Действия строки навигации
+	Break left tangent	Разорвать левую касательную
+	Break right tangent	Разорвать правую касательную
+	Bricks	Кирпичи
+	Brightness	Яркость
+	Browse all templates	Все шаблоны
+	Build tileable materials, preview them in 2D and 3D, and export maps for your engine.	Создавайте бесшовные материалы, просматривайте их в 2D и 3D и экспортируйте карты для своего движка.
+	Builds a color image from any channels of two inputs.	Собирает цветное изображение из любых каналов двух входов.
+	Built-in stroke font (MaterialCraft only)	Встроенный штриховой шрифт (только MaterialCraft)
+	CATEGORY	КАТЕГОРИЯ
+	CPU ray tracer	Трассировщик лучей на CPU
+	CPU ray tracer (automatic)	Трассировщик лучей на CPU (автоматически)
+	CPU rendering is active. Path tracing, target samples and ground reflections require a compatible GPU. Saved settings are retained.	Идёт рендеринг на CPU. Для трассировки путей, целевого числа сэмплов и отражений на полу нужен совместимый GPU. Сохранённые настройки не меняются.
+	CPU worker limit	Предел рабочих потоков CPU
+	Cache	Кэш
+	Cache maintenance	Обслуживание кэша
+	Camera	Камера
+	Camera Component	Компонент камеры
+	Camera pose	Положение камеры
+	Camera tool	Инструмент «Камера»
+	Camera: drag to orbit, pan and zoom	Камера: перетаскивайте, чтобы вращать по орбите, панорамировать и масштабировать
+	Cancel	Отмена
+	Cancel rendering	Отменить рендеринг
+	Capsule	Капсула
+	Cartesian	Декартовы координаты
+	Cast	Приведение типа
+	Category	Категория
+	Ceil	Округление вверх
+	Center	По центру
+	Changed	Изменено
+	Changing type resets the default and editor options.	Смена типа сбрасывает значение по умолчанию и параметры редактора.
+	Channels	Каналы
+	Channels shown	Показываемые каналы
+	Channels shown: {channel}	Показанные каналы: {channel}
+	Channels shuffle	Перестановка каналов
+	Chebyshev	Чебышёва
+	Check For Updates	Проверка обновлений
+	Check at least one output to export	Отметьте хотя бы один выход для экспорта
+	Check for Updates…	Проверить обновления…
+	Check for updates...	Проверить обновления...
+	Child	Дочерний
+	Child graphs of	Дочерние графы для
+	Choose Export Folder	Выбор папки экспорта
+	Choose Input Image	Выбор входного изображения
+	Choose a folder to export to	Выберите папку для экспорта
+	Choose a package	Выберите пакет
+	Choose a root graph	Выберите корневой граф
+	Choose a visible template or change the filters to continue	Чтобы продолжить, выберите видимый шаблон или измените фильтры
+	Choose an export destination	Выберите место экспорта
+	Choose an output of the expected type and connect it to a value source, such as a constant or variable input	Выберите выход ожидаемого типа и подключите его к источнику значения, например к константе или входной переменной
+	Clamp	Ограничение
+	Clamp intermediate values	Ограничивать промежуточные значения
+	Clean	Очистить
+	Clean Graph(s)	Очистка графов
+	Clear breadcrumb	Очистить строку навигации
+	Clear cache	Очистить кэш
+	Clear material assignments	Очистить назначения материалов
+	Clear recent packages	Очистить недавние пакеты
+	Close	Закрыть
+	Close all	Закрыть все
+	Close editor	Закрыть редактор
+	Close graph tab or package	Закрыть вкладку графа или пакет
+	Close package	Закрыть пакет
+	Close package(s)	Закрыть пакеты
+	Close {title}	Закрыть: {title}
+	Cloth	Ткань
+	Coat	Покрытие
+	Coat color	Цвет покрытия
+	Coat index of refraction	Показатель преломления покрытия
+	Coat normal	Нормаль покрытия
+	Coat normal X	Нормаль покрытия X
+	Coat normal Y	Нормаль покрытия Y
+	Coat normal Z	Нормаль покрытия Z
+	Coat opacity	Непрозрачность покрытия
+	Coat roughness	Шероховатость покрытия
+	Coat specular level	Уровень блика покрытия
+	Coat tangent X	Касательная покрытия X
+	Coat tangent Y	Касательная покрытия Y
+	Color	Цвет
+	Color / luminosity	Цвет / яркость
+	Color Editor	Редактор цвета
+	Color burn	Затемнение основы
+	Color channels	Цветовые каналы
+	Color dodge	Осветление основы
+	Color mode	Цветовой режим
+	Color output	Цветной выход
+	Color preview	Предпросмотр цвета
+	Color sampler	Пипетка цвета
+	Color space	Цветовое пространство
+	Color space for {input}	Цветовое пространство для {input}
+	Color spectrum	Цветовой спектр
+	Comment	Комментарий
+	Comment description	Описание комментария
+	Common	Общие
+	Community	Сообщество
+	Community (Discord)	Сообщество (Discord)
+	Community (Discord)...	Сообщество (Discord)...
+	Comparison	Сравнение
+	Component Usage	Использование компонента
+	Component {number}	Компонент {number}
+	Components	Компоненты
+	Compositing	Композитинг
+	Compositing graph	Граф композитинга
+	Compute Outputs	Вычислить выходы
+	Compute graph	Вычислить граф
+	Compute node thumbnails	Вычислить миниатюры узлов
+	Computed {count} graph(s) in {ms} ms	Вычислено графов: {count} за {ms} мс
+	Computes a typed value with a function graph.	Вычисляет типизированное значение графом функции.
+	Computes every pixel with a function graph ($pos, $size; sample the inputs).	Вычисляет каждый пиксель графом функции ($pos, $size; выборка из входов).
+	Computing {width} × {height} · {done}/{total} nodes · {gpu} GPU operations	Вычисление {width} × {height} · узлы: {done}/{total} · операций GPU: {gpu}
+	Computing...	Вычисление...
+	Concrete	Бетон
+	Condition	Условие
+	Conditions	Условия
+	Cone	Конус
+	Connect an input to see its histogram	Подключите вход, чтобы увидеть его гистограмму
+	Connectable	Подключаемый
+	Connected	Подключено
+	Connected to	Подключено к
+	Connection	Подключение
+	Connection status	Состояние подключения
+	Connections	Связи
+	Consider image in sRGB color space.	Считать, что изображение в цветовом пространстве sRGB.
+	Consider image is alpha premultiplied.	Считать, что в изображении предумноженная альфа.
+	Console	Консоль
+	Constant	Константа
+	Constant value	Постоянное значение
+	Control	Управление
+	Controlled by a function	Управляется функцией
+	Conversion	Преобразование
+	Cook cache limit (MiB, 0 = off)	Предел кэша вычислений (МиБ, 0 = выкл.)
+	Cooker	Вычислитель
+	Copper	Медь
+	Copy	Копировать
+	Copy Image to Clipboard	Копировать изображение в буфер обмена
+	Copy Render to Clipboard	Копировать рендер в буфер обмена
+	Copy color	Копировать цвет
+	Copy info to clipboard	Копировать сведения в буфер обмена
+	Copy node info	Копировать сведения об узле
+	Copy selection	Копировать выделенное
+	Copy {setting} and inheritance to all ({value})	Копировать «{setting}» и наследование во все ({value})
+	Coral	Коралловый
+	Cores reserved for the UI	Ядра, зарезервированные для интерфейса
+	Cosine	Косинус
+	Could not copy the color	Не удалось скопировать цвет
+	Could not show the package file	Не удалось показать файл пакета
+	Couldn't export	Не удалось экспортировать
+	Couldn't export the graph view	Не удалось экспортировать вид графа
+	Couldn't load	Не удалось загрузить
+	Couldn't open	Не удалось открыть
+	Couldn't save	Не удалось сохранить
+	Create	Создать
+	Create 3D Resource From Current Scene...	Создать 3D-ресурс из текущей сцены...
+	Create a graph input you can adjust in a published MCMAT material.	Создайте вход графа, который можно настраивать в опубликованном материале MCMAT.
+	Create choice list	Создать список вариантов
+	Create function from stored value	Создать функцию из сохранённого значения
+	Create graph from selection	Создать граф из выделенного
+	Create graph in	Создать граф в
+	Create nodes by dropping a wire on empty canvas	Создавайте узлы, отпуская провод на пустом холсте
+	Create output size function	Создать функцию выходного размера
+	Create random seed function	Создать функцию случайного зерна
+	Created	Создан
+	Created 3D resource	Созданный 3D-ресурс
+	Crescent	Полумесяц
+	Cube	Куб
+	Cull outside	Отсекать снаружи
+	Current package	Текущий пакет
+	Current setup	Текущая настройка
+	Current value	Текущее значение
+	Current value unavailable	Текущее значение недоступно
+	Curve	Кривая
+	Curve channel	Канал кривой
+	Cut	Вырезать
+	Cut selection	Вырезать выделенное
+	Cyan	Голубой
+	Cylinder	Цилиндр
+	Dark	Тёмная
+	Darkening	Затемнение
+	Declared type	Объявленный тип
+	Default	По умолчанию
+	Default (overridden)	По умолчанию (переопределено)
+	Default 3D view	3D-вид по умолчанию
+	Default color	Цвет по умолчанию
+	Default environment	Окружение по умолчанию
+	Default icon	Значок по умолчанию
+	Default lighting state	Освещение по умолчанию
+	Default value	Значение по умолчанию
+	Definition	Определение
+	Degrees	Градусы
+	Delete	Удалить
+	Delete and relink	Удалить и пересоединить
+	Delete input	Удалить вход
+	Delete link	Удалить связь
+	Delete preset	Удалить набор
+	Delete selected links	Удалить выбранные связи
+	Delete selection	Удалить выделенное
+	Dependencies	Зависимости
+	Depth	Глубина
+	Description	Описание
+	Destination	Назначение
+	Details unavailable ({error})	Сведения недоступны ({error})
+	Diagnostic mode	Режим диагностики
+	Difference	Разница
+	Diffuse roughness	Диффузная шероховатость
+	Directional blur	Направленное размытие
+	Directional warp	Направленное искажение
+	Disable all	Отключить все
+	Disable selection	Отключить выделение
+	Disabled	Отключено
+	Disc	Диск
+	Disconnect a port	Отсоединить порт
+	Disconnected	Не подключено
+	Disk limit (MiB, 0 = off)	Лимит диска (МиБ, 0 = выкл.)
+	Dispersion scale	Масштаб дисперсии
+	Displacement	Смещение
+	Displacement scale	Масштаб смещения
+	Display	Отображение
+	Display Histogram	Показывать гистограмму
+	Display UVs in 2D View	Показывать UV в 2D-виде
+	Display connector name	Показывать имя коннектора
+	Display node badges	Показывать значки узлов
+	Display node format	Показывать формат узла
+	Display timings	Показывать время вычисления
+	Displayed in 2D	Показано в 2D
+	Displayed in 3D	Показано в 3D
+	Displayed in Properties	Показано в свойствах
+	Distance	Расстояние
+	Distance metric	Метрика расстояния
+	Distorts the input along the slopes of a gradient map.	Искажает вход вдоль склонов карты градиента.
+	Distribute horizontally	Распределить по горизонтали
+	Distribute vertically	Распределить по вертикали
+	Divide	Деление
+	Division	Деление
+	Dock at end of row	Закрепить в конце строки
+	Dock at start of row	Закрепить в начале строки
+	Dock {title}	Пристыковать: {title}
+	Documentation	Документация
+	Documentation...	Документация...
+	Documents and history	Документы и история
+	Does not contain	Не содержит
+	Dot	Точка
+	Dot Node	Узел-точка
+	Dot node	Узел-точка
+	Dot product	Скалярное произведение
+	Double-click a node to show it here	Дважды щёлкните узел, чтобы показать его здесь
+	Download	Скачать
+	Downloaded	Скачано
+	Downloads the SBS and resources together in a ZIP.	Скачивает SBS и ресурсы вместе в ZIP-архиве.
+	Drop an HDR environment here or onto the 3D view	Перетащите окружение HDR сюда или на 3D-вид
+	Drop files to open	Перетащите файлы, чтобы открыть
+	Drop onto the 3D view to set its environment.	Перетащите на 3D-вид, чтобы задать его окружение.
+	Drop to apply graph outputs	Отпустите, чтобы применить выходы графа
+	Drop to set the environment	Отпустите, чтобы задать окружение
+	Duplicate	Дублировать
+	Duplicate preset	Дублировать набор
+	Duplicate selection	Дублировать выделенное
+	Duplicate selection without link	Дублировать выделенное без связей
+	Each open package has its own view. Save a separate .mcview file to reuse camera, lighting, renderer and material settings.	У каждого открытого пакета свой вид. Сохраните отдельный файл .mcview, чтобы повторно использовать параметры камеры, освещения, рендерера и материалов.
+	Easings	Плавность
+	Edit	Правка
+	Edit Function As Text	Изменение функции как текста
+	Edit exposed input	Изменить вынесенный вход
+	Edit function	Изменить функцию
+	Edit function as text	Изменить функцию как текст
+	Edit function graph...	Изменить граф функции...
+	Edit graph	Изменить граф
+	Edit item	Изменить элемент
+	Edit matrix values	Изменить значения матрицы
+	Edit node graph	Изменить граф узлов
+	Edit node graph shortcut opens linked graphs	Сочетание «Изменить граф узлов» открывает связанные графы
+	Edit output size function	Изменить функцию выходного размера
+	Edit pinned annotation	Изменить закреплённую аннотацию
+	Edit properties	Изменить свойства
+	Edit random seed function	Изменить функцию случайного зерна
+	Edit settings	Изменить настройки
+	Edit the Renderer properties	Изменить свойства рендерера
+	Editing this value overrides the connection.	Изменение этого значения переопределяет подключение.
+	Editor	Редактор
+	Effects	Эффекты
+	Eligible filters can use the GPU. Other filters run on the CPU.	Подходящие фильтры могут использовать GPU. Остальные фильтры работают на CPU.
+	Else	Иначе
+	Emboss	Тиснение
+	Emission	Излучение
+	Emissive	Самосвечение
+	Empty	Пусто
+	Empty function	Пустая функция
+	Empty package	Пустой пакет
+	Enable SSS	Включить SSS
+	Enable SSS in Renderer settings to preview scattering.	Чтобы увидеть рассеивание, включите SSS в настройках рендерера.
+	Enable all	Включить все
+	Enable backface culling	Включить отсечение задних граней
+	Enable displacement	Включить смещение поверхности
+	Enable ground plane	Включить плоскость пола
+	Enable path tracer	Включить трассировку путей
+	Enable physical size from graph	Включить физический размер из графа
+	Enable reflections	Включить отражения
+	Enable shadows	Включить тени
+	Enabled	Включено
+	Engine suspended: choose Suspend engine in the Tools menu again (Shift+Escape) to resume	Движок приостановлен: снова выберите «Приостановить движок» в меню «Инструменты» (Shift+Escape), чтобы продолжить
+	Enter Material Name	Введите название материала
+	Enter a hex RGB or RGBA color	Введите цвет RGB или RGBA в hex
+	Environment	Окружение
+	Environment image	Изображение окружения
+	Environment shown behind the mesh by default	Окружение, которое по умолчанию показывается позади сетки
+	Equal	Равно
+	Euclidean	Евклидова
+	Evaluation environment	Среда вычисления
+	Exit	Выход
+	Exit Condition	Условие выхода
+	Expected output	Ожидаемый выход
+	Explicit assignment	Явное назначение
+	Explorer	Обозреватель
+	Explorer tools	Инструменты проводника
+	Exponential	Экспонента
+	Export	Экспорт
+	Export Layered PSD	Экспорт многослойного PSD
+	Export Log	Экспорт журнала
+	Export MCMAT...	Экспортировать MCMAT...
+	Export Material	Экспорт материала
+	Export MaterialX	Экспорт MaterialX
+	Export Scene With Layers	Экспорт сцены со слоями
+	Export Tessellated Mesh	Экспорт тесселированной сетки
+	Export as MaterialX...	Экспорт в MaterialX...
+	Export layered PSD...	Экспорт многослойного PSD...
+	Export log...	Экспортировать журнал...
+	Export material...	Экспортировать материал...
+	Export menu	Меню экспорта
+	Export options	Параметры экспорта
+	Export outputs	Экспортировать выходы
+	Export outputs...	Экспортировать выходы...
+	Export scene with layers...	Экспорт сцены со слоями...
+	Export settings saved	Настройки экспорта сохранены
+	Export tabs	Вкладки экспорта
+	Export tessellated mesh...	Экспорт тесселированной сетки...
+	Export the full graph view at 1:1 resolution	Экспортировать весь вид графа в масштабе 1:1
+	Exported color space	Экспортируемое цветовое пространство
+	Exported without shader connections	Экспортировано без подключений шейдера
+	Exported {count} files	Экспортировано файлов: {count}
+	Exported {count} files. {error}	Экспортировано файлов: {count}. {error}
+	Exporting graph view	Экспорт вида графа
+	Exporting graph view...	Экспорт вида графа...
+	Exporting images	Экспорт изображений
+	Exporting material	Экспорт материала
+	Exporting the layered PSD	Экспорт многослойного PSD
+	Exporting...	Экспорт...
+	Expose Parameter	Вынести параметр
+	Expose as graph input	Вынести во входы графа
+	Expose graph in MCMAT	Сделать граф доступным в MCMAT
+	Exposed input	Вынесенный вход
+	Exposure	Экспозиция
+	Extension	Расширение
+	FX-Map graph	Граф FX-Map
+	FX-Map nodes	Узлы FX-Map
+	Fabric	Ткань
+	Faces	Грани
+	Faces: {count}	Граней: {count}
+	Factor	Коэффициент
+	False	Ложь
+	Far Clip Plane	Дальняя плоскость отсечения
+	Favorite	В избранном
+	Favorites	Избранное
+	File	Файл
+	File size	Размер файла
+	Filter	Фильтр
+	Filter by type...	Фильтр по типу...
+	Filtering	Фильтрация
+	Filters	Фильтры
+	Filters/Adjustments	Фильтры/Коррекция
+	Filters/Blending	Фильтры/Смешивание
+	Filters/Blurs	Фильтры/Размытия
+	Filters/Channels	Фильтры/Каналы
+	Filters/Effects	Фильтры/Эффекты
+	Filters/Normal map	Фильтры/Карта нормалей
+	Filters/Tiling	Фильтры/Тайлинг
+	Filters/Transforms	Фильтры/Трансформации
+	Find nodes	Найти узлы
+	Finishing the export before closing	Завершение экспорта перед закрытием
+	First	Первый
+	Fit	Вписать
+	Flatten alpha	Свести альфа-канал
+	Flip normal map Y (DirectX)	Отразить карту нормалей по Y (DirectX)
+	Floating	Плавающая
+	Floor	Округление вниз
+	Focal Length (mm)	Фокусное расстояние (мм)
+	Focus the view on the selection or on the whole scene if the selection is empty	Показать в виде выделение или всю сцену, если ничего не выделено
+	Folder	Папка
+	Folder menu	Меню папки
+	Font reference	Ссылка на шрифт
+	Font size	Размер шрифта
+	Foreground	Передний план
+	Format	Формат
+	Frame	Рамка
+	Frame Color	Цвет рамки
+	Frame all	Показать всё
+	Frame description	Описание рамки
+	Frame graph	Показать граф целиком
+	Frame rectangle	Прямоугольник рамки
+	Frame title	Заголовок рамки
+	Frames per second	Кадров в секунду
+	From file	Из файла
+	From file...	Из файла...
+	Front	Спереди
+	Function	Функция
+	Function Graph	Граф функции
+	Function JSON	JSON функции
+	Function graph	Граф функции
+	Function instance	Экземпляр функции
+	Function nodes	Функциональные узлы
+	Function shortcuts also work in processors and parameter graphs that support the node.	Сочетания для функций работают также в обработчиках и графах параметров, которые поддерживают этот узел.
+	Functions	Функции
+	Functions/Maths	Функции/Математика
+	Fuzz	Ворс
+	Fx-Map	FX-Map
+	FxMap nodes	Узлы FX-Map
+	GPU path tracer	Трассировщик путей на GPU
+	GPU ray tracer	Трассировщик лучей на GPU
+	Gaussian	Гауссов
+	General	Общие
+	Geometry	Геометрия
+	Get Boolean	Получить Boolean
+	Get Float	Получить Float
+	Get Float2	Получить Float2
+	Get Float3	Получить Float3
+	Get Float4	Получить Float4
+	Get Integer	Получить Integer
+	Get Integer2	Получить Integer2
+	Get Integer3	Получить Integer3
+	Get Integer4	Получить Integer4
+	Get String	Получить String
+	Give feedback...	Оставить отзыв...
+	Glossiness	Глянцевитость
+	Gradation	Градация
+	Gradient	Градиент
+	Gradient (Dynamic)	Градиент (динамический)
+	Gradient input	Вход градиента
+	Gradient map	Градиентная карта
+	Graph	Граф
+	Graph appearance	Внешний вид графа
+	Graph base functions	Базовые функции графа
+	Graph base functions have no image inputs. Sampling returns zero.	У базовых функций графа нет входов изображений. Выборка возвращает ноль.
+	Graph context menu	Контекстное меню графа
+	Graph icon	Значок графа
+	Graph icon unavailable. Choose an image in this package.	Значок графа недоступен. Выберите изображение в этом пакете.
+	Graph instance	Экземпляр графа
+	Graph items	Элементы графа
+	Graph menu	Меню графа
+	Graph model · {model}. Choosing a shader overrides it.	Модель графа · {model}. Выбор шейдера переопределяет её.
+	Graph name	Имя графа
+	Graph path	Путь графа
+	Graph tab closed	Вкладка графа закрыта
+	Graph tabs	Вкладки графов
+	Graph tools	Инструменты графа
+	Graph type	Тип графа
+	Graph's size	Размер графа
+	Graph...	Граф...
+	Graphite blue	Графитово-синий
+	Grayscale	Оттенки серого
+	Grayscale conversion	Преобразование в оттенки серого
+	Grayscale input	Вход в оттенках серого
+	Grayscale ramp	Шкала оттенков серого
+	Greater	Больше
+	Greater or equal	Больше или равно
+	Green	Зелёный
+	Green weight	Вес зелёного
+	Grid	Сетка
+	Grid snap size	Шаг привязки к сетке
+	Grid snap size (units)	Шаг привязки к сетке (ед.)
+	Ground	Грунт
+	Ground plane	Плоскость пола
+	Group	Группа
+	Grows white areas of a mask into a distance gradient; with a source, spreads its colors outward.	Расширяет белые области маски в градиент расстояния; с источником распространяет его цвета наружу.
+	H and V tiling	Тайлинг по горизонтали и вертикали
+	HDRI environments	Окружения HDRI
+	HDRI tools	Инструменты HDRI
+	Half bell	Полуколокол
+	Half the size	Вдвое меньше
+	Hard light	Жёсткий свет
+	Height	Высота
+	Height (%)	Высота (%)
+	Height level	Уровень высоты
+	Height scale	Масштаб высоты
+	Height technique	Метод высоты
+	Help	Справка
+	Hemisphere	Полусфера
+	Hex color	Цвет в hex
+	Highlight color	Цвет блика
+	Histogram	Гистограмма
+	Histogram bit depth	Разрядность гистограммы
+	Histogram channel	Канал гистограммы
+	Histogram plot	График гистограммы
+	History	История
+	Hollow box	Полая коробка
+	Home	Главная
+	Home screen...	Главный экран...
+	Horizontal	Горизонтально
+	Horizontal tiling	Горизонтальный тайлинг
+	Hue	Оттенок
+	Hue strip	Полоса тона
+	Identifier	Идентификатор
+	If	Если
+	If...Else	Если...Иначе
+	Ignore alpha	Игнорировать альфа-канал
+	Image Information	Сведения об изображении
+	Image channels · {channels}	Каналы изображения · {channels}
+	Image copied to the clipboard	Изображение скопировано в буфер обмена
+	Image filtering	Фильтрация изображения
+	Image input	Вход изображения
+	Image options	Параметры изображения
+	Import	Импорт
+	Import Bitmap	Импорт растрового изображения
+	Import SVG	Импорт SVG
+	Import SVG...	Импорт SVG...
+	Import bitmap...	Импортировать растр...
+	Import vector graphics...	Импортировать векторную графику...
+	Imported	Импортировано
+	Include in Library scans	Включать в сканирование библиотеки
+	Included parameters	Включённые параметры
+	Index of refraction	Показатель преломления
+	Information	Сведения
+	Inherit random seed	Наследовать случайное зерно
+	Initial Value	Начальное значение
+	Inner box	Внутренняя коробка
+	Input	Вход
+	Input / {factor}	Вход / {factor}
+	Input 1	Вход 1
+	Input 1 alpha	Вход 1, альфа
+	Input 1 blue	Вход 1, синий
+	Input 1 green	Вход 1, зелёный
+	Input 1 red	Вход 1, красный
+	Input 2	Вход 2
+	Input 2 alpha	Вход 2, альфа
+	Input 2 blue	Вход 2, синий
+	Input 2 green	Вход 2, зелёный
+	Input 2 red	Вход 2, красный
+	Input color	Входной цвет
+	Input grayscale	Входные оттенки серого
+	Input image	Входное изображение
+	Input image 0	Входное изображение 0
+	Input level	Входной уровень
+	Input name	Имя входа
+	Input parameters	Входные параметры
+	Input portal	Входной портал
+	Input previews	Предпросмотр входов
+	Input value	Входное значение
+	Input x {factor}	Вход x {factor}
+	Inputs	Входы
+	Insert a dot on a link	Вставить точку на связь
+	Insert reroute dot	Вставить точку перенаправления
+	Inspect source	Открыть источник
+	Inspect source graph	Открыть исходный граф
+	Instance	Экземпляр
+	Instance parameters	Параметры экземпляра
+	Integer	Целое число
+	Integration attributes	Атрибуты интеграции
+	Intensity	Интенсивность
+	Intensity input	Вход интенсивности
+	Interface scale	Масштаб интерфейса
+	Invalid displayed RGBA pixels	Недопустимые отображаемые пиксели RGBA
+	Invalid image input	Недопустимый вход изображения
+	Invert output	Инвертировать выход
+	Invert zoom in views	Инвертировать масштабирование в видах
+	Is defined	Определено
+	Items	Элементы
+	Iterate	Итерация
+	Iterations	Итерации
+	Keep a 2:1 aspect ratio	Сохранять соотношение сторон 2:1
+	Keep the template aspect ratio	Сохранять соотношение сторон шаблона
+	Keep the width and height the same	Сохранять одинаковые ширину и высоту
+	Key	Ключ
+	LMB	ЛКМ
+	Label	Метка
+	Language	Язык
+	Large Icons	Крупные значки
+	Last	Последний
+	Last Component	Последний компонент
+	Last compute	Последний расчёт
+	Layout	Макет
+	Layout reset	Расположение панелей сброшено
+	Learn	Обучение
+	Left	Слева
+	Left tangent X	Левая касательная X
+	Left tangent Y	Левая касательная Y
+	Let AI agents use this window	Разрешить ИИ-агентам использовать это окно
+	Level in high	Верхний входной уровень
+	Level in low	Нижний входной уровень
+	Level in mid	Средний входной уровень
+	Level out high	Верхний выходной уровень
+	Level out low	Нижний выходной уровень
+	Levels	Уровни
+	Levels view	Вид уровней
+	Library	Библиотека
+	Library categories	Категории библиотеки
+	Library category	Категория библиотеки
+	Library divider	Разделитель библиотеки
+	Library entries	Записи библиотеки
+	Library entry	Запись библиотеки
+	Library folder tools	Инструменты папок библиотеки
+	Library preview cache	Кэш предпросмотров библиотеки
+	Library tools	Инструменты библиотеки
+	Light	Светлая
+	Light angle	Угол света
+	Light helpers	Указатели источников света
+	Light tool	Инструмент «Свет»
+	Light: drag to move Point Light 1 once created	Свет: перетаскивайте, чтобы переместить точечный источник 1 после создания
+	Light: drag to move Point Light 2	Свет: перетаскивайте, чтобы переместить точечный источник 2
+	Lightness	Светлота
+	Lights	Освещение
+	Lights the input with the relief of a height map.	Освещает вход по рельефу карты высот.
+	Limit values to Min and Max	Ограничить значения минимумом и максимумом
+	Limits the shared CPU worker pool after restart. The maximum uses the available thread count.	Ограничивает общий пул рабочих потоков CPU после перезапуска. Максимум соответствует числу доступных потоков.
+	Linear	Линейный
+	Linear interpolation	Линейная интерполяция
+	Link	Связать
+	Link creation mode	Режим создания связей
+	Link width and height	Связать ширину и высоту
+	List Icons	Значки списком
+	Load Background Image	Загрузить фоновое изображение
+	Load Mesh	Загрузить сетку
+	Load State File	Загрузить файл состояния
+	Load State File With Mesh	Загрузить файл состояния вместе с сеткой
+	Load State File With Mesh...	Загрузить файл состояния вместе с сеткой...
+	Load State File...	Загрузить файл состояния...
+	Load mesh...	Загрузить сетку...
+	Load warnings	Предупреждения при загрузке
+	Loaded format version	Версия загруженного формата
+	Lock parent width and height	Связать ширину и высоту родителя
+	Lock point position	Зафиксировать положение точки
+	Logarithm	Логарифм
+	Logarithm base 2	Логарифм по основанию 2
+	Logical	Логические
+	Loop	Цикл
+	Lower	Меньше
+	Lower or equal	Меньше или равно
+	Luminance	Яркость
+	MCF functions	Функции MCF
+	MISSING	ОТСУТСТВУЕТ
+	MMB	СКМ
+	Maintain zoom	Сохранять масштаб
+	Make the image fit in the view	Вписать изображение в вид
+	Manage parameters	Управление параметрами
+	Manhattan	Манхэттенская
+	Manual	Вручную
+	Maps a grayscale input through the colors of a row of a gradient image.	Переводит вход в оттенках серого в цвета строки градиентного изображения.
+	Maps grayscale values to colors along a gradient.	Переводит значения серого в цвета вдоль градиента.
+	Mask generators	Генераторы масок
+	Mask input	Вход маски
+	Mat ball	Шар с материалом
+	Match	Условие
+	Material	Материал
+	Material exported	Материал экспортирован
+	Material filters	Фильтры материалов
+	Material filters/1-click	Фильтры материалов/В один щелчок
+	Material filters/Blending	Фильтры материалов/Смешивание
+	Material filters/Effects	Фильтры материалов/Эффекты
+	Material filters/PBR utilities	Фильтры материалов/Утилиты PBR
+	Material filters/Scan processing	Фильтры материалов/Обработка сканов
+	Material filters/Transforms	Фильтры материалов/Трансформации
+	Material graph	Граф материала
+	Material model	Модель материала
+	Material name	Имя материала
+	MaterialCraft Material (*.mcmat)	Материал MaterialCraft (*.mcmat)
+	MaterialCraft Project (*.mcraft)	Проект MaterialCraft (*.mcraft)
+	MaterialCraft lost its graphics device and will close.	MaterialCraft потерял графическое устройство и будет закрыт.
+	MaterialCraft material	Материал MaterialCraft
+	MaterialCraft tried to save recovery copies in {folder}.	MaterialCraft попытался сохранить копии для восстановления в {folder}.
+	MaterialCraft was started with --control; start it normally to change Let AI agents use this window	MaterialCraft запущен с --control; запустите его обычным способом, чтобы изменить «Разрешить ИИ-агентам использовать это окно»
+	Materials	Материалы
+	Maths	Математика
+	Matte color	Цвет подложки
+	Matte level	Уровень подложки
+	Max	Макс.
+	Max (Lighten)	Максимум (осветление)
+	Maximize panel	Развернуть панель
+	Maximize {title}	Развернуть: {title}
+	Maximum	Максимум
+	Maximum distance	Максимальное расстояние
+	Maximum iterations	Максимум итераций
+	Maximum stored previews	Максимум сохраняемых предпросмотров
+	Medium Icons	Средние значки
+	Medium dark	Средне-тёмная
+	Memory for reusing previous node outputs. Open previews also hold their displayed images.	Память для повторного использования прошлых результатов узлов. Открытые предпросмотры тоже держат показанные изображения.
+	Mesh Info	Сведения о сетке
+	Mesh parts	Части сетки
+	Mesh subset	Подмножество сетки
+	Mesh-based generators	Генераторы на основе сетки
+	Mesh-based generators/Mask generators	Генераторы на основе сетки/Генераторы масок
+	Mesh-based generators/Utilities	Генераторы на основе сетки/Утилиты
+	Mesh-based generators/Weathering	Генераторы на основе сетки/Выветривание
+	Meshes	Сетки
+	Metadata key	Ключ метаданных
+	Metadata resource	Ресурс метаданных
+	Metadata type	Тип метаданных
+	Metadata value	Значение метаданных
+	Metal	Металл
+	Metallic	Металличность
+	Metallic Roughness	Металличность и шероховатость
+	Metallic Roughness - Coated	Metallic Roughness - с покрытием
+	Metallic Roughness - SSS	Металличность и шероховатость, SSS
+	Metalness	Металличность
+	Meters per scene unit	Метров на единицу сцены
+	Min	Мин.
+	Min (Darken)	Минимум (затемнение)
+	Min must not exceed Max.	Минимум не должен превышать максимум.
+	Minimum	Минимум
+	Mipmap level	Уровень мип-карты
+	Mipmap mode	Режим мип-карт
+	Mirror horizontally	Отразить по горизонтали
+	Mirror vertically	Отразить по вертикали
+	Missing function operation	Отсутствует операция функции
+	Missing node: {name}	Отсутствует узел: {name}
+	Missing resource	Отсутствующий ресурс
+	Mix of the Source Image and the Background Image	Смесь исходного и фонового изображений
+	Mixed values	Разные значения
+	Modulo	Остаток от деления
+	More Library Tools	Другие инструменты библиотеки
+	More alignment tools	Другие инструменты выравнивания
+	More library tools	Другие инструменты библиотеки
+	More meshes	Другие сетки
+	More nodes	Другие узлы
+	Mouse	Мышь
+	Move 2D view display bar	Переместить панель отображения 2D-вида
+	Move 3D view display bar	Переместить панель отображения 3D-вида
+	Move 3D view tools	Переместить инструменты 3D-вида
+	Move Parent Size toolbar	Переместить панель «Размер родителя»
+	Move Stack and alignment toolbar	Переместить панель стопки и выравнивания
+	Move a link from an input	Переместить связь от входа
+	Move earlier	Переместить выше
+	Move just the frame	Переместить только рамку
+	Move later	Переместить ниже
+	Move preset earlier	Переместить набор выше
+	Move preset later	Переместить набор ниже
+	Move quick nodes	Переместить быстрые узлы
+	Move the active light closer or farther	Приблизить или отдалить активный источник света
+	Move the pointer over the image to read its pixels	Наведите указатель на изображение, чтобы увидеть значения его пикселей
+	Move without snapping	Переместить без привязки
+	Multi-switch	Мультипереключатель
+	Multiplication	Умножение
+	Multiply	Умножение
+	NODES	УЗЛЫ
+	Name	Имя
+	Navigation Pin	Навигационная метка
+	Near Clip Plane	Ближняя плоскость отсечения
+	Nearest	Ближайший сосед
+	Negation	Отрицание
+	New	Создать
+	New Graph...	Новый граф...
+	New copies include their own dependencies and stay separate from this graph.	Новые копии включают собственные зависимости и остаются отдельными от этого графа.
+	New empty package	Новый пустой пакет
+	New function graph	Новый граф функции
+	New graph	Новый граф
+	New package	Новый пакет
+	New random seed	Новое случайное зерно
+	Next pin	Следующая метка
+	Night	Ночь
+	No automatic 3D channel	Нет автоматического 3D-канала
+	No current preview	Нет актуального предпросмотра
+	No graph is open	Нет открытого графа
+	No graph with outputs	Нет графа с выходами
+	No image is available yet. The renderer uses a fallback value.	Изображения пока нет. Рендерер использует запасное значение.
+	No matching node	Нет подходящего узла
+	No matching nodes	Подходящих узлов нет
+	No matching shortcuts	Подходящих сочетаний нет
+	No output node defined	Выходной узел не задан
+	No presets yet	Наборов пока нет
+	No recent packages	Нет недавних пакетов
+	No result node selected	Узел результата не выбран
+	No shadows	Без теней
+	No source connected	Источник не подключён
+	No source connected. Sampling returns zero.	Источник не подключён. Выборка возвращает ноль.
+	No tiling	Без тайлинга
+	Node Alignment Tools	Инструменты выравнивания узлов
+	Node Search	Поиск узлов
+	Node alignment tools	Инструменты выравнивания узлов
+	Node colour	Цвет узла
+	Node creation shortcuts	Сочетания клавиш для создания узлов
+	Node details	Сведения об узле
+	Node graph	Граф узлов
+	Node label	Подпись узла
+	Node menu	Меню узла
+	Node toolbar	Панель инструментов узлов
+	Node type	Тип узла
+	Node-based procedural materials, built in pure Rust.	Узловые процедурные материалы, написанные на чистом Rust.
+	Noises	Шумы
+	None	Нет
+	Normal	Нормаль
+	Normal X	Нормаль X
+	Normal Y	Нормаль Y
+	Normal Z	Нормаль Z
+	Normal format code	Код формата нормалей
+	Normal map	Карта нормалей
+	Not	НЕ
+	Not Equal	Не равно
+	Not applied: the active graph or package changed while the file dialog was open	Не применено: активный граф или пакет изменился, пока было открыто окно выбора файла
+	Not equal	Не равно
+	Not in MaterialCraft yet	Пока нет в MaterialCraft
+	Not saved yet	Ещё не сохранено
+	Not saved:	Не сохранено:
+	Nothing in this category yet	В этой категории пока ничего нет
+	Nothing matches	Ничего не найдено
+	OFF: Keep the image size on screen	ВЫКЛ: сохранять размер изображения на экране
+	ON: Maintain pixel size	ВКЛ: сохранять размер пикселя
+	Off: agents can't use this window.	Выключено: агенты не могут использовать это окно.
+	Offer in New while this package is open	Предлагать в меню «Создать», пока этот пакет открыт
+	Offset	Смещение
+	Offset gradation	Смещённая градация
+	Offsets the input along a direction, by an intensity map.	Смещает вход в заданном направлении по карте интенсивности.
+	Once	Один раз
+	Only the first 64 mesh groups can be assigned	Назначить можно только первые 64 группы сетки
+	Opacity	Непрозрачность
+	Open	Открыть
+	Open Package	Открыть пакет
+	Open Package...	Открыть пакет...
+	Open a function graph or a processor's function to add this	Откройте граф функции или функцию обработчика, чтобы добавить это
+	Open a graph	Открыть граф
+	Open a graph to add this	Откройте граф, чтобы добавить это
+	Open an FX-Map to add this	Откройте FX-Map, чтобы добавить это
+	Open dependencies	Открыть зависимости
+	Open graph	Открыть граф
+	Open in new tab	Открыть в новой вкладке
+	Open node search	Открыть поиск узлов
+	Open node search (Tab)	Открыть поиск узлов (Tab)
+	Open recent package	Открыть недавний пакет
+	Open reference	Открыть образец
+	Open the recovered .mcraft files in the subfolders of {folder}	Откройте восстановленные файлы .mcraft в подпапках {folder}
+	Open...	Открыть...
+	Opened	Открыто
+	Opened with one warning. See the Console.	Открыто с одним предупреждением. См. консоль.
+	Opened with {count} warnings. See the Console.	Открыто с предупреждениями: {count}. См. консоль.
+	Operator	Оператор
+	Operators	Операторы
+	Option label	Подпись варианта
+	Or	ИЛИ
+	Orbit the camera	Вращать камеру по орбите
+	Orbit the first light	Вращать первый источник света по орбите
+	Orientation	Ориентация
+	Orthographic	Ортографическая
+	Other light	Другой источник света
+	Output	Выход
+	Output Size	Выходной размер
+	Output format	Формат выхода
+	Output height	Выходная высота
+	Output level	Выходной уровень
+	Output name	Имя выхода
+	Output node	Выходной узел
+	Output node has no connected value source	К выходному узлу не подключён источник значения
+	Output previews	Предпросмотр выходов
+	Output size	Размер выхода
+	Output width	Выходная ширина
+	Output “{name}” is not connected	Выход «{name}» не подключён
+	Output's format	Формат выхода
+	Outputs	Выходы
+	Overcast	Пасмурно
+	Overlay	Перекрытие
+	Override Render Resolution	Переопределить разрешение рендера
+	PBR materials	PBR-материалы
+	PBR utilities	Утилиты PBR
+	PSD Exporter	Экспорт в PSD
+	Package	Пакет
+	Package menu	Меню пакета
+	Package root	Корень пакета
+	Package version	Версия пакета
+	Pan	Панорамирование
+	Paper	Бумага
+	Paraboloid	Параболоид
+	Parallax Occlusion	Параллакс-окклюзия
+	Parameter actions	Действия с параметром
+	Parameters	Параметры
+	Parent / {factor}	Родитель / {factor}
+	Parent Size	Размер родителя
+	Parent folder	Родительская папка
+	Parent graph	Родительский граф
+	Parent height	Высота родителя
+	Parent size	Размер родителя
+	Parent size:	Размер родителя:
+	Parent toolbar	Панель инструментов родителя
+	Parent width	Ширина родителя
+	Parent x {factor}	Родитель x {factor}
+	Parity	Чётность
+	Parts	Части
+	Paste	Вставить
+	Paste color	Вставить цвет
+	Paste without link	Вставить без связи
+	Path tools	Инструменты контуров
+	Pattern	Узор
+	Pattern offset	Смещение узора
+	Pattern rotation	Поворот узора
+	Pattern size	Размер узора
+	Pattern variation	Вариативность узора
+	Patterns	Узоры
+	Pavement	Мостовая
+	Per pixel function	Функция по пикселям
+	Perspective	Перспектива
+	Phong tessellation	Тесселяция Фонга
+	Phong tessellation factor	Коэффициент тесселяции Фонга
+	Physical size (cm)	Физический размер (см)
+	Pi	Пи
+	Pick an image file (a mesh map baked in TextureCraft)	Выберите файл изображения (карта сетки, запечённая в TextureCraft)
+	Pick color from screen	Взять цвет с экрана
+	Pin	Метка
+	Pin {title}	Закрепить: {title}
+	Pinch	Щипок
+	Pink	Розовый
+	Pitch (degrees)	Тангаж (градусы)
+	Pixel height	Высота пикселя
+	Pixel processor	Обработчик пикселей
+	Pixel size	Размер пикселя
+	Pixel width	Ширина пикселя
+	Pixels	Пиксели
+	Places patterns using Quadrant, Switch and Iterate nodes.	Размещает узоры с помощью узлов «Квадрант», «Переключатель» и «Итерация».
+	Plane	Плоскость
+	Plane (hi-res)	Плоскость (высокое разрешение)
+	Plot the square root of the counts, so small counts stay visible	Строить график по квадратному корню от количества, чтобы малые значения оставались видимыми
+	Point Light 1	Точечный свет 1
+	Point Light 2	Точечный свет 2
+	Point lights on ground	Точечные источники на полу
+	Position	Положение
+	Position X	Положение X
+	Position Y	Положение Y
+	Pow	Степень
+	Preferences...	Настройки...
+	Premultiplied	С предумножением
+	Premultiplied image	Изображение с предумножением
+	Preset name	Название набора
+	Presets	Наборы
+	Press a button…	Нажмите кнопку…
+	Press a mouse button with up to two keys. Backspace clears one shortcut and Esc cancels.	Нажмите кнопку мыши, удерживая до двух клавиш. Backspace удаляет одно сочетание, Esc отменяет.
+	Preview	Предпросмотр
+	Preview UV coordinates	UV-координаты предпросмотра
+	Preview a node in 2D	Просмотреть узел в 2D
+	Previews rebuild as they come into view.	Предпросмотры перестраиваются, когда попадают в область видимости.
+	Previous pin	Предыдущая метка
+	Primary image input	Основной вход изображения
+	Primitives	Примитивы
+	Procedural material design	Процедурное создание материалов
+	Project	Проект
+	Project:	Проект:
+	Projection	Проекция
+	Projects	Проекты
+	Properties	Свойства
+	Pyramid	Пирамида
+	Quadrant	Квадрант
+	Quick nodes	Быстрые узлы
+	RGBA weights	Веса RGBA
+	RMB	ПКМ
+	Radius	Радиус
+	Radius and anisotropy approximate light passing through the surface.	Радиус и анизотропия приближённо описывают прохождение света сквозь поверхность.
+	Radius scale	Масштаб радиуса
+	Radius scale blue	Масштаб радиуса: синий
+	Radius scale green	Масштаб радиуса: зелёный
+	Radius scale red	Масштаб радиуса: красный
+	Raise the mesh by the height output	Приподнять сетку по выходу высоты
+	Random	Случайно
+	Random seed	Случайное зерно
+	Range	Диапазон
+	Raw	Без обработки
+	Raw surface	Необработанная поверхность
+	Ray traced	Трассировка лучей
+	Read-only. Use Save as to save a copy.	Только чтение. Используйте «Сохранить как», чтобы сохранить копию.
+	Reading resource details	Чтение сведений о ресурсе
+	Reading the image	Чтение изображения
+	Reading the pixel	Чтение пикселя
+	Rebuild node thumbnails	Перестроить миниатюры узлов
+	Rebuild thumbnails	Перестроить миниатюры
+	Recent packages	Недавние пакеты
+	Recent packages list contains	Список недавних пакетов содержит
+	Recovery failed for {count} modified package(s).	Не удалось восстановить изменённые пакеты: {count}.
+	Red	Красный
+	Red shift takes effect when subsurface scattering is enabled.	Красный сдвиг действует, когда включено подповерхностное рассеивание.
+	Red weight	Вес красного
+	Redo	Вернуть
+	Reexport outputs	Повторно экспортировать выходы
+	Reference	Справка
+	Reflections opacity	Непрозрачность отражений
+	Reflections roughness	Шероховатость отражений
+	Relative to input	Относительно входа
+	Relative to parent	Относительно родителя
+	Release notes...	Примечания к выпуску...
+	Reload	Перезагрузить
+	Reload library	Перезагрузить библиотеку
+	Reload package	Перезагрузить пакет
+	Reload resources	Перезагрузить ресурсы
+	Remaps the input range, midtones and output range.	Перераспределяет входной диапазон, средние тона и выходной диапазон.
+	Remaps values through a tone curve.	Перераспределяет значения по тоновой кривой.
+	Remove	Удалить
+	Remove From Favorites	Удалить из избранного
+	Remove a graph or folder	Удалить граф или папку
+	Remove all layers	Удалить все слои
+	Remove all node shortcuts for this graph type	Удалить все сочетания узлов для этого типа графа
+	Remove channel override	Удалить переопределение канала
+	Remove function	Удалить функцию
+	Remove function and restore the stored value	Удалить функцию и восстановить сохранённое значение
+	Remove input	Удалить вход
+	Remove material	Удалить материал
+	Remove metadata	Удалить метаданные
+	Remove option	Удалить вариант
+	Remove output size function	Удалить функцию выходного размера
+	Remove random seed function	Удалить функцию случайного зерна
+	Remove rule	Удалить правило
+	Remove selection	Удалить выделенное
+	Remove shortcut {number} for {label}	Удалить сочетание {number} для {label}
+	Remove the color sampler	Убрать цветовой эталон
+	Remove unused nodes	Удалить неиспользуемые узлы
+	Remove unused nodes for this graph and parameter functions	Удалить неиспользуемые узлы этого графа и функций параметров
+	Remove unused nodes for this graph only	Удалить неиспользуемые узлы только этого графа
+	Remove usage	Удалить вариант использования
+	Remove {port}	Удалить {port}
+	Rename	Переименовать
+	Rename a graph or folder	Переименовать граф или папку
+	Rename preset	Переименовать набор
+	Render Time	Время рендеринга
+	Render copied to the clipboard	Рендер скопирован в буфер обмена
+	Render height	Высота рендера
+	Render mode	Режим рендеринга
+	Render progress	Ход рендеринга
+	Render region	Область рендера
+	Render resolution	Разрешение рендера
+	Render resolution scale	Масштаб разрешения рендера
+	Render width	Ширина рендера
+	Rendered frame	Готовый кадр
+	Renderer	Рендерер
+	Rendering Parent Size {width} × {height}	Рендеринг в размере родителя {width} × {height}
+	Rendering canceled	Рендеринг отменён
+	Rendering suspended	Рендеринг приостановлен
+	Rendering · resized from {width} × {height}	Рендеринг · размер изменён с {width} × {height}
+	Rendering · {width} × {height} draft	Рендеринг · черновик {width} × {height}
+	Renders an SVG resource from the package.	Отрисовывает SVG-ресурс из пакета.
+	Replace Resource	Заменить ресурс
+	Report a bug	Сообщить об ошибке
+	Report a bug...	Сообщить об ошибке...
+	Report a problem	Сообщить о проблеме
+	Requires GPU viewport rendering	Требуется рендеринг вида на GPU
+	Reset	Сбросить
+	Reset Common Parameters	Сбросить общие параметры
+	Reset Environment	Сбросить окружение
+	Reset Lights	Сбросить освещение
+	Reset Material	Сбросить материал
+	Reset Position	Сбросить положение
+	Reset Scene	Сбросить сцену
+	Reset Selected	Сбросить выбранное
+	Reset all	Сбросить всё
+	Reset all overrides	Сбросить все переопределения
+	Reset and view in 3D view	Сбросить и показать в 3D-виде
+	Reset and view outputs in 3D view	Сбросить и показать выходы в 3D-виде
+	Reset graph zoom	Сбросить масштаб графа
+	Reset layout	Сбросить макет
+	Reset override	Сбросить переопределение
+	Reset parameters	Сбросить параметры
+	Reset scene	Сбросить сцену
+	Reset shortcut for {label}	Сбросить сочетание для {label}
+	Reset the zoom by setting a 1:1 ratio between the image and the view.	Сбросить масштаб: соотношение изображения и вида 1:1.
+	Reset to default	Сбросить по умолчанию
+	Reset to default value	Сбросить к значению по умолчанию
+	Reset zoom to 1	Сбросить масштаб на 1
+	Resetting the default material also clears shared graph assignments.	Сброс материала по умолчанию также очищает общие назначения графа.
+	Resolution	Разрешение
+	Resolution overlay	Подпись разрешения
+	Resource	Ресурс
+	Resource URL	URL ресурса
+	Resource menu	Меню ресурса
+	Resources	Ресурсы
+	Restore {title}	Восстановить: {title}
+	Result type	Тип результата
+	Return to parent graph	Вернуться к родительскому графу
+	Revert	Восстановить
+	Ridged bell	Колокол с гребнем
+	Right	Справа
+	Right branch	Правая ветвь
+	Right tangent X	Правая касательная X
+	Right tangent Y	Правая касательная Y
+	Right-click a node parameter > Expose as graph input	Щёлкните параметр узла правой кнопкой > «Вынести как вход графа»
+	Root	Корень
+	Root graph	Корневой граф
+	Rotate 180°	Повернуть на 180°
+	Rotate 90° clockwise	Повернуть на 90° по часовой
+	Rotate 90° counter-clockwise	Повернуть на 90° против часовой
+	Rotation	Поворот
+	Rotation Angle	Угол поворота
+	Roughness	Шероховатость
+	Rounded cube	Скруглённый куб
+	Rounded cylinder	Скруглённый цилиндр
+	SBS Package Download (*.zip)	Загрузка пакета SBS (*.zip)
+	SBS XML Package (*.sbs)	Пакет SBS XML (*.sbs)
+	SHORTCUT	СОЧЕТАНИЕ
+	SVG resource	Ресурс SVG
+	Sample color	Выборка цвета
+	Sample count	Количество сэмплов
+	Sample gray	Выборка серого
+	Samplers	Сэмплеры
+	Samples	Сэмплы
+	Samples per pixel	Сэмплов на пиксель
+	Saturation	Насыщенность
+	Saturation and brightness	Насыщенность и яркость
+	Save	Сохранить
+	Save A Copy	Сохранить копию
+	Save Current State	Сохранить текущее состояние
+	Save Current State As Default	Сохранить текущее состояние как по умолчанию
+	Save Current State As Default, in the 3D view's Scene menu, saves the whole view here	Команда «Сохранить текущее состояние как по умолчанию» в меню «Сцена» 3D-вида сохраняет здесь весь вид
+	Save Current State...	Сохранить текущее состояние...
+	Save Image	Сохранить изображение
+	Save Image...	Сохранить изображение...
+	Save Render	Сохранить рендер
+	Save Render...	Сохранить рендер...
+	Save a copy as...	Сохранить копию как...
+	Save all	Сохранить всё
+	Save as...	Сохранить как...
+	Save changes to all {count} modified packages before quitting?\n“Don't Save” discards changes in all of them.	Сохранить изменения во всех изменённых пакетах ({count}) перед выходом?\nКнопка «Не сохранять» отбрасывает изменения во всех этих пакетах.
+	Save format version	Версия формата сохранения
+	Save package	Сохранить пакет
+	Save preset	Сохранить набор
+	Save selected element	Сохранить выбранный элемент
+	Save settings	Сохранить настройки
+	Save the package before reloading it	Сохраните пакет перед перезагрузкой
+	Saved	Сохранено
+	Saved as the default 3D view	Сохранено как 3D-вид по умолчанию
+	Saving a render needs the desktop app; copy it to the clipboard instead	Для сохранения рендера нужно настольное приложение; скопируйте его в буфер обмена
+	Scalar	Скаляр
+	Scalar multiplication	Умножение на скаляр
+	Scan processing	Обработка сканов
+	Scattering	Рассеяние
+	Scattering and transmission	Рассеяние и пропускание света
+	Scattering color	Цвет рассеяния
+	Scattering distance	Расстояние рассеяния
+	Scattering distance scale	Масштаб расстояния рассеяния
+	Scene	Сцена
+	Scene browser	Обозреватель сцены
+	Scene statistics	Статистика сцены
+	Scene stats	Статистика сцены
+	Screen	Экран
+	Search	Поиск
+	Search FX-Map nodes	Поиск узлов FX-Map
+	Search actions or categories	Поиск по действиям или категориям
+	Search by shortcut	Поиск по сочетанию клавиш
+	Search for a node name, variable or UID. Press Enter to find the next match.	Поиск по имени узла, переменной или UID. Нажмите Enter, чтобы найти следующее совпадение.
+	Search functions	Поиск функций
+	Search in fuzzy mode	Нечёткий поиск
+	Search in recursive mode	Рекурсивный поиск
+	Search in the graph	Поиск по графу
+	Search in the graph a node name, a variable or a UID	Найти в графе имя узла, переменную или UID
+	Search nodes or categories	Поиск по узлам или категориям
+	Search nodes...	Поиск узлов...
+	Search options	Параметры поиска
+	Search results	Результаты поиска
+	Search the library	Поиск по библиотеке
+	Segment midpoint	Середина сегмента
+	Select a node	Выберите узел
+	Select a node to edit its parameters	Выберите узел, чтобы изменить его параметры
+	Select a node with an image output in the graph	Выберите в графе узел с выходом изображения
+	Select all	Выделить всё
+	Select an entry and click the star to add it to Favorites	Выберите запись и нажмите на звёздочку, чтобы добавить её в избранное
+	Select downstream nodes	Выделить нижестоящие узлы
+	Select mesh	Выбрать сетку
+	Select output	Выбрать выход
+	Select upstream nodes	Выделить вышестоящие узлы
+	Select: click the mesh (Shift+click with any tool)	Выделение: щёлкните сетку (Shift+щелчок с любым инструментом)
+	Selected max	Максимум выбранного
+	Selected node	Выбранный узел
+	Selected nodes	Выбранные узлы
+	Selected pixels	Выбранные пиксели
+	Selected range	Выбранный диапазон
+	Selection tool	Инструмент «Выделение»
+	Send to TextureCraft	Отправить в TextureCraft
+	Sent to TextureCraft: find it on the shelf under My smart materials	Отправлено в TextureCraft: ищите на полке «Мои умные материалы»
+	Sequence	Последовательность
+	Set	Установить
+	Set a node as the root	Назначить узел корневым
+	Set as output	Назначить выходом
+	Set as output node	Назначить выходным узлом
+	Set as root	Назначить корневым
+	Set the color space on the bitmap node or the input preview.	Задайте цветовое пространство в узле растрового изображения или в предпросмотре входа.
+	Shader	Шейдер
+	Shader, values and channel switches apply to this material.	Шейдер, значения и переключатели каналов применяются к этому материалу.
+	Shadow color	Цвет тени
+	Shadow intensity	Интенсивность теней
+	Shadow mode	Режим теней
+	Shadow opacity	Непрозрачность теней
+	Shadow sample count	Число сэмплов тени
+	Sharpen	Резкость
+	Sharpens local contrast with a four-neighbor Laplacian.	Повышает локальный контраст лапласианом по четырём соседям.
+	Sheen and thin film	Ворсистый блеск и тонкая плёнка
+	Sheen color	Цвет ворсистого блеска
+	Sheen opacity	Непрозрачность ворсистого блеска
+	Sheen roughness	Шероховатость ворсистого блеска
+	Shortcut categories	Категории сочетаний
+	Shortcut for {label}	Сочетание для {label}
+	Shortcut {number} for {label}	Сочетание {number} для {label}
+	Shortcuts	Сочетания клавиш
+	Shortcuts are unavailable	Сочетания клавиш недоступны
+	Show Checkerboard	Показывать шахматный фон
+	Show at startup	Показывать при запуске
+	Show environment as background	Показывать окружение как фон
+	Show function properties	Показать свойства функции
+	Show graph properties	Показать свойства графа
+	Show in folder...	Показать в папке...
+	Show node properties	Показать свойства узла
+	Show nodes for other graph types	Показывать узлы для других типов графов
+	Show nodes not in MaterialCraft yet	Показывать узлы, которых ещё нет в MaterialCraft
+	Show render time	Показывать время рендеринга
+	Show sample count	Показывать число сэмплов
+	Show the library as a list	Показывать библиотеку списком
+	Show the parent size	Показать размер родителя
+	Show the positions of created point lights	Показывать положения созданных точечных источников света
+	Show vertex tangent space	Показывать касательное пространство вершин
+	Showing	Показано
+	Shown in the 2D and 3D views	Показано в 2D- и 3D-видах
+	Shown in the 2D view	Показано в 2D-виде
+	Shown in the 3D view	Показано в 3D-виде
+	Shown on the mesh	Показано на сетке
+	Sine	Синус
+	Size	Размер
+	Small Icons	Мелкие значки
+	Smooth	Плавно
+	Snap selected nodes to grid	Привязать выбранные узлы к сетке
+	Snap to grid	Привязка к сетке
+	Snap to the grid	Привязать к сетке
+	Soft light	Мягкий свет
+	Source Image	Исходное изображение
+	Source alpha	Альфа источника
+	Source graph unavailable	Исходный граф недоступен
+	Source input	Вход источника
+	Source node unavailable	Исходный узел недоступен
+	Source normals	Исходные нормали
+	Specific parameters	Особые параметры
+	Specular	Блик
+	Specular Glossiness	Блик и глянец
+	Specular edge color	Цвет блика на краях
+	Specular level	Уровень блика
+	Sphere	Сфера
+	Sphere 2 tiles	Сфера, 2 тайла
+	Spline & Path tools	Инструменты сплайнов и контуров
+	Spline & Path tools/Path tools	Инструменты сплайнов и контуров/Инструменты контуров
+	Spline & Path tools/Spline tools	Инструменты сплайнов и контуров/Инструменты сплайнов
+	Spline tools	Инструменты сплайнов
+	Sqrt	Кв. корень
+	Square	Квадрат
+	Square root	Квадратный корень
+	Stack	Стопка
+	Start export	Начать экспорт
+	Start from a template	Начать с шаблона
+	Starts with	Начинается с
+	Status bar	Строка состояния
+	Step	Ступень
+	Step must be greater than zero.	Шаг должен быть больше нуля.
+	Stone	Камень
+	Stop color	Цвет опорной точки
+	Stop editing pinned annotation	Закончить изменение закреплённой аннотации
+	Stored only. Mesh subdivision supports height displacement without Phong smoothing.	Только сохраняется. Подразделение сетки поддерживает смещение по высоте без сглаживания по Фонгу.
+	Stored value	Сохранённое значение
+	Stored value. Open this graph to evaluate the driver.	Сохранённое значение. Откройте этот граф, чтобы вычислить управляющую функцию.
+	Straight	Без предумножения
+	Stretch	Растяжение
+	Studio	Студия
+	Studio Backdrop	Студийный фон
+	Subsurface	Подповерхностное рассеивание
+	Subsurface scattering is off. Enable SSS in Renderer settings and Scatter on this material.	Подповерхностное рассеивание выключено. Включите SSS в настройках рендерера и «Scatter» у этого материала.
+	Subtract	Вычитание
+	Subtract from a box selection	Вычесть из выделения рамкой
+	Subtraction	Вычитание
+	Sunset	Закат
+	Suspend engine	Приостановить движок
+	Swap links	Поменять связи местами
+	Switch	Переключатель
+	Swizzle Float1	Перестановка компонентов Float1
+	Swizzle Float2	Перестановка компонентов Float2
+	Swizzle Float3	Перестановка компонентов Float3
+	Swizzle Float4	Перестановка компонентов Float4
+	Swizzle Integer1	Перестановка компонентов Integer1
+	Swizzle Integer2	Перестановка компонентов Integer2
+	Swizzle Integer3	Перестановка компонентов Integer3
+	Swizzle Integer4	Перестановка компонентов Integer4
+	Tab key shows the node search	Клавиша Tab открывает поиск узлов
+	Tag	Тег
+	Tags	Теги
+	Tangent	Тангенс
+	Tangent X	Касательная X
+	Tangent Y	Касательная Y
+	Target X	Цель X
+	Target Y	Цель Y
+	Target Z	Цель Z
+	Target samples per pixel	Целевое число сэмплов на пиксель
+	Technical requirements...	Технические требования...
+	Template	Шаблон
+	Template Data	Данные шаблона
+	Template category	Категория шаблона
+	Template description	Описание шаблона
+	Templates	Шаблоны
+	Tessellation + Displacement	Тесселяция + смещение
+	Tessellation factor	Коэффициент тесселяции
+	Text	Текст
+	Texture depth	Разрядность текстур
+	Texture generators	Генераторы текстур
+	Texture generators/Noises	Генераторы текстур/Шумы
+	Texture generators/Patterns	Генераторы текстур/Узоры
+	Textures	Текстуры
+	The 3D mesh export could not start. Please try again.	Не удалось начать экспорт 3D-сетки. Повторите попытку.
+	The 3D mesh export stopped. Please try again.	Экспорт 3D-сетки прерван. Повторите попытку.
+	The 3D view could not be read from the GPU. Please try again.	Не удалось прочитать 3D-вид из GPU. Повторите попытку.
+	The 3D view could not read a material image from the GPU	3D-виду не удалось прочитать изображение материала из GPU
+	The 3D view has not drawn a mesh yet	3D-вид ещё не отрисовал сетку
+	The 3D view is pinned. Unpin it to change the assignment.	3D-вид закреплён. Открепите его, чтобы изменить назначение.
+	The AI agent settings were not saved	Настройки ИИ-агентов не сохранены
+	The background image could not be shown	Не удалось показать фоновое изображение
+	The built-in default is in use	Используется встроенное значение по умолчанию
+	The camera currently overrides the renderer resolution.	Сейчас камера переопределяет разрешение рендерера.
+	The camera resolution takes priority over the renderer while the override is enabled.	Пока переопределение включено, разрешение камеры имеет приоритет над рендерером.
+	The clipboard contains no hex color	В буфере обмена нет цвета в hex
+	The copies are numbered files in	Копии сохраняются нумерованными файлами в
+	The default 3D material currently overrides the graph model.	Сейчас 3D-материал по умолчанию переопределяет модель графа.
+	The displayed 3D mesh could not be read from the GPU	Не удалось прочитать показанную 3D-сетку из GPU
+	The export package changed. Reopen the Export window	Пакет экспорта изменился. Откройте окно экспорта заново
+	The export stopped unexpectedly	Экспорт неожиданно прервался
+	The file dialog could not be shown	Не удалось показать диалог выбора файла
+	The first matching 3D usage takes precedence	Приоритет имеет первый подходящий вариант использования в 3D
+	The full-resolution image is not ready yet	Изображение в полном разрешении ещё не готово
+	The graph uses {model}. The preview uses {shader} to show its connected layers.	Граф использует {model}. Для показа подключённых слоёв в предпросмотре используется {shader}.
+	The graph view export stopped: another graph was opened	Экспорт вида графа прерван: открыт другой граф
+	The graph view export stopped: the canvas moved or changed size	Экспорт вида графа прерван: холст переместился или изменил размер
+	The graph view export stopped: the graph changed while it was captured	Экспорт вида графа прерван: граф изменился во время захвата
+	The graph view export stopped: the graph view changed size	Экспорт вида графа прерван: вид графа изменил размер
+	The graph view export stopped: the material graph canvas is no longer visible	Экспорт вида графа прерван: холст графа материала больше не виден
+	The graph view is too large to export at 1:1	Вид графа слишком велик для экспорта в масштабе 1:1
+	The image could not be copied	Не удалось скопировать изображение
+	The image could not be read from the GPU	Не удалось прочитать изображение из GPU
+	The input could not be added.	Не удалось добавить вход.
+	The input histogram is unavailable	Гистограмма входа недоступна
+	The instanced graph is missing	Вложенный граф отсутствует
+	The interface could not start completely: {error}	Интерфейс не удалось запустить полностью: {error}
+	The log could not be saved	Не удалось сохранить журнал
+	The material could not be added.	Не удалось добавить материал.
+	The mesh has no parts	В сетке нет частей
+	The open graph has no view to export	В открытом графе нет вида для экспорта
+	The open package changed before the 3D resource could be created	Открытый пакет изменился до того, как удалось создать 3D-ресурс
+	The owning graph is no longer available	Граф-владелец больше недоступен
+	The pixel under the color sampler	Пиксель под цветовым эталоном
+	The pixel under the pointer	Пиксель под указателем
+	The preview generates UV coordinates when needed.	При необходимости UV-координаты создаются для предпросмотра.
+	The previous 3D mesh export is still in progress	Предыдущий экспорт 3D-сетки ещё выполняется
+	The previous render export is still in progress	Предыдущий экспорт рендера ещё выполняется
+	The render could not be copied: {reason}	Не удалось скопировать рендер: {reason}
+	The render export could not start. Please try again.	Не удалось начать экспорт рендера. Повторите попытку.
+	The render export stopped. Please try again.	Экспорт рендера прерван. Повторите попытку.
+	The selected package is closed. Choose another destination.	Выбранный пакет закрыт. Выберите другое место назначения.
+	The switch and value belong to this material. All materials share graph assignments.	Переключатель и значение относятся к этому материалу. Назначения графа общие для всех материалов.
+	The updated image has not been drawn yet	Обновлённое изображение ещё не отрисовано
+	The view center is outside the range for placing a node	Центр вида вне диапазона, в котором можно разместить узел
+	The visibility condition could not be evaluated. Check the expression and its input names.	Не удалось вычислить условие видимости. Проверьте выражение и имена входов в нём.
+	Theme default	Как в теме
+	These session values affect all open graphs and are excluded from saved projects.	Эти значения сеанса влияют на все открытые графы и не записываются в сохраняемые проекты.
+	These wheel controls are fixed. Edit mouse buttons and trackpad gestures under Mouse.	Эти действия колёсика изменить нельзя. Кнопки мыши и жесты трекпада настраиваются в разделе «Мышь».
+	Thickness	Толщина
+	Thin walled	Тонкостенный
+	Thin-film	Тонкая плёнка
+	This function can't use this node	Эта функция не может использовать этот узел
+	This graph exposes no inputs	У этого графа нет входов
+	This graph has no outputs	У этого графа нет выходов
+	This input is unavailable on the current shader.	Этот вход недоступен в текущем шейдере.
+	This material exceeds the GPU limit of four RGB and six scalar maps. CPU rendering keeps all inputs. Path tracing and ground reflections are unavailable for this frame.	Этот материал превышает предел GPU: четыре карты RGB и шесть скалярных. При рендеринге на CPU сохраняются все входы. Трассировка путей и отражения на полу для этого кадра недоступны.
+	This model uses no image channels.	Эта модель не использует каналы изображения.
+	This shader has no parameters	У этого шейдера нет параметров
+	This shortcut changed while Preferences was open	Это сочетание изменилось, пока были открыты настройки
+	Thorn	Шип
+	Tiled view	Вид с повторением
+	Tiles	Плитка
+	Tiling	Тайлинг
+	Tiling region	Область тайлинга
+	Time (seconds)	Время (секунды)
+	Tiny Icons	Крошечные значки
+	Title	Заголовок
+	Title Visible	Заголовок виден
+	To Float	В Float
+	To Float2	В Float2
+	To Float3	В Float3
+	To Float4	В Float4
+	To Integer	В Integer
+	To Integer2	В Integer2
+	To Integer3	В Integer3
+	To Integer4	В Integer4
+	Toggle a node or extend a box selection	Переключить узел или расширить выделение рамкой
+	Toggle icon label	Показать или скрыть подписи значков
+	Toggle repeated tiling on or off	Включить или выключить повторение плиткой
+	Tools	Инструменты
+	Top	Сверху
+	Top left	Сверху слева
+	Top right	Сверху справа
+	Torus	Тор
+	Transform matrix	Матрица трансформации
+	Transformation	Трансформация
+	Transformation 2D	Трансформация 2D
+	Transforms	Трансформации
+	Transforms the input with an offset and a 2 by 2 matrix.	Преобразует вход смещением и матрицей 2 на 2.
+	Transmission	Пропускание света
+	Transmissive	Пропускающий свет
+	Transparency (alpha)	Прозрачность (альфа)
+	Triangles	Треугольники
+	Troubleshooting...	Устранение неполадок...
+	True	Истина
+	Turn the environment	Вращать окружение
+	Turns	Обороты
+	Tutorials	Обучающие материалы
+	Tutorials...	Обучающие материалы...
+	Twice the size	Вдвое больше
+	Two-finger scroll	Прокрутка двумя пальцами
+	UV Tile	UV-тайл
+	UV scale U	Масштаб UV по U
+	UV scale V	Масштаб UV по V
+	UVs	UV-координаты
+	Unassigned	Не назначено
+	Unavailable	Недоступно
+	Unavailable image {name}	Недоступное изображение {name}
+	Undo	Отменить
+	Undo history (steps)	История отмен (шагов)
+	Undock {title}	Отстыковать: {title}
+	Uniform Color	Однотонный цвет
+	Uniform color	Однотонный цвет
+	Unknown file type	Неизвестный тип файла
+	Unknown model. The 3D view shader is used until you choose a supported model.	Неизвестная модель. Пока вы не выберете поддерживаемую модель, используется шейдер 3D-вида.
+	Unknown option	Неизвестный вариант
+	Unlit	Без освещения
+	Unnamed	Без имени
+	Unpin the 2D view to inspect another image	Открепите 2D-вид, чтобы посмотреть другое изображение
+	Unpin {title}	Открепить: {title}
+	Unresolved	Не определён
+	Unresolved resource	Неразрешённый ресурс
+	Unsaved Changes	Несохранённые изменения
+	Unspecified	Не указано
+	Unsupported parameter type	Неподдерживаемый тип параметра
+	Unsupported preview mask	Неподдерживаемая маска предпросмотра
+	Up to 3 inputs	До 3 клавиш или кнопок
+	Update Available	Доступно обновление
+	Updates are managed by ArtCraft Launcher	Обновлениями управляет ArtCraft Launcher
+	Updating	Обновление
+	Url	URL
+	Usage	Вариант использования
+	Usages	Варианты использования
+	Use + to add an alternative and × to remove it. Select the pencil to edit a shortcut. Esc cancels recording.	Нажмите +, чтобы добавить вариант, и ×, чтобы удалить его. Значок карандаша позволяет изменить сочетание. Esc отменяет запись.
+	Use Save as for:	Используйте «Сохранить как» для:
+	Use connected value	Использовать подключённое значение
+	Use graph material model	Использовать модель материала графа
+	Use graph value	Использовать значение графа
+	Use graph value for {label} in {group}	Использовать значение графа для «{label}» в группе «{group}»
+	Use letters, digits and underscores for the identifier.	Для идентификатора используйте буквы, цифры и подчёркивания.
+	Use source value	Использовать значение источника
+	Use stored value	Использовать сохранённое значение
+	Use the built-in default	Использовать встроенное значение по умолчанию
+	Use the physical size to display the image	Показывать изображение в физическом размере
+	Use this parameter; off reads as if the material had none	Использовать этот параметр; если выключить, материал считается так, будто параметра у него нет
+	Use up to 256 bytes. Avoid path separators, control characters and reserved dot names.	Не более 256 байт. Не используйте разделители пути, управляющие символы и зарезервированные имена из точек.
+	Use view shader	Использовать шейдер вида
+	Use viewport resolution	Использовать разрешение области просмотра
+	Use {group} {label}	Использовать: {group} {label}
+	Used range	Использованный диапазон
+	User Data	Данные пользователя
+	User project	Проект пользователя
+	Utilities	Утилиты
+	Value	Значение
+	Value inputs	Входные значения
+	Value processor	Обработчик значений
+	Value type	Тип значения
+	Values	Значения
+	Variable name	Имя переменной
+	Variables	Переменные
+	Various	Разное
+	Vector	Вектор
+	Vector Float2	Вектор Float2
+	Vector Float3	Вектор Float3
+	Vector Float4	Вектор Float4
+	Vector Graphic	Векторная графика
+	Vector Integer2	Вектор Integer2
+	Vector Integer3	Вектор Integer3
+	Vector Integer4	Вектор Integer4
+	Vector graphics	Векторная графика
+	Version	Версия
+	Versions to keep	Сколько версий хранить
+	Vertex Color	Цвет вершин
+	Vertical	Вертикально
+	Vertical tiling	Вертикальный тайлинг
+	Vertices	Вершины
+	Vertices: {count}	Вершин: {count}
+	View Outputs In 3D View	Показать выходы в 3D-виде
+	View files exclude mesh data, graph assignments, pins and selections. Loading keeps the current mesh unless you choose to restore a known mesh.	Файлы вида не включают данные сетки, назначения графа, закрепления и выделения. При загрузке текущая сетка сохраняется, если вы не выберете восстановление известной сетки.
+	View in 2D view	Показать в 2D-виде
+	View in 3D view	Показать в 3D-виде
+	View modes	Режимы просмотра
+	View output in 2D view	Показать выход в 2D-виде
+	View outputs in 3D view	Показывать выходы в 3D-виде
+	View outputs in 3D view when opening a graph	Показывать выходы в 3D-виде при открытии графа
+	View settings exclude mesh data, graph assignments and selections.	Настройки вида не включают данные сетки, назначения графа и выделения.
+	Viewpoint	Точка обзора
+	Views	Виды
+	Violet	Фиолетовый
+	Visible if	Показывать, если
+	Warp	Искажение
+	Warp angle	Угол искажения
+	Waves	Волны
+	Weathering	Выветривание
+	Weight	Вес
+	Weighted sum of the RGBA channels.	Взвешенная сумма каналов RGBA.
+	Welcome to MaterialCraft	Добро пожаловать в MaterialCraft
+	What's new	Что нового
+	What's new...	Что нового...
+	Wheel	Колёсико
+	When enabled, nodes that would overlap when aligned will neatly stack.	Если включено, узлы, которые перекрылись бы при выравнивании, аккуратно складываются в стопку.
+	While loop	Цикл while
+	Width	Ширина
+	Width (%)	Ширина (%)
+	Window access	Доступ к окну
+	Windows	Окна
+	Wire overridden	Связь переопределена
+	Wireframe	Каркас
+	Wood	Дерево
+	Yaw (degrees)	Рыскание (градусы)
+	Zoom at the pointer	Масштабировать у указателя
+	Zoom in	Увеличить
+	Zoom out	Уменьшить
+	Zoom the graph and the views	Масштабировать граф и виды
+	a dialog	диалоговое окно
+	a file dialog	диалог выбора файла
+	an AI agent is using the window; press the button again once it has finished	ИИ-агент использует это окно; нажмите кнопку ещё раз, когда он закончит
+	an update window	окно обновления
+	bits	бит
+	color space	цветовое пространство
+	files	файлов
+	function	функция
+	function has no result node	у функции нет узла результата
+	function nodes	функциональные узлы
+	in turns	в оборотах
+	matching node(s)	узл. найдено
+	missing node(s), see the Console	узл. отсутствует, см. консоль
+	node(s) failed	узл. с ошибками
+	node(s) removed from this graph. See Console for details.	узл. удалено из этого графа. Подробности в консоли.
+	not available yet	пока недоступно
+	overridden	переопределено
+	packages	пакетов
+	packages saved	пакетов сохранено
+	physical size	физический размер
+	placeholder node(s) stand in for nodes MaterialCraft doesn't have yet (see the warnings above)	узлов-заполнителей заменяют узлы, которых в MaterialCraft ещё нет (см. предупреждения выше)
+	the unsaved-changes prompt	запрос о несохранённых изменениях
+	turns	об.
+	unavailable	недоступно
+	unused	не используется
+	{count} GPU operations	Операций GPU: {count}
+	{count} bytes	Байт: {count}
+	{count} node(s) failed: see the graph	Узлов с ошибкой: {count}, см. граф
+	{enabled} of {count} nodes enabled	Включено узлов: {enabled} из {count}
+	{format} export isn't available yet	Экспорт в формат {format} пока недоступен
+	{label} inheritance: {mode}	Наследование «{label}»: {mode}
+	{label}: {seconds} s	{label}: {seconds} с
+	{name}: {count} entries	{name}: записей {count}
+	{node} failed: {error}	Сбой узла {node}: {error}
+	{n} cm	{n} см
+	{n} mm	{n} мм
+	{pixels} px	{pixels} пикс.
+	{text} is already the shortcut of {command}	{text} уже назначено команде {command}
+	{width} × {height} draft	Черновик {width} × {height}
+	{width} × {height} px	{width} × {height} пикс.
