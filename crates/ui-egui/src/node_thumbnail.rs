@@ -8,6 +8,7 @@ use materialcraft_engine::image::Image;
 use crate::graph_pixels::stored_byte;
 
 /// The card stretches its texture at paint time. A small source needs only its own texels.
+#[expect(clippy::disallowed_methods, reason = "the pixels of a cooked node image")]
 pub(super) fn native_size(image: &Image) -> ColorImage {
     let size = [image.width() as usize, image.height() as usize];
     let mut pixels = Vec::with_capacity(size[0] * size[1]);

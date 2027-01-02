@@ -151,6 +151,8 @@ ron = "0.12"
 craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "3042ad57885215dfc11953de97a355b6fe771598" }
 # Nightly profile isolation, launch protocol, and security fence: storytold/craft-libs, MIT OR Apache-2.0
 craft-nightly = { git = "https://github.com/storytold/craft-libs", rev = "3042ad57885215dfc11953de97a355b6fe771598" }
+# The suite's design-system checker, run by `cargo xtask widgets`: storytold/craft-libs, MIT OR Apache-2.0
+craft-design-lint = { git = "https://github.com/storytold/craft-libs", rev = "3042ad57885215dfc11953de97a355b6fe771598" }
 craft-png = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "3042ad57885215dfc11953de97a355b6fe771598" }
 # Parse the optional shared font catalog at build time; the font repository is not a dependency
 craft-fonts-build = { git = "https://github.com/storytold/craft-libs", rev = "3042ad57885215dfc11953de97a355b6fe771598" }

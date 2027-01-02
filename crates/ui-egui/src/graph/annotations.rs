@@ -292,6 +292,7 @@ fn note_rect(comment: &Comment) -> Rect {
 }
 
 /// A frame's stored linear colour as the sRGB fill it is shown with; alpha is the fill opacity.
+#[expect(clippy::disallowed_methods, reason = "a frame's fill is the colour stored in the document, not a theme colour")]
 fn fill(color: [f32; 4]) -> DataColor {
     let channel = |value: f32| (linear_to_srgb(value) * 255.0).round() as u8;
     DataColor::new(Color32::from_rgba_unmultiplied(channel(color[0]), channel(color[1]), channel(color[2]), (color[3] * 255.0).round() as u8))

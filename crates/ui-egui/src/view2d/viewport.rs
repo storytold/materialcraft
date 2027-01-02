@@ -32,7 +32,9 @@ use crate::state::ImageCamera;
 
 /// Side of one checkerboard square on screen
 const CHECKER_SIDE: f32 = 8.0;
+#[expect(clippy::disallowed_methods, reason = "the transparency checkerboard is part of how an image is shown and is the same in every theme")]
 const CHECKER_LIGHT: Color32 = Color32::from_gray(0x9a);
+#[expect(clippy::disallowed_methods, reason = "the transparency checkerboard is part of how an image is shown and is the same in every theme")]
 const CHECKER_DARK: Color32 = Color32::from_gray(0x66);
 /// Radius of the ring that marks the color sampler
 const SAMPLER_RADIUS: f32 = 5.0;
@@ -611,6 +613,7 @@ fn paint_overlays(painter: &ContentPainterCx<'_>, view: &CanvasView, size: [u32;
 }
 
 /// A ring with a cross through it, dark under light so it shows on any image
+#[expect(clippy::disallowed_methods, reason = "the sampler mark lies on image pixels: dark under light shows on any image in every theme")]
 fn sampler_mark(painter: &ContentPainterCx<'_>, center: Pos2) {
     let mut shapes = Vec::new();
     for (width, color) in [(3.0, Color32::from_black_alpha(160)), (1.0, Color32::WHITE)] {

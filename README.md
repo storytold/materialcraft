@@ -154,7 +154,7 @@ cargo run --release -p materialcraft-cli -- export my.sbs out --set wear=0.7    
 cargo run --release -p materialcraft-cli -- publish surface.sbs surface.mcmat --graph Surface
 cargo run --release -p materialcraft-cli -- export surface.mcmat build/surface --profile materialx --size 512
 cd apps/materialcraft-web && trunk serve                      # web build
-cargo xtask ci                                                # fmt, clippy, tests, layering, wasm
+cargo xtask ci                                                # fmt, layering, widgets, clippy, tests, wasm
 ```
 
 You need Rust 1.95 or newer. The app opens with an empty graph in a new package; **File ▸ New ▸ Graph...**

@@ -22,6 +22,7 @@ impl BackgroundMix {
     }
 
     /// Composite at the displayed extent, with straight alpha for PNG or premultiplied alpha for the clipboard
+    #[expect(clippy::disallowed_methods, reason = "the pixels of the viewed image")]
     pub(super) fn pixels(&self, source_size: [u32; 2], size: [u32; 2], pixels: &[u8], premultiplied: bool, straight: bool) -> Option<Vec<u8>> {
         let bytes = |[width, height]: [u32; 2]| usize::try_from(u64::from(width).checked_mul(u64::from(height))?.checked_mul(4)?).ok();
         if source_size.contains(&0) || size.contains(&0) || bytes(source_size)? != pixels.len() {

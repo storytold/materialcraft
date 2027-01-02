@@ -1,0 +1,103 @@
+# craft-design-lint baseline: finding counts per file and rule.
+# `check --baseline` fails when a count rises; regenerate with `check --write-baseline`.
+
+["crates/ui-egui/src/appearance/graphite.rs"]
+"raw-colour/const" = 3
+style-mutation = 1
+
+["crates/ui-egui/src/appearance/graphite/palette.rs"]
+"raw-colour/const" = 2
+
+["crates/ui-egui/src/docking.rs"]
+"literal-size/vec2" = 3
+style-mutation = 2
+
+["crates/ui-egui/src/docking/title_controls.rs"]
+style-mutation = 1
+
+["crates/ui-egui/src/function/warning_banner.rs"]
+style-mutation = 1
+
+["crates/ui-egui/src/graph/canvas.rs"]
+style-mutation = 3
+
+["crates/ui-egui/src/graph/canvas/card_paint.rs"]
+"literal-size/corner-radius" = 1
+
+["crates/ui-egui/src/graph/canvas_events.rs"]
+"literal-size/vec2" = 1
+
+["crates/ui-egui/src/graph/frames.rs"]
+"literal-size/vec2" = 1
+
+["crates/ui-egui/src/graph/graph_header_segment.rs"]
+"raw-colour/const" = 4
+
+["crates/ui-egui/src/graph/graph_view.rs"]
+"literal-size/vec2" = 1
+
+["crates/ui-egui/src/graph/node_kind.rs"]
+"literal-size/corner-radius" = 1
+"raw-colour/const" = 1
+
+["crates/ui-egui/src/graph/tabs.rs"]
+style-mutation = 4
+
+["crates/ui-egui/src/graph/view_export.rs"]
+"raw-colour/const" = 2
+
+["crates/ui-egui/src/home_screen.rs"]
+"literal-size/vec2" = 2
+
+["crates/ui-egui/src/library.rs"]
+"literal-size/vec2" = 5
+
+["crates/ui-egui/src/library.test.rs"]
+"literal-size/vec2" = 1
+
+["crates/ui-egui/src/library/library_tile_face.rs"]
+"literal-size/corner-radius" = 3
+
+["crates/ui-egui/src/menus.test.rs"]
+"literal-size/vec2" = 1
+
+["crates/ui-egui/src/native_dialogs.test.rs"]
+"literal-size/vec2" = 1
+
+["crates/ui-egui/src/native_menu/menu_backend.rs"]
+"literal-size/vec2" = 1
+
+["crates/ui-egui/src/new_graph_dialog.rs"]
+"literal-size/vec2" = 6
+
+["crates/ui-egui/src/new_graph_dialog/gallery.rs"]
+style-mutation = 3
+
+["crates/ui-egui/src/preference/classic.rs"]
+"literal-size/vec2" = 1
+
+["crates/ui-egui/src/sidebar.rs"]
+"literal-size/stroke" = 1
+
+["crates/ui-egui/src/unsaved.test.rs"]
+"literal-size/vec2" = 1
+
+["crates/ui-egui/src/updates_ui.test.rs"]
+"literal-size/vec2" = 2
+
+["crates/ui-egui/src/view2d/uv_overlay.rs"]
+"literal-size/stroke" = 1
+
+["crates/ui-egui/src/view2d/viewport.rs"]
+"literal-size/stroke" = 2
+"raw-colour/const" = 2
+
+["crates/ui-egui/src/view3d.rs"]
+"raw-colour/const" = 1
+
+["crates/ui-egui/src/view3d/overlays.rs"]
+"literal-size/corner-radius" = 1
+"literal-size/stroke" = 2
+
+["crates/ui-egui/src/web_files/package_save.test.rs"]
+"literal-size/vec2" = 1

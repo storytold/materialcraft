@@ -71,11 +71,12 @@ When writing or reviewing Rust code, read [CODE_STYLE.md](CODE_STYLE.md) and app
 ```text
 crates/ core geom (L0) | nodes (L1) | eval formats (L2) | engine render (L3) | automation (L4) | ui-egui (L5)
 apps/   materialcraft (desktop, --control <port>) | materialcraft-cli | materialcraft-web
-xtask/  layers | wasm | ci | version | ico | icns
+xtask/  layers | widgets | wasm | ci | version | ico | icns
 ```
 
 ### Paths and conventions
 - Layering is checked by `cargo xtask layers`: a crate depends only on lower layers; nothing below `ui-egui` uses egui, eframe, winit or rfd; only `render`, `ui-egui` and the apps use wgpu. A new crate is registered in `xtask/src/layers.rs`.
+- The desktop is built from craft-ui: its components for controls, separators, links and tooltips, and theme tokens for colours and sizes. `clippy.toml` carries the suite's list of stock egui widgets and raw colours that clippy refuses, and `cargo xtask widgets` checks it and holds the literal sizes, named colours, style changes and stock tooltips under the paths in `design-lint.toml` at the counts in `design-lint.baseline.toml`, which may fall and never rise (`cargo xtask widgets --list` prints them, `--write` records a lower count). Where craft-ui lacks a component, add it to craft-libs. Content that is not chrome, such as an image's pixels or a colour stored in the document, keeps its value with a `// design: allow(<reason>)` marker, or an `#[expect(clippy::disallowed_methods, reason = "…")]` for a clippy entry.
 - Commands live in `crates/engine/src/*_cmds.rs`, registered in `commands.rs`; menu items come from the catalog in `crates/ui-egui/src/menus.rs`. A programmatic call runs a command with defaults; only `ui.menu.invoke` behaves like a menu click.
 - The engine is a CPU oracle (rayon); undo is snapshots (`Session::edit`).
 - `unsafe`: the workspace forbids it (`unsafe_code = "forbid"`). Every production crate root carries the `#![deny(clippy::unwrap_used, ...)]` attribute.
@@ -85,4 +86,4 @@ xtask/  layers | wasm | ci | version | ico | icns
 - `session.inspect` lists open packages, graphs, nodes, parameters, connections, cook diagnostics, output sizes and means, and view state.
 
 ### Checks
-`cargo fmt --all`; `cargo test -p <crate> --release`; `cargo clippy -p <crate> --all-targets -- -D warnings`; `cargo xtask layers`; `cargo xtask wasm` for crates in L0-L5; `cargo test -p materialcraft-engine --test session panic_hunt` for commands (the crash-input sweep).
+`cargo fmt --all`; `cargo test -p <crate> --release`; `cargo clippy -p <crate> --all-targets -- -D warnings`; `cargo xtask layers`; `cargo xtask widgets` for `ui-egui` and the apps; `cargo xtask wasm` for crates in L0-L5; `cargo test -p materialcraft-engine --test session panic_hunt` for commands (the crash-input sweep).

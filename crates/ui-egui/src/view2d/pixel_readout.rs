@@ -50,6 +50,7 @@ impl PixelReadout {
     }
 
     /// The opaque sample with the view's display encoding and channel choice
+    #[expect(clippy::disallowed_methods, reason = "the sampled pixel's own colour")]
     pub(super) fn swatch(&self, view: &View2d) -> Color32 {
         let [r, g, b, a] = self.color;
         let mut rgb = [r, g, b].map(|value| display_byte(value, view.srgb));
@@ -140,6 +141,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::disallowed_methods, reason = "the pixel values a test expects from the sampled image")]
     fn the_swatch_shows_what_the_view_draws() {
         let gray = Image::filled(1, 1, Kind::Gray, [0.5, 0.0, 0.0, 0.0]);
         assert_eq!(PixelReadout::at(&gray, [gray.width(), gray.height()], [0, 0]).swatch(&View2d::default()), Color32::from_rgb(128, 128, 128));
@@ -149,6 +151,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::disallowed_methods, reason = "the pixel values a test expects from the sampled image")]
     fn the_swatch_matches_a_linear_light_display_setting() {
         let image = Image::filled(1, 1, Kind::Gray, [0.5, 0.0, 0.0, 0.0]);
         let view = materialcraft_engine::View2d { srgb: false, ..materialcraft_engine::View2d::default() };

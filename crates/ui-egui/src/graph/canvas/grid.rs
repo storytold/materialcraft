@@ -48,6 +48,7 @@ pub(crate) fn grid(ui: &mut Ui, rect: Rect, space: &CanvasSpace, step: f64, mate
 }
 
 // The white disc occupies half the tile width. The extra margin leaves the filtered edge transparent
+#[expect(clippy::disallowed_methods, reason = "the coverage mask of the grid dot texture; the dots take their ink from tokens when drawn")]
 fn dot_mask() -> ColorImage {
     const SIZE: usize = 8;
     let mut image = ColorImage::filled([SIZE; 2], Color32::TRANSPARENT);
@@ -110,6 +111,7 @@ fn dots(space: &CanvasSpace, step: f64, [minor, major]: [Color32; 2], texture: T
 }
 
 #[test]
+#[expect(clippy::disallowed_methods, reason = "arbitrary inks to tell the two dot meshes apart in a test, never shown")]
 fn panning_and_thinning_the_grid_only_mark_real_snap_positions() {
     use craft_behavior::CanvasView;
     use materialcraft_engine::graph_grid::snap_position;
