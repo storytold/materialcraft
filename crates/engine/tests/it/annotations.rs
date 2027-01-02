@@ -99,6 +99,46 @@ fn invalid_frame_colors_leave_the_graph_unchanged() {
 }
 
 #[test]
+fn unusable_positions_sizes_and_rectangles_leave_the_graph_unchanged() {
+    let mut session = new_session();
+    let mut add = |command, parameters| execute(&mut session, command, &parameters).unwrap()["id"].clone();
+    let frame = add("graph.frame.add", json!({"rect": null}));
+    let comment = add("graph.comment.add", json!({"at": null, "size": null}));
+    let node = add("graph.node.add", json!({"def": "uniform"}));
+    let target = add("graph.node.add", json!({"def": "blur"}));
+    execute(&mut session, "graph.connect", &json!({"from": node, "to": target, "toPort": "input"})).unwrap();
+    execute(&mut session, "edit.copy", &json!({"ids": [node]})).unwrap();
+    let original = session.pkg.clone();
+
+    for (command, parameters, key) in [
+        ("graph.node.add", json!({"def": "uniform", "at": [1e300, 0]}), "at"),
+        ("graph.node.move", json!({"ids": [node], "by": [8, 8], "to": [5]}), "to"),
+        ("graph.node.move", json!({"ids": [node], "by": "right", "to": [8, 8]}), "by"),
+        ("graph.wire.insertDot", json!({"to": target, "toPort": "input", "at": "center"}), "at"),
+        ("library.add", json!({"entry": "node:blur", "at": [8, null]}), "at"),
+        ("edit.paste", json!({"at": {"x": 1, "y": 2}}), "at"),
+        ("graph.pin.add", json!({"at": ["left", 0]}), "at"),
+        ("graph.comment.add", json!({"size": [64]}), "size"),
+        ("graph.comment.edit", json!({"id": comment, "text": "Changed", "at": []}), "at"),
+        ("graph.comment.edit", json!({"id": comment, "text": "Changed", "size": [64, -1e300]}), "size"),
+        ("graph.frame.add", json!({"rect": [0, 0, 64]}), "rect"),
+        ("graph.frame.edit", json!({"id": frame, "title": "Changed", "rect": [0, 0, -1e300, 64]}), "rect"),
+    ] {
+        let error = execute(&mut session, command, &parameters).unwrap_err();
+        assert!(error.to_string().contains(&format!("`{key}`")), "{command}: {error}");
+        assert_eq!(session.pkg, original, "{command}");
+    }
+}
+
+#[test]
+fn new_comments_take_a_size_and_points_may_have_extra_numbers() {
+    let mut session = new_session();
+    execute(&mut session, "graph.comment.add", &json!({"at": [10, 20, 30], "size": [300, 5, 1]})).unwrap();
+    let comment = &session.graph().unwrap().comments[0];
+    assert_eq!((comment.pos, comment.size), ([10.0, 20.0], [300.0, 24.0]));
+}
+
+#[test]
 fn annotation_positions_snap_only_when_requested() {
     let mut session = new_session();
     execute(&mut session, "graph.grid.size", &json!({"size": 20})).unwrap();

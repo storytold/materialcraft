@@ -1,3 +1,4 @@
+use crate::commands::finite_point;
 use materialcraft_core::{FunctionGraph, FunctionNode, Value};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -44,6 +45,7 @@ impl FunctionEdit {
         match self {
             Self::Add { operation, at, snap } => {
                 let definition = materialcraft_nodes::function::definition(operation).ok_or("unknown function operation")?;
+                let at = finite_point("at", *at)?;
                 let id = graph.next_id();
                 graph.nodes.push(FunctionNode {
                     portal: None,
@@ -56,11 +58,12 @@ impl FunctionEdit {
                     op: operation.clone(),
                     inputs: vec![None; definition.inputs.len()],
                     value: materialcraft_nodes::function::default_value(operation),
-                    pos: crate::graph_grid::snap_position(*at, snap.then_some(grid)),
+                    pos: crate::graph_grid::snap_position(at, snap.then_some(grid)),
                 });
                 return Ok(json!({"id": id}));
             }
             Self::Move { ids, by, snap } => {
+                let by = finite_point("by", *by)?;
                 for id in ids {
                     if graph.node(*id).is_none() {
                         return Err(format!("no function node {id}"));
@@ -69,7 +72,7 @@ impl FunctionEdit {
 
                 for node in &mut graph.nodes {
                     if ids.contains(&node.id) {
-                        node.pos = crate::graph_grid::translate(node.pos, *by, snap.then_some(grid));
+                        node.pos = crate::graph_grid::translate(node.pos, by, snap.then_some(grid));
                     }
                 }
             }

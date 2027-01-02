@@ -107,7 +107,7 @@ fn run(session: &mut Session, command: &str, parameters: &Json, target: Selectio
         }
     }
     let copied_count = selection.len();
-    let at = crate::commands::point(parameters, "at").unwrap_or([0.0; 2]);
+    let at = if command.starts_with("edit.paste") { crate::commands::point(command, parameters, "at")? } else { None }.unwrap_or([0.0; 2]);
     let snap = session.snap_grid(parameters.get("snapToGrid").and_then(Json::as_bool).unwrap_or(false));
     let supplied: Option<EmbeddedClipboard> =
         parameters.get("clip").cloned().map(serde_json::from_value).transpose().map_err(|error| bad(command, error.to_string()))?;

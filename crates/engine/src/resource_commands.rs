@@ -46,7 +46,7 @@ fn add_node(session: &mut Session, parameters: &Value) -> Result<Value> {
         .and_then(|entry| entry.1.resource(name))
         .cloned()
         .ok_or_else(|| bad(command, "The source resource is no longer available"))?;
-    place(session, resource, document != session.document_id, point(parameters, "at").unwrap_or([0.0; 2]))
+    place(session, resource, document != session.document_id, point(command, parameters, "at")?.unwrap_or([0.0; 2]))
 }
 
 pub(crate) fn place(session: &mut Session, mut resource: materialcraft_core::Resource, copy: bool, at: [f32; 2]) -> Result<Value> {

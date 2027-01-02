@@ -225,12 +225,16 @@ pub(crate) fn ids_param(s: &Session, cmd: &str, p: &J) -> Result<Vec<NodeId>> {
     Ok(ids)
 }
 
-/// A 2D point param (`[x, y]`)
-pub(crate) fn point(p: &J, key: &str) -> Option<[f32; 2]> {
-    let a = p.get(key)?.as_array()?;
-    let x = a.first()?.as_f64()? as f32;
-    let y = a.get(1)?.as_f64()? as f32;
-    (x.is_finite() && y.is_finite()).then_some([x, y])
+/// The `[x, y]` in `key`, or `None` when it is omitted or null; a value without two usable numbers is an error
+pub(crate) fn point(command: &str, parameters: &J, key: &str) -> Result<Option<[f32; 2]>> {
+    let Some(value) = parameters.get(key).filter(|value| !value.is_null()) else { return Ok(None) };
+    let number = |index: usize| value.get(index).and_then(J::as_f64).map_or(f32::NAN, |number| number as f32);
+    finite_point(key, [number(0), number(1)]).map(Some).map_err(|error| bad(command, error))
+}
+
+/// `point`, or an error naming `key` when a coordinate is missing or too large for an `f32`
+pub(crate) fn finite_point(key: &str, point: [f32; 2]) -> std::result::Result<[f32; 2], String> {
+    if point.iter().all(|number| number.is_finite()) { Ok(point) } else { Err(format!("`{key}` takes two finite numbers")) }
 }
 
 /// Snap only requested positions so unrelated edits preserve off-grid coordinates.

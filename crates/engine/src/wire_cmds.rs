@@ -110,7 +110,7 @@ fn insert_dot(s: &mut Session, p: &J) -> Result<J> {
     let to_port = strp(p, "toPort").ok_or_else(|| bad(ID, "`toPort` is required"))?.to_string();
     let g = s.graph()?;
     let c = g.input_of(to, &to_port).cloned().ok_or_else(|| bad(ID, format!("no wire feeds `{to_port}` of node {}", to.0)))?;
-    let at = match point(p, "at") {
+    let at = match point(ID, p, "at")? {
         Some(at) => at,
         None => {
             let (a, b) = (g.node(c.from)?.pos, g.node(to)?.pos);

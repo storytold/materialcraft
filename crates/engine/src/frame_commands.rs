@@ -29,10 +29,19 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-fn rect_of(parameters: &J) -> Option<[f32; 4]> {
-    let values = parameters.get("rect")?.as_array()?;
-    let [x, y, width, height] = values.as_slice() else { return None };
+/// The `rect` param, or `None` when it is omitted or null; a rectangle the graph cannot hold is an error
+fn rect_of(command: &str, parameters: &J) -> Result<Option<[f32; 4]>> {
+    let Some(rect) = parameters.get("rect").filter(|rect| !rect.is_null()) else { return Ok(None) };
+    parse_rect(rect).map(Some).ok_or_else(|| bad(command, "`rect` takes four finite numbers [x, y, w, h]"))
+}
+
+fn parse_rect(rect: &J) -> Option<[f32; 4]> {
+    let [x, y, width, height] = rect.as_array()?.as_slice() else { return None };
     let [x, y, width, height] = [x.as_f64()? as f32, y.as_f64()? as f32, width.as_f64()? as f32, height.as_f64()? as f32];
+    if !(width.is_finite() && height.is_finite()) {
+        return None;
+    }
+
     let (width, height) = (width.max(10.0), height.max(10.0));
     ((x + width).is_finite() && (y + height).is_finite()).then_some([x, y, width, height])
 }
@@ -70,7 +79,7 @@ fn frame_color(id: u64) -> [f32; 4] {
 
 fn frame_add(session: &mut Session, parameters: &J) -> Result<J> {
     let target = crate::AnnotationTarget::resolve(session, parameters)?;
-    let rect = match rect_of(parameters) {
+    let rect = match rect_of("graph.frame.add", parameters)? {
         Some(rect) => rect,
         None => nodes_rect(session, &session.selection)
             .map(|rect| [rect[0] - 24.0, rect[1] - 44.0, rect[2] + 48.0, rect[3] + 68.0])
@@ -98,6 +107,7 @@ fn frame_add(session: &mut Session, parameters: &J) -> Result<J> {
 fn frame_edit(session: &mut Session, parameters: &J) -> Result<J> {
     let id = u64p(parameters, "id").ok_or_else(|| bad("graph.frame.edit", "`id` is required"))?;
     let color = color_of("graph.frame.edit", parameters)?;
+    let rect = rect_of("graph.frame.edit", parameters)?;
 
     crate::AnnotationTarget::edit(session, parameters, id, "Edit frame", |items| {
         let frame = items.frames.iter_mut().find(|frame| frame.id == id).ok_or_else(|| bad("graph.frame.edit", format!("no frame {id}")))?;
@@ -110,7 +120,7 @@ fn frame_edit(session: &mut Session, parameters: &J) -> Result<J> {
         if let Some(text) = strp(parameters, "description") {
             frame.description = text.into();
         }
-        if let Some(rect) = rect_of(parameters) {
+        if let Some(rect) = rect {
             frame.rect = rect;
         }
         if let Some(color) = color {
@@ -140,7 +150,7 @@ fn frame_delete(session: &mut Session, parameters: &J) -> Result<J> {
 fn frame_move(session: &mut Session, parameters: &J) -> Result<J> {
     let target = crate::AnnotationTarget::resolve(session, parameters)?;
     let id = u64p(parameters, "id").ok_or_else(|| bad("graph.frame.move", "`id` is required"))?;
-    let offset = point(parameters, "by").ok_or_else(|| bad("graph.frame.move", "`by` is required"))?;
+    let offset = point("graph.frame.move", parameters, "by")?.ok_or_else(|| bad("graph.frame.move", "`by` is required"))?;
     let offset = crate::graph_grid::snap_position(offset, session.snap_grid(boolp(parameters, "snapToGrid").unwrap_or(false)));
     let items = target.items(session)?;
     let frame = items.frames.iter().find(|frame| frame.id == id).ok_or_else(|| bad("graph.frame.move", "frame does not exist"))?;

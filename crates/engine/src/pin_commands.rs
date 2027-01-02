@@ -26,7 +26,7 @@ fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
     let id = target.next_id(session, &items)?;
     let name =
         strp(parameters, "description").or_else(|| strp(parameters, "name")).map(str::to_string).unwrap_or_else(|| format!("Pin {}", items.pins.len() + 1));
-    let pos = snap_at(session, parameters, point(parameters, "at").unwrap_or([0.0; 2]));
+    let pos = snap_at(session, parameters, point("graph.pin.add", parameters, "at")?.unwrap_or([0.0; 2]));
     items.pins.push(Pin { id, name, pos });
 
     session.edit("Add pin", |session| {
@@ -40,7 +40,7 @@ fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
 
 fn edit(session: &mut Session, parameters: &Value) -> Result<Value> {
     let id = u64p(parameters, "id").ok_or_else(|| bad("graph.pin.edit", "`id` is required"))?;
-    let at = point(parameters, "at").map(|at| snap_at(session, parameters, at));
+    let at = point("graph.pin.edit", parameters, "at")?.map(|at| snap_at(session, parameters, at));
     AnnotationTarget::edit(session, parameters, id, "Edit pin", |items| {
         let pin = items.pins.iter_mut().find(|pin| pin.id == id).ok_or_else(|| bad("graph.pin.edit", format!("no pin {id}")))?;
         if let Some(description) = strp(parameters, "description").or_else(|| strp(parameters, "name")) {

@@ -94,7 +94,7 @@ fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
         return Ok(json!({"entry": entry.id, "result": result}));
     }
 
-    let at = point(parameters, "at").unwrap_or([0.0, 0.0]);
+    let at = point(ADD, parameters, "at")?.unwrap_or([0.0, 0.0]);
     let snap = boolp(parameters, "snapToGrid").unwrap_or(false);
     let function_graph = session.graph()?.function.is_some();
     let target = parameters.get("function").cloned().filter(|target| !target.is_null());

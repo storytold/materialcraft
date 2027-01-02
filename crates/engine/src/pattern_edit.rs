@@ -1,4 +1,4 @@
-use crate::PatternPort;
+use crate::{PatternPort, commands::finite_point};
 use materialcraft_core::{PatternGraph, PatternNodeKind, Value};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -47,9 +47,10 @@ impl PatternEdit {
     pub(crate) fn apply(&self, graph: &mut PatternGraph, grid: u32) -> Result<Json, String> {
         match self {
             Self::Add { kind, at, snap, connect } => {
+                let at = finite_point("at", *at)?;
                 let id = graph.add(*kind)?;
                 if let Some(node) = graph.nodes.last_mut() {
-                    node.position = crate::graph_grid::snap_position(*at, snap.then_some(grid));
+                    node.position = crate::graph_grid::snap_position(at, snap.then_some(grid));
                 }
 
                 match connect {
@@ -61,6 +62,7 @@ impl PatternEdit {
             }
 
             Self::Move { ids, by, snap } => {
+                let by = finite_point("by", *by)?;
                 for id in ids {
                     if !graph.nodes.iter().any(|node| node.id == *id) {
                         return Err(format!("no FX-Map node {id}"));
@@ -69,7 +71,7 @@ impl PatternEdit {
 
                 for node in &mut graph.nodes {
                     if ids.contains(&node.id) {
-                        node.position = crate::graph_grid::translate(node.position, *by, snap.then_some(grid));
+                        node.position = crate::graph_grid::translate(node.position, by, snap.then_some(grid));
                     }
                 }
             }

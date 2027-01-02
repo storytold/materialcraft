@@ -154,7 +154,7 @@ pub(crate) fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
     let instance =
         GraphInstance { label: graph.display_name().into(), defaults: Default::default(), package: file.into(), graph: graph.sbs_path(), inputs, outputs };
     let at = crate::graph_grid::snap_position(
-        point(parameters, "at").unwrap_or([0.0; 2]),
+        point(COMMAND, parameters, "at")?.unwrap_or([0.0; 2]),
         session.snap_grid(parameters.get("snapToGrid").and_then(Value::as_bool).unwrap_or(false)),
     );
 

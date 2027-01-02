@@ -762,6 +762,29 @@ fn alignment_targets_embedded_functions_and_undo_restores_them() {
 }
 
 #[test]
+fn unusable_positions_leave_embedded_graphs_unchanged() {
+    let (mut session, target) = function_session("pattern");
+    let FunctionGraphTarget::Pattern { owner, node, .. } = &target else { unreachable!() };
+    let (owner, node) = (owner.0, *node);
+    let edit = json!({"target": target, "edit": {"action": "add", "operation": "const_float1", "at": [10, 30]}});
+    let constant = execute(&mut session, "graph.function.edit", &edit).unwrap()["id"].clone();
+    execute(&mut session, "edit.copy", &json!({"function": target, "ids": [constant]})).unwrap();
+    let original = session.pkg.clone();
+
+    for (command, parameters) in [
+        ("graph.function.edit", json!({"target": target, "edit": {"action": "add", "operation": "const_float1", "at": [1e300, 0]}})),
+        ("graph.function.edit", json!({"target": target, "edit": {"action": "move", "ids": [constant], "by": [0, 1e300]}})),
+        ("graph.pattern.edit", json!({"id": owner, "edit": {"action": "add", "kind": "paramset", "at": [0, -1e300]}})),
+        ("graph.pattern.edit", json!({"id": owner, "edit": {"action": "move", "ids": [node], "by": [1e300, 0]}})),
+        ("edit.paste", json!({"function": target, "at": [1e300, 0]})),
+    ] {
+        let error = execute(&mut session, command, &parameters).unwrap_err();
+        assert!(error.to_string().contains("takes two finite numbers"), "{command}: {error}");
+        assert_eq!(session.pkg, original, "{command}");
+    }
+}
+
+#[test]
 fn replacing_a_package_discards_embedded_clipboard_provenance() {
     let (mut session, _) = function_session("graph");
     execute(&mut session, "graph.function.edit", &json!({"edit": {"action": "add", "operation": "const_float1", "at": [0, 0]}})).unwrap();
