@@ -38,12 +38,14 @@
 	Abbe number	아베 수
 	About MaterialCraft...	MaterialCraft 정보...
 	About {name}	{name} 정보
+	Absolute	절대
 	Absorption color	흡수 색상
 	Absorption distance	흡수 거리
 	Absorption uses a one-unit slab approximation. Thin walls use only the transmission tint.	흡수에는 1단위 두께의 판 근사를 사용합니다. 얇은 벽에는 투과 색조만 사용합니다.
 	Acceleration	가속
 	Accent color	강조 색상
 	Actual pixels	실제 픽셀
+	Add	추가
 	Add (Linear dodge)	더하기(선형 닷지)
 	Add Comment	주석 추가
 	Add Filter	필터 추가
@@ -71,6 +73,7 @@
 	Add parameter	매개변수 추가
 	Add rule	규칙 추가
 	Add shortcut for {label}	{label}에 단축키 추가
+	Add to favorites	즐겨찾기에 추가
 	Add to graph	그래프에 추가
 	Add value input	값 입력 추가
 	Addressing	주소 지정 방식
@@ -82,6 +85,7 @@
 	Align in a row	행으로 정렬
 	Align middle	세로 가운데 정렬
 	Align top	위쪽 정렬
+	All	모두
 	All Craft apps	모든 Craft 앱
 	All Craft apps...	모든 Craft 앱...
 	All formats (*.mcraft *.sbs *.mcmat)	모든 형식(*.mcraft *.sbs *.mcmat)
@@ -90,6 +94,7 @@
 	All templates	모든 템플릿
 	Allow GPU filters	GPU 필터 허용
 	Allows this graph to be the root of an MCMAT file. Use Export material to publish it.	이 그래프를 MCMAT 파일의 루트로 사용할 수 있게 합니다. 게시하려면 머티리얼 내보내기를 사용하세요.
+	Alpha	알파
 	Alpha (swatch only)	알파(색상 견본 전용)
 	Alpha blend	알파 혼합
 	Alpha blending	알파 혼합
@@ -115,8 +120,10 @@
 	Anisotropy	이방성
 	Anisotropy angle	이방성 각도
 	Anisotropy level	이방성 레벨
+	Appearance	모양새
 	Application shortcuts	애플리케이션 단축키
 	Applies when preparing dependencies for a multi-package save. At least one worker stays active.	여러 패키지를 저장하기 위해 종속성을 준비할 때 적용됩니다. 작업자는 최소 하나가 활성 상태로 유지됩니다.
+	Apply	적용
 	Apply angle	각도 적용
 	Apply height	높이 적용
 	Apply preset	사전 설정 적용
@@ -133,6 +140,7 @@
 	Author URL	작성자 URL
 	Auto backup	자동 백업
 	Auto level	자동 레벨
+	Automatic	자동
 	Automatic (16-bit data, 8-bit color)	자동(16비트 데이터, 8비트 색상)
 	Automatic Clip Planes	자동 클리핑 평면
 	Automatic assignment	자동 할당
@@ -144,6 +152,8 @@
 	Axis	축
 	Back	뒤
 	Backface culling	후면 컬링
+	Background	배경
+	Background Color	배경 색상
 	Background Image	배경 이미지
 	Background Type	배경 유형
 	Background color	배경 색상
@@ -167,10 +177,12 @@
 	Blending mode	혼합 모드
 	Blends a foreground over a background with a blending mode, weighted by opacity and an optional mask.	혼합 모드를 사용하여 전경을 배경 위에 혼합합니다. 불투명도와 선택적 마스크로 가중치를 적용합니다.
 	Blinn	Blinn
+	Blue	파랑
 	Blue weight	파랑 가중치
 	Blurs	흐림
 	Blurs along one direction.	한 방향을 따라 흐리게 합니다.
 	Boolean	불리언
+	Bottom	아래쪽
 	Bottom left	왼쪽 아래
 	Bottom right	오른쪽 아래
 	Bounding box	경계 상자
@@ -180,6 +192,7 @@
 	Branch offset	분기 오프셋
 	Breadcrumb actions	이동 경로 동작
 	Bricks	벽돌
+	Brightness	밝기
 	Browse all templates	모든 템플릿 찾아보기
 	Build tileable materials, preview them in 2D and 3D, and export maps for your engine.	타일링 가능한 머티리얼을 만들고 2D와 3D로 미리 본 다음 사용하는 엔진에 맞게 맵을 내보내세요.
 	Builds a color image from any channels of two inputs.	두 입력의 임의 채널로 색상 이미지를 만듭니다.
@@ -197,10 +210,12 @@
 	Camera pose	카메라 포즈
 	Camera tool	카메라 도구
 	Camera: drag to orbit, pan and zoom	카메라: 드래그하여 궤도 회전, 팬, 확대/축소
+	Cancel	취소
 	Cancel rendering	렌더링 취소
 	Capsule	캡슐
 	Cartesian	직교 좌표
 	Cast	형 변환
+	Category	범주
 	Ceil	올림
 	Changed	변경됨
 	Changing type resets the default and editor options.	유형을 변경하면 기본값과 편집기 옵션이 재설정됩니다.
@@ -222,14 +237,17 @@
 	Choose an export destination	내보낼 위치를 선택하세요
 	Choose an image file for this graph	이 그래프의 이미지 파일 선택
 	Choose an output of the expected type and connect it to a value source, such as a constant or variable input	예상 형식의 출력을 선택하고 상수나 변수 입력 같은 값 소스에 연결하세요
+	Choose…	선택…
 	Clamp	클램프
 	Clamp intermediate values	중간값 클램프
 	Clean	정리
 	Clean Graph(s)	그래프 정리
+	Clear	지우기
 	Clear breadcrumb	이동 경로 지우기
 	Clear cache	캐시 지우기
 	Clear material assignments	머티리얼 할당 지우기
 	Clear recent packages	최근 패키지 목록 지우기
+	Close	닫기
 	Close all	모두 닫기
 	Close editor	편집기 닫기
 	Close package	패키지 닫기
@@ -243,8 +261,10 @@
 	Coat opacity	코트 불투명도
 	Coat roughness	코트 러프니스
 	Coat specular level	코트 스페큘러 레벨
+	Color	색상
 	Color / luminosity	색상/광도
 	Color Editor	색상 편집기
+	Color Mode	색상 모드
 	Color burn	색상 번
 	Color channels	색상 채널
 	Color dodge	색상 닷지
@@ -253,10 +273,13 @@
 	Color sampler	색상 샘플러
 	Color space	색상 공간
 	Color space for {input}	{input}의 색 공간
+	Comment	주석
 	Comment description	주석 설명
 	Common	공통
+	Community	커뮤니티
 	Community (Discord)	커뮤니티(Discord)
 	Community (Discord)...	커뮤니티(Discord)...
+	Comparison	비교
 	Component Usage	성분 용도
 	Component {number}	성분 {number}
 	Components	성분
@@ -291,6 +314,7 @@
 	Cook cache limit (MiB, 0 = off)	계산 캐시 제한(MiB, 0 = 끔)
 	Cooker	계산 엔진
 	Copper	구리색
+	Copy	복사
 	Copy Image to Clipboard	이미지를 클립보드에 복사
 	Copy Render to Clipboard	렌더링을 클립보드에 복사
 	Copy color	색상 복사
@@ -309,6 +333,7 @@
 	Couldn't load	불러올 수 없음:
 	Couldn't open	열 수 없음:
 	Couldn't save	저장할 수 없음:
+	Create	만들기
 	Create 3D Resource From Current Scene...	현재 장면으로 3D 리소스 만들기...
 	Create a graph input you can adjust in a published MCMAT material.	게시된 MCMAT 머티리얼에서 조정할 수 있는 그래프 입력을 만듭니다.
 	Create an icon from the current graph outputs	현재 그래프 출력으로 아이콘 만들기
@@ -327,11 +352,14 @@
 	Current setup	현재 구성
 	Current value unavailable	현재 값을 사용할 수 없습니다
 	Curve channel	곡선 채널
+	Custom	사용자 지정
 	Cut selection	선택 항목 잘라내기
 	Cylinder	원기둥
 	DDS uses each output’s format and mipmaps. Bit depth applies to outputs set to Default.	DDS는 각 출력의 형식과 밉맵을 사용합니다. 비트 심도는 기본값으로 설정된 출력에 적용됩니다.
+	Dark	어둡게
 	Darkening	어두워짐
 	Declared type	선언된 유형
+	Default	기본값
 	Default (overridden)	기본값(재정의됨)
 	Default 3D view	기본 3D 뷰
 	Default color	기본 색상
@@ -342,6 +370,7 @@
 	Definition	정의
 	Degrees	도
 	Del	Del
+	Delete	삭제
 	Delete and relink	삭제 후 다시 연결
 	Delete input	입력 삭제
 	Delete link	링크 삭제
@@ -349,6 +378,9 @@
 	Delete selected links	선택한 링크 삭제
 	Delete selection	선택 항목 삭제
 	Dependencies	종속성
+	Depth	깊이
+	Description	설명
+	Destination	대상 위치
 	Details unavailable ({error})	세부 정보를 사용할 수 없음({error})
 	Diagnostic mode	진단 모드
 	Diffuse	디퓨즈
@@ -365,6 +397,7 @@
 	Dispersion scale	분산 배율
 	Displacement	변위
 	Displacement scale	변위 배율
+	Display	표시
 	Display Histogram	히스토그램 표시
 	Display UVs in 2D View	2D 뷰에 UV 표시
 	Display connector name	커넥터 이름 표시
@@ -372,6 +405,7 @@
 	Display node format	노드 형식 표시
 	Display timings	소요 시간 표시
 	Displayed in Properties	속성에 표시됨
+	Distance	거리
 	Distance metric	거리 측정 방식
 	Distorts the input along the slopes of a gradient map.	그레이디언트 맵의 기울기를 따라 입력을 왜곡합니다.
 	Distribute horizontally	가로로 분포
@@ -379,6 +413,7 @@
 	Division	나눗셈
 	Dock at end of row	행 끝에 도킹
 	Dock at start of row	행 시작에 도킹
+	Document	문서
 	Documentation	문서
 	Documentation...	문서...
 	Documents and history	문서 및 기록
@@ -387,6 +422,7 @@
 	Dot node	중계점 노드
 	Dot product	내적
 	Double-click a node to show it here	노드를 두 번 클릭하면 여기에 표시됩니다
+	Download	다운로드
 	Downloaded	다운로드됨:
 	Downloads the SBS and resources together in a ZIP.	SBS와 리소스를 하나의 ZIP 파일로 함께 다운로드합니다.
 	Drop an HDR environment here or onto the 3D view	HDR 환경을 여기나 3D 뷰에 놓으세요
@@ -394,10 +430,12 @@
 	Drop onto the 3D view to set its environment.	3D 뷰에 놓으면 환경으로 설정됩니다.
 	Drop to apply graph outputs	놓아서 그래프 출력 적용
 	Drop to set the environment	놓아서 환경 설정
+	Duplicate	복제
 	Duplicate selection	선택 항목 복제
 	Duplicate selection without link	링크 없이 선택 항목 복제
 	Each open package has its own view. Save a separate .mcview file to reuse camera, lighting, renderer and material settings.	열려 있는 패키지마다 별도의 뷰가 있습니다. 카메라, 조명, 렌더러, 머티리얼 설정을 재사용하려면 별도의 .mcview 파일로 저장하세요.
 	Easings	이징
+	Edit	편집
 	Edit Function As Text	함수를 텍스트로 편집
 	Edit exposed input	노출된 입력 편집
 	Edit function	함수 편집
@@ -417,9 +455,11 @@
 	Editing this value overrides the connection.	이 값을 편집하면 연결이 재정의됩니다.
 	Editor	편집기
 	Eligible filters can use the GPU. Other filters run on the CPU.	지원되는 필터는 GPU를 사용할 수 있습니다. 나머지 필터는 CPU에서 실행됩니다.
+	Ellipse	타원
 	Else	그 외
 	Emission	방출
 	Emissive	이미시브
+	Empty	비어 있음
 	Empty function	빈 함수
 	Empty package	빈 패키지
 	Enable SSS	SSS 사용
@@ -449,6 +489,7 @@
 	Explorer	탐색기
 	Explorer tools	탐색기 도구
 	Exponential	지수 함수
+	Export	내보내기
 	Export Layered PSD	레이어 PSD 내보내기
 	Export Log	로그 내보내기
 	Export Material	머티리얼 내보내기
@@ -483,6 +524,7 @@
 	Expose as graph input	그래프 입력으로 노출
 	Expose graph in MCMAT	MCMAT에 그래프 노출
 	Exposed input	노출된 입력
+	Exposure	노출
 	Extension	확장자
 	FPS	FPS
 	FX-Map	FX-Map
@@ -495,6 +537,10 @@
 	False	거짓
 	Far Clip Plane	원거리 클리핑 평면
 	Favorite	즐겨찾기
+	Favorites	즐겨찾기
+	Field	필드
+	File	파일
+	Filter	필터
 	Filter by type...	유형별 필터...
 	Filtering	필터링
 	Filters	필터
@@ -518,8 +564,11 @@
 	Floor	내림
 	Focal Length (mm)	초점 거리(mm)
 	Focus the view on the selection or on the whole scene if the selection is empty	선택 항목에 뷰를 맞추고, 선택 항목이 없으면 전체 장면에 맞춥니다
+	Folder	폴더
 	Folder menu	폴더 메뉴
 	Foreground	전경
+	Format	형식
+	Frame	프레임
 	Frame Color	프레임 색상
 	Frame all	전체를 화면에 맞추기
 	Frame description	프레임 설명
@@ -553,7 +602,10 @@
 	GPU path tracer	GPU 패스 트레이서
 	GPU ray tracer	GPU 레이 트레이서
 	Gaussian	가우시안
+	General	일반
+	Generate	생성
 	Generating…	생성 중…
+	Geometry	기하학
 	Get Boolean	불리언 값 읽기
 	Get Float	부동 소수점 값 읽기
 	Get Float2	Float2 값 읽기
@@ -591,15 +643,19 @@
 	Graph type · {type}	그래프 유형 · {type}
 	Graph's size	그래프 크기
 	Graph...	그래프...
+	Grayscale	회색조
 	Grayscale conversion	회색조 변환
 	Grayscale input	회색조 입력
 	Greater	보다 큼
 	Greater or equal	크거나 같음
+	Green	초록
 	Green weight	녹색 가중치
+	Grid	격자
 	Grid snap size	격자 스냅 크기
 	Grid snap size (units)	격자 스냅 크기(단위)
 	Ground	지면
 	Ground plane	바닥면
+	Group	그룹
 	Grows white areas of a mask into a distance gradient; with a source, spreads its colors outward.	마스크의 흰색 영역을 거리 그레이디언트로 확장합니다. 소스가 있으면 소스의 색상을 바깥쪽으로 퍼뜨립니다.
 	H and V tiling	가로 및 세로 타일링
 	HDRI environments	HDRI 환경
@@ -609,6 +665,7 @@
 	Half bell	반쪽 종 모양
 	Half the size	절반 크기
 	Hard light	하드 라이트
+	Height	높이
 	Height (%)	높이(%)
 	Height level	높이 레벨
 	Height scale	높이 배율
@@ -617,23 +674,28 @@
 	Hex	16진수
 	Hex color	16진수 색상
 	Highlight color	밝은 영역 색상
+	Histogram	히스토그램
 	Histogram bit depth	히스토그램 비트 심도
 	Histogram channel	히스토그램 채널
 	Histogram plot	히스토그램 그래프
 	Hollow box	속이 빈 상자
+	Home	홈
 	Home screen...	홈 화면...
 	Horizontal tiling	가로 타일링
 	Hue strip	색조 띠
+	Icons	아이콘
 	Identifier	식별자
 	If	조건
 	If...Else	If...Else
 	Ignore alpha	알파 무시
+	Image	이미지
 	Image Information	이미지 정보
 	Image channels · {channels}	이미지 채널 · {channels}
 	Image copied to the clipboard	이미지를 클립보드에 복사했습니다
 	Image filtering	이미지 필터링
 	Image input	이미지 입력
 	Image options	이미지 옵션
+	Images	이미지
 	Import Bitmap	비트맵 가져오기
 	Import SVG	SVG 가져오기
 	Import SVG...	SVG 가져오기...
@@ -680,6 +742,7 @@
 	Integer3	Integer3
 	Integer4	Integer4
 	Integration attributes	통합 특성
+	Intensity	강도
 	Intensity input	강도 입력
 	Interface scale	인터페이스 배율
 	Invalid displayed RGBA pixels	표시된 RGBA 픽셀이 올바르지 않습니다
@@ -695,19 +758,26 @@
 	Keep the width and height the same	너비와 높이를 같게 유지
 	Key	키
 	LMB	왼쪽 버튼
+	Label	레이블
 	Lambert	Lambert
+	Language	언어
 	Large Icons	큰 아이콘
 	Last Component	마지막 성분
 	Last compute	마지막 계산
+	Layers	레이어
+	Layout	레이아웃
 	Layout reset	레이아웃을 재설정했습니다
 	Learn	학습
+	Left	왼쪽
 	Let AI agents use this window	AI 에이전트가 이 창을 사용하도록 허용
 	Level in high	입력 레벨 상한
 	Level in low	입력 레벨 하한
 	Level in mid	입력 레벨 중간
 	Level out high	출력 레벨 상한
 	Level out low	출력 레벨 하한
+	Levels	레벨
 	Levels view	레벨 보기 방식
+	Library	라이브러리
 	Library categories	라이브러리 카테고리
 	Library category	라이브러리 카테고리
 	Library divider	라이브러리 구분선
@@ -716,6 +786,7 @@
 	Library folder tools	라이브러리 폴더 도구
 	Library preview cache	라이브러리 미리 보기 캐시
 	Library tools	라이브러리 도구
+	Light	라이트
 	Light angle	조명 각도
 	Light tool	조명 도구
 	Light: drag to move Point Light 1 once created	조명: 포인트 라이트 1을 만든 후 드래그하여 이동
@@ -724,7 +795,9 @@
 	Lights the input with the relief of a height map.	높이 맵의 요철에 따라 입력에 조명을 비춥니다.
 	Limit values to Min and Max	값을 최소와 최대 사이로 제한
 	Limits the shared CPU worker pool after restart. The maximum uses the available thread count.	다시 시작한 후 공유 CPU 작업자 풀을 제한합니다. 최댓값은 사용 가능한 스레드 수입니다.
+	Linear	선형
 	Linear interpolation	선형 보간
+	Link	연결
 	Link creation mode	링크 생성 모드
 	Link width and height	너비와 높이 연결
 	List Icons	목록 아이콘
@@ -744,6 +817,7 @@
 	Loop	반복
 	Lower	보다 작음
 	Lower or equal	작거나 같음
+	Luminance	휘도
 	MCF functions	MCF 함수
 	MCF functions/Primitives	MCF 함수/기본 형상
 	MCMAT	MCMAT
@@ -784,12 +858,14 @@
 	Max	최댓값
 	Max (Lighten)	최대(밝게)
 	Maximize panel	패널 최대화
+	Maximum	최대
 	Maximum distance	최대 거리
 	Maximum iterations	최대 반복 횟수
 	Maximum stored previews	저장할 미리 보기 최대 개수
 	Medium Icons	보통 아이콘
 	Medium dark	약간 어둡게
 	Memory for reusing previous node outputs. Open previews also hold their displayed images.	이전 노드 출력을 재사용하기 위한 메모리입니다. 열린 미리 보기도 표시된 이미지를 메모리에 유지합니다.
+	Mesh	메시
 	Mesh Info	메시 정보
 	Mesh parts	메시 부분
 	Mesh subset	메시 하위 집합
@@ -812,6 +888,7 @@
 	Min	최솟값
 	Min (Darken)	최소(어둡게)
 	Min must not exceed Max.	최솟값은 최댓값보다 클 수 없습니다.
+	Minimum	최소
 	Mipmap level	밉맵 레벨
 	Mipmap mode	밉맵 모드
 	Mirror horizontally	좌우 반전
@@ -841,10 +918,13 @@
 	Multi-switch	다중 전환
 	Multiplication	곱셈
 	NODES	노드
+	Name	이름
+	Navigation	탐색
 	Navigation Pin	탐색 핀
 	Near Clip Plane	근거리 클리핑 평면
 	Nearest	최근접
 	Negation	부호 반전
+	New	새로 만들기
 	New Graph...	새 그래프...
 	New copies include their own dependencies and stay separate from this graph.	새 복사본에는 자체 종속성이 포함되며 이 그래프와 별도로 유지됩니다.
 	New function graph	새 함수 그래프
@@ -882,6 +962,8 @@
 	Node type	노드 유형
 	Node-based procedural materials, built in pure Rust.	순수 Rust로 만든 노드 기반 절차적 머티리얼 도구입니다.
 	Noises	노이즈
+	None	없음
+	Normal	노멀
 	Normal map	노멀 맵
 	Not	논리 부정
 	Not Equal	같지 않음
@@ -893,6 +975,7 @@
 	Nothing in this category yet	이 카테고리에는 아직 항목이 없습니다
 	Nothing matches	일치하는 항목 없음
 	OFF: Keep the image size on screen	끔: 화면상의 이미지 크기 유지
+	OK	확인
 	ON: Maintain pixel size	켬: 픽셀 크기 유지
 	Off: agents can't use this window.	꺼짐: 에이전트가 이 창을 사용할 수 없습니다.
 	Offer in New while this package is open	이 패키지가 열려 있는 동안 새로 만들기에 표시
@@ -900,6 +983,8 @@
 	Offsets the input along a direction, by an intensity map.	강도 맵을 기준으로 입력을 한 방향으로 이동시킵니다.
 	Once	한 번
 	Only the first 64 mesh groups can be assigned	처음 64개의 메시 그룹만 할당할 수 있습니다
+	Opacity	불투명도
+	Open	열기
 	Open Package	패키지 열기
 	Open Package...	패키지 열기...
 	Open a function graph or a processor's function to add this	이 항목을 추가하려면 함수 그래프나 프로세서의 함수를 여세요
@@ -923,6 +1008,7 @@
 	Operator	연산자
 	Operators	연산자
 	Option label	옵션 레이블
+	Options	옵션
 	Or	논리합
 	Orbit the camera	카메라 궤도 회전
 	Orbit the first light	첫 번째 조명 궤도 회전
@@ -954,6 +1040,7 @@
 	Package menu	패키지 메뉴
 	Package root	패키지 루트
 	Pan	팬
+	Panels	패널
 	Paraboloid	포물면
 	Parallax Occlusion	시차 오클루전
 	Parameter actions	매개변수 동작
@@ -967,9 +1054,12 @@
 	Parent width	상위 너비
 	Parent x {factor}	상위 x {factor}
 	Parity	홀짝
+	Paste	붙여넣기
 	Paste color	색상 붙여넣기
 	Paste without link	링크 없이 붙여넣기
+	Path	경로
 	Path tools	패스 도구
+	Pattern	패턴
 	Pattern offset	패턴 오프셋
 	Pattern rotation	패턴 회전
 	Pattern size	패턴 크기
@@ -977,6 +1067,7 @@
 	Patterns	패턴
 	Pavement	포장면
 	Per pixel function	픽셀별 함수
+	Perspective	원근
 	Phong tessellation	Phong 테셀레이션
 	Phong tessellation factor	Phong 테셀레이션 계수
 	Physical size (cm)	실제 크기(cm)
@@ -986,6 +1077,7 @@
 	Pinch	핀치
 	Pixel processor	픽셀 프로세서
 	Pixel size	픽셀 크기
+	Pixels	픽셀
 	Places patterns using Quadrant, Switch and Iterate nodes.	사분면, 전환, 반복 노드를 사용하여 패턴을 배치합니다.
 	Plane	평면
 	Plane (hi-res)	평면(고해상도)
@@ -993,13 +1085,16 @@
 	Point Light 1	포인트 라이트 1
 	Point Light 2	포인트 라이트 2
 	Portable Network Graphics	Portable Network Graphics
+	Position	위치
 	Pow	거듭제곱
 	Preferences...	환경 설정...
 	Premultiplied	미리 곱한 알파
 	Premultiplied image	미리 곱한 이미지
 	Preset name	사전 설정 이름
+	Presets	사전 설정
 	Press a button…	버튼을 누르세요…
 	Press a mouse button with up to two keys. Backspace clears one shortcut and Esc cancels.	마우스 버튼을 누르세요. 키를 두 개까지 함께 누를 수 있습니다. Backspace 키는 단축키 하나를 지우고 Esc 키는 취소합니다.
+	Preview	미리 보기
 	Preview a node in 2D	2D로 노드 미리 보기
 	Previews rebuild as they come into view.	미리 보기는 화면에 나타날 때 다시 생성됩니다.
 	Previous pin	이전 핀
@@ -1012,14 +1107,18 @@
 	Project:	프로젝트:
 	Projection	투영
 	Projects	프로젝트
+	Properties	속성
 	Quadrant	사분면
 	Quick nodes	빠른 노드
 	RGBA weights	RGBA 가중치
 	RMB	오른쪽 버튼
+	Radius	반지름
 	Radius and anisotropy approximate light passing through the surface.	반지름과 이방성은 표면을 통과하는 빛을 근사합니다.
 	Radius scale	반지름 배율
 	Raise the mesh by the height output	높이 출력만큼 메시를 올립니다
+	Random	무작위
 	Random seed	난수 시드
+	Range	범위
 	Raw	원시 데이터
 	Raw surface	원시 표면
 	Ray traced	레이 트레이싱
@@ -1032,8 +1131,11 @@
 	Recent packages	최근 패키지
 	Recent packages list contains	최근 패키지 목록 개수
 	Recovery failed for {count} modified package(s).	수정된 패키지 {count}개를 복구하지 못했습니다.
+	Rectangle	직사각형
+	Red	빨강
 	Red shift takes effect when subsurface scattering is enabled.	빨강 이동은 서브서피스 스캐터링을 사용할 때 적용됩니다.
 	Red weight	빨강 가중치
+	Redo	다시 실행
 	Reexport outputs	출력 다시 내보내기
 	Reference	참고
 	Reflections opacity	반사 불투명도
@@ -1046,11 +1148,13 @@
 	Reload resources	리소스 다시 불러오기
 	Remaps the input range, midtones and output range.	입력 범위, 중간 톤, 출력 범위를 다시 매핑합니다.
 	Remaps values through a tone curve.	톤 곡선을 통해 값을 다시 매핑합니다.
+	Remove	제거
 	Remove From Favorites	즐겨찾기에서 제거
 	Remove a graph or folder	그래프 또는 폴더 제거
 	Remove all layers	모든 레이어 제거
 	Remove all node shortcuts for this graph type	이 그래프 유형의 모든 노드 단축키 제거
 	Remove channel override	채널 재정의 제거
+	Remove from favorites	즐겨찾기에서 제거
 	Remove function	함수 제거
 	Remove function and restore the stored value	함수를 제거하고 저장된 값 복원
 	Remove input	입력 제거
@@ -1068,6 +1172,7 @@
 	Remove unused nodes for this graph only	이 그래프에서만 사용하지 않는 노드 제거
 	Remove usage	용도 제거
 	Remove {port}	{port} 제거
+	Rename	이름 바꾸기
 	Rename a graph or folder	그래프 또는 폴더 이름 바꾸기
 	Render Time	렌더링 시간
 	Render copied to the clipboard	렌더링을 클립보드에 복사했습니다
@@ -1086,11 +1191,13 @@
 	Rendering · resized from {width} × {height}	렌더링 중 · {width} × {height}에서 크기 조정됨
 	Rendering · {width} × {height} draft	렌더링 중 · {width} × {height} 초안
 	Renders an SVG resource from the package.	패키지의 SVG 리소스를 렌더링합니다.
+	Repeat	반복
 	Replace Resource	리소스 바꾸기
 	Report a bug	버그 신고
 	Report a bug...	버그 신고...
 	Report a problem	문제 신고
 	Requires GPU viewport rendering	GPU 뷰포트 렌더링이 필요합니다
+	Reset	재설정
 	Reset Common Parameters	공통 매개변수 재설정
 	Reset Environment	환경 재설정
 	Reset Lights	조명 재설정
@@ -1113,14 +1220,18 @@
 	Reset to default value	기본값으로 재설정
 	Reset zoom to 1	확대/축소를 1로 재설정
 	Resetting the default material also clears shared graph assignments.	기본 머티리얼을 재설정하면 공유된 그래프 할당도 지워집니다.
+	Resolution	해상도
 	Resource	리소스
 	Resource URL	리소스 URL
 	Resource menu	리소스 메뉴
 	Resources	리소스
 	Restore the default graph icon	기본 그래프 아이콘 복원
+	Result	결과
 	Result type	결과 유형
 	Return to parent graph	상위 그래프로 돌아가기
+	Revert	되돌리기
 	Ridged bell	골이 있는 종 모양
+	Right	오른쪽
 	Right branch	오른쪽 분기
 	Right-click a node parameter > Expose as graph input	노드 매개변수를 마우스 오른쪽 버튼으로 클릭 > 그래프 입력으로 노출
 	Root	루트
@@ -1128,6 +1239,7 @@
 	Rotate 180°	180° 회전
 	Rotate 90° clockwise	시계 방향으로 90° 회전
 	Rotate 90° counter-clockwise	시계 반대 방향으로 90° 회전
+	Rotation	회전
 	Rotation Angle	회전 각도
 	Roughness	거칠기
 	Rounded cube	둥근 큐브
@@ -1145,6 +1257,7 @@
 	Samples	샘플
 	Samples per pixel	픽셀당 샘플 수
 	Saturation and brightness	채도 및 밝기
+	Save	저장
 	Save A Copy	복사본 저장
 	Save Current State	현재 상태 저장
 	Save Current State As Default	현재 상태를 기본값으로 저장
@@ -1163,6 +1276,7 @@
 	Save selected element	선택한 요소 저장
 	Save settings	설정 저장
 	Save the package before reloading it	다시 불러오기 전에 패키지를 저장하세요
+	Saved	저장됨
 	Saved as the default 3D view	기본 3D 뷰로 저장했습니다
 	Saving a render needs the desktop app; copy it to the clipboard instead	렌더링을 저장하려면 데스크톱 앱이 필요합니다. 대신 클립보드에 복사하세요
 	Scalar	스칼라
@@ -1175,6 +1289,7 @@
 	Scene	장면
 	Scene browser	장면 브라우저
 	Scene stats	장면 통계
+	Search	검색
 	Search FX-Map nodes	FX-Map 노드 검색
 	Search actions or categories	동작 또는 카테고리 검색
 	Search by shortcut	단축키로 검색
@@ -1228,6 +1343,7 @@
 	Shortcut categories	단축키 카테고리
 	Shortcut for {label}	{label} 단축키
 	Shortcut {number} for {label}	{label}의 단축키 {number}
+	Shortcuts	단축키
 	Shortcuts are unavailable	단축키를 사용할 수 없습니다
 	Show Checkerboard	체커보드 표시
 	Show at startup	시작 시 표시
@@ -1247,12 +1363,14 @@
 	Shown in the 3D view	3D 뷰에 표시됨
 	Shown on the mesh	메시에 표시되는 항목
 	Sine	사인
+	Size	크기
 	Small Icons	작은 아이콘
 	Smooth	매끄럽게
 	Snap selected nodes to grid	선택한 노드를 격자에 스냅
 	Snap to grid	격자에 스냅
 	Snap to the grid	격자에 스냅
 	Soft light	소프트 라이트
+	Source	소스
 	Source Image	원본 이미지
 	Source alpha	원본 알파
 	Source graph unavailable	원본 그래프를 사용할 수 없습니다
@@ -1273,6 +1391,7 @@
 	Sqrt	제곱근
 	Square root	제곱근
 	Stack	쌓기
+	Standard	표준
 	Start export	내보내기 시작
 	Start from a template	템플릿으로 시작
 	Starts with	다음으로 시작
@@ -1287,6 +1406,7 @@
 	Stored value. Open this graph to evaluate the driver.	저장된 값입니다. 드라이버를 평가하려면 이 그래프를 여세요.
 	Straight	스트레이트
 	String	문자열
+	Studio	스튜디오
 	Studio Backdrop	스튜디오 배경막
 	Subsurface	서브서피스
 	Subsurface scattering is off. Enable SSS in Renderer settings and Scatter on this material.	서브서피스 스캐터링이 꺼져 있습니다. 렌더러 설정에서 SSS를, 이 머티리얼에서 스캐터링을 사용하도록 설정하세요.
@@ -1313,8 +1433,10 @@
 	Template	템플릿
 	Template Data	템플릿 데이터
 	Template view	템플릿 보기
+	Templates	템플릿
 	Tessellation + Displacement	테셀레이션 + 변위
 	Tessellation factor	테셀레이션 계수
+	Text	텍스트
 	Texture depth	텍스처 비트 심도
 	Texture generators	텍스처 생성기
 	Texture generators/Noises	텍스처 생성기/노이즈
@@ -1376,6 +1498,7 @@
 	The visibility condition could not be evaluated. Check the expression and its input names.	표시 조건을 평가할 수 없습니다. 표현식과 입력 이름을 확인하세요.
 	These session values affect all open graphs and are excluded from saved projects.	이 세션 값은 열려 있는 모든 그래프에 적용되며 저장된 프로젝트에는 포함되지 않습니다.
 	These wheel controls are fixed. Edit mouse buttons and trackpad gestures under Mouse.	이 휠 컨트롤은 변경할 수 없습니다. 마우스 버튼과 트랙패드 제스처는 마우스 탭에서 편집하세요.
+	Thickness	두께
 	Thin walled	얇은 벽
 	Thin-film	박막
 	This function can't use this node	이 함수에서는 이 노드를 사용할 수 없습니다
@@ -1392,6 +1515,7 @@
 	Tiling	타일링
 	Tiling region	타일링 영역
 	Tiny Icons	아주 작은 아이콘
+	Title	제목
 	Title Visible	제목 표시
 	To Float	Float로 변환
 	To Float2	Float2로 변환
@@ -1404,6 +1528,8 @@
 	Toggle a node or extend a box selection	노드 선택 전환 또는 상자 선택 확장
 	Toggle icon label	아이콘 레이블 표시/숨기기
 	Toggle repeated tiling on or off	반복 타일링 켜기/끄기
+	Tools	도구
+	Top	위쪽
 	Top left	왼쪽 위
 	Top right	오른쪽 위
 	Torus	토러스
@@ -1424,6 +1550,7 @@
 	Tutorials...	자습서...
 	Twice the size	두 배 크기
 	Two-finger scroll	두 손가락 스크롤
+	Type	유형
 	UV	UV
 	UV Tile	UV 타일
 	UV scale U	UV 배율 U
@@ -1432,6 +1559,7 @@
 	Unassigned	할당되지 않음
 	Unavailable	사용할 수 없음
 	Unavailable image {name}	사용할 수 없는 이미지 {name}
+	Undo	실행 취소
 	Undo history (steps)	실행 취소 기록(단계)
 	Uniform Color	단색
 	Uniform color	단색
@@ -1470,12 +1598,14 @@
 	User Data	사용자 데이터
 	User project	사용자 프로젝트
 	Utilities	유틸리티
+	Value	값
 	Value inputs	값 입력
 	Value processor	값 프로세서
 	Value type	값 유형
 	Values	값
 	Values/Constant	값/상수
 	Variable name	변수 이름
+	Variables	변수
 	Various	기타
 	Vector	벡터
 	Vector Float2	벡터 Float2
@@ -1486,6 +1616,7 @@
 	Vector Integer3	벡터 Integer3
 	Vector Integer4	벡터 Integer4
 	Vector graphics	벡터 그래픽
+	Version	버전
 	Versions to keep	보관할 버전 수
 	Vertex Color	정점 색상
 	Vertical tiling	세로 타일링
@@ -1513,12 +1644,17 @@
 	Wheel	휠
 	When enabled, nodes that would overlap when aligned will neatly stack.	사용하면 정렬할 때 겹칠 노드를 가지런히 쌓습니다.
 	While loop	While 반복
+	Width	너비
 	Width (%)	너비(%)
+	Window	창
 	Window access	창 액세스
 	Wire overridden	링크 값 재정의됨
 	Wireframe	와이어프레임
 	Wood	목재
+	Zoom	확대/축소
 	Zoom at the pointer	포인터 위치에서 확대/축소
+	Zoom in	확대
+	Zoom out	축소
 	Zoom the graph and the views	그래프와 뷰 확대/축소
 	a dialog	대화 상자
 	a file dialog	파일 대화 상자
@@ -1527,6 +1663,7 @@
 	bits	비트
 	color space	색상 공간
 	direction	방향
+	disabled	사용 안 함
 	function nodes	개의 함수 노드
 	in turns	(회전수)
 	matching node(s)	개의 일치하는 노드
