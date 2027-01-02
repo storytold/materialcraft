@@ -81,9 +81,12 @@
 	Agent access changed before the mesh was ready	메시가 준비되기 전에 에이전트 액세스 권한이 변경되었습니다
 	Agents can't connect: Allow Agent Control is off.	에이전트가 연결할 수 없음: 에이전트 제어 허용이 꺼져 있습니다.
 	Align bottom	아래쪽 정렬
+	Align center	가운데 정렬
 	Align in a column	열로 정렬
 	Align in a row	행으로 정렬
+	Align left	왼쪽 정렬
 	Align middle	세로 가운데 정렬
+	Align right	오른쪽 정렬
 	Align top	위쪽 정렬
 	All	모두
 	All Craft apps	모든 Craft 앱
@@ -127,6 +130,7 @@
 	Apply angle	각도 적용
 	Apply height	높이 적용
 	Apply preset	사전 설정 적용
+	Apply to All	모두 적용
 	Apply width	너비 적용
 	Arc tangent 2	아크탄젠트 2
 	ArtCraft website...	ArtCraft 웹사이트...
@@ -170,6 +174,7 @@
 	Bind to input	입력에 바인딩
 	Binormal	바이노멀
 	Bit depth	비트 심도
+	Bitmap	비트맵
 	Bitmap resource	비트맵 리소스
 	Blank function	빈 함수
 	Blend	혼합
@@ -287,6 +292,7 @@
 	Compositing graph	합성 그래프
 	Compute Outputs	출력 계산
 	Compute graph	그래프 계산
+	Compute node thumbnails	노드 썸네일 계산
 	Computed {count} graph(s) in {ms} ms	그래프 {count}개를 {ms} ms 만에 계산했습니다
 	Computes a typed value with a function graph.	함수 그래프로 형식이 지정된 값을 계산합니다.
 	Computes every pixel with a function graph ($pos, $size; sample the inputs).	함수 그래프로 모든 픽셀을 계산합니다($pos, $size 사용, 입력 샘플링 가능).
@@ -353,7 +359,9 @@
 	Current value unavailable	현재 값을 사용할 수 없습니다
 	Curve channel	곡선 채널
 	Custom	사용자 지정
+	Cut	잘라내기
 	Cut selection	선택 항목 잘라내기
+	Cyan	시안
 	Cylinder	원기둥
 	DDS uses each output’s format and mipmaps. Bit depth applies to outputs set to Default.	DDS는 각 출력의 형식과 밉맵을 사용합니다. 비트 심도는 기본값으로 설정된 출력에 적용됩니다.
 	Dark	어둡게
@@ -391,6 +399,7 @@
 	Disable selection	선택 항목 사용 안 함
 	Disabled	사용 안 함
 	Disc	원반
+	Discard	삭제
 	Disconnect a port	포트 연결 해제
 	Disconnected	연결 안 됨
 	Disk limit (MiB, 0 = off)	디스크 제한(MiB, 0 = 끔)
@@ -418,6 +427,7 @@
 	Documentation...	문서...
 	Documents and history	문서 및 기록
 	Does not contain	포함하지 않음
+	Don't Save	저장 안 함
 	Dot Node	중계점 노드
 	Dot node	중계점 노드
 	Dot product	내적
@@ -482,6 +492,7 @@
 	Equal	같음
 	Euclidean	유클리드
 	Evaluation environment	평가 환경
+	Exit	종료
 	Exit Condition	종료 조건
 	Expected an existing regular file.	이미 있는 일반 파일이어야 합니다.
 	Expected output	예상 출력
@@ -492,6 +503,7 @@
 	Export	내보내기
 	Export Layered PSD	레이어 PSD 내보내기
 	Export Log	로그 내보내기
+	Export MCMAT...	MCMAT 내보내기...
 	Export Material	머티리얼 내보내기
 	Export MaterialX	MaterialX 내보내기
 	Export Scene With Layers	레이어가 있는 장면 내보내기
@@ -554,6 +566,7 @@
 	Filters/Transforms	필터/변형
 	Find nodes	노드 찾기
 	Finishing the export before closing	닫기 전에 내보내기를 마무리하는 중입니다
+	Fit	맞춤
 	Flatten alpha	알파 병합
 	Flip normal map Y (DirectX)	노멀 맵 Y 뒤집기(DirectX)
 	Float	부동 소수점
@@ -670,6 +683,7 @@
 	Height level	높이 레벨
 	Height scale	높이 배율
 	Height technique	높이 표현 방식
+	Help	도움말
 	Hemisphere	반구
 	Hex	16진수
 	Hex color	16진수 색상
@@ -678,6 +692,7 @@
 	Histogram bit depth	히스토그램 비트 심도
 	Histogram channel	히스토그램 채널
 	Histogram plot	히스토그램 그래프
+	History	작업 내역
 	Hollow box	속이 빈 상자
 	Home	홈
 	Home screen...	홈 화면...
@@ -696,6 +711,7 @@
 	Image input	이미지 입력
 	Image options	이미지 옵션
 	Images	이미지
+	Import	가져오기
 	Import Bitmap	비트맵 가져오기
 	Import SVG	SVG 가져오기
 	Import SVG...	SVG 가져오기...
@@ -967,6 +983,7 @@
 	Normal map	노멀 맵
 	Not	논리 부정
 	Not Equal	같지 않음
+	Not Now	나중에
 	Not applied: the active graph or package changed while the file dialog was open	적용되지 않음: 파일 대화 상자가 열려 있는 동안 활성 그래프 또는 패키지가 변경되었습니다
 	Not equal	같지 않음
 	Not in MaterialCraft yet	아직 MaterialCraft에 없음
@@ -1075,6 +1092,7 @@
 	Pick color from screen	화면에서 색상 선택
 	Pin	핀
 	Pinch	핀치
+	Pink	분홍
 	Pixel processor	픽셀 프로세서
 	Pixel size	픽셀 크기
 	Pixels	픽셀
@@ -1130,6 +1148,7 @@
 	Rebuild thumbnails	썸네일 다시 생성
 	Recent packages	최근 패키지
 	Recent packages list contains	최근 패키지 목록 개수
+	Recover	복구
 	Recovery failed for {count} modified package(s).	수정된 패키지 {count}개를 복구하지 못했습니다.
 	Rectangle	직사각형
 	Red	빨강
@@ -1143,6 +1162,7 @@
 	Relative to input	입력 기준
 	Relative to parent	상위 기준
 	Release notes...	릴리스 정보...
+	Reload	다시 로드
 	Reload library	라이브러리 다시 불러오기
 	Reload package	패키지 다시 불러오기
 	Reload resources	리소스 다시 불러오기
@@ -1192,6 +1212,7 @@
 	Rendering · {width} × {height} draft	렌더링 중 · {width} × {height} 초안
 	Renders an SVG resource from the package.	패키지의 SVG 리소스를 렌더링합니다.
 	Repeat	반복
+	Replace	바꾸기
 	Replace Resource	리소스 바꾸기
 	Report a bug	버그 신고
 	Report a bug...	버그 신고...
@@ -1571,6 +1592,7 @@
 	Unresolved	확인되지 않음
 	Unresolved resource	확인되지 않은 리소스
 	Unsaved Changes	저장하지 않은 변경 사항
+	Unsaved changes	저장하지 않은 변경 사항
 	Unspecified	지정되지 않음
 	Unsupported parameter type	지원되지 않는 매개변수 유형
 	Unsupported preview mask	지원되지 않는 미리 보기 마스크
@@ -1633,10 +1655,12 @@
 	View settings exclude mesh data, graph assignments and selections.	뷰 설정에는 메시 데이터, 그래프 할당, 선택 항목이 포함되지 않습니다.
 	Viewpoint	시점
 	Views	뷰
+	Violet	보라
 	Visible if	표시 조건
 	Warp angle	왜곡 각도
 	Waves	물결
 	Weathering	풍화
+	Weight	가중치
 	Weighted sum of the RGBA channels.	RGBA 채널의 가중 합입니다.
 	Welcome to MaterialCraft	MaterialCraft에 오신 것을 환영합니다
 	What's new	새로운 기능
@@ -1648,6 +1672,7 @@
 	Width (%)	너비(%)
 	Window	창
 	Window access	창 액세스
+	Windows	창
 	Wire overridden	링크 값 재정의됨
 	Wireframe	와이어프레임
 	Wood	목재
