@@ -45,7 +45,8 @@ Tests in the shared executable can run concurrently across modules. Give each te
 its own temporary paths and keep process-wide settings out of that group.
 
 CI uses the shared gate workflow on Linux and Windows. Per platform, a lint
-leg (`cargo xtask ci --lint`) runs formatting, layering, Clippy and isolated
+leg (`cargo xtask ci --lint`) runs formatting, layering, the design-lint
+baseline (`cargo xtask widgets`), Clippy and isolated
 per-package WebAssembly checks beside five duration-balanced test shards
 (`cargo xtask ci --shard`, map in `xtask/src/shards.rs`) that together run the
 full workspace suite including doctests on both platforms; the `gate (<os>)`
