@@ -477,6 +477,32 @@ mod end_merge_tests {
     }
 
     #[test]
+    fn a_merged_edit_after_saving_undoes_to_the_saved_state() {
+        let dir = std::env::temp_dir().join(format!("mc-merge-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("saved.mcraft");
+        let path = path.to_str().unwrap();
+        let mut h = Headless::new(Headless::default_session(), Filesystem::TrustedLocal);
+        h.command_run("file.new", json!({"template": "empty"})).unwrap();
+        let id = h.command_run("graph.node.add", json!({"def": "levels"})).unwrap()["id"].as_u64().unwrap();
+        let set =
+            |h: &mut Headless, v: f64| h.command_run("graph.node.param", json!({"id": id, "param": "in_low", "value": [v, v, v, v], "merge": true})).unwrap();
+        let in_low = |h: &Headless| h.session.graph().unwrap().node(materialcraft_engine::core::NodeId(id as _)).unwrap().params.get("in_low").cloned();
+
+        set(&mut h, 0.3);
+        let saved = in_low(&h);
+        h.save(Some(path)).unwrap();
+        assert!(!h.session.modified);
+        set(&mut h, 0.4);
+        assert!(h.session.modified);
+        h.command_run("edit.undo", json!({})).unwrap();
+
+        assert_eq!(in_low(&h), saved, "undo must return to the saved value");
+        assert!(!h.session.modified, "the saved state must be clean");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn same_name_custom_mesh_reload_rebuilds_the_headless_scene() {
         let mut headless = Headless::new(materialcraft_engine::new_session(), Filesystem::Denied);
         let first_mesh = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
