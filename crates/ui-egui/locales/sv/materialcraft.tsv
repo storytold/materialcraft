@@ -1,0 +1,714 @@
+# Svenska (sv) interface catalog for MaterialCraft, kept in this repository until craft-i18n has a MaterialCraft catalog.
+# Columns, separated by a TAB:  context <TAB> English source text <TAB> translation
+# Clean room: original translations of MaterialCraft's own interface text.
+	$pos	$pos
+	$size	$size
+	(checker)	(rutmönster)
+	1024 px	1024 px
+	16 bits	16 bitar
+	16 bits per channel	16 bitar per kanal
+	16 bits per channel float (HDR)	16 bitar per kanal, flyttal (HDR)
+	2048 px	2048 px
+	256 px	256 px
+	2D View	2D-vy
+	32 bits float	32 bitar flyttal
+	32 bits per channel float (HDR)	32 bitar per kanal, flyttal (HDR)
+	3D pan limit (mesh radii)	Panoreringsgräns i 3D (meshradier)
+	3D pan speed	Panoreringshastighet i 3D
+	3D View	3D-vy
+	3D view state	Tillstånd för 3D-vy
+	512 px	512 px
+	8 bits	8 bitar
+	8 bits per channel	8 bitar per kanal
+	9 spp	9 spp
+	A folder: material.mtlx, material.json, resources/ and the optional preview.png	En mapp: material.mtlx, material.json, resources/ och valfri preview.png
+	A graph's name is unique in its package; a taken name gets a number	Ett grafnamn är unikt i sitt paket; ett upptaget namn får ett nummer
+	A saved default is in use	En sparad standardinställning används
+	A small graph of atomic nodes working together	En liten graf med atomära noder som samverkar
+	Abbe number	Abbetal
+	About MaterialCraft	Om MaterialCraft
+	About MaterialCraft...	Om MaterialCraft...
+	Absolute	Absolut
+	Accent color	Accentfärg
+	ACES sRGB (default)	ACES sRGB (standard)
+	Actual pixels	Verkliga pixlar
+	Add	Lägg till
+	Add Comment	Lägg till kommentar
+	Add comment	Lägg till kommentar
+	Add Dot node	Lägg till punktnod
+	Add Frame	Lägg till ram
+	Add frame around selection	Lägg till ram runt markering
+	Add frame around the selection	Lägg till ram runt markeringen
+	Add Navigation pin	Lägg till navigeringsnål
+	Add navigation pin	Lägg till navigeringsnål
+	Add node	Lägg till nod
+	Add Output nodes with usages (base color, normal, ...) to see the material	Lägg till utdatanoder med användningar (basfärg, normal, ...) för att se materialet
+	Align centers horizontally	Justera mittpunkter vågrätt
+	Align centers vertically	Justera mittpunkter lodrätt
+	Align left	Justera vänster
+	Align top	Justera överkant
+	All	Alla
+	All Craft apps	Alla Craft-appar
+	All Craft apps...	Alla Craft-appar...
+	All nodes	Alla noder
+	All templates	Alla mallar
+	Alpha	Alfa
+	Alpha channel	Alfakanal
+	Amber	Bärnsten
+	Ambient Light	Omgivningsljus
+	Ambient occlusion	Omgivningsocklusion
+	Ambient occlusion rays	Strålar för omgivningsocklusion
+	An empty function graph: a value computed from function nodes	En tom funktionsgraf: ett värde beräknat av funktionsnoder
+	An empty material graph	En tom materialgraf
+	An open-source Crafting App by the ArtCraft team and community.	En Crafting App med öppen källkod från teamet och gemenskapen bakom ArtCraft.
+	And	Och
+	Angle above the horizon	Vinkel ovanför horisonten
+	Angle around the scene	Vinkel runt scenen
+	Anisotropy	Anisotropi
+	Appearance	Utseende
+	Apply	Verkställ
+	Arc tangent 2	Arktangens 2
+	ArtCraft website...	Webbplatsen för ArtCraft...
+	As JSON	Som JSON
+	Atomic nodes	Atomära noder
+	Attributes	Attribut
+	Auto backup	Automatisk säkerhetskopiering
+	Automatic	Automatisk
+	Automatic (16-bit data, 8-bit color)	Automatisk (16-bitars data, 8-bitars färg)
+	Automatic Clip Planes	Automatiska klippplan
+	Automatic export when outputs change	Automatisk export när utdata ändras
+	Automation documentation...	Automationsdokumentation...
+	Autosave every (minutes, 0 = off)	Autosparintervall (minuter, 0 = av)
+	Axis	Axlar
+	Back	Bakifrån
+	Back to the selection's properties	Tillbaka till markeringens egenskaper
+	Backface culling	Dölj baksidor
+	Background Color	Bakgrundsfärg
+	Background image...	Bakgrundsbild...
+	Background Type	Bakgrundstyp
+	Bad function	Ogiltig funktion
+	Bake every control	Baka alla reglage
+	Base	Bas
+	Base color, normal, roughness, metallic, height and ambient occlusion outputs with inputs already connected	Utgångar för basfärg, normal, råhet, metallisk, höjd och omgivningsocklusion med indata redan anslutna
+	Base parameters	Basparametrar
+	Batch	Batch
+	Bind to input	Bind till indata
+	Binormal	Binormal
+	Bit depth	Bitdjup
+	bits	bitar
+	Blends	Blandningar
+	Blue	Blå
+	Boolean	Boolesk
+	Bottom	Underifrån
+	Bounding box	Avgränsningsbox
+	Brick wall	Tegelvägg
+	Brightness	Ljusstyrka
+	Browse...	Bläddra...
+	Build tileable materials from noises, patterns and filters, see them live in 2D and 3D, and export the maps for any engine.	Skapa kakelbara material av brus, mönster och filter, se dem direkt i 2D och 3D och exportera kartorna till valfri motor.
+	Cache	Cache
+	Camera	Kamera
+	Camera: drag to orbit, pan and zoom (C)	Kamera: dra för att rotera, panorera och zooma (C)
+	Cancel	Avbryt
+	Cancel rendering	Avbryt rendering
+	Cast	Typkonvertering
+	Category	Kategori
+	Ceil	Avrunda uppåt
+	Channels shown	Visade kanaler
+	Choose a package	Välj ett paket
+	Check at least one output to export	Markera minst en utgång att exportera
+	Check for updates...	Sök efter uppdateringar...
+	Choose a folder to export to	Välj en mapp att exportera till
+	Choose a root graph	Välj en rotgraf
+	Choose an export destination	Välj en exportdestination
+	Choose...	Välj...
+	Clamp	Begränsa
+	Clear cache	Rensa cache
+	Clear material assignments	Rensa materialtilldelningar
+	Clear nodes thumbnails	Rensa nodminiatyrer
+	Clear recent packages	Rensa senaste paket
+	Click a node to show it here	Klicka på en nod för att visa den här
+	Clip planes	Klippplan
+	Close	Stäng
+	Close or confirm	Stäng eller bekräfta
+	Close all	Stäng alla
+	Close the Histogram panel	Stäng histogrampanelen
+	Close the Information panel	Stäng informationspanelen
+	Cloth	Tyg
+	Coat	Lackskikt
+	Color	Färg
+	Color sampler: click the image to place it	Färgpipett: klicka på bilden för att placera den
+	color space	färgrymd
+	Common	Allmänt
+	Community	Gemenskap
+	Community (Discord)	Gemenskap (Discord)
+	Community (Discord)...	Gemenskap (Discord)...
+	Comparison	Jämförelse
+	Compute graph	Beräkna graf
+	Compute nodes thumbnails	Beräkna nodminiatyrer
+	Computing...	Beräknar...
+	Console	Konsol
+	Constant	Konstant
+	Control	Styrning
+	Cooker	Beräkningsmotor
+	Copper	Koppar
+	Copy	Kopiera
+	Copy image to the clipboard	Kopiera bild till urklipp
+	Copy Render to Clipboard	Kopiera rendering till urklipp
+	Copy selection	Kopiera markering
+	Coral	Korall
+	Cosine	Cosinus
+	Couldn't export	Kunde inte exportera
+	Couldn't import	Kunde inte importera
+	Couldn't load	Kunde inte läsa in
+	Couldn't open	Kunde inte öppna
+	Couldn't save	Kunde inte spara
+	CPU ray tracer	CPU-strålspårare
+	Create	Skapa
+	Create graph from selection	Skapa graf av markering
+	Create graph in	Skapa graf i
+	Create nodes by dropping a wire on empty canvas	Skapa noder genom att släppa en koppling på tom arbetsyta
+	Cube	Kub
+	Cut	Klipp ut
+	Cyan	Cyan
+	Cylinder	Cylinder
+	Dark	Mörk
+	Darkening	Mörkning
+	Default	Standard
+	Default 3D view	Förvald 3D-vy
+	Default environment	Förvald miljö
+	Default lighting state	Förvalt ljusläge
+	Delete	Ta bort
+	Delete and relink	Ta bort och återkoppla
+	Delete input	Ta bort indata
+	Delete preset	Ta bort förinställning
+	Delete selection	Ta bort markering
+	Depth	Djup
+	Destination	Destination
+	Diffuse roughness	Diffus råhet
+	DirectX (Y-)	DirectX (Y-)
+	Disable selection	Inaktivera markering
+	Disk limit (MiB, 0 = off)	Diskgräns (MiB, 0 = av)
+	Dispersion scale	Dispersionsskala
+	Displacement	Förskjutning
+	Displacement scale	Förskjutningsskala
+	Display	Visning
+	Display settings	Visningsinställningar
+	Display UVs in 2D View	Visa UV-koordinater i 2D-vyn
+	Distance	Avstånd
+	Distribute horizontally	Fördela vågrätt
+	Distribute vertically	Fördela lodrätt
+	Division	Division
+	Documentation	Dokumentation
+	Documentation...	Dokumentation...
+	Dot Product	Skalärprodukt
+	Double-click a node to show it here	Dubbelklicka på en nod för att visa den här
+	Downloaded	Laddade ner
+	Draw the UV layout of the 3D view's mesh over the image	Rita UV-layouten för 3D-vyns mesh ovanpå bilden
+	Duplicate	Duplicera
+	Duplicate selection	Duplicera markering
+	Duplicate selection without link	Duplicera markering utan kopplingar
+	Edit	Redigera
+	Edit function graph...	Redigera funktionsgraf...
+	Edit node graph	Redigera nodgraf
+	Edit properties	Redigera egenskaper
+	Edit settings	Redigera inställningar
+	Emission	Emission
+	Empty	Tom
+	Empty package	Tomt paket
+	Enable physical size from graph	Aktivera fysisk storlek från graf
+	Enabled	Aktiverad
+	Engine	Motor
+	Engine suspended: choose Suspend engine in the Tools menu again (Shift+Escape) to resume	Motorn är pausad: välj Pausa motor i menyn Verktyg igen (Shift+Escape) för att återuppta
+	Environment	Miljö
+	Environment background	Miljöbakgrund
+	Environment image	Miljöbild
+	Environment shown behind the mesh by default	Visa miljön bakom meshen som standard
+	Equal	Lika med
+	Exit	Avsluta
+	Explorer	Utforskare
+	Exponential	Exponential
+	Export	Exportera
+	Export log...	Exportera logg...
+	Export material...	Exportera material...
+	Export outputs	Exportera utdata
+	Export outputs...	Exportera utdata...
+	Export outputs... (Ctrl+Shift+E)	Exportera utdata... (Ctrl+Shift+E)
+	Export settings saved	Exportinställningar sparades
+	Export Tessellated Geometry...	Exportera tessellerad geometri...
+	A material export is running	En materialexport pågår
+	Exported without shader connections	Exporterades utan shaderanslutningar
+	Exporting material	Exporterar material
+	Exported	Exporterade
+	Exported color space	Exporterad färgrymd
+	Expose as graph input	Exponera som grafindata
+	Exposed parameters	Exponerade parametrar
+	Exposure	Exponering
+	Far Clip Plane	Bortre klippplan
+	File	Arkiv
+	File names	Filnamn
+	files	filer
+	Filter	Filter
+	Filters	Filter
+	Fit	Anpassa
+	Flip normal map Y (DirectX)	Vänd normalkartans Y (DirectX)
+	Float	Flyttal
+	Float2	Flyttal 2
+	Float3	Flyttal 3
+	Float4	Flyttal 4
+	Flood fill	Ytfyllning
+	Floor	Avrunda nedåt
+	Focal Length (mm)	Brännvidd (mm)
+	Folder	Mapp
+	For the material graph: press the keys over the graph to add the node under the pointer	För materialgrafen: tryck på tangenterna över grafen för att lägga till noden under pekaren
+	Format	Format
+	Fractional part	Bråkdel
+	Frame graph	Rama in graf
+	Frame	Ram
+	Frame all	Rama in allt
+	Frame all (F)	Rama in allt (F)
+	Frame all / the selection	Rama in allt / markeringen
+	Frames per second	Bildrutor per sekund
+	From graph	Från graf
+	Front	Framifrån
+	Full size	Full storlek
+	full size	full storlek
+	Function	Funktion
+	function	funktion
+	Function graph	Funktionsgraf
+	function nodes	funktionsnod(er)
+	Function of	Funktion av
+	Fuzz	Ludd
+	General	Allmänt
+	Geometry	Geometri
+	Get variable	Hämta variabel
+	Give feedback...	Skicka synpunkter...
+	Glossiness	Glans
+	Go to pin	Gå till nål
+	Graph	Graf
+	Graph instance	Grafinstans
+	Graph items	Grafelement
+	Graph name	Grafnamn
+	Graph output	Grafutdata
+	Graph's size	Grafens storlek
+	Graph...	Graf...
+	Graphs in this package	Grafer i det här paketet
+	Grayscale	Gråskala
+	Greater	Större än
+	Greater or equal	Större än eller lika med
+	Green	Grön
+	Grid	Rutnät
+	Height	Höjd
+	Height (parallax) depth	Höjddjup (parallax)
+	Height level	Höjdnivå
+	Height scale	Höjdskala
+	Height technique	Höjdteknik
+	Help	Hjälp
+	High (16 spp)	Hög (16 spp)
+	Histogram	Histogram
+	History	Historik
+	Hollow box	Ihålig låda
+	Home	Start
+	Home screen...	Startskärm...
+	Icons	Ikoner
+	If...Else	Om...annars
+	Image copied to the clipboard	Bilden kopierades till urklipp
+	Image information	Bildinformation
+	Import bitmap...	Importera bitmapp...
+	Import vector graphics...	Importera vektorgrafik...
+	Imported	Importerade
+	Include preview.png	Inkludera preview.png
+	Information	Information
+	Inner box	Inre låda
+	Input parameters	Indataparametrar
+	Input previews	Indataförhandsvisningar
+	Install...	Installera...
+	Instance parameters	Instansparametrar
+	Integer	Heltal
+	Intensity	Intensitet
+	Interface scale	Gränssnittsskala
+	Invert zoom in views	Invertera zoom i vyer
+	is already the shortcut of	är redan kortkommando för
+	Join the community (Discord)...	Gå med i gemenskapen (Discord)...
+	Keep supported controls	Behåll reglage som stöds
+	Keep the width and height the same	Behåll samma bredd och höjd
+	Keep the zoom when the image size changes; off keeps the image's size on screen	Behåll zoomnivån när bildstorleken ändras; av behåller bildens storlek på skärmen
+	Keep up to	Behåll upp till
+	Key at	Nyckel vid
+	Language	Språk
+	Last compute	Senaste beräkning
+	Lava rock	Lavasten
+	Layout	Layout
+	Learn	Lär dig
+	Left	Vänster
+	Length	Längd
+	Library	Bibliotek
+	Library preview cache	Cache för biblioteksförhandsvisningar
+	Light	Ljus
+	Light: drag to move the first point light, which switches it on (L)	Ljus: dra för att flytta punktljus 1, vilket tänder det (L)
+	Lights	Ljus
+	Linear interpolation	Linjär interpolering
+	Link width and height	Länka bredd och höjd
+	List	Lista
+	Load mesh...	Läs in mesh...
+	Load State File With Mesh...	Läs in tillståndsfil med mesh...
+	Load State File...	Läs in tillståndsfil...
+	Loaded	Inläst
+	Logarithm	Logaritm
+	Logical	Logik
+	Low (1 spp)	Låg (1 spp)
+	Lower	Mindre än
+	Lower or equal	Mindre än eller lika med
+	Luminance	Luminans
+	Main toolbar	Huvudverktygsfält
+	Mat ball	Materialklot
+	Material exported	Materialet exporterades
+	Material	Material
+	Material filters	Materialfilter
+	Material graph	Materialgraf
+	Materials	Material
+	Maximum	Maximum
+	Maximum stored previews	Max antal lagrade förhandsvisningar
+	Medium (4 spp)	Medel (4 spp)
+	Medium dark	Mellanmörk
+	Medium light	Mellanljus
+	Mesh Info	Meshinformation
+	Meshes	Meshar
+	Metallic Roughness	Metallisk råhet
+	Metallic Roughness - Coated	Metallisk råhet – lackad
+	Metallic Roughness - SSS	Metallisk råhet – SSS
+	Metalness	Metalliskhet
+	Meters per scene unit	Meter per scenenhet
+	Minimum	Minimum
+	Misc	Övrigt
+	Modulo	Modulo
+	Mossy ground	Mossig mark
+	Move the pointer over the image to read its pixels	För pekaren över bilden för att läsa av dess pixlar
+	Multiplication	Multiplikation
+	Name	Namn
+	Near Clip Plane	Närmaste klippplan
+	Negation	Negering
+	New	Ny
+	New function graph	Ny funktionsgraf
+	New graph	Ny graf
+	New graph...	Ny graf...
+	New graph... (Ctrl+N)	Ny graf... (Ctrl+N)
+	New package	Nytt paket
+	New random seed	Nytt slumpfrö
+	Next pin	Nästa nål
+	Night	Natt
+	No font on this system can show this language	Inget typsnitt på det här systemet kan visa det här språket
+	No graph is open	Ingen graf är öppen
+	No graph with outputs	Ingen graf med utdata
+	No matching node	Ingen matchande nod
+	No plugins are installed. MaterialCraft does not load plugins yet.	Inga tillägg är installerade. MaterialCraft läser inte in tillägg ännu.
+	No presets yet	Inga förinställningar ännu
+	No recent packages	Inga senaste paket
+	Node creation shortcuts	Kortkommandon för att skapa noder
+	Node search (over the graph)	Nodsökning (över grafen)
+	Node-based procedural materials, built in pure Rust.	Nodbaserade procedurella material, byggda i ren Rust.
+	Noises	Brus
+	None	Ingen
+	Normal	Normal
+	Normal orientation	Normalorientering
+	Normalize	Normalisera
+	Not	Inte
+	Not applied: the active graph or package changed while the file dialog was open	Verkställdes inte: den aktiva grafen eller paketet ändrades medan fildialogrutan var öppen
+	not available yet	inte tillgängligt ännu
+	Not equal	Skilt från
+	Not saved:	Sparades inte:
+	Nothing matches	Inga träffar
+	OK	OK
+	One .mcmat archive: material.mtlx, material.json, resources/ and the optional preview.png	Ett .mcmat-arkiv: material.mtlx, material.json, resources/ och valfri preview.png
+	Opacity	Opacitet
+	Open	Öppna
+	Open graph	Öppna graf
+	Open node search	Öppna nodsökning
+	Open package...	Öppna paket...
+	Open package... (Ctrl+O)	Öppna paket... (Ctrl+O)
+	Open...	Öppna...
+	Opened	Öppnade
+	Opened with	Öppnades med
+	OpenGL (Y+)	OpenGL (Y+)
+	Operator	Operator
+	Ops	Operationer
+	Or	Eller
+	Orthographic	Ortografisk
+	Output format	Utdataformat
+	Output size	Utdatastorlek
+	Output's format	Utgångens format
+	Outputs	Utdata
+	Overcast	Mulet
+	Override Render Resolution	Åsidosätt renderingsupplösning
+	packages	paket
+	packages saved	paket har sparats
+	Painted metal plates	Målade metallplåtar
+	Pan the camera	Panorera kameran
+	Pan the graph	Panorera grafen
+	Parallax Occlusion	Parallaxocklusion
+	Parent graph	Överordnad graf
+	Parent size:	Överordnad storlek:
+	Paste	Klistra in
+	Pattern	Mönster
+	Patterns	Mönster
+	PBR material (outputs only)	PBR-material (endast utdata)
+	Perlin noise	Perlin-brus
+	Perspective	Perspektiv
+	Phong tessellation	Phong-tessellering
+	Phong tessellation factor	Faktor för Phong-tessellering
+	Pick an image file (a mesh map baked in TextureCraft)	Välj en bildfil (en meshkarta bakad i TextureCraft)
+	Pink	Rosa
+	Pixels	Pixlar
+	placeholder node(s) stand in for nodes MaterialCraft doesn't have yet (see the warnings above)	platshållarnod(er) ersätter noder som MaterialCraft inte har ännu (se varningarna ovan)
+	Plane	Plan
+	Plane (hi-res)	Plan (högupplöst)
+	Plot the square root of the counts, so small counts stay visible	Rita kvadratroten av antalen så att låga värden förblir synliga
+	Plugin Manager	Tilläggshanterare
+	Plugin Manager...	Tilläggshanterare...
+	Plugins	Tillägg
+	Plugins are not supported yet	Tillägg stöds inte ännu
+	Point Light 1	Punktljus 1
+	Point Light 2	Punktljus 2
+	Polished marble	Polerad marmor
+	Position	Position
+	Power	Potens
+	Preferences	Inställningar
+	Preferences...	Inställningar...
+	Preset name	Namn på förinställning
+	Presets	Förinställningar
+	Press keys, Backspace to clear, Esc to cancel	Tryck på tangenter, Backspace för att rensa, Esc för att avbryta
+	Preview	Förhandsvisning
+	Preview resolution	Förhandsvisningsupplösning
+	Preview size	Förhandsvisningsstorlek
+	Preview size while editing	Förhandsvisningsstorlek vid redigering
+	Previews rebuild as they come into view.	Förhandsvisningar byggs om när de kommer i bild.
+	Previous pin	Föregående nål
+	Projection	Projektion
+	Projects	Projekt
+	Properties	Egenskaper
+	Radius	Radie
+	Radius scale	Radieskala
+	Raise the mesh by the height output	Höj meshen efter höjdutdata
+	Random	Slump
+	Random seed	Slumpfrö
+	Range	Omfång
+	Rebuild thumbnails	Bygg om miniatyrer
+	Recent	Senaste
+	Recent documents	Senaste dokument
+	Recent packages	Senaste paket
+	Recent packages list contains	Listan med senaste paket innehåller
+	Red	Röd
+	Redo	Gör om
+	Redo (Ctrl+Y)	Gör om (Ctrl+Y)
+	Refresh	Uppdatera
+	Relative to input	Relativt indata
+	Relative to parent	Relativt överordnad
+	Release notes...	Versionsinformation...
+	Reload resources	Läs in resurser igen
+	Remove every node creation shortcut	Ta bort alla kortkommandon för att skapa noder
+	Remove function	Ta bort funktion
+	Remove the background image	Ta bort bakgrundsbilden
+	Remove the color sampler	Ta bort färgpipetten
+	Render copied to the clipboard	Renderingen kopierades till urklipp
+	Render height	Renderingshöjd
+	Render resolution	Renderingsupplösning
+	Render resolution scale	Skala för renderingsupplösning
+	Render time	Renderingstid
+	Render width	Renderingsbredd
+	Renderer	Renderare
+	Renderer settings	Inställningar för renderare
+	Repeat the image to check its tiling	Upprepa bilden för att kontrollera kaklingen
+	Report a bug	Rapportera ett fel
+	Report a bug...	Rapportera ett fel...
+	Reset and view outputs in 3D view	Återställ och visa utdata i 3D-vyn
+	Reset Common Parameters	Återställ allmänna parametrar
+	Reset Environment	Återställ miljö
+	Reset layout	Återställ layout
+	Reset Lights	Återställ ljus
+	Reset Material	Återställ material
+	Reset parameters	Återställ parametrar
+	Reset Position	Återställ position
+	Reset Scene	Återställ scen
+	Reset scene	Återställ scen
+	Reset Selected	Återställ markering
+	Reset to default	Återställ till standard
+	Root graph	Rotgraf
+	Resolution	Upplösning
+	Resources	Resurser
+	Revert	Återgå
+	Right	Höger
+	Right-click a node parameter > Expose as graph input	Högerklicka på en nodparameter > Exponera som grafindata
+	Right-click or Space to add operations; drag from an output dot to an input; the starred node is the result.	Högerklicka eller tryck på mellanslag för att lägga till operationer; dra från en utgångspunkt till en ingång; den stjärnmärkta noden är resultatet.
+	Rotation	Rotation
+	Rotation Angle	Rotationsvinkel
+	Roughness	Råhet
+	Rounded cube	Rundad kub
+	Rounded cylinder	Rundad cylinder
+	Rusty metal	Rostig metall
+	Sample Color	Sampla färg
+	Sample count	Antal samplingar
+	Sample Gray	Sampla gråskala
+	Samplers	Provtagare
+	Samples	Samplingar
+	Samples per pixel side	Samplingar per pixelsida
+	Save	Spara
+	Save (Ctrl+S)	Spara (Ctrl+S)
+	Save all	Spara alla
+	Save as...	Spara som...
+	Save Current State As Default	Spara aktuellt tillstånd som standard
+	Save Current State As Default, in the 3D view's Scene menu, saves the whole view here	Spara aktuellt tillstånd som standard i 3D-vyns Scen-meny sparar hela vyn här
+	Save Current State...	Spara aktuellt tillstånd...
+	Save image...	Spara bild...
+	Save package	Spara paket
+	Save preset	Spara förinställning
+	Save Render...	Spara rendering...
+	Save settings	Spara inställningar
+	Saved	Sparade
+	Saved as the default 3D view	Sparad som förvald 3D-vy
+	Saving a render needs the desktop app; copy it to the clipboard instead	För att spara en rendering krävs skrivbordsappen; kopiera den till urklipp i stället
+	Scene	Scen
+	Scene browser	Scenbläddrare
+	Scene stats	Scenstatistik
+	Search	Sök
+	Search by shortcut	Sök efter kortkommando
+	Search nodes...	Sök noder...
+	Select all	Markera alla
+	Select downstream nodes	Markera efterföljande noder
+	Select output	Välj utgång
+	Select upstream nodes	Markera föregående noder
+	Select: click the mesh (Shift+click with any tool)	Markera: klicka på meshen (Shift+klick med valfritt verktyg)
+	Selected	Markerad
+	Selected max	Markerat maximum
+	Selected pixels	Markerade pixlar
+	Selected range	Markerat omfång
+	Send to TextureCraft	Skicka till TextureCraft
+	Sent to TextureCraft: find it on the shelf under My smart materials	Skickades till TextureCraft: du hittar det på hyllan under Mina smarta material
+	Set function...	Ange funktion...
+	Shader	Shader
+	Shadows	Skuggor
+	Shortcuts	Kortkommandon
+	Shortcuts list...	Lista över kortkommandon...
+	Show a checkerboard behind transparent pixels	Visa ett rutmönster bakom transparenta pixlar
+	Show all assigned	Visa alla tilldelade
+	Show at startup	Visa vid start
+	Show in the 2D view	Visa i 2D-vyn
+	Show node thumbnails	Visa nodminiatyrer
+	Show the environment behind the mesh	Visa miljön bakom meshen
+	Show the image in the proportions of the graph's physical size	Visa bilden med proportionerna för grafens fysiska storlek
+	Show the library as a list	Visa biblioteket som en lista
+	Showing	Visar
+	Shown on the mesh	Visas på meshen
+	Side	Sida
+	Sine	Sinus
+	Size	Storlek
+	Snap to grid	Fäst mot rutnät
+	Source normals	Källnormaler
+	Specific parameters	Specifika parametrar
+	Specular	Spekulär
+	Specular Glossiness	Spekulär glans
+	Sphere	Sfär
+	Sphere 2 tiles	Sfär (2 plattor)
+	Sqrt	Kvadratrot
+	Square root	Kvadratrot
+	Start export	Starta export
+	Start from a template	Börja från en mall
+	Stone tiles	Stenplattor
+	Stored with the state; this renderer does not show it	Lagras med tillståndet; den här renderaren visar det inte
+	Studio	Studio
+	Studio Backdrop	Studiobakgrund
+	Subsurface	Underytspridning
+	Subtraction	Subtraktion
+	Sunset	Solnedgång
+	Suspend engine	Pausa motor
+	SVG	SVG
+	Swizzle	Swizzle
+	Tab key shows the node search	Tabbtangenten visar nodsökningen
+	Tangent	Tangent
+	Technical requirements...	Tekniska krav...
+	Templates	Mallar
+	Tessellation	Tessellering
+	Tessellation + Displacement	Tessellering + förskjutning
+	Text	Text
+	Texture generators	Texturgeneratorer
+	Textures	Texturer
+	The background image could not be shown	Det gick inte att visa bakgrundsbilden
+	The built-in default is in use	Den inbyggda standardinställningen används
+	The colors are already multiplied by their alpha	Färgerna är redan multiplicerade med sin alfa
+	The copies are numbered files in	Kopiorna är numrerade filer i
+	The file dialog could not be shown	Det gick inte att visa fildialogrutan
+	The instanced graph is missing	Den instansierade grafen saknas
+	The log could not be saved	Det gick inte att spara loggen
+	The pixel under the color sampler	Pixeln under färgpipetten
+	The pixel under the pointer	Pixeln under pekaren
+	The point lights cast shadows	Punktljusen kastar skuggor
+	The render could not be encoded	Det gick inte att koda renderingen
+	The values are sRGB encoded; off shows them as linear light	Värdena är sRGB-kodade; av visar dem som linjärt ljus
+	Thickness	Tjocklek
+	Thin walled	Tunnväggig
+	Thin-film	Tunnfilm
+	This graph exposes no inputs	Den här grafen exponerar inga indata
+	This graph has no outputs	Den här grafen har inga utdata
+	This package	Det här paketet
+	This shader has no parameters	Den här shadern har inga parametrar
+	threads	trådar
+	Tiling	Kakling
+	Tiling (H and V)	Kakling (vågrätt och lodrätt)
+	To Float	Till flyttal
+	To Integer	Till heltal
+	Tools	Verktyg
+	Top	Ovanifrån
+	Torus	Torus
+	Transforms	Transformeringar
+	Transmission	Transmission
+	Transparency (alpha)	Transparens (alfa)
+	Triangles	Trianglar
+	Troubleshooting...	Felsökning...
+	Turn the environment	Rotera miljön
+	Tutorials	Guider
+	Tutorials...	Guider...
+	Unbind	Koppla bort
+	Undo	Ångra
+	Undo (Ctrl+Z)	Ångra (Ctrl+Z)
+	Undo history (steps)	Ångrahistorik (steg)
+	Uniform Color	Enhetlig färg
+	Unlit	Obelyst
+	Use as result	Använd som resultat
+	Use Save as for:	Använd Spara som för:
+	Use the built-in default	Använd inbyggd standard
+	Use this parameter; off reads as if the material had none	Använd den här parametern; av tolkas som att materialet saknar den
+	Use viewport resolution	Använd vyportens upplösning
+	Used range	Använt omfång
+	UV scale U	UV-skala U
+	UV scale V	UV-skala V
+	UV Tile	UV-platta
+	UVs	UV-koordinater
+	Variables	Variabler
+	Vector	Vektor
+	Vector Float2	Vektor flyttal 2
+	Vector Float3	Vektor flyttal 3
+	Vector Float4	Vektor flyttal 4
+	Version	Version
+	versions	versioner
+	Vertex Color	Hörnfärg
+	Vertex tangent space	Tangentrymd för hörn
+	Vertices	Hörn
+	View in 2D view	Visa i 2D-vyn
+	View outputs in 3D view	Visa utdata i 3D-vyn
+	View outputs in 3D view when opening a graph	Visa utdata i 3D-vyn när en graf öppnas
+	Viewpoint	Synvinkel
+	Views	Vyer
+	Violet	Violett
+	warnings: see the Console	varning(ar): se konsolen
+	Weathering	Vittring
+	Weight	Vikt
+	Welcome to MaterialCraft	Välkommen till MaterialCraft
+	What's new	Nyheter
+	What's new...	Nyheter...
+	Wicker weave	Korgflätning
+	Windows	Fönster
+	Wireframe	Trådram
+	Wood planks	Träplankor
+	Woven fabric	Vävt tyg
+	Zoom in	Zooma in
+	Zoom out	Zooma ut
+	Zoom the graph and the views	Zooma grafen och vyerna
+	{format} export isn't available yet	Export till {format} är inte tillgänglig ännu
